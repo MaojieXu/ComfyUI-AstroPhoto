@@ -105,15 +105,15 @@ def test_reject_link_at_leaf_and_in_ancestors(tmp_path):
     outside_directory_path = tmp_path / "outside"
     storage_root_directory.mkdir()
     outside_directory_path.mkdir()
-    file_link_path = storage_root_directory / "link"
+    directory_symlink_path = storage_root_directory / "link"
     try:
-        file_link_path.symlink_to(outside_directory_path, target_is_directory=True)
+        directory_symlink_path.symlink_to(outside_directory_path, target_is_directory=True)
     except OSError as symlink_creation_error:
         if getattr(symlink_creation_error, "winerror", None) == 1314:
             pytest.skip("Windows symlink privilege unavailable")
         raise
     with pytest.raises(ValueError):
-        resolve_checked_path(file_link_path)
+        resolve_checked_path(directory_symlink_path)
     with pytest.raises(ValueError):
         join_storage_key(storage_root_directory, "link/missing")
 

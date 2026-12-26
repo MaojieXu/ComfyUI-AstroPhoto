@@ -10,7 +10,6 @@ from ...core.config.preferences import (
     RuntimePreferenceFile,
     RuntimePreferenceSettings,
     resolve_preference_field_name,
-    resolve_preference_wire_name,
 )
 from ...core.errors.exceptions import AstroPhotoError
 from ...database.repositories.assets.queries import read_registered_size_bytes
@@ -54,8 +53,13 @@ def validate_library_replacement_root(current_library_root: Path, proposed_libra
 class EnvironmentSettingsService:
     """Bind the library validator and present environment diagnostics."""
 
-    def __init__(self, host_http_port: int, configuration_root_dir: Path | None = None):
-        """Load the host before constructing storage or registering software."""
+    def __init__(self, host_http_port: int, configuration_root_dir: Path | None = None) -> None:
+        """Load runtime settings before library initialization.
+
+        Args:
+            host_http_port: ComfyUI port reserved when validating listener settings.
+            configuration_root_dir: Optional directory containing startup configuration.
+        """
         self.runtime_settings_manager = RuntimeSettingsManager.load_runtime_manager(
             host_http_port,
             configuration_root_directory=configuration_root_dir,
@@ -77,24 +81,27 @@ class EnvironmentSettingsService:
         runtime_settings_manager = self.runtime_settings_manager
         saved_preference_file = saved_preference_file or runtime_settings_manager.current_saved_environment
         saved_preference_values = saved_preference_file.saved_preference_values
-        external_preference_updates = {}
-        for preference_wire_name, process_override_value in runtime_settings_manager.external_process_overrides.items():
-            preference_field_name = resolve_preference_field_name(preference_wire_name)
-            if preference_field_name is None:
-                raise ValueError(f"Unknown process preference: {preference_wire_name}")
-            external_preference_updates[preference_field_name] = process_override_value
-        resolved_preference_values = saved_preference_values.model_copy(update=external_preference_updates)
+        resolved_preference_values = runtime_settings_manager.apply_process_overrides(saved_preference_values)
         restart_preference_updates = {}
+        pending_restart_wire_names = []
         for restart_wire_name in runtime_settings_manager.restart_required_field_names:
             restart_field_name = resolve_preference_field_name(restart_wire_name)
             if restart_field_name is None:
                 raise ValueError(f"Unknown restart preference: {restart_wire_name}")
-            restart_preference_updates[restart_field_name] = getattr(
-                runtime_settings_manager.startup_preference_values, restart_field_name
-            )
-        active_preference_values = resolved_preference_values.model_copy(
-            update=restart_preference_updates
-        )
+            startup_field_value = getattr(runtime_settings_manager.startup_preference_values, restart_field_name)
+            restart_preference_updates[restart_field_name] = startup_field_value
+            if getattr(resolved_preference_values, restart_field_name) != startup_field_value:
+                pending_restart_wire_names.append(restart_wire_name)
+        active_preference_values = resolved_preference_values.model_copy(update=restart_preference_updates)
+        preference_sources_by_wire_name = {}
+        for preference_field_name, saved_field_value in saved_preference_values:
+            preference_wire_name = RuntimePreferenceSettings.resolve_settings_wire_name(preference_field_name)
+            if preference_wire_name in runtime_settings_manager.external_process_overrides:
+                preference_sources_by_wire_name[preference_wire_name] = "external"
+            elif saved_field_value != getattr(runtime_settings_manager.default_preference_values, preference_field_name):
+                preference_sources_by_wire_name[preference_wire_name] = "user"
+            else:
+                preference_sources_by_wire_name[preference_wire_name] = "default"
         effective_media_settings = resolved_preference_values.resolve_media_settings(
             runtime_settings_manager.get_runtime_settings().runtime_system_settings.media_runtime_limits
         )
@@ -103,27 +110,12 @@ class EnvironmentSettingsService:
             resolved_preference_values=resolved_preference_values,
             default_preference_values=runtime_settings_manager.default_preference_values,
             allowed_values_by_field_name={
-                resolve_preference_wire_name(preference_field_name): list(allowed_field_values)
+                RuntimePreferenceSettings.resolve_settings_wire_name(preference_field_name): list(allowed_field_values)
                 for preference_field_name, allowed_field_values in RuntimePreferenceSettings.allowed_preference_field_values.items()
             },
             effective_preference_values=active_preference_values,
-            preference_sources_by_field_name={
-                resolve_preference_wire_name(preference_field_name): "external"
-                if resolve_preference_wire_name(preference_field_name) in runtime_settings_manager.external_process_overrides
-                else "user"
-                if saved_field_value != getattr(runtime_settings_manager.default_preference_values, preference_field_name)
-                else "default"
-                for preference_field_name, saved_field_value in saved_preference_values
-            },
-            restart_required_field_names=[
-                restart_wire_name
-                for restart_wire_name in runtime_settings_manager.restart_required_field_names
-                if (
-                    (restart_field_name := resolve_preference_field_name(restart_wire_name)) is not None
-                    and getattr(resolved_preference_values, restart_field_name)
-                    != getattr(active_preference_values, restart_field_name)
-                )
-            ],
+            preference_sources_by_field_name=preference_sources_by_wire_name,
+            restart_required_field_names=pending_restart_wire_names,
             decoded_pixel_limit_bytes=min(
                 effective_media_settings.max_decoded_bytes,
                 effective_media_settings.import_pixel_budget_bytes,
@@ -136,9 +128,10 @@ class EnvironmentSettingsService:
         Args:
             library_media_runtime: Active library runtime when the storage binding is ready.
         """
+        active_library_layout = library_media_runtime.managed_media_paths.library_storage_layout if library_media_runtime else None
         library_storage_totals: dict[str, int | bool | None] = {
             "can_open": library_media_runtime is not None and hasattr(os, "startfile"),
-            **read_storage_capacity(library_media_runtime.managed_media_paths.library_storage_layout if library_media_runtime else None),
+            **read_storage_capacity(active_library_layout),
         }
         postgres_server_metrics = None
         if library_media_runtime:
@@ -149,7 +142,7 @@ class EnvironmentSettingsService:
             except (SQLAlchemyError, AstroPhotoError):
                 library_storage_totals["registered"] = None
         storage_dependency_report = inspect_storage_dependencies(
-            library_media_runtime.managed_media_paths.library_storage_layout if library_media_runtime else None,
+            active_library_layout,
             postgres_server_metrics=postgres_server_metrics,
         )
         return EnvironmentDiagnosticResponse(

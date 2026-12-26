@@ -296,7 +296,7 @@ def install_import_probes(plugin_directory_path, work_directory_path):
     if "background" in expanded_plan_entries:
         wrap_statement_span(
             commit_module_path,
-            "created_asset_count += _publish_image_batch",
+            "_publish_image_batch(",
             "background.batch",
             "FILE_MANAGEMENT",
         )
@@ -371,7 +371,7 @@ def install_import_probes(plugin_directory_path, work_directory_path):
             "directory",
         )
         wrap_publish_batch(
-            "import_unit_entries.published_asset_directory = media_publication_service.publish_asset_stage",
+            "prepared_image_unit.published_asset_directory = media_publication_service.publish_asset_stage",
             "publish",
         )
         wrap_publish_batch(
@@ -397,7 +397,7 @@ def install_import_probes(plugin_directory_path, work_directory_path):
                 -1,
             )
             wrap_publish_batch(
-                "created_asset_result = _register_imported_asset(",
+                "created_asset_id = _register_imported_asset(",
                 "register.asset",
                 "DB_WRITE",
                 -1,
@@ -538,7 +538,7 @@ def install_import_probes(plugin_directory_path, work_directory_path):
         )
         wrap_statement_span(
             staging_module_path,
-            "written_chunk_bytes = super().write",
+            "written_byte_count = super().write",
             stage_metric_prefix + "save.write",
             "FILE_WRITE",
             "external",
@@ -712,7 +712,7 @@ def install_import_probes(plugin_directory_path, work_directory_path):
                 instrumented_source_text,
                 worker_replacement_count,
             ) = re.subn(
-                r"partial\(\s*upload_file_writer\.write_upload_chunk,\s*upload_chunk_bytes,\s*\)",
+                r"partial\(\s*upload_file_writer\.write_upload_chunk,\s*upload_chunk_bytes\s*,?\s*\)",
                 "partial(_perf_worker, upload_file_writer, upload_chunk_bytes)",
                 instrumented_source_text,
             )

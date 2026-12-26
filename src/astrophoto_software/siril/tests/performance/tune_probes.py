@@ -99,36 +99,38 @@ def install_tune_probes(plugin_directory_path: Path, workspace_directory_path: P
         plugin_directory_path: Isolated plugin copy receiving probe injections.
         workspace_directory_path: Benchmark workspace directory receiving probe artifacts.
     """
-    expanded_plan_entries = json.loads(
-        Path(os.environ["ASTROPHOTO_TUNE_PLAN"]).read_text()
-    )["expanded"]
+    tuning_plan_payload = json.loads(Path(os.environ["ASTROPHOTO_TUNE_PLAN"]).read_text())
+    expanded_plan_entries = tuning_plan_payload["expanded"]
     display_module_path = (
         plugin_directory_path / "src/astrophoto/services/nodes/preview/display.py"
     )
     if "render" in expanded_plan_entries:
         replace_source_text(
             display_module_path,
-            "        is_matrix_frame = isinstance(opened_fits_hdu, PublishedMatrixFrameRecord)",
+            "        is_matrix_frame = isinstance(opened_preview_image, PublishedMatrixFrameRecord)",
             "        import time, tune_probes\n"
-            "        _start = time.time_ns()\n"
-            "        is_matrix_frame = isinstance(opened_fits_hdu, PublishedMatrixFrameRecord)",
+            "        panel_start_ns = time.time_ns()\n"
+            "        is_matrix_frame = isinstance(opened_preview_image, PublishedMatrixFrameRecord)",
         )
         replace_source_text(
             display_module_path,
             "        finally:\n"
             "            del source_pixel_planes\n"
             "            if not is_matrix_frame:\n"
-            "                del opened_fits_hdu.data",
-            "            _stop = time.time_ns()\n"
+            "                del opened_preview_image.data",
+            "            panel_end_ns = time.time_ns()\n"
             "        finally:\n"
             "            del source_pixel_planes\n"
             "            if not is_matrix_frame:\n"
-            "                del opened_fits_hdu.data",
+            "                del opened_preview_image.data",
         )
         replace_source_text(
             display_module_path,
             "    return rendered_display_frame, is_baseline_independent",
-            "    tune_probes.panel_timing_records.append([_start, _stop, time.time_ns()])\n    return rendered_display_frame, is_baseline_independent",
+            "    tune_probes.panel_timing_records.append([panel_start_ns, panel_end_ns, time.time_ns()])\n"
+            "    if len(tune_probes.panel_timing_records) == 2:\n"
+            "        tune_probes.frame_byte_records.append(rendered_display_frame.packed_pixel_bytes)\n"
+            "    return rendered_display_frame, is_baseline_independent",
         )
     image_bridge_module_path = (
         plugin_directory_path / "src/astrophoto_software/siril/adapter/image_bridge.py"
@@ -166,120 +168,44 @@ def install_tune_probes(plugin_directory_path: Path, workspace_directory_path: P
     if "render.server.panel" in expanded_plan_entries:
         stretch_module_path = display_module_path.with_name("stretch.py")
         if "compute.after" in expanded_plan_entries:
-            linear_parallel_block = """        if packed_channel_pixels.size >= 8_000_000:
-            # Disjoint row views share only the read-only input.
-            with ThreadPoolExecutor(max_workers=4) as panel_render_executor:
-                list(
-                    panel_render_executor.map(
-                        _encode_linear_pixel_bytes,
-                        np.array_split(packed_channel_pixels, 4),
-                        np.array_split(rendered_pixel_values, 4),
-                    )
-                )
-        else:"""
-            linear_parallel_probe = """        if packed_channel_pixels.size >= 8_000_000:
-            # Disjoint row views share only the read-only input.
-            tune_probes.parallel_timing_records.append(time.time_ns())
-            with ThreadPoolExecutor(max_workers=4) as panel_render_executor:
-                tune_probes.parallel_timing_records.append(time.time_ns())
-                list(
-                    panel_render_executor.map(
-                        _encode_linear_pixel_bytes,
-                        np.array_split(packed_channel_pixels, 4),
-                        np.array_split(rendered_pixel_values, 4),
-                    )
-                )
-                tune_probes.parallel_timing_records.append(time.time_ns())
-            tune_probes.parallel_timing_records.append(time.time_ns())
-        else:"""
-            replace_source_text(
-                stretch_module_path, linear_parallel_block, linear_parallel_probe
-            )
-            stretched_parallel_block = """        with ThreadPoolExecutor(4) as panel_render_executor:
-            if len(display_channel_stretches) == 1:
-                list(
-                    panel_render_executor.map(
-                        _encode_stretched_pixel_rows,
-                        np.array_split(packed_channel_pixels, 4),
-                        np.array_split(rendered_pixel_values, 4),
-                        display_channel_stretches * 4,
-                    )
-                )
-            else:
-                list(
-                    panel_render_executor.map(
-                        _encode_stretched_pixel_rows,
-                        source_pixel_planes,
-                        rendered_pixel_values.transpose(2, 0, 1),
-                        display_channel_stretches,
-                    )
-                )"""
-            stretched_parallel_probe = """        tune_probes.parallel_timing_records.append(time.time_ns())
-        with ThreadPoolExecutor(4) as panel_render_executor:
-            if len(display_channel_stretches) == 1:
-                tune_probes.parallel_timing_records.append(time.time_ns())
-                list(
-                    panel_render_executor.map(
-                        _encode_stretched_pixel_rows,
-                        np.array_split(packed_channel_pixels, 4),
-                        np.array_split(rendered_pixel_values, 4),
-                        display_channel_stretches * 4,
-                    )
-                )
-                tune_probes.parallel_timing_records.append(time.time_ns())
-            else:
-                tune_probes.parallel_timing_records.append(time.time_ns())
-                list(
-                    panel_render_executor.map(
-                        _encode_stretched_pixel_rows,
-                        source_pixel_planes,
-                        rendered_pixel_values.transpose(2, 0, 1),
-                        display_channel_stretches,
-                    )
-                )
-                tune_probes.parallel_timing_records.append(time.time_ns())
-        tune_probes.parallel_timing_records.append(time.time_ns())"""
+            # Bracket pool creation, task dispatch and shutdown without copying the encoder.
+            timing_probe_statement = "tune_probes.parallel_timing_records.append(time.time_ns())"
+            executor_start_anchor = "            with ThreadPoolExecutor(max_workers=_PANEL_MAX_WORKERS) as panel_render_executor:"
             replace_source_text(
                 stretch_module_path,
-                stretched_parallel_block,
-                stretched_parallel_probe,
+                executor_start_anchor,
+                f"            {timing_probe_statement}\n{executor_start_anchor}\n                {timing_probe_statement}",
             )
-        replace_source_text(
-            stretch_module_path,
-            "    rendered_pixel_values = np.empty(",
-            "    import time, tune_probes\n    rendered_pixel_values = np.empty(",
-        )
-        stretch_allocation_source = """    rendered_pixel_values = np.empty(
+            serial_encoder_anchor = "        else:\n            _encode_linear_pixel_bytes(packed_channel_pixels, rendered_pixel_values)"
+            replace_source_text(
+                stretch_module_path,
+                serial_encoder_anchor,
+                f"                {timing_probe_statement}\n            {timing_probe_statement}\n{serial_encoder_anchor}",
+            )
+        stretch_allocation_source = """    rendered_pixel_values = numpy.empty(
         (target_pixel_dimensions[1], target_pixel_dimensions[0], image_channel_count),
-        dtype=np.uint8 if is_byte_output else np.uint16,
+        dtype=numpy.uint8 if is_byte_output else numpy.uint16,
     )"""
         replace_source_text(
             stretch_module_path,
             stretch_allocation_source,
-            stretch_allocation_source
+            "    import time, tune_probes\n"
+            + stretch_allocation_source
             + "\n    tune_probes.layout_measurement_records.append([time.time_ns(), "
             + "display_channel_stretches == (LINEAR_CHANNEL_STRETCH,), "
-            + "sample_scale_value.sample_scale_factor, sample_scale_value.sample_zero_offset])",
-        )
-    if "render" in expanded_plan_entries:
-        replace_source_text(
-            display_module_path,
-            "    return rendered_display_frame, is_baseline_independent",
-            "    if len(tune_probes.panel_timing_records) == 2:\n"
-            "        tune_probes.frame_byte_records.append(rendered_display_frame.packed_pixel_bytes)\n"
-            "    return rendered_display_frame, is_baseline_independent",
+            + "display_sample_scale.sample_scale_factor, display_sample_scale.sample_zero_offset])",
         )
     replace_source_text(
         image_bridge_module_path,
-        "            return result",
-        "            from tune_probes import capture_bridge_result\n            capture_bridge_result(self.trace, targetbg, result)\n            return result",
+        "            return mapped_result_pixels",
+        "            from tune_probes import capture_bridge_result\n"
+        "            capture_bridge_result(self.execution_trace_events, target_background_value, mapped_result_pixels)\n"
+        "            return mapped_result_pixels",
     )
-    if selected_architecture_variant := json.loads(
-        Path(os.environ["ASTROPHOTO_TUNE_PLAN"]).read_text()
-    ).get("architecture"):
-        from architecture_probe import configure
+    if selected_architecture_variant := tuning_plan_payload.get("architecture"):
+        from architecture_probe import configure_architecture_probe
 
-        configure(
+        configure_architecture_probe(
             image_bridge_module_path,
             workspace_directory_path,
             selected_architecture_variant,

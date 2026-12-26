@@ -52,7 +52,7 @@ def generate_benchmark_video(source_video_path: Path, benchmark_case_name: str) 
         source_video_path: Destination path receiving the generated video file.
         benchmark_case_name: Named case from BENCHMARK_VIDEO_CASES selecting format and size.
     """
-    video_format_suffix, image_width_pixels, image_height_pixels, frame_count_total = BENCHMARK_VIDEO_CASES[benchmark_case_name]
+    video_format_suffix, image_width_pixels, image_height_pixels, total_frame_count = BENCHMARK_VIDEO_CASES[benchmark_case_name]
     if video_format_suffix == "ser":
         pixel_random_generator = numpy.random.default_rng(72)
         with source_video_path.open("xb") as video_output_stream:
@@ -65,13 +65,13 @@ def generate_benchmark_video(source_video_path: Path, benchmark_case_name: str) 
                     image_width_pixels,
                     image_height_pixels,
                     16,
-                    frame_count_total,
+                    total_frame_count,
                     b"",
                     0,
                     0,
                 )
             )
-            for _ in range(frame_count_total):
+            for _ in range(total_frame_count):
                 video_output_stream.write(
                     pixel_random_generator.integers(
                         0,
@@ -96,7 +96,7 @@ def generate_benchmark_video(source_video_path: Path, benchmark_case_name: str) 
             "-i",
             f"testsrc2=size={image_width_pixels}x{image_height_pixels}:rate=30",
             "-frames:v",
-            str(frame_count_total),
+            str(total_frame_count),
             "-c:v",
             *video_codec_options[video_format_suffix],
             str(source_video_path),
@@ -113,7 +113,7 @@ def verify_imported_video(source_video_path: Path, output_ser_path: Path, benchm
         output_ser_path: Published SER file produced by the import benchmark.
         benchmark_case_name: Named case from BENCHMARK_VIDEO_CASES selecting expected format.
     """
-    video_format_suffix, image_width_pixels, image_height_pixels, frame_count_total = BENCHMARK_VIDEO_CASES[benchmark_case_name]
+    video_format_suffix, image_width_pixels, image_height_pixels, total_frame_count = BENCHMARK_VIDEO_CASES[benchmark_case_name]
     is_rgb_video = video_format_suffix in ("mp4", "mov")
     video_bit_depth = 8 if video_format_suffix == "mp4" else 16
     with output_ser_path.open("rb") as imported_ser_stream:
@@ -125,12 +125,12 @@ def verify_imported_video(source_video_path: Path, output_ser_path: Path, benchm
             image_width_pixels,
             image_height_pixels,
             video_bit_depth,
-            frame_count_total,
+            total_frame_count,
         )
         if video_format_suffix == "ser":
             with source_video_path.open("rb") as source_video_stream:
                 source_video_stream.seek(178)
-                for _ in range(frame_count_total):
+                for _ in range(total_frame_count):
                     expected_ser_payload = source_video_stream.read(image_width_pixels * image_height_pixels * 2)
                     actual_ser_payload = imported_ser_stream.read(image_width_pixels * image_height_pixels * 2)
                     assert expected_ser_payload == actual_ser_payload
@@ -146,7 +146,7 @@ def verify_imported_video(source_video_path: Path, output_ser_path: Path, benchm
                     decoded_frame_pixels = decoded_video_frame.to_ndarray(format=frame_pixel_format)
                     assert imported_ser_stream.read(decoded_frame_pixels.nbytes) == decoded_frame_pixels.tobytes()
                     decoded_frame_count += 1
-                assert decoded_frame_count == frame_count_total
+                assert decoded_frame_count == total_frame_count
         assert not imported_ser_stream.read(1)
 
 
@@ -170,7 +170,7 @@ def run_ser_import_benchmark(
     benchmark_database_manager = BenchmarkDatabaseManager()
     benchmark_storage_root = benchmark_root_path / ".astrophoto"
     benchmark_storage_root.mkdir()
-    managed_media_files = ManagedMediaPaths(LibraryStorageLayout(benchmark_storage_root))
+    managed_media_paths = ManagedMediaPaths(LibraryStorageLayout(benchmark_storage_root))
     inline_import_runner = InlineMediaOperationRunner(
         benchmark_database_manager, RuntimeMediaSettings()
     )
@@ -179,12 +179,11 @@ def run_ser_import_benchmark(
         asset_record_service=AssetLibraryService(
             benchmark_database_manager,
             AssetTokenManager("test", "bench"),
-            managed_media_files,
+            managed_media_paths,
         ),
-        managed_media_paths=managed_media_files,
+        managed_media_paths=managed_media_paths,
         media_operation_runner=inline_import_runner,
         media_runtime_settings=inline_import_runner.media_runtime_settings,
-        application_runtime_id="test",
     )
     import_media_request = MediaImportInput(
         media_type="video",
@@ -233,7 +232,7 @@ def run_ser_import_benchmark(
         with benchmark_database_manager.open_read_session() as database_read_session:
             managed_file_record = database_read_session.scalars(select(ManagedFileRecord)).one()
             published_video_path = (
-                managed_media_files.resolve_asset_directory("video", created_asset_detail.asset_display_name)
+                managed_media_paths.resolve_asset_directory("video", created_asset_detail.asset_display_name)
                 / managed_file_record.managed_file_stored_filename
             )
             verify_imported_video(

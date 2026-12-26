@@ -11,6 +11,7 @@ from pathlib import Path
 from ...core.filesystem.paths import resolve_checked_path
 
 POSTGRES_TOOL_NAMES = ("postgres", "initdb", "pg_ctl", "pg_dump", "pg_restore")
+_POSTGRES_COMMAND_GRACE_SECONDS = 5
 _WINDOWS_DATA_BUFFER_CLASS = type(
     "WindowsDataBuffer",
     (ctypes.Structure,),
@@ -104,7 +105,7 @@ def convert_user_payload(credential_payload_bytes: bytes, *, should_encrypt_payl
         ctypes.windll.kernel32.LocalFree(ctypes.c_void_p(protected_result_buffer.data))
 
 
-def run_platform_command(
+def run_postgres_command(
     postgres_command_parts: list[str | Path],
     command_timeout_seconds: int | None,
     *,
@@ -142,7 +143,8 @@ def run_platform_command(
         process_environment_map["OSTYPE"] = "msys"
     platform_creation_flags = subprocess.CREATE_NO_WINDOW
     error_output_target = subprocess.PIPE if is_error_output_captured else subprocess.DEVNULL
-    effective_timeout_seconds = None if command_timeout_seconds is None else command_timeout_seconds + 5
+    # Give pg_ctl time to report its own timeout before terminating the child.
+    effective_timeout_seconds = None if command_timeout_seconds is None else command_timeout_seconds + _POSTGRES_COMMAND_GRACE_SECONDS
     finished_child_process = subprocess.run(
         postgres_command_parts,
         input=stdin_prompt_bytes,

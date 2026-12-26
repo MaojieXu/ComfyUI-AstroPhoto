@@ -110,3 +110,27 @@ def test_conflicting_branches_clear_units():
     unified_clock_source = mixed_clock_source.replace("time.time()", "time.monotonic_ns()")
     assert ("UNT001", "E1") not in collect_semantic_evidence(mixed_clock_source)
     assert ("UNT001", "E1") in collect_semantic_evidence(unified_clock_source)
+
+
+@pytest.mark.parametrize(
+    "function_summary_text,return_description_text,expected_diagnostic_lines",
+    [
+        ("Do the work.", "The result.", [2, 4]),
+        ("Read the selected image.", "Decoded image pixels.", []),
+    ],
+)
+def test_boilerplate_prose_identifies_affected_section(function_summary_text, return_description_text, expected_diagnostic_lines):
+    python_source_text = f'''def read_selected_image():
+    """{function_summary_text}
+
+    Returns:
+        {return_description_text}
+    """
+    return pixels
+'''
+    documentation_rule_diagnostics = check_docstrings("src/library/images.py", ast.parse(python_source_text))
+    assert [
+        (reported_rule_diagnostic.symbol, reported_rule_diagnostic.line, reported_rule_diagnostic.evidence)
+        for reported_rule_diagnostic in documentation_rule_diagnostics
+        if reported_rule_diagnostic.rule == "DOC015"
+    ] == [("read_selected_image", expected_line_number, "E0") for expected_line_number in expected_diagnostic_lines]

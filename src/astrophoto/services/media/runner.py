@@ -1,14 +1,16 @@
-"""Application-owned, bounded execution for durable Asset operations."""
+"""Bound running and queued media operations for one application lifetime."""
 
 import asyncio
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
+from functools import partial
 from threading import BoundedSemaphore, Event, Lock
 
 from ...core.config.system import RuntimeMediaSettings
 from ...core.logging import get_module_logger
-from ...storage.library.runtime import LibraryStorageLifecycleManager
+from ...storage.library.runtime import LibraryServiceBinding, LibraryStorageLifecycleManager
 
 
 @dataclass(slots=True)
@@ -27,8 +29,16 @@ class MediaOperationControlState:
 type MediaOperationCallback[T] = Callable[[MediaOperationControlState], T]
 
 
+@dataclass(frozen=True, slots=True)
+class _RegisteredMediaJob:
+    """Pair one executor submission with its own cancellation and shutdown signals."""
+
+    media_job_future: Future[object]
+    operation_control_state: MediaOperationControlState
+
+
 class MediaRunnerStoppedError(RuntimeError):
-    """Raised when application shutdown has stopped media task admission."""
+    """Signal shutdown, failed executor admission or an obsolete worker callback."""
 
 
 class MediaQueueFullError(RuntimeError):
@@ -36,7 +46,7 @@ class MediaQueueFullError(RuntimeError):
 
 
 class AssetOperationRunner:
-    """Own media workers for one Application lifetime, not a general task scheduler."""
+    """Own media workers and their storage binding until the application shuts down."""
 
     def __init__(self, media_runtime_settings: RuntimeMediaSettings) -> None:
         """Limit running and queued jobs together for this application lifetime.
@@ -54,7 +64,7 @@ class AssetOperationRunner:
         )
         self._admission_state_lock = Lock()
         self._is_accepting_jobs = True
-        self._media_jobs_by_id: dict[int, tuple[Future[object], MediaOperationControlState]] = {}
+        self._jobs_by_operation_id: dict[int, _RegisteredMediaJob] = {}
         self._media_worker_logger = get_module_logger("astrophoto.session")
         self._library_storage_manager: LibraryStorageLifecycleManager[object] | None = None
 
@@ -69,8 +79,8 @@ class AssetOperationRunner:
                 raise RuntimeError("Operation runner already belongs to a storage runtime")
             self._library_storage_manager = library_storage_manager
 
-    def acquire_library_binding(self):
-        """Keep the current library open for the duration of a worker lease."""
+    def acquire_library_binding(self) -> AbstractContextManager[LibraryServiceBinding[object]]:
+        """Return a context manager that holds the library lease while the worker runs."""
         library_storage_manager = self._library_storage_manager
         if library_storage_manager is None:
             raise RuntimeError("Operation runner is not bound to storage")
@@ -90,15 +100,15 @@ class AssetOperationRunner:
             if not self._is_accepting_jobs:
                 self._available_job_slots.release()
                 raise MediaRunnerStoppedError
-            if media_operation_id in self._media_jobs_by_id:
+            if media_operation_id in self._jobs_by_operation_id:
                 self._available_job_slots.release()
                 raise ValueError("Operation is already scheduled")
 
             def run_registered_operation() -> T:
                 """Only execute work whose submission completed under the admission lock."""
                 with self._admission_state_lock:
-                    admitted_media_job = self._media_jobs_by_id.get(media_operation_id)
-                    if admitted_media_job is None or admitted_media_job[1] is not operation_control_state:
+                    admitted_media_job = self._jobs_by_operation_id.get(media_operation_id)
+                    if admitted_media_job is None or admitted_media_job.operation_control_state is not operation_control_state:
                         raise MediaRunnerStoppedError
                 return media_work_callback(operation_control_state)
 
@@ -108,12 +118,9 @@ class AssetOperationRunner:
                 # Thread startup can fail after enqueue. The worker checks the exact admission above.
                 self._available_job_slots.release()
                 raise MediaRunnerStoppedError from job_submission_error
-            self._media_jobs_by_id[media_operation_id] = (media_job_future, operation_control_state)
-        media_job_future.add_done_callback(
-            lambda completed_job_future, submitted_operation_id=media_operation_id: self._release_media_slot(
-                submitted_operation_id, completed_job_future
-            )
-        )
+            self._jobs_by_operation_id[media_operation_id] = _RegisteredMediaJob(media_job_future, operation_control_state)
+        # Registration may invoke the callback immediately if the worker already finished.
+        media_job_future.add_done_callback(partial(self._release_media_slot, media_operation_id))
         return media_job_future
 
     def request_operation_cancel(self, media_operation_id: int) -> bool:
@@ -123,25 +130,25 @@ class AssetOperationRunner:
             media_operation_id: Identifier recorded in the cancellation receipt.
         """
         with self._admission_state_lock:
-            registered_media_job = self._media_jobs_by_id.get(media_operation_id)
+            registered_media_job = self._jobs_by_operation_id.get(media_operation_id)
             if registered_media_job is None:
                 return False
-            registered_media_job[1].operation_cancel_event.set()
+            registered_media_job.operation_control_state.operation_cancel_event.set()
             return True
 
     def stop_media_admission(self) -> None:
         """Stop new work, cancel queued futures, and let running work reach a safe boundary."""
         with self._admission_state_lock:
             self._is_accepting_jobs = False
-            registered_media_jobs = tuple(self._media_jobs_by_id.values())
-        for media_job_future, operation_control_state in registered_media_jobs:
-            operation_control_state.host_shutdown_event.set()
-            media_job_future.cancel()
+            registered_media_jobs = tuple(self._jobs_by_operation_id.values())
+        for registered_media_job in registered_media_jobs:
+            registered_media_job.operation_control_state.host_shutdown_event.set()
+            registered_media_job.media_job_future.cancel()
 
     async def wait_for_workers(self) -> None:
         """Wait for running workers before the application closes its database."""
         with self._admission_state_lock:
-            pending_media_futures = [media_job_future for media_job_future, _ in self._media_jobs_by_id.values()]
+            pending_media_futures = [registered_media_job.media_job_future for registered_media_job in self._jobs_by_operation_id.values()]
         if pending_media_futures:
             await asyncio.gather(
                 *(asyncio.wrap_future(media_job_future) for media_job_future in pending_media_futures), return_exceptions=True
@@ -156,7 +163,7 @@ class AssetOperationRunner:
             media_job_future: Result or cancellation returned by the executor.
         """
         with self._admission_state_lock:
-            self._media_jobs_by_id.pop(media_operation_id, None)
+            self._jobs_by_operation_id.pop(media_operation_id, None)
         self._available_job_slots.release()
         if media_job_future.cancelled():
             return

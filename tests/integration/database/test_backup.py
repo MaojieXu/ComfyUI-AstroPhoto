@@ -78,12 +78,12 @@ def test_restore_into_empty_database(isolated_postgres_server, empty_database_en
         )
 
 
-def test_foreign_source_not_published(application_database_endpoint, tmp_path):
+def test_foreign_source_not_published(empty_query_endpoint, tmp_path):
     """Reject a mismatched library identity without publishing an archive."""
     backup_destination_path = tmp_path / "metadata.dump"
     with pytest.raises(AstroPhotoError):
         create_postgres_backup(
-            application_database_endpoint,
+            empty_query_endpoint,
             backup_destination_path,
             library_instance_id="other",
         )

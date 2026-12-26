@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { appendFile } from 'node:fs/promises'
+import { runImageMcpClient } from './image_mcp.mjs'
 const require = createRequire(new URL('../../../../frontend/package.json', import.meta.url))
 const { chromium } = require('playwright')
 const work = resolve(process.argv[2])
@@ -86,7 +87,6 @@ await page.evaluate(()=>{
  w.callback(.25,app.canvas,n,n.pos)
 })
 await page.waitForTimeout(500)
-const {execFileSync}=await import('node:child_process')
-execFileSync(resolve(process.env.USERPROFILE,'.local/bin/uv.exe'),['run','--no-sync','python','src/astrophoto_software/siril/tests/performance/image_client.py',work,'1','2','--refresh'],{stdio:'inherit',env:{...process.env,UV_CACHE_DIR:resolve('.artifact/image-uv')}})
+runImageMcpClient('image_client.py', work, '1', '2', '--refresh')
 await automatic(true)
 } catch(e){await inspect();throw e} finally{await browser.close()}

@@ -23,6 +23,7 @@ TUNING_SOURCE_IMAGE_PATH = (
     / ".artifact/dev-home/.astrophoto/storage/images/NGC7000_RGB/result.fits"
 )
 TUNING_IMAGE_TENSOR_DIMENSIONS = [1, 5008, 6652, 3]
+VALIDATION_BLOCK_ROWS = 128
 
 
 def build_tuning_contract():
@@ -85,6 +86,40 @@ def run_tuning_scenario(experiment_folder_path, expanded_plan_entries):
     recover_tuning_scenario(experiment_folder_path, expanded_plan_entries)
 
 
+def select_edit_requests(browser_call_records, edit_start_ms: float, edit_end_ms: float):
+    """Select the prompt and render calls made during a single warm edit.
+
+    Args:
+        browser_call_records: Request records in browser order.
+        edit_start_ms: Browser timestamp of the parameter write.
+        edit_end_ms: Browser timestamp of the second frame after drawing.
+
+    Returns:
+        Total request count and the unique prompt and render records.
+
+    Raises:
+        ValueError: A required request is missing or repeated inside the window.
+    """
+    edit_request_records = [
+        browser_call_record for browser_call_record in browser_call_records if edit_start_ms <= browser_call_record["start"] <= edit_end_ms
+    ]
+    (prompt_request_record,) = [edit_request_record for edit_request_record in edit_request_records if edit_request_record["path"].endswith("/prompt")]
+    (render_request_record,) = [edit_request_record for edit_request_record in edit_request_records if edit_request_record["path"].endswith("nodes/render")]
+    return len(edit_request_records), prompt_request_record, render_request_record
+
+
+def calculate_display_samples(output_image_pixels: numpy.ndarray) -> numpy.ndarray:
+    """Calculate the expected byte levels for a linear display of a row block.
+
+    Args:
+        output_image_pixels: Measured Float32 image samples for the selected rows.
+
+    Returns:
+        Rounded Float64 levels in the closed range from 0 to 255.
+    """
+    return numpy.rint(numpy.clip(output_image_pixels.astype(numpy.float64), 0, 1) * 255)
+
+
 def recover_tuning_scenario(experiment_folder_path, expanded_plan_entries):
     """Reconstruct one warm parameter change from the recorded trace.
 
@@ -111,30 +146,16 @@ def recover_tuning_scenario(experiment_folder_path, expanded_plan_entries):
     ):
         raise ValueError("Expected a single warm edit")
     first_frame_record, second_frame_record = browser_timing_record["frames"]
-    edit_start_ns = browser_timing_record["edit"]
-    edit_end_ns = second_frame_record["end"]
-    edit_range_request_records = [
-        request_call_record
-        for request_call_record in browser_timing_record["calls"]
-        if edit_start_ns
-        <= request_call_record["start"]
-        <= edit_end_ns
-    ]
-    (prompt_request_record,) = [
-        request_call_record
-        for request_call_record in edit_range_request_records
-        if request_call_record["path"].endswith("/prompt")
-    ]
-    (render_request_record,) = [
-        request_call_record
-        for request_call_record in edit_range_request_records
-        if request_call_record["path"].endswith("nodes/render")
-    ]
+    edit_start_ms = browser_timing_record["edit"]
+    edit_end_ms = second_frame_record["end"]
+    edit_request_count, prompt_request_record, render_request_record = select_edit_requests(
+        browser_timing_record["calls"], edit_start_ms, edit_end_ms
+    )
     frame_height_pixels = second_frame_record["height"]
     frame_width_pixels = second_frame_record["width"]
     if (
         browser_trace_record["errors"]
-        or first_frame_record["end"] > edit_start_ns
+        or first_frame_record["end"] > edit_start_ms
         or render_request_record["status"] != 200
         or prompt_request_record["status"] != 200
     ):
@@ -210,9 +231,9 @@ def recover_tuning_scenario(experiment_folder_path, expanded_plan_entries):
     )
     with fits.open(TUNING_SOURCE_IMAGE_PATH, memmap=True) as opened_fits_hdus:
         for row_start_index in range(
-            0, TUNING_IMAGE_TENSOR_DIMENSIONS[1], 128
+            0, TUNING_IMAGE_TENSOR_DIMENSIONS[1], VALIDATION_BLOCK_ROWS
         ):
-            pixel_row_slice = slice(row_start_index, row_start_index + 128)
+            pixel_row_slice = slice(row_start_index, row_start_index + VALIDATION_BLOCK_ROWS)
             numpy.testing.assert_array_equal(
                 source_matrix_pixels[0, pixel_row_slice],
                 opened_fits_hdus[0].data[:, pixel_row_slice].transpose(1, 2, 0),
@@ -299,7 +320,7 @@ def recover_tuning_scenario(experiment_folder_path, expanded_plan_entries):
     preview_source_prefix = "src/astrophoto/services/nodes/preview"
     append_timeline_event(
         "edit",
-        convert_milliseconds_to_nanoseconds(edit_start_ns),
+        convert_milliseconds_to_nanoseconds(edit_start_ms),
         convert_milliseconds_to_nanoseconds(prompt_request_record["start"]),
         "UI",
         ui_source_prefix,
@@ -328,7 +349,7 @@ def recover_tuning_scenario(experiment_folder_path, expanded_plan_entries):
     append_timeline_event(
         "frames",
         convert_milliseconds_to_nanoseconds(second_frame_record["drawn"]),
-        convert_milliseconds_to_nanoseconds(edit_end_ns),
+        convert_milliseconds_to_nanoseconds(edit_end_ms),
         "RAF",
         ui_source_prefix,
         "external",
@@ -362,15 +383,15 @@ def recover_tuning_scenario(experiment_folder_path, expanded_plan_entries):
         )
     if "compute.after" in expanded_plan_entries:
         image_node_source_path = "src/astrophoto/host/nodes/image.py"
-        publication_timestamp_values = [
-            time_origin_ns + publication_timestamp_value
-            for publication_timestamp_value in read(
+        publication_timestamps_ns = [
+            time_origin_ns + publication_counter_ns
+            for publication_counter_ns in read(
                 workspace_directory_path / "publication.json"
             )[-5:]
         ]
-        publication_stage_bounds = [
+        publication_stage_bounds_ns = [
             time_origin_ns + bridge_trace_record["end"],
-            *publication_timestamp_values,
+            *publication_timestamps_ns,
             convert_milliseconds_to_nanoseconds(render_request_record["start"]),
         ]
         for (
@@ -379,8 +400,8 @@ def recover_tuning_scenario(experiment_folder_path, expanded_plan_entries):
             publication_stage_end_ns,
         ) in zip(
             ("check", "tensor", "info", "publish", "receipt", "until_render"),
-            publication_stage_bounds[:-1],
-            publication_stage_bounds[1:],
+            publication_stage_bounds_ns[:-1],
+            publication_stage_bounds_ns[1:],
             strict=True,
         ):
             publication_stage_status = {
@@ -433,10 +454,9 @@ def recover_tuning_scenario(experiment_folder_path, expanded_plan_entries):
                 image_bridge_source_path,
                 bridge_stage_status,
             )
+    if "render.server" in expanded_plan_entries or "render.server.panel" in expanded_plan_entries:
+        panel_start_ns, panel_end_ns, panel_ready_ns = read(workspace_directory_path / "panels.json")[-1]
     if "render.server" in expanded_plan_entries:
-        panel_start_ns, panel_end_ns, panel_ready_ns = read(
-            workspace_directory_path / "panels.json"
-        )[-1]
         append_timeline_event(
             "render.server.before",
             convert_milliseconds_to_nanoseconds(render_request_record["start"]),
@@ -451,6 +471,7 @@ def recover_tuning_scenario(experiment_folder_path, expanded_plan_entries):
             "MAP",
             preview_source_prefix + "/stretch.py",
         )
+        packing_start_ns = panel_end_ns
         if (workspace_directory_path / "packing.json").exists():
             packing_timestamp_ns = read(
                 workspace_directory_path / "packing.json"
@@ -463,10 +484,10 @@ def recover_tuning_scenario(experiment_folder_path, expanded_plan_entries):
                 preview_source_prefix + "/display.py",
                 "atomic",
             )
-            panel_end_ns = packing_timestamp_ns
+            packing_start_ns = packing_timestamp_ns
         append_timeline_event(
             "render.server.pack",
-            panel_end_ns,
+            packing_start_ns,
             panel_ready_ns,
             "PACK",
             preview_source_prefix + "/display.py",
@@ -497,27 +518,27 @@ def recover_tuning_scenario(experiment_folder_path, expanded_plan_entries):
             canvas_source_path,
             "external",
         )
-        previous_strip_end_ns = second_frame_record["made"]
-        for strip_start_ns, strip_end_ns in second_frame_record["strips"]:
+        previous_strip_end_ms = second_frame_record["made"]
+        for strip_start_ms, strip_end_ms in second_frame_record["strips"]:
             append_timeline_event(
                 "paint.convert",
-                convert_milliseconds_to_nanoseconds(previous_strip_end_ns),
-                convert_milliseconds_to_nanoseconds(strip_start_ns),
+                convert_milliseconds_to_nanoseconds(previous_strip_end_ms),
+                convert_milliseconds_to_nanoseconds(strip_start_ms),
                 "RGBA",
                 canvas_source_path,
                 "atomic",
             )
             append_timeline_event(
                 "paint.put",
-                convert_milliseconds_to_nanoseconds(strip_start_ns),
-                convert_milliseconds_to_nanoseconds(strip_end_ns),
+                convert_milliseconds_to_nanoseconds(strip_start_ms),
+                convert_milliseconds_to_nanoseconds(strip_end_ms),
                 "CANVAS",
                 canvas_source_path,
                 "external",
             )
-            previous_strip_end_ns = strip_end_ns
+            previous_strip_end_ms = strip_end_ms
     if "compute.bridge.worker" in expanded_plan_entries:
-        worker_stage_bounds = [
+        worker_stage_bounds_ns = [
             bridge_trace_record["send"],
             *bridge_trace_record["stages"],
             bridge_trace_record["received"],
@@ -525,18 +546,18 @@ def recover_tuning_scenario(experiment_folder_path, expanded_plan_entries):
         worker_stage_labels = ("send", "load", "algorithm", "save", "reply")
         for (
             worker_stage_name,
-            worker_stage_start,
-            worker_stage_stop,
+            worker_stage_start_ns,
+            worker_stage_end_ns,
         ) in zip(
             worker_stage_labels,
-            worker_stage_bounds[:-1],
-            worker_stage_bounds[1:],
+            worker_stage_bounds_ns[:-1],
+            worker_stage_bounds_ns[1:],
             strict=True,
         ):
             append_timeline_event(
                 "compute.bridge.worker." + worker_stage_name,
-                time_origin_ns + worker_stage_start,
-                time_origin_ns + worker_stage_stop,
+                time_origin_ns + worker_stage_start_ns,
+                time_origin_ns + worker_stage_end_ns,
                 "SIRIL",
                 "src/astrophoto_software/siril/adapter/image_worker.py",
                 "external",
@@ -561,20 +582,17 @@ def recover_tuning_scenario(experiment_folder_path, expanded_plan_entries):
         split_timestamp_ns = read(workspace_directory_path / "layout.json")[-1][0]
         append_timeline_event(
             "render.server.panel.allocate",
-            read(workspace_directory_path / "panels.json")[-1][0],
+            panel_start_ns,
             split_timestamp_ns,
             "ALLOC",
             preview_source_prefix,
             "external",
         )
-        panel_end_timestamp_ns = read(
-            workspace_directory_path / "panels.json"
-        )[-1][1]
         if (workspace_directory_path / "parallel.json").exists():
-            parallel_stage_bounds = [
+            parallel_stage_bounds_ns = [
                 split_timestamp_ns,
                 *read(workspace_directory_path / "parallel.json")[-4:],
-                panel_end_timestamp_ns,
+                panel_end_ns,
             ]
             for (
                 parallel_stage_name,
@@ -582,8 +600,8 @@ def recover_tuning_scenario(experiment_folder_path, expanded_plan_entries):
                 parallel_stage_end_ns,
             ) in zip(
                 ("layout", "pool", "map", "join", "finish"),
-                parallel_stage_bounds[:-1],
-                parallel_stage_bounds[1:],
+                parallel_stage_bounds_ns[:-1],
+                parallel_stage_bounds_ns[1:],
                 strict=True,
             ):
                 append_timeline_event(
@@ -598,7 +616,7 @@ def recover_tuning_scenario(experiment_folder_path, expanded_plan_entries):
             append_timeline_event(
                 "render.server.panel.map",
                 split_timestamp_ns,
-                panel_end_timestamp_ns,
+                panel_end_ns,
                 "MAP",
                 preview_source_prefix + "/stretch.py",
             )
@@ -612,19 +630,10 @@ def recover_tuning_scenario(experiment_folder_path, expanded_plan_entries):
                 TUNING_IMAGE_TENSOR_DIMENSIONS[1:], dtype=numpy.uint8
             )
             for row_start_index in range(
-                0, TUNING_IMAGE_TENSOR_DIMENSIONS[1], 128
+                0, TUNING_IMAGE_TENSOR_DIMENSIONS[1], VALIDATION_BLOCK_ROWS
             ):
-                pixel_row_slice = slice(row_start_index, row_start_index + 128)
-                expected_rgb_pixels[pixel_row_slice] = numpy.rint(
-                    numpy.clip(
-                        output_image_pixels[0, pixel_row_slice].astype(
-                            numpy.float64
-                        ),
-                        0,
-                        1,
-                    )
-                    * 255
-                )
+                pixel_row_slice = slice(row_start_index, row_start_index + VALIDATION_BLOCK_ROWS)
+                expected_rgb_pixels[pixel_row_slice] = calculate_display_samples(output_image_pixels[0, pixel_row_slice])
             scaled_display_image = Image.fromarray(expected_rgb_pixels).resize(
                 (frame_width_pixels, frame_height_pixels), Image.Resampling.BOX
             )
@@ -649,19 +658,10 @@ def recover_tuning_scenario(experiment_folder_path, expanded_plan_entries):
                 TUNING_IMAGE_TENSOR_DIMENSIONS
             )
             for row_start_index in range(
-                0, TUNING_IMAGE_TENSOR_DIMENSIONS[1], 128
+                0, TUNING_IMAGE_TENSOR_DIMENSIONS[1], VALIDATION_BLOCK_ROWS
             ):
-                pixel_row_slice = slice(row_start_index, row_start_index + 128)
-                expected_row_pixels = numpy.rint(
-                    numpy.clip(
-                        output_image_pixels[0, pixel_row_slice].astype(
-                            numpy.float64
-                        ),
-                        0,
-                        1,
-                    )
-                    * 255
-                )
+                pixel_row_slice = slice(row_start_index, row_start_index + VALIDATION_BLOCK_ROWS)
+                expected_row_pixels = calculate_display_samples(output_image_pixels[0, pixel_row_slice])
                 numpy.testing.assert_array_equal(
                     full_display_pixels[0, pixel_row_slice], expected_row_pixels
                 )
@@ -684,12 +684,12 @@ def recover_tuning_scenario(experiment_folder_path, expanded_plan_entries):
     save(
         experiment_folder_path / "epoch.json",
         dict(
-            begin=convert_milliseconds_to_nanoseconds(edit_start_ns),
-            end=convert_milliseconds_to_nanoseconds(edit_end_ns),
-            wall_ms=edit_end_ns - edit_start_ns,
+            begin=convert_milliseconds_to_nanoseconds(edit_start_ms),
+            end=convert_milliseconds_to_nanoseconds(edit_end_ms),
+            wall_ms=edit_end_ms - edit_start_ms,
             automation_ms=0,
-            remaining_ms=edit_end_ns - edit_start_ns,
-            requests=len(edit_range_request_records),
+            remaining_ms=edit_end_ms - edit_start_ms,
+            requests=edit_request_count,
             conditions=dict(
                 browser=browser_trace_record["version"],
                 format=render_request_record["format"],

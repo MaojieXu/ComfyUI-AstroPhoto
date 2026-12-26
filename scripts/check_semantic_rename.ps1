@@ -9,7 +9,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
-$environmentRoot = Join-Path $projectRoot '.venv'
+$hostRoot = Split-Path -Parent (Split-Path -Parent $projectRoot)
+$environmentRoot = Join-Path $hostRoot '.venv'
 $pythonPath = Join-Path $environmentRoot 'Scripts\python.exe'
 $uvPath = Join-Path $HOME '.local\bin\uv.exe'
 
@@ -31,13 +32,17 @@ function Assert-ProjectEnvironment {
         if ([Environment]::GetEnvironmentVariable($variableName)) { throw "Environment override: $variableName" }
     }
     if ($env:VIRTUAL_ENV -and $env:VIRTUAL_ENV -ne $environmentRoot) { throw 'Foreign VIRTUAL_ENV.' }
-    foreach ($directoryName in '.venv', '.venv\Scripts', '.venv\Lib', '.venv\Lib\site-packages') {
-        Assert-LocalEntry (Join-Path $projectRoot $directoryName) $true
-    }
-    foreach ($fileName in 'pyproject.toml', 'uv.lock', 'scripts\check_standards.py', '.venv\pyvenv.cfg',
-        '.venv\Scripts\python.exe', '.venv\Scripts\ruff.exe', '.venv\Lib\site-packages\pytest\__init__.py',
-        '.venv\Lib\site-packages\hypothesis\__init__.py') {
+    foreach ($fileName in 'pyproject.toml', 'uv.lock', 'scripts\check_standards.py') {
         Assert-LocalEntry (Join-Path $projectRoot $fileName) $false
+    }
+    Assert-LocalEntry (Join-Path $hostRoot 'main.py') $false
+    Assert-LocalEntry $environmentRoot $true
+    foreach ($directoryName in 'Scripts', 'Lib', 'Lib\site-packages') {
+        Assert-LocalEntry (Join-Path $environmentRoot $directoryName) $true
+    }
+    foreach ($fileName in 'pyvenv.cfg', 'Scripts\python.exe', 'Scripts\ruff.exe',
+        'Lib\site-packages\pytest\__init__.py', 'Lib\site-packages\hypothesis\__init__.py') {
+        Assert-LocalEntry (Join-Path $environmentRoot $fileName) $false
     }
     $settings = Get-Content -LiteralPath (Join-Path $environmentRoot 'pyvenv.cfg') -Raw
     if ($settings -notmatch '(?m)^version_info\s*=\s*3\.12(?:\.\d+)?\s*$' -or $settings -notmatch '(?m)^home\s*=\s*[a-z]:\\') {
@@ -75,18 +80,17 @@ try {
     }
     if (!$Path) { throw 'Provide explicit -Path targets.' }
     $targets = @(foreach ($targetPath in $Path) { Resolve-CheckTarget $targetPath })
-    # Do not let uv resolve, repair or replace the project's .venv during a check.
-    $arguments = @('run', '--no-project', '--offline', '--no-python-downloads', '--python', $pythonPath)
+    # Run modules with the same interpreter as ComfyUI, without project discovery or sync.
     if ($Check -eq 'Tests') {
-        $arguments += @($pythonPath, '-m', 'pytest', '-q', '--tb=short', '--') + $targets
+        $arguments = @('-m', 'pytest', '-q', '--tb=short', '--') + $targets
     } elseif ($Check -eq 'Ruff') {
-        $arguments += @((Join-Path $environmentRoot 'Scripts\ruff.exe'), 'check', '--no-fix', '--') + $targets
+        $arguments = @('-m', 'ruff', 'check', '--no-fix', '--') + $targets
     } else {
-        $arguments += @($pythonPath, 'scripts/check_standards.py')
+        $arguments = @('scripts/check_standards.py')
         foreach ($targetPath in $targets) { $arguments += @('--path', $targetPath) }
         if ($Check -eq 'Inventory') { $arguments += '--list-files' }
     }
-    & $uvPath @arguments
+    & $pythonPath @arguments
     $checkExitCode = $LASTEXITCODE
     Assert-ProjectEnvironment
     exit $checkExitCode

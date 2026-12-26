@@ -94,7 +94,7 @@ class BenchmarkScenarioContext:
     def create_trial_context(
         self,
         declared_trial_label: str,
-        benchmark_trial_record: int,
+        benchmark_trial_index: int,
         *,
         is_declared_trial_warmup: bool,
         declared_trial_load: dict[str, Any],
@@ -104,7 +104,7 @@ class BenchmarkScenarioContext:
 
         Args:
             declared_trial_label: Human-readable label for the measured operation.
-            benchmark_trial_record: Zero-based index of the trial being recorded.
+            benchmark_trial_index: Zero-based index of the trial being recorded.
             is_declared_trial_warmup: Whether this trial is discarded as warmup.
             declared_trial_load: Workload parameters reported in the result row.
             declared_trial_database: Optional database owner used for SQL instrumentation.
@@ -115,7 +115,7 @@ class BenchmarkScenarioContext:
         return BenchmarkTrialContext(
             benchmark_scenario_context=self,
             trial_label_text=declared_trial_label,
-            trial_sequence_index=benchmark_trial_record,
+            trial_sequence_index=benchmark_trial_index,
             is_warmup_trial=is_declared_trial_warmup,
             workload_parameter_mapping=dict(declared_trial_load),
             database_transaction_manager=declared_trial_database,
@@ -204,7 +204,7 @@ class BenchmarkTrialContext:
 
     def measure_operation_call(
         self,
-        operation_name_text_callback: Callable[[], Any],
+        measured_operation_callback: Callable[[], Any],
         *,
         validate_record_value_callback: Callable[[Any], None] | None = None,
         declared_check_record: str | None = None,
@@ -216,7 +216,7 @@ class BenchmarkTrialContext:
         """Run one benchmark operation while sampling time, memory and optional probes.
 
         Args:
-            operation_name_text_callback: Zero-argument callable performing the measured work.
+            measured_operation_callback: Zero-argument callable performing the measured work.
             validate_record_value_callback: Optional callback validating the operation result.
             declared_check_record: Human-readable assertion recorded after validation succeeds.
             collected_metric_records: Additional phase metrics merged into the result row.
@@ -228,8 +228,8 @@ class BenchmarkTrialContext:
             The value returned by the measured operation.
         """
         before_io_record = read_process_io_counters()
-        wall_start_record = time.perf_counter()
-        cpu_start_record = time.process_time()
+        wall_start_seconds = time.perf_counter()
+        cpu_start_seconds = time.process_time()
         measurement_row_record = {
             "label": self.trial_label_text,
             "trial": self.trial_sequence_index,
@@ -240,7 +240,7 @@ class BenchmarkTrialContext:
         operation_result_record: Any = None
         try:
             with measure_memory_usage() as sampled_memory_snapshot:
-                is_activation_state = (
+                profiler_activation_context = (
                     self.benchmark_profiler_engine.activate_runtime_instrumentation(
                         declared_active_database=self.database_transaction_manager,
                         is_declared_active_sql=is_declared_sql_record,
@@ -250,28 +250,28 @@ class BenchmarkTrialContext:
                     if self.benchmark_profiler_engine is not None
                     else nullcontext()
                 )
-                with is_activation_state:
-                    operation_result_record = operation_name_text_callback()
+                with profiler_activation_context:
+                    operation_result_record = measured_operation_callback()
         except BaseException as handled_exception_value:
             raised_error_value = handled_exception_value
             raise
         finally:
-            wall_elapsed_seconds_record_seconds = time.perf_counter() - wall_start_record
-            cpu_elapsed_seconds_record_seconds = time.process_time() - cpu_start_record
+            wall_elapsed_seconds = time.perf_counter() - wall_start_seconds
+            cpu_elapsed_seconds = time.process_time() - cpu_start_seconds
             after_io_record = read_process_io_counters()
-            if "sampled" in locals():
-                rss_start_record = sampled_memory_snapshot["rss_start"]
-                rss_peak_record = sampled_memory_snapshot["rss_peak"]
+            if "sampled_memory_snapshot" in locals():
+                rss_start_bytes = sampled_memory_snapshot["rss_start"]
+                rss_peak_bytes = sampled_memory_snapshot["rss_peak"]
             else:
-                rss_start_record = rss_peak_record = None
+                rss_start_bytes = rss_peak_bytes = None
             measurement_row_record.update(
                 {
-                    "wall_ms": round(wall_elapsed_seconds_record_seconds * 1000.0, 6),
-                    "cpu_ms": round(cpu_elapsed_seconds_record_seconds * 1000.0, 6),
-                    "cpu_cores": round(cpu_elapsed_seconds_record_seconds / wall_elapsed_seconds_record_seconds, 6) if wall_elapsed_seconds_record_seconds > 0 else None,
-                    "rss_start_bytes": rss_start_record,
-                    "rss_peak_bytes": rss_peak_record,
-                    "rss_delta_bytes": max(0, rss_peak_record - rss_start_record) if rss_start_record and rss_peak_record else None,
+                    "wall_ms": round(wall_elapsed_seconds * 1000.0, 6),
+                    "cpu_ms": round(cpu_elapsed_seconds * 1000.0, 6),
+                    "cpu_cores": round(cpu_elapsed_seconds / wall_elapsed_seconds, 6) if wall_elapsed_seconds > 0 else None,
+                    "rss_start_bytes": rss_start_bytes,
+                    "rss_peak_bytes": rss_peak_bytes,
+                    "rss_delta_bytes": max(0, rss_peak_bytes - rss_start_bytes) if rss_start_bytes and rss_peak_bytes else None,
                     "process_read_bytes": calculate_scenario_delta(after_io_record["read_bytes"], before_io_record["read_bytes"]),
                     "process_write_bytes": calculate_scenario_delta(after_io_record["write_bytes"], before_io_record["write_bytes"]),
                     "process_read_count": calculate_scenario_delta(after_io_record["read_count"], before_io_record["read_count"]),
@@ -340,16 +340,16 @@ def calculate_scenario_delta(declared_delta_after: int | None, declared_delta_be
     return max(0, declared_delta_after - declared_delta_before)
 
 
-def sanitize_report_value(recorded_measurement_value: str) -> str:
-    """Convert a scenario identifier into a safe filename fragment.
+def sanitize_report_value(trace_filename_component: str) -> str:
+    """Convert a scenario identifier or trial label into a safe filename fragment.
 
     Args:
-        recorded_measurement_value: Raw identifier used in generated artifact filenames.
+        trace_filename_component: Scenario identifier or trial label used in a trace filename.
 
     Returns:
         A path-safe identifier, or "scenario" when no safe characters remain.
     """
     sanitized_filename_fragment = _SAFE_FILENAME_PATTERN.sub(
-        "-", recorded_measurement_value
+        "-", trace_filename_component
     ).strip(".-")
     return sanitized_filename_fragment or "scenario"

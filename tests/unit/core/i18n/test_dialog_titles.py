@@ -7,9 +7,9 @@ from astrophoto.api.routes import node_preview
 
 @pytest.mark.parametrize(
     (
-        "selected_source_kind",
-        "requested_public_locale",
-        "picked_source_kind",
+        "requested_source_kind",
+        "dialog_language_code",
+        "expected_picker_kind",
         "expected_dialog_title",
     ),
     [
@@ -19,11 +19,11 @@ from astrophoto.api.routes import node_preview
         ("folder", "zh", "folder", "选择天文素材"),
     ],
 )
-def test_pick_uses_localized_source_dialog_title(
+def test_source_picker_uses_expected_kind_and_localized_title(
     monkeypatch,
-    selected_source_kind,
-    requested_public_locale,
-    picked_source_kind,
+    requested_source_kind,
+    dialog_language_code,
+    expected_picker_kind,
     expected_dialog_title,
 ):
     picker_invocation_arguments = []
@@ -31,13 +31,13 @@ def test_pick_uses_localized_source_dialog_title(
     monkeypatch.setattr(
         node_preview,
         "select_host_source_path",
-        lambda requested_source_kind, requested_source_title: (
-            picker_invocation_arguments.append((requested_source_kind, requested_source_title)) or cancelled_picker_result
+        lambda dialog_source_kind, dialog_window_title: (
+            picker_invocation_arguments.append((dialog_source_kind, dialog_window_title)) or cancelled_picker_result
         ),
     )
     source_picker_request = node_preview.SourcePickerInput(
-        kind=selected_source_kind,
-        language=requested_public_locale,
+        kind=requested_source_kind,
+        language=dialog_language_code,
     )
     assert node_preview._resolve_source_selection(source_picker_request) == cancelled_picker_result
-    assert picker_invocation_arguments == [(picked_source_kind, expected_dialog_title)]
+    assert picker_invocation_arguments == [(expected_picker_kind, expected_dialog_title)]

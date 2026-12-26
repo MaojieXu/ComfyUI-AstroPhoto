@@ -3,6 +3,7 @@
 import asyncio
 import json
 from threading import Event
+from unittest.mock import patch
 
 import numpy
 import pytest
@@ -19,12 +20,14 @@ from tests.support.nodes.resources import (
     register_fixture_resource_nodes,
 )
 
+from astrophoto.core.errors.catalog import ApplicationErrorCode
 from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.database.models.assets import ManagedFileRecord, MediaAssetRecord
 from astrophoto.schemas.media import RetryImportInput
 from astrophoto.services.media.imports.retry import retry_import_operation
 from astrophoto.services.media.receipts import read_import_receipt
 from astrophoto.services.media.runner import MediaQueueFullError
+from astrophoto.services.nodes import resources
 from astrophoto.services.nodes.resources import list_source_file_members, resolve_asset_node_source
 
 
@@ -60,33 +63,64 @@ def test_queued_workflow_retry_requires_fresh_source_for_temporary_file(tmp_path
                     selection='["A.fits"]',
                 )
 
-                def report_queue_full_error(*operation_submission_arguments):
+                def raise_queue_full_error(*operation_submission_arguments):
                     """Simulate a saturated operation queue during import."""
                     raise MediaQueueFullError
 
-                with monkeypatch.context() as temporary_monkeypatch_context:
-                    temporary_monkeypatch_context.setattr(
-                        media_library_runtime.media_operation_runner,
-                        "submit_media_operation",
-                        report_queue_full_error,
-                    )
-                    queued_import_operation = run_fixture_node(
+                def submit_folder_import():
+                    """Submit the same ordered selection with a stable prompt key."""
+                    return run_fixture_node(
                         "TestCollectFolder",
                         workflow_prompt_identifier="job",
                         source=extracted_folder_result.execution_result_references,
                         catalog='{"catalog":{"name":"Sequence","role":"result"}}',
                     )
+
+                with (
+                    patch.object(resources, "commit_import_plan", side_effect=RuntimeError("Before submission")),
+                    patch.object(resources, "cancel_import_plan", wraps=resources.cancel_import_plan) as preview_cancel_spy,
+                    pytest.raises(RuntimeError, match="Before submission"),
+                ):
+                    submit_folder_import()
+                preview_cancel_spy.assert_called_once()
+
+                commit_import_plan = resources.commit_import_plan
+
+                def commit_without_acknowledgement(*commit_call_arguments, **commit_call_options):
+                    """Lose the reply after persisting the blocked operation.
+
+                    Args:
+                        *commit_call_arguments: Library, preview and idempotency key supplied by the node.
+                        **commit_call_options: Worker callback that controls publication leases.
+                    """
+                    commit_import_plan(*commit_call_arguments, **commit_call_options)
+                    raise AstroPhotoError(ApplicationErrorCode.WRITE_UNCONFIRMED)
+
+                with (
+                    monkeypatch.context() as temporary_monkeypatch_context,
+                    patch.object(resources, "commit_import_plan", side_effect=commit_without_acknowledgement) as import_commit_spy,
+                    patch.object(resources, "cancel_import_plan", wraps=resources.cancel_import_plan) as preview_cancel_spy,
+                ):
+                    temporary_monkeypatch_context.setattr(
+                        media_library_runtime.media_operation_runner,
+                        "submit_media_operation",
+                        raise_queue_full_error,
+                    )
+                    blocked_import_id = submit_folder_import()
+                    assert submit_folder_import() == blocked_import_id
+                import_commit_spy.assert_called_once()
+                preview_cancel_spy.assert_not_called()
                 assert (
                     read_import_receipt(
                         media_library_runtime,
-                        queued_import_operation,
+                        blocked_import_id,
                     ).operation_status_kind
                     == "blocked"
                 )
                 with pytest.raises(AstroPhotoError) as retry_rejection_error:
                     retry_import_operation(
                         media_library_runtime,
-                        queued_import_operation,
+                        blocked_import_id,
                         RetryImportInput(
                             unit_indices=[0],
                             idempotency_key="retry",
@@ -97,7 +131,7 @@ def test_queued_workflow_retry_requires_fresh_source_for_temporary_file(tmp_path
                 assert (
                     read_import_receipt(
                         media_library_runtime,
-                        queued_import_operation,
+                        blocked_import_id,
                     ).operation_status_kind
                     == "blocked"
                 )
@@ -128,6 +162,14 @@ def _assert_invalid_imports_leave_library_empty(
             source=first_file_result.execution_result_references[0],
             catalog='{"catalog":{"name":"Preview","role":"result"}}',
         )
+    for invalid_catalog_name in (None, 3, "  "):
+        with pytest.raises(ValueError, match="Enter the asset name"):
+            run_fixture_node(
+                "TestCollectImage",
+                workflow_prompt_identifier="invalid-name",
+                source=first_file_result.execution_result_references[0],
+                catalog=json.dumps({"catalog": {"name": invalid_catalog_name}}),
+            )
     for obsolete_catalog_text in (
         '{"name":"Flat"}',
         '{"catalog":{"name":"Master","asset_type":"master_frame","master_type":"dark"}}',
@@ -141,7 +183,7 @@ def _assert_invalid_imports_leave_library_empty(
             )
     invalid_catalog_roles = ("capture", "unknown", None, "invalid")
     for (
-        resource_node_id,
+        resource_node_type,
         source_reference_values,
         catalog_role_values,
     ) in (
@@ -160,7 +202,7 @@ def _assert_invalid_imports_leave_library_empty(
             invalid_catalog_text = json.dumps({"catalog": {"name": "Invalid", "role": catalog_role_value}})
             with pytest.raises(ValueError, match="Edit import settings"):
                 run_fixture_node(
-                    resource_node_id,
+                    resource_node_type,
                     workflow_prompt_identifier="invalid",
                     source=source_reference_values,
                     catalog=invalid_catalog_text,
@@ -194,7 +236,7 @@ def test_formal_import_survives_canvas_close_and_uses_durable_operation(tmp_path
                     run_fixture_node,
                     node_result_store,
                     canvas_scope_identifier,
-                    canvas_node_positions,
+                    canvas_node_ids_by_type,
                     _,
                 ) = bind_resource_canvas_nodes(
                     resource_host_application,
@@ -220,37 +262,37 @@ def test_formal_import_survives_canvas_close_and_uses_durable_operation(tmp_path
                     selected_folder_result,
                     media_library_runtime,
                 )
-                blocked_import_future = media_library_runtime.media_operation_runner.submit_media_operation(
+                queue_barrier_future = media_library_runtime.media_operation_runner.submit_media_operation(
                     -1,
                     lambda _: import_release_event.wait(20),
                 )
                 sequence_catalog_text = '{"catalog":{"name":"Sequence"}}'
-                sequence_import_operation = run_fixture_node(
+                sequence_import_id = run_fixture_node(
                     "TestCollectFolder",
                     workflow_prompt_identifier="job",
                     source=selected_folder_result.execution_result_references,
                     catalog=sequence_catalog_text,
                 )
-                assert sequence_import_operation == run_fixture_node(
+                assert sequence_import_id == run_fixture_node(
                     "TestCollectFolder",
                     workflow_prompt_identifier="job",
                     source=selected_folder_result.execution_result_references,
                     catalog=sequence_catalog_text,
                 )
-                single_import_operation = run_fixture_node(
+                master_import_id = run_fixture_node(
                     "TestCollectImage",
                     workflow_prompt_identifier="job",
                     source=first_file_result.execution_result_references[0],
                     catalog='{"catalog":{"name":"Master","role":"master","frame_type":"dark"}}',
                 )
-                assert sequence_import_operation != single_import_operation
-                default_result_operation = run_fixture_node(
+                assert sequence_import_id != master_import_id
+                result_import_id = run_fixture_node(
                     "TestCollectImage",
                     workflow_prompt_identifier="result",
                     source=first_file_result.execution_result_references[0],
                     catalog='{"catalog":{"name":"Result"}}',
                 )
-                intermediate_import_operation = run_fixture_node(
+                intermediate_import_id = run_fixture_node(
                     "TestCollectImage",
                     workflow_prompt_identifier="stage",
                     source=first_file_result.execution_result_references[0],
@@ -267,14 +309,14 @@ def test_formal_import_survives_canvas_close_and_uses_durable_operation(tmp_path
                 for _ in range(100):
                     if (
                         canvas_scope_identifier,
-                        canvas_node_positions["TestExtractFiles"],
+                        canvas_node_ids_by_type["TestExtractFiles"],
                     ) not in node_result_store.node_states_by_identifier:
                         break
                     await asyncio.sleep(0.01)
                 assert (
                     (
                         canvas_scope_identifier,
-                        canvas_node_positions["TestExtractFiles"],
+                        canvas_node_ids_by_type["TestExtractFiles"],
                     )
                     not in node_result_store.node_states_by_identifier
                     and not canvas_closing_task.done()
@@ -282,43 +324,41 @@ def test_formal_import_survives_canvas_close_and_uses_durable_operation(tmp_path
                 )
                 import_release_event.set()
                 await asyncio.wait_for(canvas_closing_task, 20)
-                assert blocked_import_future.done() and not copied_member_path.exists()
+                assert queue_barrier_future.done() and not copied_member_path.exists()
                 for import_operation_identifier in (
-                    sequence_import_operation,
-                    single_import_operation,
-                    default_result_operation,
-                    intermediate_import_operation,
+                    sequence_import_id,
+                    master_import_id,
+                    result_import_id,
+                    intermediate_import_id,
                 ):
                     completed_import_outcome = read_import_receipt(
                         media_library_runtime,
                         import_operation_identifier,
                     )
-                    assert (
-                        completed_import_outcome.operation_status_kind == "completed"
-                    ), completed_import_outcome
+                    assert completed_import_outcome.operation_status_kind == "completed", completed_import_outcome
                 with media_library_runtime.database_transaction_manager.open_write_transaction() as database_write_transaction:
-                    sequence_asset_record = database_write_transaction.database_write_session.scalar(
-                        select(MediaAssetRecord).where(MediaAssetRecord.media_asset_name == "Sequence")
-                    )
-                    assert (
-                        sequence_asset_record
-                        and sequence_asset_record.media_asset_origin == "workflow"
-                        and sequence_asset_record.media_asset_role == "intermediate"
-                    )
-                    assert (
-                        database_write_transaction.database_write_session.scalar(
-                            select(MediaAssetRecord.media_asset_role).where(MediaAssetRecord.media_asset_name == "Stage")
+                    database_write_session = database_write_transaction.database_write_session
+                    imported_assets_by_name = {
+                        imported_asset_record.media_asset_name: imported_asset_record
+                        for imported_asset_record in database_write_session.execute(
+                            select(
+                                MediaAssetRecord.media_asset_name,
+                                MediaAssetRecord.media_asset_id,
+                                MediaAssetRecord.media_asset_origin,
+                                MediaAssetRecord.media_asset_role,
+                                MediaAssetRecord.asset_frame_type,
+                            )
                         )
-                        == "intermediate"
-                    )
-                    assert (
-                        database_write_transaction.database_write_session.scalar(
-                            select(MediaAssetRecord.media_asset_role).where(MediaAssetRecord.media_asset_name == "Result")
-                        )
-                        == "result"
-                    )
+                    }
+                    sequence_asset_record = imported_assets_by_name["Sequence"]
+                    assert sequence_asset_record.media_asset_origin == "workflow"
+                    assert sequence_asset_record.media_asset_role == "intermediate"
+                    assert imported_assets_by_name["Stage"].media_asset_role == "intermediate"
+                    assert imported_assets_by_name["Result"].media_asset_role == "result"
+                    assert imported_assets_by_name["Master"].media_asset_role == "master"
+                    assert imported_assets_by_name["Master"].asset_frame_type == "dark"
                     managed_frame_records = list(
-                        database_write_transaction.database_write_session.scalars(
+                        database_write_session.scalars(
                             select(ManagedFileRecord)
                             .where(ManagedFileRecord.media_asset_id == sequence_asset_record.media_asset_id)
                             .order_by(ManagedFileRecord.managed_file_position)
@@ -331,14 +371,6 @@ def test_formal_import_survives_canvas_close_and_uses_durable_operation(tmp_path
                     managed_frame_records[0].is_file_excluded = True
                     imported_asset_identifier = sequence_asset_record.media_asset_id
                     remaining_stored_filename = managed_frame_records[1].managed_file_stored_filename
-                    master_asset_record = database_write_transaction.database_write_session.scalar(
-                        select(MediaAssetRecord).where(MediaAssetRecord.media_asset_name == "Master")
-                    )
-                    assert (
-                        master_asset_record
-                        and master_asset_record.media_asset_role == "master"
-                        and master_asset_record.asset_frame_type == "dark"
-                    )
                 assert [
                     source_member_record.member_display_filename
                     for source_member_record in list_source_file_members(

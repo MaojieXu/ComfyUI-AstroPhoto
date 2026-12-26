@@ -24,9 +24,40 @@
 
 ## 共享环境故障
 
-分工时主 Chat 在首次消息里给出工作目录、Shell、解释器和获准命令。仓库 Python 专项默认使用根目录的 `uv run --no-sync python -m pytest …`。发现缺包、解释器不符或共享环境损坏时，执行者只回报首个有效错误、命令、环境和受阻范围，暂停依赖该环境的检查，继续独立工作。不要自行切到 WSL 或宿主环境、安装或同步依赖、循环探测，也不要用内联脚本代替检查。
+分工时主 Chat 在首次消息里给出工作目录、Shell、解释器和获准命令。仓库 Python 专项按[本地分级入口](#本地分级入口)选择，单例可用宿主解释器直接运行 pytest。发现缺包、解释器不符或共享环境损坏时，执行者只回报首个有效错误、命令、环境和受阻范围，暂停依赖该环境的检查，继续独立工作。不要自行切换解释器或使用 WSL、安装或同步依赖、循环探测，也不要用内联脚本代替检查。
 
 主 Chat 合并同因报告，区分项目导入错误和环境故障。在[授权范围](../../AGENTS.md#沟通与协作)内统一处理。恢复时以原环境最小受阻检查能实际收集并执行为依据，通知受影响者或集中补测。依赖清单一致仅能证明版本关系。没有直接证据时不推定故障责任人。
+
+## 本地分级入口
+
+从扩展根使用 ComfyUI 宿主的 Python。先按[本地测试分级](../testing.md#本地测试分级)确认范围。[local_tests.py](../../scripts/local_tests.py) 要求显式选择档位，任何档位末尾加 `--plan` 只打印任务，不收集、不执行、不写报告。
+
+| 目的 | PowerShell 命令 |
+|---|---|
+| C1 快速验证 | `..\..\.venv\Scripts\python.exe scripts/local_tests.py quick` |
+| C2 素材查询及跨协议回读 | `..\..\.venv\Scripts\python.exe scripts/local_tests.py targeted assets --include tests/integration/protocols/test_asset_exchange.py` |
+| C2 设备与素材同时变更 | `..\..\.venv\Scripts\python.exe scripts/local_tests.py targeted equipment assets` |
+| C2 软件与前端联动 | `..\..\.venv\Scripts\python.exe scripts/local_tests.py targeted basic_nodes --frontend src/api/software.test.ts` |
+| 仅预览 C3 全面计划 | `..\..\.venv\Scripts\python.exe scripts/local_tests.py full --plan` |
+| C3 仅公共 Python，需单独授权 | `..\..\.venv\Scripts\python.exe scripts/local_tests.py public` |
+| C3 全面测试，需单独授权 | `..\..\.venv\Scripts\python.exe scripts/local_tests.py full` |
+
+**C2 范围由开发者指定。** 模块名见 `--help`，路径以脚本的 `SCOPES` 和 `--plan` 为准。选择可组合，目录与子文件去重，同一批次只运行一次 C1。不要先独立跑 C1 再跑包含同一范围的 C2。
+
+- `assets`、`equipment`、`media`、`environment` 按业务包含相应服务、存储或仓储以及契约。导入同时改变素材查询时选 `media assets`。协议或宿主装配也有改动时增加相应选择。
+- `core`、`database`、`storage`、`zarr`、`nodes`、`host`、`runtime`、`http`、`mcp`、`protocols` 选择对应集成或契约范围。这里的 `targeted core` 是核心模块专项，与下方 CI 的 Core 分组含义不同。
+- `basic_nodes`、`siril` 使用各自独立的 Software 入口。只复测一个函数或单个软件用例时可以用下方单项命令。
+- `--include` 可重复补充 `tests/integration` 或 `tests/contract` 内的目录或测试文件。`--frontend` 可重复指定相对于 `src/frontend` 的前端用例文件。没有范围、未知模块或无效路径时报错，不回退到全量。未覆盖的消费者须另行核对。
+
+**C3 全面范围。** `full` 先执行公共双进程回归，再各执行一次 Basic Nodes、Siril、锁文件、Ruff、架构、翻译、命名、策略、发行元数据、前端两套类型检查、ESLint、Node、组件、无头 Chromium 与隔离构建。构建产物与 `js/` 逐文件核对，不覆盖开发产物。独立检查失败后继续汇总其余结果。多版本、干净安装和 Registry 实包校验仍归 CI。C4 从[专项入口](../testing.md#测试与性能评估)另行选择。
+
+### 公共回归并行与核对
+
+方案 B 首先复用 [ci_tests.py](../../scripts/ci_tests.py) 的互补路径。公共清单通过一次 `--collect-only` 获取，随后两个独立的宿主 Python 进程同时执行 `core` 与 `business`。不再执行一次 `all`。每个工作进程使用独立 pytest 会话、临时目录、缓存与结果文件，沿用[数据库和数据根隔离](integration.md#postgresql-专项隔离)及现有的回环端口分配。禁止共用可写测试库或抢占日常端口。不要传入额外的 `PYTEST_ADDOPTS`，也不要在外层叠加并行插件。
+
+[计时与收集](../../scripts/pytest_worker.py)按完整参数化用例 ID 核对收集和执行。清单收集失败时阻止两个公共分组启动。两组不得为空、重复或漏项，合并清单必须等于完整公共清单。收集、准备、执行、清理、覆盖核对或任一任务失败均返回非零。定位失败时优先单项复测。确需串行对照时在获准的 `public` 或 `full` 命令加 `--serial`，只执行一次公共 `all`，不自动重跑。
+
+每次在 `.artifact/reports/tests/<时间及随机编号>/` 生成 `summary.json`、`timings.csv` 和各任务的 `output.log`、pytest 或 Vitest 结果。汇总的 `seconds` 为整轮经过时间，`public_seconds` 单列公共组经过时间（并行时含清单收集和覆盖核对），`public_partition` 记录已核对的 ID 数量。用例表按文件记录阶段秒数，单项时间不能相加当作总等待。清单不计入通过数。失败时查看各任务退出码、被阻断的任务和日志。后续有同口径实测再决定是否按历史耗时调平，公共组 20 分钟是评估目标，不设通过门槛。
 
 ## 验证命令
 
@@ -34,19 +65,18 @@
 
 | 目的 | 命令 |
 | --- | --- |
-| 根 pytest 默认收集范围 | `uv run --no-sync python -m pytest -rs` |
-| 定位最慢的 20 个测试阶段（准备、执行、清理） | `uv run --no-sync python -m pytest --durations=20` |
-| 单个测试函数 | `uv run --no-sync python -m pytest tests/unit/core/filesystem/test_paths.py::test_absolute_path_checks_every_component` |
-| 公共单元测试 | `uv run --no-sync python -m pytest tests/unit` |
-| 公共集成测试 | `uv run --no-sync python -m pytest tests/integration` |
-| 数据库单元与集成测试 | `uv run --no-sync python -m pytest tests/unit/database tests/integration/database` |
-| MCP 单元、契约与集成 | `uv run --no-sync python -m pytest tests/unit/mcp tests/contract/mcp tests/integration/mcp` |
-| HTTP 单元、集成与契约测试 | `uv run --no-sync python -m pytest tests/unit/api tests/integration/api tests/contract/http` |
-| 后端全量验证，警告视为错误 | `uv run --no-sync python -m pytest tests -W error --tb=short -rs` |
-| 后端扩展静态检查 | `uv run --no-sync python -m ruff check --extend-select E4,E7,E9,I,UP,B src/astrophoto src/astrophoto_software tests` |
-| 后端格式检查 | `uv run --no-sync python -m ruff format --check src/astrophoto src/astrophoto_software tests` |
-| 架构及测试归属 | `uv run --no-sync python scripts/check_architecture.py` |
-| Siril 独立专项 | `uv run --no-sync python -m pytest src/astrophoto_software/siril/tests` |
+| 定位单文件最慢阶段 | `..\..\.venv\Scripts\python.exe -m pytest tests/integration/database/test_schema.py --durations=20` |
+| 单个测试函数 | `..\..\.venv\Scripts\python.exe -m pytest tests/unit/core/filesystem/test_paths.py::test_absolute_path_checks_every_component` |
+| 公共单元测试 | `..\..\.venv\Scripts\python.exe -m pytest tests/unit` |
+| 公共集成测试 | `..\..\.venv\Scripts\python.exe -m pytest tests/integration` |
+| 数据库单元与集成测试 | `..\..\.venv\Scripts\python.exe -m pytest tests/unit/database tests/integration/database` |
+| MCP 单元、契约与集成 | `..\..\.venv\Scripts\python.exe -m pytest tests/unit/mcp tests/contract/mcp tests/integration/mcp` |
+| HTTP 单元、集成与契约测试 | `..\..\.venv\Scripts\python.exe -m pytest tests/unit/api tests/integration/api tests/contract/http` |
+| 公共后端串行诊断，需全量授权 | `..\..\.venv\Scripts\python.exe scripts/local_tests.py public --serial` |
+| 后端扩展静态检查 | `..\..\.venv\Scripts\python.exe -m ruff check --extend-select E4,E7,E9,I,UP,B src/astrophoto src/astrophoto_software tests` |
+| 后端格式检查 | `..\..\.venv\Scripts\python.exe -m ruff format --check src/astrophoto src/astrophoto_software tests` |
+| 架构及测试归属 | `..\..\.venv\Scripts\python.exe scripts/check_architecture.py` |
+| Siril 独立专项 | `..\..\.venv\Scripts\python.exe scripts/ci_tests.py siril` |
 | Basic Nodes 独立专项 | [专项命令](../../src/astrophoto_software/basic_nodes/tests/README.md) |
 | 新版前端常规测试 | `pnpm -C src/frontend test` |
 | 前端单模块或单文件 | `pnpm -C src/frontend test EquipmentPage` 或 `pnpm -C src/frontend test src/api/client.test.ts` |
@@ -73,7 +103,7 @@
 
 ## 环境配置专项
 
-环境配置使用仓库根的 `uv run --no-sync python -m pytest -q tests/contract/http/test_environment.py tests/integration/services/environment/test_environment.py tests/contract/http/test_status.py tests/contract/http/test_asset_preview.py`。临时目录覆盖 A→B→A、锁冲突、故障写入、旧计划与已入队任务。使用生成的 FITS 核对 UInt8 预览矩阵尺寸。在 src/frontend 执行 `pnpm test EnvironmentPage runtimeStatus AssetImagePreview AssetPreviewCard AssetImport`，含中英文 320、420、760 px Chromium。日常 8188 仅核对实际配置、实例与构建产物，不为验收切换日常库。
+环境配置使用仓库根的 `..\..\.venv\Scripts\python.exe -m pytest -q tests/contract/http/test_environment.py tests/integration/services/environment/test_environment.py tests/contract/http/test_status.py tests/contract/http/test_asset_preview.py`。临时目录覆盖 A→B→A、锁冲突、故障写入、旧计划与已入队任务。使用生成的 FITS 核对 UInt8 预览矩阵尺寸。在 src/frontend 执行 `pnpm test EnvironmentPage runtimeStatus AssetImagePreview AssetPreviewCard AssetImport`，含中英文 320、420、760 px Chromium。日常 8188 仅核对实际配置、实例与构建产物，不为验收切换日常库。
 
 ## CI 与验证结果
 
@@ -88,7 +118,7 @@
 
 [后端分组](../../scripts/ci_tests.py)中 Business 运行 integration 下的 services、host、mcp、runtime，Core 运行 tests 的补集。新增公共目录默认归 Core。两个软件作业分别选择 `basic_nodes` 和 `siril`，不会随公共 `all` 重跑。更改分组时比较 `all`、`core`、`business` 的 `--collect-only` 用例 ID，要求两组无交集且并集等于 all。无头 Chromium 不连接本机 ComfyUI。恢复实机测试仍使用独立入口。
 
-以下同步及临时依赖命令仅用于 CI 或明确授权的 CI 复现，不用于日常验证。
+以下命令只在 CI 独立检出中执行。获准在本机复测同一组时，从扩展根使用 `..\..\.venv\Scripts\python.exe scripts/ci_tests.py all`。可把 `all` 换为 `core`、`business`、`basic_nodes` 或 `siril`。本地不临时安装并行插件。
 
 ```powershell
 uv run --frozen python scripts/ci_tests.py all

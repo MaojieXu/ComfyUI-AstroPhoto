@@ -1,23 +1,19 @@
 """Check Asset display preview rendering and native HTTP pixel responses."""
 
 import asyncio
+from math import asinh
+from unittest.mock import Mock
 
 import numpy
 import pytest
 from astropy.io import fits
-from tests.support.application import (
-    INSTANCE_IDENTIFIER_HEADER,
-    LOCAL_AUTHENTICATION_HEADERS,
-    RUNTIME_IDENTIFIER_HEADER,
-    open_test_application,
-)
-from tests.support.http import create_route_test_client
+from tests.support.application import open_test_application
+from tests.support.http import build_application_headers, create_route_test_client
 from tests.support.media import create_asset_file
 
 from astrophoto.api.registry import build_http_routes
 from astrophoto.api.router import HTTP_API_BASE_PATH
 from astrophoto.core.config.preferences import RuntimePreviewSettings
-from astrophoto.database.models import ManagedFileRecord
 from astrophoto.services.assets import preview
 from astrophoto.services.media.preview import render_asset_preview
 from astrophoto.storage.media.reading import read_managed_file_identity
@@ -29,14 +25,14 @@ from astrophoto.storage.media.reading import read_managed_file_identity
 )
 def test_display_preserves_faint_detail_and_channel_order(tmp_path, source_channel_count, expected_preview_channels):
     """Preserve faint display detail and expected RGB channel ordering."""
-    source_plane_values = numpy.tile(numpy.arange(1024, dtype=numpy.uint16) // 16 + 30000, (400, 1))
-    source_image_data = (
-        source_plane_values
+    source_plane_array = numpy.tile(numpy.arange(1024, dtype=numpy.uint16) // 16 + 30000, (400, 1))
+    source_fits_array = (
+        source_plane_array
         if source_channel_count == 1
-        else numpy.stack([source_plane_values + channel_level_offset * 16 for channel_level_offset in range(source_channel_count)])
+        else numpy.stack([source_plane_array + channel_level_offset * 16 for channel_level_offset in range(source_channel_count)])
     )
     temporary_fits_path = tmp_path / "input.fits"
-    fits.writeto(temporary_fits_path, source_image_data)
+    fits.writeto(temporary_fits_path, source_fits_array)
     with temporary_fits_path.open("rb") as opened_fits_stream:
         preview_pixel_frame = render_asset_preview(opened_fits_stream, RuntimePreviewSettings())
     assert (
@@ -47,22 +43,40 @@ def test_display_preserves_faint_detail_and_channel_order(tmp_path, source_chann
     assert len(preview_pixel_frame.packed_pixel_bytes) == (
         preview_pixel_frame.image_width_pixels * preview_pixel_frame.image_height_pixels * preview_pixel_frame.image_channel_count
     )
-    preview_pixel_image = numpy.frombuffer(preview_pixel_frame.packed_pixel_bytes, dtype=numpy.uint8).reshape(
+    preview_pixel_array = numpy.frombuffer(preview_pixel_frame.packed_pixel_bytes, dtype=numpy.uint8).reshape(
         preview_pixel_frame.image_height_pixels,
         preview_pixel_frame.image_width_pixels,
         preview_pixel_frame.image_channel_count,
     )
-    assert preview_pixel_image[30, -10].mean() > preview_pixel_image[30, 10].mean() + 60
+    assert preview_pixel_array[30, -10].mean() > preview_pixel_array[30, 10].mean() + 60
     if source_channel_count >= 3:
         (
             red_channel_value,
             green_channel_value,
             blue_channel_value,
-        ) = preview_pixel_image[30, 190]
+        ) = preview_pixel_array[30, 190]
         assert red_channel_value < green_channel_value < blue_channel_value
 
 
-def test_packed_gray_and_interleaved_rgb(tmp_path):
+@pytest.fixture
+def rgb_fits_array() -> numpy.ndarray:
+    """Provide three constant FITS planes with distinct red, green and blue levels."""
+    return numpy.stack([numpy.full((2, 3), channel_level_value, dtype=numpy.uint16) for channel_level_value in (10, 100, 200)])
+
+
+def _check_interleaved_rgb(preview_pixel_bytes: bytes) -> None:
+    """Verify that every pixel contains a black, intermediate and white channel.
+
+    Args:
+        preview_pixel_bytes: Packed preview for the six-pixel RGB fixture.
+    """
+    assert len(preview_pixel_bytes) == 18
+    first_pixel_bytes = preview_pixel_bytes[:3]
+    assert first_pixel_bytes[0] == 0 and 0 < first_pixel_bytes[1] < 255 and first_pixel_bytes[2] == 255
+    assert preview_pixel_bytes == first_pixel_bytes * 6
+
+
+def test_packed_gray_and_interleaved_rgb(tmp_path, rgb_fits_array):
     """Pack grayscale pixels and interleave RGB preview channels."""
     gray_fits_path = tmp_path / "gray.fits"
     fits.writeto(
@@ -79,8 +93,7 @@ def test_packed_gray_and_interleaved_rgb(tmp_path):
     assert grayscale_preview_frame.packed_pixel_bytes == b"\x00\x00\x00\xff\xff\xff"
 
     rgb_fits_path = tmp_path / "rgb.fits"
-    rgb_image_data = numpy.stack([numpy.full((2, 3), channel_level_value, dtype=numpy.uint16) for channel_level_value in (10, 100, 200)])
-    fits.writeto(rgb_fits_path, rgb_image_data)
+    fits.writeto(rgb_fits_path, rgb_fits_array)
     with rgb_fits_path.open("rb") as opened_rgb_stream:
         color_preview_frame = render_asset_preview(opened_rgb_stream, RuntimePreviewSettings())
     assert (
@@ -88,20 +101,18 @@ def test_packed_gray_and_interleaved_rgb(tmp_path):
         color_preview_frame.image_height_pixels,
         color_preview_frame.image_channel_count,
     ) == (3, 2, 3)
-    interleaved_pixel_bytes = color_preview_frame.packed_pixel_bytes[:3]
-    assert interleaved_pixel_bytes[0] == 0 and 0 < interleaved_pixel_bytes[1] < 255 and interleaved_pixel_bytes[2] == 255
-    assert color_preview_frame.packed_pixel_bytes == interleaved_pixel_bytes * 6
+    _check_interleaved_rgb(color_preview_frame.packed_pixel_bytes)
 
 
-def test_constant_and_nonfinite_inputs_render_finite_previews(tmp_path):
-    """Reject non-finite input and render constant finite images uniformly."""
+def test_preview_rejects_all_nan_and_renders_constant_finite_pixels(tmp_path):
+    """Reject all-NaN input and render a constant finite region uniformly."""
     float_fits_path = tmp_path / "float.fits"
-    float_image_data = numpy.full((20, 30), numpy.nan, dtype=numpy.float32)
-    fits.writeto(float_fits_path, float_image_data)
+    float_image_array = numpy.full((20, 30), numpy.nan, dtype=numpy.float32)
+    fits.writeto(float_fits_path, float_image_array)
     with float_fits_path.open("rb") as opened_float_stream, pytest.raises(ValueError, match="finite"):
         render_asset_preview(opened_float_stream, RuntimePreviewSettings())
-    float_image_data[:10] = 7
-    fits.writeto(float_fits_path, float_image_data, overwrite=True)
+    float_image_array[:10] = 7
+    fits.writeto(float_fits_path, float_image_array, overwrite=True)
     with float_fits_path.open("rb") as opened_constant_stream:
         constant_preview_frame = render_asset_preview(opened_constant_stream, RuntimePreviewSettings())
         assert constant_preview_frame.packed_pixel_bytes == bytes(
@@ -109,23 +120,36 @@ def test_constant_and_nonfinite_inputs_render_finite_previews(tmp_path):
         )
 
 
+def test_preview_averages_only_finite_samples_in_each_block(tmp_path):
+    """Downsample to means 0, 4 and 8 before applying the display stretch."""
+    source_fits_path = tmp_path / "partial.fit"
+    source_pixel_array = numpy.array([[0, numpy.nan, 2, numpy.inf, 8, 8], [numpy.nan, numpy.nan, 6, -numpy.inf, 8, 8]])
+    fits.writeto(source_fits_path, source_pixel_array)
+    preview_runtime_settings = RuntimePreviewSettings(preview_edge_limit_pixels=3, preview_intensity_percentiles=(0.0, 100.0))
+    with source_fits_path.open("rb") as source_fits_stream:
+        preview_pixel_frame = render_asset_preview(source_fits_stream, preview_runtime_settings)
+    display_stretch_factor = preview_runtime_settings.preview_asinh_stretch_factor
+    expected_midpoint_byte = round(255 * asinh(0.5 * display_stretch_factor) / asinh(display_stretch_factor))
+    assert (preview_pixel_frame.image_width_pixels, preview_pixel_frame.image_height_pixels) == (3, 1)
+    assert preview_pixel_frame.packed_pixel_bytes == bytes([0, expected_midpoint_byte, 255])
+
+
+def test_negative_fits_scale_reverses_display_levels_without_scaling_the_source(tmp_path):
+    """Keep raw FITS storage unchanged and reverse only the sampled display values."""
+    source_fits_path = tmp_path / "negative.fit"
+    source_fits_hdu = fits.PrimaryHDU(numpy.array([[0, 1]], dtype=numpy.int16))
+    source_fits_hdu.header["BSCALE"] = -2
+    source_fits_hdu.writeto(source_fits_path)
+    with source_fits_path.open("rb") as source_fits_stream:
+        preview_pixel_frame = render_asset_preview(source_fits_stream, RuntimePreviewSettings(preview_edge_limit_pixels=0))
+    assert preview_pixel_frame.packed_pixel_bytes == bytes([255, 0])
+    numpy.testing.assert_array_equal(fits.getdata(source_fits_path, do_not_scale_image_data=True), [[0, 1]])
+
+
 def test_preview_identity_cache_and_http_contract(tmp_path, monkeypatch):
     """Cache one verified preview identity and serve it through HTTP."""
-    render_call_markers = []
-
-    def capture_preview_render(*preview_render_arguments):
-        """Record one render call and delegate to the real preview renderer.
-
-        Args:
-            *preview_render_arguments: Arguments forwarded to the real renderer.
-
-        Returns:
-            The rendered preview frame from the real renderer.
-        """
-        render_call_markers.append(1)
-        return render_asset_preview(*preview_render_arguments)
-
-    monkeypatch.setattr(preview, "render_asset_preview", capture_preview_render)
+    preview_render_spy = Mock(wraps=render_asset_preview)
+    monkeypatch.setattr(preview, "render_asset_preview", preview_render_spy)
 
     async def verify_preview_cache_contract():
         """Read the same preview twice and verify cache identity and error statuses."""
@@ -138,39 +162,20 @@ def test_preview_identity_cache_and_http_contract(tmp_path, monkeypatch):
         ):
             with bound_application_instance.library_storage_manager.acquire_library_service_binding() as active_storage_binding:
                 asset_preview_service = active_storage_binding.active_library_services.asset_preview_service
-                (
-                    database_transaction_manager,
-                    managed_media_paths,
-                ) = (
+                managed_media_paths = asset_preview_service.managed_media_paths
+                asset_record_identifier, _, asset_row_version = create_asset_file(
                     asset_preview_service.database_transaction_manager,
-                    asset_preview_service.managed_media_paths,
-                )
-                (
-                    asset_record_identifier,
-                    managed_file_identifier,
-                    asset_row_version,
-                ) = create_asset_file(database_transaction_manager, managed_media_paths)
-                source_fits_path = managed_media_paths.resolve_asset_directory("image", "Source") / "source.fit"
-                fits.writeto(
-                    source_fits_path,
-                    numpy.arange(4096, dtype=numpy.uint16).reshape(64, 64),
-                    overwrite=True,
-                )
-                registered_file_identity = read_managed_file_identity(
                     managed_media_paths,
-                    managed_media_paths.build_asset_relative_key("image", "Source", "source.fit"),
+                    source_fits_array=numpy.arange(4096, dtype=numpy.uint16).reshape(64, 64),
                 )
-                with database_transaction_manager.open_write_transaction() as library_write_transaction:
-                    managed_file_record = library_write_transaction.database_write_session.get(ManagedFileRecord, managed_file_identifier)
-                    managed_file_record.managed_file_registered_fingerprint = registered_file_identity.encode_file_identity()
-                    managed_file_record.managed_file_size_bytes = registered_file_identity.media_size_bytes
+                source_fits_path = managed_media_paths.resolve_asset_directory("image", "Source") / "source.fit"
+                source_relative_key = managed_media_paths.build_asset_relative_key("image", "Source", "source.fit")
+                initial_file_identity = read_managed_file_identity(managed_media_paths, source_relative_key)
                 with source_fits_path.open("rb") as opened_source_stream:
                     expected_preview_frame = render_asset_preview(opened_source_stream, RuntimePreviewSettings())
                 authorized_request_headers = {
-                    **LOCAL_AUTHENTICATION_HEADERS,
+                    **build_application_headers(bound_application_instance),
                     "Sec-Fetch-Site": "same-origin",
-                    RUNTIME_IDENTIFIER_HEADER: bound_application_instance.application_runtime_context.application_runtime_identifier,
-                    INSTANCE_IDENTIFIER_HEADER: bound_application_instance.library_storage_manager.library_instance_identifier,
                 }
                 asset_preview_base_path = f"{HTTP_API_BASE_PATH}/assets/{asset_record_identifier}/preview"
                 preview_request_url = asset_preview_base_path + f"?expected_version={asset_row_version}"
@@ -194,14 +199,8 @@ def test_preview_identity_cache_and_http_contract(tmp_path, monkeypatch):
                     second_preview_bytes,
                 ) = await asyncio.gather(read_preview_bytes(), read_preview_bytes())
                 assert first_preview_bytes == second_preview_bytes == expected_preview_frame.packed_pixel_bytes
-                assert len(render_call_markers) == 1
-                assert (
-                    read_managed_file_identity(
-                        managed_media_paths,
-                        managed_media_paths.build_asset_relative_key("image", "Source", "source.fit"),
-                    )
-                    == registered_file_identity
-                )
+                preview_render_spy.assert_called_once()
+                assert read_managed_file_identity(managed_media_paths, source_relative_key) == initial_file_identity
                 for (
                     preview_request_suffix,
                     expected_status_code,
@@ -227,7 +226,7 @@ def test_preview_identity_cache_and_http_contract(tmp_path, monkeypatch):
     asyncio.run(verify_preview_cache_contract())
 
 
-def test_asset_preview_http_returns_interleaved_rgb(tmp_path):
+def test_asset_preview_http_returns_interleaved_rgb(tmp_path, rgb_fits_array):
     """Return interleaved RGB display pixels through the Asset preview HTTP route."""
 
     async def verify_interleaved_rgb_response():
@@ -241,38 +240,15 @@ def test_asset_preview_http_returns_interleaved_rgb(tmp_path):
         ):
             with bound_application_instance.library_storage_manager.acquire_library_service_binding() as active_storage_binding:
                 asset_preview_service = active_storage_binding.active_library_services.asset_preview_service
-                (
-                    database_transaction_manager,
-                    managed_media_paths,
-                ) = (
+                asset_record_identifier, _, asset_row_version = create_asset_file(
                     asset_preview_service.database_transaction_manager,
                     asset_preview_service.managed_media_paths,
-                )
-                (
-                    asset_record_identifier,
-                    managed_file_identifier,
-                    asset_row_version,
-                ) = create_asset_file(
-                    database_transaction_manager,
-                    managed_media_paths,
                     asset_display_name="Color",
+                    source_fits_array=rgb_fits_array,
                 )
-                source_fits_path = managed_media_paths.resolve_asset_directory("image", "Color") / "source.fit"
-                rgb_image_data = numpy.stack([numpy.full((2, 3), channel_level_value, dtype=numpy.uint16) for channel_level_value in (10, 100, 200)])
-                fits.writeto(source_fits_path, rgb_image_data, overwrite=True)
-                registered_file_identity = read_managed_file_identity(
-                    managed_media_paths,
-                    managed_media_paths.build_asset_relative_key("image", "Color", "source.fit"),
-                )
-                with database_transaction_manager.open_write_transaction() as library_write_transaction:
-                    managed_file_record = library_write_transaction.database_write_session.get(ManagedFileRecord, managed_file_identifier)
-                    managed_file_record.managed_file_registered_fingerprint = registered_file_identity.encode_file_identity()
-                    managed_file_record.managed_file_size_bytes = registered_file_identity.media_size_bytes
                 authorized_request_headers = {
-                    **LOCAL_AUTHENTICATION_HEADERS,
+                    **build_application_headers(bound_application_instance),
                     "Sec-Fetch-Site": "same-origin",
-                    RUNTIME_IDENTIFIER_HEADER: bound_application_instance.application_runtime_context.application_runtime_identifier,
-                    INSTANCE_IDENTIFIER_HEADER: bound_application_instance.library_storage_manager.library_instance_identifier,
                 }
                 async with http_test_client.get(
                     f"{HTTP_API_BASE_PATH}/assets/{asset_record_identifier}/preview?expected_version={asset_row_version}",
@@ -284,9 +260,6 @@ def test_asset_preview_http_returns_interleaved_rgb(tmp_path):
                     assert preview_http_response.headers["X-AstroPhoto-Height"] == "2"
                     assert preview_http_response.headers["X-AstroPhoto-Channels"] == "3"
                     preview_response_bytes = await preview_http_response.read()
-                assert len(preview_response_bytes) == 18
-                interleaved_pixel_bytes = preview_response_bytes[:3]
-                assert interleaved_pixel_bytes[0] == 0 and 0 < interleaved_pixel_bytes[1] < 255 and interleaved_pixel_bytes[2] == 255
-                assert preview_response_bytes == interleaved_pixel_bytes * 6
+                _check_interleaved_rgb(preview_response_bytes)
 
     asyncio.run(verify_interleaved_rgb_response())

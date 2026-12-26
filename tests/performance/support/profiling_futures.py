@@ -56,15 +56,15 @@ class FutureExecutionInstrumentationEngine:
             parent_span_identifier: Active parent span identifier when submission occurred.
             submission_timestamp_ns: Submission timestamp in monotonic nanoseconds.
         """
-        lookup_key_name = id(submitted_future_handle)
+        submitted_future_identifier = id(submitted_future_handle)
         with self._future_state_lock:
-            note_submit_started_ns = self._early_start_mapping.pop(lookup_key_name, None)
-            self._future_records_by_identifier[lookup_key_name] = {
-                "future_id": lookup_key_name,
+            early_start_timestamp_ns = self._early_start_mapping.pop(submitted_future_identifier, None)
+            self._future_records_by_identifier[submitted_future_identifier] = {
+                "future_id": submitted_future_identifier,
                 "name": future_display_name,
                 "parent_span_id": parent_span_identifier,
                 "submitted_ns": submission_timestamp_ns,
-                "started_ns": note_submit_started_ns,
+                "started_ns": early_start_timestamp_ns,
                 "ready_ns": None,
                 "wait_calls": 0,
                 "waited_ns": 0,
@@ -73,7 +73,7 @@ class FutureExecutionInstrumentationEngine:
             }
         self.benchmark_profiler_engine.record_profile_instant(
             "future.submit",
-            {"future_id": lookup_key_name, "name": future_display_name, "parent_span_id": parent_span_identifier},
+            {"future_id": submitted_future_identifier, "name": future_display_name, "parent_span_id": parent_span_identifier},
             instant_timestamp_ns=submission_timestamp_ns,
         )
 
@@ -83,17 +83,17 @@ class FutureExecutionInstrumentationEngine:
         Args:
             started_future_handle: Future transitioning to the running state.
         """
-        current_timestamp_value = self.benchmark_profiler_engine.monotonic_clock_function()
+        future_started_ns = self.benchmark_profiler_engine.monotonic_clock_function()
         with self._future_state_lock:
             persisted_future_record = self._future_records_by_identifier.get(id(started_future_handle))
             if persisted_future_record is not None and persisted_future_record["started_ns"] is None:
-                persisted_future_record["started_ns"] = current_timestamp_value
+                persisted_future_record["started_ns"] = future_started_ns
             elif persisted_future_record is None:
-                self._early_start_mapping[id(started_future_handle)] = current_timestamp_value
+                self._early_start_mapping[id(started_future_handle)] = future_started_ns
         self.benchmark_profiler_engine.record_profile_instant(
             "future.start",
             {"future_id": id(started_future_handle)},
-            instant_timestamp_ns=current_timestamp_value,
+            instant_timestamp_ns=future_started_ns,
         )
 
     def record_future_ready(self, completed_future_handle: Future[Any]) -> None:
@@ -102,16 +102,16 @@ class FutureExecutionInstrumentationEngine:
         Args:
             completed_future_handle: Future that reached a terminal state.
         """
-        current_timestamp_value = self.benchmark_profiler_engine.monotonic_clock_function()
+        future_ready_ns = self.benchmark_profiler_engine.monotonic_clock_function()
         with self._future_state_lock:
             persisted_future_record = self._future_records_by_identifier.get(id(completed_future_handle))
             if persisted_future_record is not None and persisted_future_record["ready_ns"] is None:
-                persisted_future_record["ready_ns"] = current_timestamp_value
+                persisted_future_record["ready_ns"] = future_ready_ns
                 persisted_future_record["cancelled"] = completed_future_handle.cancelled()
         self.benchmark_profiler_engine.record_profile_instant(
             "future.ready",
             {"future_id": id(completed_future_handle), "cancelled": completed_future_handle.cancelled()},
-            instant_timestamp_ns=current_timestamp_value,
+            instant_timestamp_ns=future_ready_ns,
         )
 
     def record_future_wait(
@@ -151,20 +151,20 @@ class FutureExecutionInstrumentationEngine:
                 for recorded_future_record in self._future_records_by_identifier.values()
             ]
         for persisted_future_record in future_record_snapshots:
-            summary_submitted_record = persisted_future_record["submitted_ns"]
-            phase_start_timestamp = persisted_future_record["started_ns"]
-            is_readiness_success_state = persisted_future_record["ready_ns"]
+            future_submitted_ns = persisted_future_record["submitted_ns"]
+            future_started_ns = persisted_future_record["started_ns"]
+            future_ready_ns = persisted_future_record["ready_ns"]
             measurement_row_records.append(
                 {
                     "future_id": persisted_future_record["future_id"],
                     "name": persisted_future_record["name"],
                     "parent_span_id": persisted_future_record["parent_span_id"],
-                    "submitted": summary_submitted_record is not None,
-                    "started": phase_start_timestamp is not None,
-                    "ready": is_readiness_success_state is not None,
+                    "submitted": future_submitted_ns is not None,
+                    "started": future_started_ns is not None,
+                    "ready": future_ready_ns is not None,
                     "cancelled": persisted_future_record["cancelled"],
-                    "queue_ms": None if phase_start_timestamp is None else round(max(0, phase_start_timestamp - summary_submitted_record) / 1_000_000, 6),
-                    "execution_ms": (None if phase_start_timestamp is None or is_readiness_success_state is None else round(max(0, is_readiness_success_state - phase_start_timestamp) / 1_000_000, 6)),
+                    "queue_ms": None if future_started_ns is None else round(max(0, future_started_ns - future_submitted_ns) / 1_000_000, 6),
+                    "execution_ms": (None if future_started_ns is None or future_ready_ns is None else round(max(0, future_ready_ns - future_started_ns) / 1_000_000, 6)),
                     "wait_ms": round(max(0, persisted_future_record["waited_ns"]) / 1_000_000, 6),
                     "waited_before_ready": persisted_future_record["waited_before_ready"],
                 }
@@ -200,7 +200,7 @@ class FutureExecutionInstrumentationEngine:
                 submitted_keyword_arguments: Keyword arguments forwarded to the executor.
             """
             parent_profile_span = benchmark_profiler_instance.get_current_span()
-            submitted_ns_record = benchmark_profiler_instance.monotonic_clock_function()
+            future_submitted_ns = benchmark_profiler_instance.monotonic_clock_function()
             submitted_future_handle = active_original_submit(
                 target_thread_executor,
                 submitted_callable_function,
@@ -211,22 +211,22 @@ class FutureExecutionInstrumentationEngine:
                 submitted_future_handle,
                 format_callable_name(submitted_callable_function),
                 parent_profile_span.profiler_span_identifier if parent_profile_span else None,
-                submission_timestamp_ns=submitted_ns_record,
+                submission_timestamp_ns=future_submitted_ns,
             )
             submitted_future_handle.add_done_callback(active_self_instrument.record_future_ready)
             return submitted_future_handle
 
         @functools.wraps(active_original_start)
-        def set_running_or_notify_cancel(cancelled_future_handle: Future[Any]) -> bool:
+        def set_running_or_notify_cancel(pending_future_handle: Future[Any]) -> bool:
             """Mark a future running and record its start timestamp when accepted.
 
             Args:
-                cancelled_future_handle: Future whose running state is being decided.
+                pending_future_handle: Future whose running state is being decided.
             """
-            phase_start_timestamp = active_original_start(cancelled_future_handle)
-            if phase_start_timestamp:
-                active_self_instrument.record_future_start(cancelled_future_handle)
-            return phase_start_timestamp
+            is_future_running = active_original_start(pending_future_handle)
+            if is_future_running:
+                active_self_instrument.record_future_start(pending_future_handle)
+            return is_future_running
 
         @functools.wraps(active_original_result)
         def resolve_future_result(
@@ -242,7 +242,7 @@ class FutureExecutionInstrumentationEngine:
                 result_keyword_arguments: Keyword arguments forwarded to Future.result.
             """
             is_result_waited = not resolved_future_handle.done()
-            phase_start_timestamp = benchmark_profiler_instance.monotonic_clock_function()
+            wait_start_timestamp_ns = benchmark_profiler_instance.monotonic_clock_function()
             try:
                 with benchmark_profiler_instance.record_profile_span(
                     "thread.future_wait",
@@ -260,7 +260,7 @@ class FutureExecutionInstrumentationEngine:
             finally:
                 active_self_instrument.record_future_wait(
                     resolved_future_handle,
-                    phase_start_timestamp,
+                    wait_start_timestamp_ns,
                     benchmark_profiler_instance.monotonic_clock_function(),
                     not is_result_waited,
                 )

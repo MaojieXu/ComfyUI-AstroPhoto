@@ -34,7 +34,7 @@ def _build_import_variants(
         benchmark_scenario_context: Scenario context providing scale, mode and parameters.
 
     Returns:
-        Tuples containing display label, media type, conversion workers and checkpoint window.
+        Tuples containing display label, media type, conversion workers and files per checkpoint.
     """
     benchmark_scale_parameters: dict[str, object] = (
         benchmark_scenario_context.scale_parameter_mapping
@@ -81,14 +81,14 @@ def _build_import_variants(
         ),
     ]
     if benchmark_scenario_context.selected_scale_name != "large":
-        for checkpoint_window_count in benchmark_scale_parameters["checkpoints"]:
-            if int(checkpoint_window_count) != int(benchmark_scale_parameters["checkpoint"]):
+        for checkpoint_file_count in benchmark_scale_parameters["checkpoints"]:
+            if int(checkpoint_file_count) != int(benchmark_scale_parameters["checkpoint"]):
                 import_variant_specs.append(
                     (
-                        f"sequence-window-{int(checkpoint_window_count)}",
+                        f"sequence-window-{int(checkpoint_file_count)}",
                         "sequence",
                         int(benchmark_scale_parameters["workers"]),
-                        int(checkpoint_window_count),
+                        int(checkpoint_file_count),
                     )
                 )
     return import_variant_specs
@@ -276,7 +276,7 @@ def run_fits_import_benchmark(
             variant_display_label,
             import_media_type,
             conversion_worker_count,
-            checkpoint_window_count,
+            checkpoint_file_count,
         ) in _build_import_variants(benchmark_scenario_context):
             for trial_round_index in range(
                 benchmark_scenario_context.warmup_trial_count
@@ -293,7 +293,7 @@ def run_fits_import_benchmark(
                     isolated_benchmark_media = create_isolated_media_environment(
                         run_root_path,
                         conversion_worker_count=conversion_worker_count,
-                        import_checkpoint_file_count=checkpoint_window_count,
+                        import_checkpoint_file_count=checkpoint_file_count,
                     )
                     benchmark_database_manager = isolated_benchmark_media.benchmark_database_manager
                     media_runtime_service = isolated_benchmark_media.media_runtime_service
@@ -308,7 +308,7 @@ def run_fits_import_benchmark(
                             "height": image_height_pixels,
                             "media_type": import_media_type,
                             "workers": conversion_worker_count,
-                            "checkpoint": checkpoint_window_count,
+                            "checkpoint": checkpoint_file_count,
                             "input_bytes": input_payload_bytes,
                         },
                         declared_trial_database=benchmark_database_manager,

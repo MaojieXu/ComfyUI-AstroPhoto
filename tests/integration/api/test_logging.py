@@ -28,7 +28,7 @@ def test_log_io_does_not_block_event_loop(monkeypatch):
         watchdog_timed_out_event,
     ) = (Event(), Event(), Event())
 
-    def wait_logging_write(*logging_call_arguments, **logging_keyword_arguments):
+    def wait_for_log_release(*logging_call_arguments, **logging_keyword_arguments):
         """Block one log write until the test explicitly releases it.
 
         Args:
@@ -62,7 +62,7 @@ def test_log_io_does_not_block_event_loop(monkeypatch):
     monkeypatch.setattr(
         http_logging_module._http_request_logger,
         "info",
-        wait_logging_write,
+        wait_for_log_release,
     )
     asyncio.run(verify_nonblocking_log_write())
 
@@ -141,14 +141,14 @@ def test_concurrent_requests_correlate_worker_and_http_logs_without_raw_input(tm
             response_output_model=AggregateCountResponse,
         )
         async with create_route_test_client(http_route_definition) as http_test_client:
-            pending_request_tasks = [
+            http_request_awaitables = [
                 http_test_client.post(
                     HTTP_API_BASE_PATH + "/create",
                     headers={"traceparent": f"00-{trace_number_index:032x}-1234567890abcdef-01"},
                 )
                 for trace_number_index in range(1, 5)
             ]
-            received_http_responses = await asyncio.gather(*pending_request_tasks)
+            received_http_responses = await asyncio.gather(*http_request_awaitables)
             trace_ids_by_request_id = {
                 received_http_response.headers["X-Request-ID"]: (f"{response_number_index:032x}")
                 for response_number_index, received_http_response in enumerate(received_http_responses, 1)
@@ -250,7 +250,7 @@ def test_logging_failure_never_replays_successful_write(monkeypatch, capsys):
         recorded_request_identifiers.append(http_request_context.request_correlation_id)
         return AggregateCountResponse(count=len(recorded_request_identifiers))
 
-    def report_logging_failure(*logging_call_arguments, **logging_keyword_arguments):
+    def raise_logging_error(*logging_call_arguments, **logging_keyword_arguments):
         """Raise a private logging failure while recording the response.
 
         Args:
@@ -280,7 +280,7 @@ def test_logging_failure_never_replays_successful_write(monkeypatch, capsys):
     monkeypatch.setattr(
         http_logging_module._http_request_logger,
         "info",
-        report_logging_failure,
+        raise_logging_error,
     )
     asyncio.run(verify_logging_failure_safety())
     fallback_error_text = capsys.readouterr().err

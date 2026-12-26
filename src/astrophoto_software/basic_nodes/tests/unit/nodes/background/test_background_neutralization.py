@@ -4,65 +4,11 @@ import numpy
 import pytest
 from astropy.io import fits
 
-from astrophoto.nodes import (
-    NodeExecutionContext,
-    NodePreviewComponent,
-    RectangleSelectorControl,
-)
-from astrophoto_software.basic_nodes.environment import BasicNodesEnvironment
-from astrophoto_software.basic_nodes.nodes.background import (
-    background_neutralization,
-)
+from astrophoto.nodes import NodePreviewComponent, RectangleSelectorControl
+from astrophoto_software.basic_nodes.nodes.background import background_neutralization
 
 
-def _create_node_context(
-    temporary_directory_path,
-    source_image_pixels,
-    sky_region_rectangle,
-    *,
-    has_bayer_pattern=False,
-):
-    """Build a node context with a synthetic FITS input and output destination.
-
-    Args:
-        temporary_directory_path: Pytest temporary directory receiving generated files.
-        source_image_pixels: Float32 source image samples written to the input FITS file.
-        sky_region_rectangle: Sky selection in display pixel coordinates, or None.
-        has_bayer_pattern: Whether to write a Bayer pattern marker to the FITS header.
-
-    Returns:
-        Node context configured with the source input and generated output path.
-    """
-    source_fits_path = temporary_directory_path / "input.fits"
-    fits_header_values = fits.Header(
-        {"ROWORDER": "TOP-DOWN", "EXPTIME": 30}
-    )
-    if has_bayer_pattern:
-        fits_header_values["BAYERPAT"] = "RGGB"
-    fits.writeto(
-        source_fits_path,
-        source_image_pixels,
-        fits_header_values,
-        overwrite=True,
-    )
-    return NodeExecutionContext(
-        {
-            background_neutralization.SOURCE_IMAGE_INPUT: source_fits_path,
-            background_neutralization.SKY_REGION_PARAMETER: sky_region_rectangle,
-        },
-        {
-            background_neutralization.NEUTRALIZED_IMAGE_OUTPUT: (
-                temporary_directory_path / "output.fits",
-            )
-        },
-        BasicNodesEnvironment(),
-        lambda: None,
-    )
-
-
-def test_background_neutralization_moves_channel_medians_to_the_middle_value(
-    tmp_path,
-):
+def test_background_neutralization_moves_channel_medians_to_the_middle_value(create_image_node_context):
     """Shift each RGB channel median to the middle of channel medians."""
     source_image_pixels = numpy.empty((3, 5, 6), dtype=numpy.float32)
     source_image_pixels[0] = -2.0
@@ -81,8 +27,11 @@ def test_background_neutralization_moves_channel_medians_to_the_middle_value(
         [1.0, 1.5, numpy.nan],
         [2.5, 3.0, 3.5],
     ]
-    node_execution_context = _create_node_context(
-        tmp_path, source_image_pixels, (1, 1, 3, 2)
+    node_execution_context = create_image_node_context(
+        background_neutralization.BACKGROUND_NEUTRALIZATION_NODE_DEFINITION,
+        source_image_pixels,
+        {background_neutralization.SKY_REGION_PARAMETER: (1, 1, 3, 2)},
+        exposure_time_seconds=30,
     )
     background_neutralization.run_background_neutralization_node(
         node_execution_context
@@ -122,14 +71,17 @@ def test_background_neutralization_moves_channel_medians_to_the_middle_value(
     assert result_header_values["EXPTIME"] == 30
 
 
-def test_background_neutralization_requires_sky_region_and_debayered_rgb(
-    tmp_path,
-):
+def test_background_neutralization_requires_sky_region_and_debayered_rgb(create_image_node_context):
     """Reject missing sky selections, non-RGB inputs, and Bayer mosaics."""
     source_image_pixels = numpy.ones((3, 4, 5), dtype=numpy.float32)
     with pytest.raises(ValueError, match="sky region"):
         background_neutralization.run_background_neutralization_node(
-            _create_node_context(tmp_path, source_image_pixels, None)
+            create_image_node_context(
+                background_neutralization.BACKGROUND_NEUTRALIZATION_NODE_DEFINITION,
+                source_image_pixels,
+                {background_neutralization.SKY_REGION_PARAMETER: None},
+                exposure_time_seconds=30,
+            )
         )
     with pytest.raises(ValueError, match="RGB image"):
         background_neutralization.normalize_rgb_background_levels(
@@ -137,13 +89,38 @@ def test_background_neutralization_requires_sky_region_and_debayered_rgb(
         )
     with pytest.raises(ValueError, match="Debayer"):
         background_neutralization.run_background_neutralization_node(
-            _create_node_context(
-                tmp_path,
+            create_image_node_context(
+                background_neutralization.BACKGROUND_NEUTRALIZATION_NODE_DEFINITION,
                 source_image_pixels,
-                (1, 1, 2, 2),
-                has_bayer_pattern=True,
+                {background_neutralization.SKY_REGION_PARAMETER: (1, 1, 2, 2)},
+                exposure_time_seconds=30,
+                stored_bayer_pattern="RGGB",
             )
         )
+
+
+@pytest.mark.parametrize("invalid_sky_rectangle", [(-1, 0, 1, 2), (1, -1, 1, 1), (0, 0, 0, 1), (4, 0, 2, 2), (0, 3, 1, 2)])
+def test_neutralization_rejects_invalid_storage_rectangle(invalid_sky_rectangle):
+    """Reject an invalid sky region before taking medians."""
+    with pytest.raises(ValueError, match="Background Neutralization sky region .* is outside the image"):
+        background_neutralization.normalize_rgb_background_levels(numpy.ones((3, 4, 5), dtype=numpy.float32), invalid_sky_rectangle)
+
+
+def test_neutralization_samples_bottom_up_rows_and_accepts_negative_medians(create_image_node_context):
+    """Map the top display row to the last stored row before measuring its sky."""
+    source_image_pixels = numpy.zeros((3, 4, 5), dtype=numpy.float32)
+    source_image_pixels[:, -1, :] = numpy.array([-2.0, 0.0, 3.0])[:, None]
+    node_execution_context = create_image_node_context(
+        background_neutralization.BACKGROUND_NEUTRALIZATION_NODE_DEFINITION,
+        source_image_pixels,
+        {background_neutralization.SKY_REGION_PARAMETER: (0, 0, 5, 1)},
+        exposure_time_seconds=30,
+        row_order_name="BOTTOM-UP",
+    )
+    background_neutralization.run_background_neutralization_node(node_execution_context)
+    result_image_pixels = fits.getdata(node_execution_context.get_output_path(background_neutralization.NEUTRALIZED_IMAGE_OUTPUT))
+    numpy.testing.assert_array_equal(result_image_pixels[:, -1, :], 0.0)
+    numpy.testing.assert_array_equal(result_image_pixels[:, 0, 0], [2.0, 0.0, -3.0])
 
 
 def test_background_neutralization_node_declaration():

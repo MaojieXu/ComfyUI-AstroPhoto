@@ -275,10 +275,10 @@ def _verify_fits_import_products(
     import_product_rows = _read_import_product_rows(isolated_benchmark_media)
     assert len(import_product_rows) == total_frame_count, (len(import_product_rows), total_frame_count)
     imported_media_asset_ids = {import_product_row[0] for import_product_row in import_product_rows}
-    is_aggregate_media_asset = (
+    is_asset_count_expected = (
         len(imported_media_asset_ids) == 1 if import_media_type == "sequence" else len(imported_media_asset_ids) == total_frame_count
     )
-    assert is_aggregate_media_asset, (import_media_type, len(imported_media_asset_ids), total_frame_count)
+    assert is_asset_count_expected, (import_media_type, len(imported_media_asset_ids), total_frame_count)
     source_filename_list = [dataset_source_path.name for dataset_source_path in dataset_source_paths]
     source_filename_to_index = {
         source_file_name: frame_source_index for frame_source_index, source_file_name in enumerate(source_filename_list)
@@ -386,7 +386,7 @@ def _run_matrix_import_trial(
     image_width_pixels: int,
     image_height_pixels: int,
     conversion_worker_count: int,
-    checkpoint_window_count: int,
+    checkpoint_file_count: int,
     trial_round_index: int,
     is_warmup_round: bool,
 ) -> None:
@@ -405,7 +405,7 @@ def _run_matrix_import_trial(
         image_width_pixels: Frame width in pixels.
         image_height_pixels: Frame height in pixels.
         conversion_worker_count: Number of conversion workers configured for the trial.
-        checkpoint_window_count: Number of files converted per checkpoint window.
+        checkpoint_file_count: Number of files converted per checkpoint window.
         trial_round_index: Zero-based round index within the variant.
         is_warmup_round: Whether the round is a warmup excluded from formal metrics.
     """
@@ -417,7 +417,7 @@ def _run_matrix_import_trial(
         isolated_benchmark_media = create_isolated_media_environment(
             Path(trial_temporary_directory),
             conversion_worker_count=conversion_worker_count,
-            import_checkpoint_file_count=checkpoint_window_count,
+            import_checkpoint_file_count=checkpoint_file_count,
         )
         try:
             benchmark_measurement_trial = benchmark_scenario_context.create_trial_context(
@@ -431,7 +431,7 @@ def _run_matrix_import_trial(
                     "width": image_width_pixels,
                     "height": image_height_pixels,
                     "workers": conversion_worker_count,
-                    "checkpoint": checkpoint_window_count,
+                    "checkpoint": checkpoint_file_count,
                     "input_bytes": input_payload_bytes,
                 },
                 declared_trial_database=isolated_benchmark_media.benchmark_database_manager,
@@ -537,7 +537,7 @@ def run_matrix_import_benchmark(
     image_width_pixels = int(benchmark_scale_parameters["width"])
     image_height_pixels = int(benchmark_scale_parameters["height"])
     conversion_worker_count = int(benchmark_scale_parameters["workers"])
-    checkpoint_window_count = int(benchmark_scale_parameters["checkpoint"])
+    checkpoint_file_count = int(benchmark_scale_parameters["checkpoint"])
     benchmark_artifact_root = (Path(__file__).resolve().parents[3] / ".artifact").resolve()
     benchmark_artifact_root.mkdir(parents=True, exist_ok=True)
     required_free_disk_bytes = 2 * _calculate_fits_size_bytes(image_width_pixels, image_height_pixels) * total_frame_count + 2 * 1024**3
@@ -583,7 +583,7 @@ def run_matrix_import_benchmark(
                         image_width_pixels=image_width_pixels,
                         image_height_pixels=image_height_pixels,
                         conversion_worker_count=conversion_worker_count,
-                        checkpoint_window_count=checkpoint_window_count,
+                        checkpoint_file_count=checkpoint_file_count,
                         trial_round_index=trial_round_index,
                         is_warmup_round=trial_round_index
                         < benchmark_scenario_context.warmup_trial_count,

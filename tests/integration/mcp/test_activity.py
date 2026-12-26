@@ -9,6 +9,7 @@ from fastmcp import Client
 from mcp_types import Implementation
 from tests.support.http import create_route_test_client
 from tests.support.listener import find_available_loopback_port
+from tests.support.mcp import build_activity_context, complete_activity_request
 
 from astrophoto.api.middleware.security import RUNTIME_IDENTIFIER_HEADER
 from astrophoto.api.registry import build_http_routes
@@ -18,32 +19,6 @@ from astrophoto.core.config import RuntimeAppSettings
 from astrophoto.mcp.activity import ClientActivityRegistry
 from astrophoto.mcp.entrypoints import PublicToolEntry
 from astrophoto.mcp.lifecycle import McpListenerController
-
-
-def build_activity_context(
-    client_display_name="Example",
-    client_version_text="1",
-    *,
-    transport_session_identifier="not-public",
-):
-    """Build the minimal middleware context consumed by client activity tracking."""
-    return SimpleNamespace(
-        fastmcp_context=SimpleNamespace(
-            request_context=SimpleNamespace(
-                session=SimpleNamespace(
-                    client_params=SimpleNamespace(
-                        client_info=SimpleNamespace(
-                            name=client_display_name,
-                            version=client_version_text,
-                        )
-                    )
-                    if client_display_name is not None
-                    else None
-                )
-            ),
-            session_id=transport_session_identifier,
-        )
-    )
 
 
 def test_unnamed_requests_pass_through_and_failures_are_released():
@@ -73,7 +48,7 @@ def test_unnamed_requests_pass_through_and_failures_are_released():
                 == "ok"
             )
 
-        async def dispatch_operation_failure(tool_middleware_context):
+        async def raise_tool_operation_error(tool_middleware_context):
             """Raise an operation failure after checking the active display group.
 
             Args:
@@ -85,13 +60,11 @@ def test_unnamed_requests_pass_through_and_failures_are_released():
         with pytest.raises(RuntimeError, match="operation failed"):
             await client_activity_registry.on_call_tool(
                 build_activity_context(client_version_text=""),
-                dispatch_operation_failure,
+                raise_tool_operation_error,
             )
-        assert [activity_snapshot_record.client_display_name for activity_snapshot_record in client_activity_registry.read_activity_snapshot()] == [
-            "Example",
-            None,
-        ]
-        assert not any(activity_snapshot_record.is_client_active for activity_snapshot_record in client_activity_registry.read_activity_snapshot())
+        activity_snapshot_records = client_activity_registry.read_activity_snapshot()
+        assert [activity_snapshot_record.client_display_name for activity_snapshot_record in activity_snapshot_records] == ["Example", None]
+        assert not any(activity_snapshot_record.is_client_active for activity_snapshot_record in activity_snapshot_records)
 
     asyncio.run(verify_unnamed_activity_requests())
 
@@ -127,7 +100,9 @@ def test_overlap_cancellation_and_late_completion():
         activity_call_tasks[0].cancel()
         with pytest.raises(asyncio.CancelledError):
             await activity_call_tasks[0]
-        assert len(client_activity_registry.read_activity_snapshot()) == 1
+        remaining_activity_records = client_activity_registry.read_activity_snapshot()
+        assert len(remaining_activity_records) == 1
+        assert remaining_activity_records[0].is_client_active
         client_activity_registry.close_activity_tracker()
         assert not client_activity_registry.read_activity_snapshot()
         release_call_event.set()
@@ -137,6 +112,7 @@ def test_overlap_cancellation_and_late_completion():
     asyncio.run(verify_overlap_and_cancellation())
 
 
+@pytest.mark.usefixtures("runtime_without_database")
 @pytest.mark.parametrize("negotiated_protocol_mode", ["auto", "legacy"])
 def test_two_real_clients_share_display_name_and_remain_recent(
     tmp_path,
@@ -171,36 +147,34 @@ def test_two_real_clients_share_display_name_and_remain_recent(
 
         monkeypatch.setattr(PublicToolEntry, "run", wait_public_tool_execution)
         mcp_listener_controller = McpListenerController(is_trusted_local=True)
-        isolated_application_context = AstroPhotoApplication(
+        isolated_application_instance = AstroPhotoApplication(
             RuntimeAppSettings(library_root_path=tmp_path),
             is_trusted_local_host=True,
             mcp_listener_instance=mcp_listener_controller,
         )
-        await isolated_application_context.start_application_lifecycle()
+        await isolated_application_instance.start_application_lifecycle()
         await mcp_listener_controller.retry_listener_startup()
-        listener_endpoint_url = (
-            mcp_listener_controller.read_listener_details().listener_service_url
-        )
+        listener_endpoint_url = mcp_listener_controller.read_listener_details().listener_service_url
         assert listener_endpoint_url == f"http://127.0.0.1:{mcp_listener_port}/mcp"
         runtime_request_headers = {
             "X-AstroPhoto-Local": "1",
-            RUNTIME_IDENTIFIER_HEADER: isolated_application_context.application_runtime_context.application_runtime_identifier,
+            RUNTIME_IDENTIFIER_HEADER: isolated_application_instance.application_runtime_context.application_runtime_identifier,
         }
         client_implementation_record = Implementation(name="Twin", version="2.7")
         try:
             async with create_route_test_client(
-                *build_http_routes(isolated_application_context),
-                application_runtime_context=isolated_application_context.application_runtime_context,
+                *build_http_routes(isolated_application_instance),
+                application_runtime_context=isolated_application_instance.application_runtime_context,
             ) as http_protocol_client:
 
                 async def read_recent_client_activities():
                     """Read recent MCP clients through the runtime HTTP detail route."""
-                    activity_response_payload = await http_protocol_client.get(
+                    activity_http_response = await http_protocol_client.get(
                         HTTP_API_BASE_PATH + "/mcp",
                         headers=runtime_request_headers,
                     )
-                    assert activity_response_payload.status == 200
-                    return (await activity_response_payload.json())["recent_clients"]
+                    assert activity_http_response.status == 200
+                    return (await activity_http_response.json())["recent_clients"]
 
                 async with (
                     Client(
@@ -262,7 +236,7 @@ def test_two_real_clients_share_display_name_and_remain_recent(
                             return_exceptions=True,
                         )
         finally:
-            await isolated_application_context.close_application_lifecycle()
+            await isolated_application_instance.close_application_lifecycle()
         assert not mcp_listener_controller.read_listener_details().recent_client_activities
 
     asyncio.run(verify_shared_client_activity())
@@ -281,10 +255,6 @@ def test_recent_activity_is_bounded_and_expires(monkeypatch):
 
     async def verify_activity_retention_bounds():
         """Verify recent-client bounds and retention expiry."""
-
-        async def complete_activity_request(_):
-            """Complete one synthetic activity-tracked request."""
-            return None
 
         for client_number_index in range(12):
             await client_activity_registry.on_call_tool(

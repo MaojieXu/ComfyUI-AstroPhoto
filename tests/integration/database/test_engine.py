@@ -19,18 +19,23 @@ def test_read_only_connection_rejects_writes(application_database_endpoint):
         read_only_engine.dispose()
 
 
-def test_write_connection_uses_read_committed_isolation(application_database_engine):
-    with application_database_engine.connect() as application_role_connection:
+def test_write_connection_uses_read_committed_isolation(empty_query_engine):
+    with empty_query_engine.connect() as application_role_connection:
         assert application_role_connection.exec_driver_sql("SHOW transaction_isolation").scalar() == "read committed"
 
 
-def test_application_role_has_minimal_database_privileges(application_database_engine):
-    with application_database_engine.connect() as application_role_connection:
+def test_application_role_has_minimal_database_privileges(empty_query_engine, schema_template_name):
+    with empty_query_engine.connect() as application_role_connection:
         role_attribute_flags = application_role_connection.execute(
             text("SELECT rolsuper, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname = current_user")
         ).one()
         assert role_attribute_flags == (False, False, False)
-        business_table_permissions = application_role_connection.execute(
+        is_template_connection_allowed = application_role_connection.scalar(
+            text("SELECT has_database_privilege(current_user, :template_name, 'CONNECT')"),
+            {"template_name": schema_template_name},
+        )
+        assert is_template_connection_allowed is False
+        application_role_privileges = application_role_connection.execute(
             text(
                 "SELECT "
                 "has_database_privilege(current_user, current_database(), 'CONNECT'), "
@@ -48,7 +53,7 @@ def test_application_role_has_minimal_database_privileges(application_database_e
                 "has_table_privilege(current_user, 'public.storage_identity', 'DELETE')"
             )
         ).one()
-        assert business_table_permissions == (
+        assert application_role_privileges == (
             True,
             False,
             False,

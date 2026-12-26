@@ -12,7 +12,7 @@ from astrophoto.nodes import (
     load_localized_node_catalog,
 )
 
-from ...environment import Float32ImageArray, validate_debayered_header
+from ...environment import Float32ImageArray, has_rgb_planes, load_non_mosaic_image
 
 node_locale_catalog = load_localized_node_catalog(__file__)
 
@@ -45,7 +45,7 @@ def split_rgb_channel_arrays(
     Raises:
         ValueError: The input does not have three channel-first RGB planes.
     """
-    if source_image_pixels.ndim != 3 or source_image_pixels.shape[0] != 3:
+    if not has_rgb_planes(source_image_pixels):
         raise ValueError(
             "Split RGB requires an RGB image with shape (3, H, W), "
             f"received {source_image_pixels.shape}"
@@ -63,10 +63,7 @@ def run_split_rgb_node(node_execution_context: NodeExecutionContext) -> None:
     Args:
         node_execution_context: Active node execution context with resolved inputs and outputs.
     """
-    source_image_pixels, source_fits_header = node_execution_context.software_environment_context.load_working_image(
-        node_execution_context[SOURCE_IMAGE_INPUT]
-    )
-    validate_debayered_header(source_fits_header)
+    source_image_pixels, source_fits_header = load_non_mosaic_image(node_execution_context, SOURCE_IMAGE_INPUT)
     source_fits_header.pop("CTYPE3", None)
     split_channel_pixels = split_rgb_channel_arrays(source_image_pixels)
     for output_channel_port, channel_plane_pixels in zip(

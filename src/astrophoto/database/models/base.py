@@ -13,7 +13,7 @@ class DatabaseMappingBase(DeclarativeBase):
     type_annotation_map = {int: BigInteger}
 
 
-def _generate_utc_timestamp() -> str:
+def generate_record_timestamp_utc() -> str:
     """Generate a sortable UTC timestamp with fixed microsecond precision."""
     return datetime.now(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
@@ -33,5 +33,5 @@ def _copy_creation_timestamp(insert_default_context: DefaultExecutionContext) ->
 class RecordTimestampMixin:
     """Keep creation time stable while recording the last ORM update."""
 
-    created_at_utc: Mapped[str] = mapped_column(Text, default=_generate_utc_timestamp)
-    updated_at_utc: Mapped[str] = mapped_column(Text, default=_copy_creation_timestamp, onupdate=_generate_utc_timestamp)
+    created_at_utc: Mapped[str] = mapped_column(Text, default=generate_record_timestamp_utc)
+    updated_at_utc: Mapped[str] = mapped_column(Text, default=_copy_creation_timestamp, onupdate=generate_record_timestamp_utc)

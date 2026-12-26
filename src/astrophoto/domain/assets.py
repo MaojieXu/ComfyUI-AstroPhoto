@@ -14,12 +14,9 @@ FRAME_TYPE_KINDS = get_args(FrameTypeKind.__value__)
 ASSET_ROLE_KINDS = get_args(AssetRoleKind.__value__)
 PIXEL_REPRESENTATION_KINDS = get_args(PixelRepresentationKind.__value__)
 
-# Master eligibility is derived from an Image's role and frame type. It is not
-# persisted as a second, independently mutable classification.
-
 
 def is_master_role_allowed(declared_media_type: AssetMediaType, declared_asset_role: AssetRoleKind) -> bool:
-    """Check whether an asset role is valid for its media type.
+    """Allow the master role only on images, independently of the declared frame type.
 
     Args:
         declared_media_type: Media kind assigned to the asset.

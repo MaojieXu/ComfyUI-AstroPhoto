@@ -68,7 +68,7 @@ def test_excessive_nesting_is_rejected_as_value_error():
         decode_json_object(deeply_nested_json_bytes)
 
 
-def test_utf8_object_content_round_trips_without_reencoding_errors():
+def test_utf8_object_decoding_preserves_unicode_characters():
     encoded_utf8_object_bytes = b'{"label":"caf\xc3\xa9","symbol":"\xe2\x98\xbe"}'
 
     assert decode_json_object(encoded_utf8_object_bytes) == {

@@ -83,7 +83,6 @@ def create_isolated_media_environment(
         managed_media_paths=managed_media_paths,
         media_operation_runner=inline_media_runner,
         media_runtime_settings=runtime_media_settings,
-        application_runtime_id="bench",
     )
     return IsolatedMediaEnvironment(
         benchmark_database_manager,

@@ -1,10 +1,12 @@
 """Disposable working files and staged node results within one node cache directory."""
 
+import os
+import stat
 from pathlib import Path
 
 from ...core.filesystem.operations import rename_without_replacement
-from ...core.filesystem.paths import join_storage_key, resolve_checked_path
-from .cache import _resolve_owned_cache_paths, encode_cache_label, remove_cache_tree
+from ...core.filesystem.paths import inspect_storage_key, join_storage_key, resolve_checked_path
+from .cache import encode_cache_label, remove_cache_tree, resolve_owned_cache_paths, validate_cache_membership
 
 
 def _remove_empty_cache_directories(
@@ -17,11 +19,7 @@ def _remove_empty_cache_directories(
         starting_cache_directory: Lowest cache directory to remove when empty.
         owning_cache_directory: Node cache root retained even when it becomes empty.
     """
-    resolved_owner_directory, current_cache_directory = _resolve_owned_cache_paths(
-        owning_cache_directory,
-        starting_cache_directory,
-        minimum_relative_depth=1,
-    )
+    resolved_owner_directory, current_cache_directory = resolve_owned_cache_paths(owning_cache_directory, starting_cache_directory)
     while current_cache_directory != resolved_owner_directory:
         resolved_empty_directory = resolve_checked_path(current_cache_directory)
         try:
@@ -53,16 +51,10 @@ class NodeWorkingFileStore:
             Working-file path nested below this store's node cache directory.
         """
         encoded_port_label = encode_cache_label(result_port_name)
-        working_file_path = join_storage_key(
+        return join_storage_key(
             self.node_cache_directory,
             f"working/{node_result_generation}/{encoded_port_label}.fits",
         )
-        _, working_file_path = _resolve_owned_cache_paths(
-            self.node_cache_directory,
-            working_file_path,
-            minimum_relative_depth=1,
-        )
-        return working_file_path
 
     def allocate_working_stage_path(self, working_stage_token: int) -> Path:
         """Allocate one exclusive temporary location for a working-file conversion.
@@ -76,11 +68,6 @@ class NodeWorkingFileStore:
         working_stage_file_path = join_storage_key(
             self.node_cache_directory,
             f"temp/working-{working_stage_token}/image.fits",
-        )
-        _, working_stage_file_path = _resolve_owned_cache_paths(
-            self.node_cache_directory,
-            working_stage_file_path,
-            minimum_relative_depth=1,
         )
         working_stage_file_path.parent.mkdir(parents=True)
         return working_stage_file_path
@@ -101,35 +88,24 @@ class NodeWorkingFileStore:
         Returns:
             Published reusable working-file path.
         """
-        _, resolved_source_file_path = _resolve_owned_cache_paths(
-            self.node_cache_directory,
-            source_file_path,
-            minimum_relative_depth=1,
-        )
+        _, resolved_source_file_path = resolve_owned_cache_paths(self.node_cache_directory, source_file_path)
         target_working_file_path = self.resolve_working_file_path(node_result_generation, result_port_name)
         target_working_file_path.parent.mkdir(parents=True, exist_ok=True)
         rename_without_replacement(resolved_source_file_path, target_working_file_path)
         return target_working_file_path
 
-    def _remove_working_entry(self, cache_entry_path: Path) -> Path:
-        """Remove one owned cache entry and return its resolved path.
+    def _remove_working_entry(self, cache_entry_path: Path) -> None:
+        """Remove an owned cache entry and prune its empty ancestors below the node.
 
         Args:
             cache_entry_path: File or directory nested below this node cache directory.
-
-        Returns:
-            Resolved path that was checked as owned before removal.
         """
-        _, resolved_cache_entry = _resolve_owned_cache_paths(
-            self.node_cache_directory,
-            cache_entry_path,
-            minimum_relative_depth=1,
-        )
+        _, resolved_cache_entry = resolve_owned_cache_paths(self.node_cache_directory, cache_entry_path)
         if resolved_cache_entry.is_file():
             resolved_cache_entry.unlink()
         elif resolved_cache_entry.exists():
             remove_cache_tree(self.node_cache_directory, resolved_cache_entry)
-        return resolved_cache_entry
+        _remove_empty_cache_directories(resolved_cache_entry.parent, self.node_cache_directory)
 
     def remove_working_file(self, node_result_generation: int, result_port_name: str) -> None:
         """Remove one reusable working file and its empty cache ancestors.
@@ -139,8 +115,7 @@ class NodeWorkingFileStore:
             result_port_name: Output port whose working file is removed.
         """
         target_working_file_path = self.resolve_working_file_path(node_result_generation, result_port_name)
-        removed_working_path = self._remove_working_entry(target_working_file_path)
-        _remove_empty_cache_directories(removed_working_path.parent, self.node_cache_directory)
+        self._remove_working_entry(target_working_file_path)
 
     def remove_working_stage(self, stage_file_path: Path) -> None:
         """Remove one owned conversion stage and its empty cache ancestors.
@@ -148,8 +123,7 @@ class NodeWorkingFileStore:
         Args:
             stage_file_path: Stage file nested below this store's node cache directory.
         """
-        removed_stage_path = self._remove_working_entry(stage_file_path)
-        _remove_empty_cache_directories(removed_stage_path.parent, self.node_cache_directory)
+        self._remove_working_entry(stage_file_path)
 
 
 class NodeResultStageStore:
@@ -162,12 +136,18 @@ class NodeResultStageStore:
             node_cache_directory: Node cache directory that owns staged and published results.
             stage_directory_path: Generation-specific staging directory nested below the node cache.
         """
-        self.node_cache_directory, self.stage_directory_path = _resolve_owned_cache_paths(
-            node_cache_directory,
-            stage_directory_path,
-            minimum_relative_depth=1,
-        )
-        self.port_relative_file_keys: dict[str, str] = {}
+        self.node_cache_directory, self.stage_directory_path = resolve_owned_cache_paths(node_cache_directory, stage_directory_path)
+        self.relative_file_keys_by_port: dict[str, str] = {}
+
+    def _inspect_staged_output(self, relative_file_key: str) -> tuple[Path, os.stat_result | None]:
+        """Check the output and every ancestor on each allocation or measurement.
+
+        Args:
+            relative_file_key: Output location relative to this stage's files directory.
+        """
+        output_file_path, output_file_stat = inspect_storage_key(self.stage_directory_path / "files", relative_file_key)
+        validate_cache_membership(self.node_cache_directory, output_file_path)
+        return output_file_path, output_file_stat
 
     def allocate_output_file_path(self, result_port_name: str, relative_file_key: str) -> Path:
         """Resolve one staged output path for a unique result port.
@@ -182,16 +162,11 @@ class NodeResultStageStore:
         Raises:
             ValueError: If the result port was already allocated for this stage.
         """
-        if result_port_name in self.port_relative_file_keys:
+        if result_port_name in self.relative_file_keys_by_port:
             raise ValueError("Duplicate result port")
-        output_file_path = join_storage_key(self.stage_directory_path / "files", relative_file_key)
-        _, output_file_path = _resolve_owned_cache_paths(
-            self.node_cache_directory,
-            output_file_path,
-            minimum_relative_depth=1,
-        )
+        output_file_path, _ = self._inspect_staged_output(relative_file_key)
         output_file_path.parent.mkdir(parents=True, exist_ok=True)
-        self.port_relative_file_keys[result_port_name] = relative_file_key
+        self.relative_file_keys_by_port[result_port_name] = relative_file_key
         return output_file_path
 
     def measure_staged_output_bytes(self) -> int:
@@ -200,19 +175,14 @@ class NodeResultStageStore:
         Returns:
             Total staged output size in bytes.
         """
-        if not self.port_relative_file_keys:
+        if not self.relative_file_keys_by_port:
             raise ValueError("No result ports")
         measured_output_bytes = 0
-        for relative_file_key in self.port_relative_file_keys.values():
-            output_file_path = join_storage_key(self.stage_directory_path / "files", relative_file_key)
-            _, output_file_path = _resolve_owned_cache_paths(
-                self.node_cache_directory,
-                output_file_path,
-                minimum_relative_depth=1,
-            )
-            if not output_file_path.is_file():
+        for relative_file_key in self.relative_file_keys_by_port.values():
+            _, output_file_stat = self._inspect_staged_output(relative_file_key)
+            if output_file_stat is None or not stat.S_ISREG(output_file_stat.st_mode):
                 raise ValueError("Missing result file")
-            measured_output_bytes += output_file_path.stat().st_size
+            measured_output_bytes += output_file_stat.st_size
         return measured_output_bytes
 
     def publish_staged_outputs(self, destination_directory_path: Path) -> None:
@@ -221,16 +191,12 @@ class NodeResultStageStore:
         Args:
             destination_directory_path: Node cache destination directory owned by the same node.
         """
-        _, resolved_destination_directory = _resolve_owned_cache_paths(
-            self.node_cache_directory,
-            destination_directory_path,
-            minimum_relative_depth=1,
-        )
+        _, resolved_destination_directory = resolve_owned_cache_paths(self.node_cache_directory, destination_directory_path)
         staged_files_directory = resolve_checked_path(self.stage_directory_path / "files")
         resolved_destination_directory.parent.mkdir(exist_ok=True)
         rename_without_replacement(staged_files_directory, resolved_destination_directory)
 
     def remove_staged_outputs(self) -> None:
-        """Remove unpublished staged outputs and their empty cache ancestors."""
+        """Remove the stage after publication or failure, including its empty ancestors."""
         remove_cache_tree(self.node_cache_directory, self.stage_directory_path)
         _remove_empty_cache_directories(self.stage_directory_path.parent, self.node_cache_directory)

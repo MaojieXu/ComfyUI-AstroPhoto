@@ -28,7 +28,9 @@
 
 ### 命名与辅助函数
 
-按[命名规范](standards/naming.md)组织路径、类、类型、函数和调用关系。运行 `uv run --no-sync python scripts/check_standards.py` 检查受管源码，语义、类型和例外仍须结合调用点核实。
+按[命名规范](standards/naming.md)组织路径、类、类型、函数和调用关系。运行 `..\..\.venv\Scripts\python.exe scripts/check_standards.py` 检查受管源码，语义、类型和例外仍须结合调用点核实。
+
+设计或修改 PostgreSQL 对象与 ORM 映射时遵循[数据库命名规范](standards/database-naming.md)。按[检查范围](standards/database-naming.md#自动检查与人工核实)区分源码检查、隔离库验证和人工核实。
 
 ### 文案归属
 
@@ -40,7 +42,7 @@
 | 工作台 | [前端词典](../src/frontend/src/i18n/locales/) 的 `en.json` 和 `zh.json` 提供界面文案 |
 | Software | 标题、端口、参数说明和详细帮助随[对应软件](modules/software.md#原生-image-节点设计)维护。宿主派生词典走现有生成入口 |
 
-运行 `uv run --no-sync python scripts/check_i18n.py` 检查资源和源码。语义、遗漏的英文提示和真实语言切换仍需针对消费者核实。内部日志、开发说明、TOML 英文注释和外部返回值不翻译。
+运行 `..\..\.venv\Scripts\python.exe scripts/check_i18n.py` 检查资源和源码。语义、遗漏的英文提示和真实语言切换仍需针对消费者核实。内部日志、开发说明、TOML 英文注释和外部返回值不翻译。
 
 ## 结构分析
 
@@ -64,34 +66,40 @@
 
 ## 环境初始化
 
-Windows 日常目录为 `ComfyUI/custom_nodes/ComfyUI_AstroPhoto`。宿主和项目各有自己的 `.venv`，本地均使用 Python 3.12。[.python-version](../.python-version) 指定项目默认版本，[pyproject.toml](../pyproject.toml) 定义支持范围和依赖，[uv.lock](../uv.lock) 锁定项目环境。CI 保留多版本验证。
+Windows 本地从 `ComfyUI/custom_nodes/<扩展目录>` 开发，运行、调试、测试和静态检查共用 `ComfyUI/.venv` 中的 Python 3.12。以下命令都从扩展根目录用原生 PowerShell 执行。编辑器选用 `..\..\.venv\Scripts\python.exe`。无需激活环境，不在扩展目录创建 `.venv`。
 
-在项目根用原生 PowerShell，无需激活环境。用 `Get-Command uv.exe` 核对独立安装的 Windows uv。若其他软件自带的 uv 排在前面，可仅在本次终端执行 `$env:Path = "$HOME\.local\bin;$env:Path"`，确认后再操作。不要将 `UV_PROJECT_ENVIRONMENT` 指向宿主，也不要用 WSL 管理此工作区。
+`Get-Command uv.exe` 应指向独立安装的 Windows uv。确认宿主的 `main.py`、`..\..\.venv\pyvenv.cfg` 与解释器属于同一份 ComfyUI。不要设置 `UV_PROJECT_ENVIRONMENT` 指向宿主。项目级 `uv run` 可能创建扩展环境，`uv sync` 或 `uv pip sync` 可能移除宿主或其他插件所需的包，本地均不使用。
 
-仅在获准初始化、恢复或更新依赖时执行相应安装步骤。锁文件过期时先核对声明，不自动改锁。前端版本与排障见[前端工程手册](../src/frontend/README.md)。
-
-```powershell
-uv sync --locked
-pnpm -C src/frontend install --frozen-lockfile
-```
-
-日常用 `uv run --no-sync`，缺包或解释器错误时停止相关验证并报告，不改用其他 Python、注入临时依赖或禁用 pytest 配置。前端依赖变更时同步 pnpm 锁文件。
-
-宿主目录不带版本号。运行版本查 `/system_stats`，源码版本查宿主 Git 标签及 `comfyui_version.py`。仅在明确要求时升级至官方最新稳定版，先核对本地修改、运行依赖和回退版本，升级后验证宿主、前端及扩展。启动不更新源码或安装依赖。迁移父目录后重建虚拟环境并核对数据根。
-
-ComfyUI 使用自己的 Python 环境和计算设备配置。扩展放在宿主的 `custom_nodes/ComfyUI_AstroPhoto/` 下。若宿主使用根目录中的 `.venv`，可从扩展根目录安装运行依赖。
+仅使用扩展时，按[安装说明](../README.md)安装运行依赖。开发机初次配置或依赖变化时，经授权再按以下步骤增量补齐。`dev` 组包含 pytest、Hypothesis、Ruff 和打包测试调用的 `comfy-cli`，无需发布扩展。
 
 ```powershell
-uv pip install --python ..\..\.venv\Scripts\python.exe -r requirements.txt
+$hostPython = '..\..\.venv\Scripts\python.exe'
+$installed = uv pip freeze --python $hostPython
+if ($LASTEXITCODE -ne 0 -or !$installed) { throw 'Check the ComfyUI environment.' }
+$installed | uv pip install --python $hostPython -c - -r requirements.txt --group dev --dry-run
 ```
 
-宿主解释器在其他位置时替换 `--python` 后的路径。只向宿主安装扩展的运行依赖，开发工具留在项目环境中。隔离测试也复用原 ComfyUI 的 `.venv`，隔离的是数据和测试扩展。不要复制运行依赖到临时 deps/，也不要将项目开发环境的 site-packages 注入宿主。
+先核对预检仅新增需要的包。`-c -` 将已安装版本作为约束，遇到冲突先查清阻塞项，不自动降级或升级。确认后在同一终端执行下列命令，任一步失败即停止。
+
+```powershell
+$installed | uv pip install --python $hostPython -c - -r requirements.txt --group dev
+uv pip check --python $hostPython
+..\..\.venv\Scripts\python.exe -m pytest --version
+```
+
+日常按[常用命令](#常用命令)直接调用宿主解释器。缺包或解释器错误时停止相关验证并报告，不切换系统 Python、Anaconda、WSL，不注入其他环境的包。隔离测试使用独立数据根、数据库和端口，保留原有的测试扩展与子进程隔离。
+
+[pyproject.toml](../pyproject.toml) 定义支持范围和依赖，[.python-version](../.python-version) 指定默认开发版本。CI 在独立检出中用 [uv.lock](../uv.lock) 复现依赖，另行验证干净安装、多版本和发行包。锁文件过期先核对声明，不将 CI 环境同步到宿主。
+
+前端使用独立的 pnpm 锁文件，仅获准初始化或更新依赖时运行 `pnpm -C src/frontend install --frozen-lockfile`。版本与排障见[前端工程手册](../src/frontend/README.md)。
+
+宿主目录不带版本号。运行版本查 `/system_stats`，源码版本查宿主 Git 标签及 `comfyui_version.py`。仅在明确要求时升级至官方最新稳定版，先核对本地修改、运行依赖和回退版本，升级后验证宿主、前端及扩展。启动不更新源码或安装依赖。迁移父目录后重新核对宿主解释器和数据根。
 
 ### 命名任务的 Windows 入口
 
 在原生 PowerShell、扩展根目录使用 [check_semantic_rename.ps1](../scripts/check_semantic_rename.ps1)。首次执行、恢复上下文、更换终端或工作目录后先运行 `-Check Environment`，核对输出的根目录、独立 uv、解释器及依赖结果。不要根据工具名或 PATH 首项猜测运行环境。
 
-脚本仅用 `$HOME\.local\bin\uv.exe` 和本扩展 `.venv\Scripts` 下的 Python 3.12、Ruff。预检拒绝 WSL、MSYS、外部虚拟环境、解释器覆盖及缺失的环境文件。检查时通过 `uv run --no-project --offline --no-python-downloads` 指定现有解释器和可执行文件，避免自动同步。pytest、Ruff 仍从仓库根读取项目配置。检查参数见[脚本入口](../scripts/check_semantic_rename.ps1)，协作按[契约与分工](#契约与分工)执行。
+脚本检查扩展配置、宿主的 `main.py` 与 `.venv`，用 `$HOME\.local\bin\uv.exe` 核对宿主包依赖，直接用宿主 Python 3.12 运行 pytest、Ruff 和命名检查。预检拒绝 WSL、MSYS、外部虚拟环境、解释器覆盖及缺失的环境文件。pytest、Ruff 仍从扩展根读取项目配置。检查参数见[脚本入口](../scripts/check_semantic_rename.ps1)，协作按[契约与分工](#契约与分工)执行。
 
 `ENV_BLOCKED` 时记录失败命令、退出码及缺失项，停止本次环境相关验证，不尝试修复。脚本只约束经它调用的命令，无法保护从其他终端直接执行的命令。依赖恢复仍按[环境初始化](#环境初始化)另行授权。
 
@@ -165,22 +173,24 @@ uv pip install --python ..\..\.venv\Scripts\python.exe -r requirements.txt
 
 ## 常用命令
 
-本地按需运行项目环境中的 Ruff，CI 独立检查。仓库不再维护 pre-commit 钩子配置。
+本地按需运行宿主环境中的 Ruff，CI 独立检查。仓库不再维护 pre-commit 钩子配置。
 
 | 目的 | 命令 |
 | --- | --- |
 | 检查 Python 锁文件 | `uv lock --check` |
-| Python 静态检查 | `uv run --no-sync python -m ruff check src tests scripts __init__.py` |
-| 命名与说明检查 | `uv run --no-sync python scripts/check_standards.py` |
+| Python 静态检查 | `..\..\.venv\Scripts\python.exe -m ruff check src tests scripts __init__.py` |
+| 命名与说明检查 | `..\..\.venv\Scripts\python.exe scripts/check_standards.py` |
 | 依赖和测试边界 | [架构检查](backend/architecture.md#架构检查) |
-| 公共 Python 测试 | `uv run --no-sync python -m pytest` |
-| 单个 Software 测试 | `uv run --no-sync python -m pytest src/astrophoto_software/basic_nodes/tests` |
+| 快速验证 | `..\..\.venv\Scripts\python.exe scripts/local_tests.py quick` |
+| 模块专项示例 | `..\..\.venv\Scripts\python.exe scripts/local_tests.py targeted assets` |
+| 预览全面回归范围 | `..\..\.venv\Scripts\python.exe scripts/local_tests.py full --plan` |
+| 单个 Software 测试 | `..\..\.venv\Scripts\python.exe scripts/ci_tests.py basic_nodes` |
 | 前端监听与单次构建 | `pnpm -C src/frontend watch` 或 `pnpm -C src/frontend build` |
 | 前端检查与测试 | 见[新版验证环境](testing/execution.md#新版前端测试环境)及[工程命令速查](../src/frontend/README.md#4-命令速查) |
 
 ### 测试分层与验证责任
 
-先按[测试所有权](testing.md#测试所有权)选择目录，再按验证目标选择用例。根目录 `uv run --no-sync python -m pytest` 的收集范围由 `testpaths` 决定，不包含各 Software 的独立测试、前端或真实宿主脚本。完整命令与 CI 范围见[测试规范](testing.md#运行与验证)。
+先按[测试所有权](testing.md#测试所有权)选择目录，再按[本地测试分级](testing.md#本地测试分级)确认范围。模块更新时同步[审查已有断言](testing/design.md#维护现有用例)。裸 pytest 的 `testpaths` 只覆盖公共 Python，用[本地分级入口](testing/execution.md#本地分级入口)统一安排专项或已获准的全面回归。
 
 ## 宿主验证
 
@@ -322,10 +332,11 @@ uv pip install --python ..\..\.venv\Scripts\python.exe -r requirements.txt
 
 | 脚本 | 职责与使用时机 |
 | --- | --- |
-| [ci_tests.py](../scripts/ci_tests.py) | 运行互补的 `core`、`business` 或完整 `all`，见[验证范围](testing/execution.md#ci-与验证结果) |
+| [local_tests.py](../scripts/local_tests.py)、[pytest_worker.py](../scripts/pytest_worker.py) | 本地按 C1～C3 选择范围、并行公共测试并汇总耗时，见[执行与核对](testing/execution.md#公共回归并行与核对) |
+| [ci_tests.py](../scripts/ci_tests.py) | 定义互补的 `core`、`business`、完整公共 `all` 和 Software 组，见[CI 范围](testing/execution.md#ci-与验证结果) |
 | [check_architecture.py](../scripts/check_architecture.py)、[check_i18n.py](../scripts/check_i18n.py) | 分别核对[依赖边界](backend/architecture.md)和[文案归属](#文案归属) |
 | [check_standards.py](../scripts/check_standards.py) | 按[命名规范](standards/naming.md)检查受管源码的名称、类型和职责说明 |
-| [release.py](../scripts/release.py) | 只在 `pyproject.toml` 维护直接依赖。依赖变化后由 uv 更新 `uv.lock`，用 `uv run --no-sync python scripts/release.py sync` 生成宿主用的 `requirements.txt`。构建与复核见[发行与安装](#发行与安装) |
+| [release.py](../scripts/release.py) | 只在 `pyproject.toml` 维护直接依赖。依赖变化后由 uv 更新 `uv.lock`，用 `..\..\.venv\Scripts\python.exe scripts/release.py sync` 生成宿主用的 `requirements.txt`。构建与复核见[发行与安装](#发行与安装) |
 | [start_astrophoto_dev_host.ps1](../scripts/start_astrophoto_dev_host.ps1) | 按[日常开发启动](#日常开发启动)启动 ComfyUI 并核对扩展和开发数据根 |
 
 业务实现放在 `src/`，测试与性能实验按[验证目标](testing.md#测试与性能评估)归类。一次性文件见[开发产物管理](#开发产物管理)。
@@ -335,9 +346,9 @@ uv pip install --python ..\..\.venv\Scripts\python.exe -r requirements.txt
 用户安装见[项目说明](../README.md)。项目版本在 [pyproject.toml](../pyproject.toml) 的 `project.version` 维护。首版发布前不随开发批次递增，运行时不读取项目元数据。发布前核对依赖、前端产物、节点翻译和[发行过滤规则](../.comfyignore)。
 
 ```powershell
-uv run --no-sync python scripts/release.py check
-uv run --no-sync python scripts/release.py registry
-uv run --no-sync python scripts/release.py artifacts --registry dist/registry.zip
+..\..\.venv\Scripts\python.exe scripts/release.py check
+..\..\.venv\Scripts\python.exe scripts/release.py registry
+..\..\.venv\Scripts\python.exe scripts/release.py artifacts --registry dist/registry.zip
 ```
 
 [发行脚本](../scripts/release.py) 的三个检查入口各有用途。

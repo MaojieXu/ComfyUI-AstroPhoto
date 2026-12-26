@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import MISSING, BaseModel
+from pydantic_core import PydanticCustomError
 
 from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError, OperationFailureEvidence
@@ -20,6 +21,42 @@ if TYPE_CHECKING:
     from ...services import LibraryServiceRegistry
 
 NAME_RESOLUTION_FAILURES = frozenset({"equipment_name_not_found", "setup_name_not_found"})
+
+
+def is_live_workflow_available(application_runtime_owner: AstroPhotoApplication[LibraryServiceRegistry]) -> bool:
+    """Check current host trust and admission for an already bound workflow bridge.
+
+    Args:
+        application_runtime_owner: Application owning the open canvas and preview operations.
+    """
+    return (
+        application_runtime_owner.application_runtime_context.is_trusted_local_host and not application_runtime_owner.is_stopping_requests
+    )
+
+
+def validate_read_selector(
+    target_resource_identifier: int | MISSING,
+    target_resource_name: str | MISSING,
+    *,
+    identifier_field_name: Literal["asset_id", "id"],
+) -> None:
+    """Require one read selector and report the caller's public field names.
+
+    Args:
+        target_resource_identifier: Submitted resource ID, if present.
+        target_resource_name: Submitted exact resource name, if present.
+        identifier_field_name: Public ID field declared by the operation.
+
+    Raises:
+        PydanticCustomError: If both selectors or neither selector were supplied.
+    """
+    if (target_resource_identifier is MISSING) == (target_resource_name is MISSING):
+        validation_reason_code = "target_required" if target_resource_identifier is MISSING else "target_exclusive"
+        raise PydanticCustomError(
+            validation_reason_code,
+            f"Provide exactly one of {identifier_field_name} or name",
+            {"related_fields": (identifier_field_name, "name")},
+        )
 
 
 def construct_storage_operation[T: ProtocolInputModel](
@@ -74,8 +111,9 @@ def construct_storage_operation[T: ProtocolInputModel](
         operation_execution_callback=run_storage_operation,
         is_read_only=is_read_only,
         operation_visibility_predicate=operation_visibility_predicate,
-        operation_allowed_predicate=lambda: application_runtime_owner.application_runtime_context.is_trusted_local_host
-        and operation_permission_predicate(),
+        operation_allowed_predicate=lambda: (
+            application_runtime_owner.application_runtime_context.is_trusted_local_host and operation_permission_predicate()
+        ),
     )
 
 

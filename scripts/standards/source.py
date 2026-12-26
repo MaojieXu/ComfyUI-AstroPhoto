@@ -4,9 +4,23 @@ import ast
 import re
 from pathlib import PurePosixPath
 
+from .contracts import ENVIRONMENT_KEY, SYSTEM_KEYS, check_dynamic_names, check_model_fields, check_protocol_call, module_exports, port_name
+from .database import check_database_class, class_fields
 from .diagnostics import Diagnostic
 from .inference import UNKNOWN, Fact, ScopeFacts
-from .naming import SNAKE, binding_issues, check_binding_name, check_callable_name, check_type_name, split_identifier_words, word_issues
+from .naming import (
+    PATH_HINTS,
+    SNAKE,
+    STREAM_HINTS,
+    UPPER,
+    binding_issues,
+    check_binding_name,
+    check_callable_name,
+    check_type_name,
+    split_identifier_words,
+    word_issues,
+)
+from .types import annotation_bindings, check_type_binding, direct_result
 
 # Only imported external owners qualify. Values are externally named keyword parameters.
 EXTERNAL_METHODS = {
@@ -74,6 +88,50 @@ def leaf(node):
     return expression_name(node).rsplit(".", 1)[-1]
 
 
+def file_resource_roles(annotation, facts):
+    """Collect direct union alternatives without treating container elements as inputs."""
+    if isinstance(annotation, ast.BinOp) and isinstance(annotation.op, ast.BitOr):
+        return file_resource_roles(annotation.left, facts) | file_resource_roles(annotation.right, facts)
+    if isinstance(annotation, ast.Constant):
+        if annotation.value is None:
+            return set()
+        if isinstance(annotation.value, str):
+            try:
+                parsed = ast.parse(annotation.value, mode="eval").body
+            except (SyntaxError, ValueError):
+                return {"other"}
+            if not isinstance(parsed, ast.Constant):
+                return file_resource_roles(parsed, facts)
+    if isinstance(annotation, ast.Subscript):
+        wrapper = facts.qualified(annotation.value)
+        if wrapper in {"Union", "typing.Union"} and isinstance(annotation.slice, ast.Tuple):
+            return set().union(*(file_resource_roles(member, facts) for member in annotation.slice.elts))
+        if wrapper in {"Optional", "typing.Optional", "Final", "typing.Final", "ClassVar", "typing.ClassVar"}:
+            return file_resource_roles(annotation.slice, facts)
+        if wrapper in {"Annotated", "typing.Annotated"} and isinstance(annotation.slice, ast.Tuple) and annotation.slice.elts:
+            return file_resource_roles(annotation.slice.elts[0], facts)
+        annotation = annotation.value
+    target = facts.qualified(annotation)
+    module, _, resource = target.rpartition(".")
+    if module in {"", "pathlib", "os"} and resource in PATH_HINTS:
+        return {"path"}
+    if module in {"", "typing", "io"} and resource in STREAM_HINTS:
+        return {"stream"}
+    return {"other"}
+
+
+def exception_binding_hint(node, parent, facts):
+    """Recognize caught exceptions and the exception information yielded by pytest."""
+    if isinstance(node, ast.ExceptHandler):
+        return "BaseException"
+    if isinstance(parent, ast.withitem) and parent.optional_vars is node and isinstance(parent.context_expr, ast.Call):
+        factory = parent.context_expr.func
+        root = expression_name(factory).split(".", 1)[0]
+        if facts.lookup(root).role == "import" and facts.qualified(factory) in {"pytest.raises", "pytest.RaisesExc", "pytest.RaisesGroup"}:
+            return "ExceptionInfo"
+    return ""
+
+
 def binding_hint(annotation, value):
     """Distinguish file paths, actual predicates and collection roles."""
     if isinstance(annotation, ast.Constant) and isinstance(annotation.value, str):
@@ -123,6 +181,8 @@ class SourceInspector(ast.NodeVisitor):
         self.stack = []
         self.facts = ScopeFacts()
         self.methods = {}
+        self.exports = module_exports(tree)
+        self.annotation_names = annotation_bindings(tree)
         self.diagnostics = list(check_source_path(path))
         self.testing = "tests" in PurePosixPath(path).parts
         self.parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
@@ -178,16 +238,17 @@ class SourceInspector(ast.NodeVisitor):
 
     def visit_ClassDef(self, node):
         bases = [leaf(base) for base in node.bases]
+        fields = {target.id: value for target, value in class_fields(node)}
         kind = "class"
         if any(b.endswith(("Error", "Exception")) or b == "BaseException" for b in bases):
             kind = "exception"
         elif set(bases) & {"Enum", "IntEnum", "StrEnum", "Flag", "IntFlag"}:
             kind = "enum"
-        elif "TypedDict" in bases:
+        elif any(self.facts.qualified(base).split(".")[-1] == "TypedDict" for base in node.bases):
             kind = "record"
-        elif "Protocol" in bases:
+        elif set(bases) & {"Protocol", "ABC"}:
             kind = "interface"
-        elif any(isinstance(child, ast.Assign) and any(leaf(t) == "__tablename__" for t in child.targets) for child in node.body):
+        elif "__tablename__" in fields:
             kind = "entity"
         methods = {}
         for base in node.bases:
@@ -200,6 +261,18 @@ class SourceInspector(ast.NodeVisitor):
         self.report(node, node.name, check_type_name(node.name, kind))
         for issue in word_issues(node.name):
             self.report(node, node.name, issue)
+        check_model_fields(node, self.facts, self.report)
+        if kind == "entity":
+            check_database_class(node, fields, self.facts, self.report)
+            mapped_columns = frozenset(
+                statement.target.id
+                for statement in node.body
+                if isinstance(statement, ast.AnnAssign)
+                and isinstance(statement.target, ast.Name)
+                and isinstance(statement.annotation, ast.Subscript)
+                and self.facts.qualified(statement.annotation.value) == "sqlalchemy.orm.Mapped"
+            )
+            self.facts.bind(node.name, Fact("mapped_class", origin=node.name, mapped_columns=mapped_columns))
         self.stack.append(node)
         self.facts.scopes.append({})
         self.check_type_parameters(node)
@@ -240,7 +313,16 @@ class SourceInspector(ast.NodeVisitor):
         elif method and {"property", "setter", "cached_property", "deleter"} & decorations:
             self.check_binding(node, name, "member", node.returns, None)
         elif external is None and not (entry or reserved):
-            self.report(node, name, check_callable_name(name, method=method, test=test, returns=binding_hint(node.returns, None)))
+            self.report(
+                node,
+                name,
+                check_callable_name(
+                    name,
+                    method=method,
+                    test=test,
+                    returns=binding_hint(node.returns, None) if node.returns else direct_result(node, self.facts),
+                ),
+            )
             if not test:
                 for issue in word_issues(name):
                     self.report(node, name, issue)
@@ -275,6 +357,8 @@ class SourceInspector(ast.NodeVisitor):
     visit_AsyncFunctionDef = visit_FunctionDef
 
     def check_binding(self, node, name, kind, annotation, value, owner=None):
+        if name in {"__slots__", "__all__"} and value is not None:
+            check_dynamic_names(name, value, self.facts, self.exports, self.report)
         if self.path == "__init__.py" and not self.stack and name == "WEB_DIRECTORY":
             return
         if (
@@ -284,20 +368,30 @@ class SourceInspector(ast.NodeVisitor):
         ):
             return
         fact = self.facts.infer(value)
-        if annotation and (fact == UNKNOWN or fact.origin == "literal"):
+        if isinstance(value, ast.Call) and (port := port_name(value, self.facts)) is not None:
+            fact = Fact("node_port", origin=port)
+        if annotation and (fact == UNKNOWN or (fact.origin == "literal" and fact.literal is None)):
             fact = self.facts.annotation(annotation)
+        hint = exception_binding_hint(node, self.parents.get(node), self.facts) or binding_hint(annotation, value)
         if kind in {"variable", "constant"} and owner is None:
             self.facts.bind(name, fact)
-        hint = binding_hint(annotation, value)
+        if isinstance(annotation, (ast.BinOp, ast.Subscript, ast.Constant)) and file_resource_roles(annotation, self.facts) == {
+            "path",
+            "stream",
+        }:
+            hint = "path|stream"
+        if annotation is None and (
+            fact.role == "sql_expression"
+            or (isinstance(value, ast.Call) and fact.role in {"bool", "array", "tensor", "numpy_reduction"})
+            or (isinstance(value, ast.Compare) and fact.role)
+            or (isinstance(value, (ast.BinOp, ast.AugAssign)) and fact.role == "bool")
+        ):
+            hint = fact.role
+        if annotation is None and fact.role == "sql_rows":
+            hint = "Sequence"
         if isinstance(value, ast.Lambda):
             hint = "Callable"
-        if hint == "TypeAlias":
-            self.report(node, name, check_type_name(name, "alias"))
-            for issue in word_issues(name):
-                self.report(node, name, issue)
-            return
-        if hint in {"TypeVar", "ParamSpec", "TypeVarTuple"}:
-            self.report(node, name, check_type_name(name, "generic"))
+        if check_type_binding(node, name, annotation, value, self.facts, self.annotation_names, self.report):
             return
         if kind == "enum_member":
             self.report(node, name, check_binding_name(name, kind))
@@ -305,11 +399,17 @@ class SourceInspector(ast.NodeVisitor):
         for issues in (word_issues(name), binding_issues(name, fact)):
             for issue in issues:
                 self.report(node, name, issue)
+        is_node_constant = False
         if isinstance(value, ast.Call):
             target = expression_name(value)
             if target.split(".")[0] in {"NodeParameterDescriptor", "NodeInputPort", "NodeOutputPort"} or hint == "HostNodeDefinition":
-                if not name.isupper():
-                    self.report(node, name, ("NAM005", "Node declarations are constants"))
+                is_node_constant = (
+                    not self.stack
+                    or isinstance(self.stack[-1], ast.ClassDef)
+                    or (isinstance(node, ast.Attribute) and expression_name(node.value) == "cls")
+                )
+                if is_node_constant and not UPPER.fullmatch(name):
+                    self.report(node, name, ("NAM005", "Module and class node declarations are constants"))
                 kind = "node"
         if kind == "constant":
             issue = check_binding_name(name, "constant", hint)
@@ -329,7 +429,7 @@ class SourceInspector(ast.NodeVisitor):
             kind = "mapping"
         elif hint == "Event":
             kind = "event"
-        if kind == "node" or name.isupper() and kind in {"collection", "mapping", "callback", "event"}:
+        if is_node_constant or name.isupper() and kind in {"collection", "mapping", "callback", "event"}:
             name_to_check = name.lower()
         else:
             name_to_check = name
@@ -339,22 +439,26 @@ class SourceInspector(ast.NodeVisitor):
         self.report(node, name, issue)
 
     def check_environment(self, node, key):
-        if (
-            isinstance(key, ast.Constant)
-            and isinstance(key.value, str)
-            and not re.fullmatch("ASTROPHOTO_[A-Z][A-Z0-9_]*", key.value)
-            and key.value != "LOCALAPPDATA"
-        ):
-            self.report(node, key.value, ("NAM020", "Use ASTROPHOTO_ for extension environment variables"))
+        name = self.facts.string(key)
+        if name is not None and name not in SYSTEM_KEYS and not ENVIRONMENT_KEY.fullmatch(name):
+            self.report(node, name, ("NAM020", "Use ASTROPHOTO_ for extension environment variables"))
 
     def visit_Call(self, node):
-        target = expression_name(node)
+        check_protocol_call(node, self.facts, self.report)
+        target = self.facts.qualified(node.func)
+        if target == "os.environ.update":
+            for argument in node.keywords:
+                if argument.arg:
+                    self.check_environment(argument, ast.Constant(value=argument.arg))
         if node.args:
             label = node.args[0]
-            if target in {"os.getenv", "os.environ.get", "os.environ.setdefault", "getenv"}:
+            if target in {"os.getenv", "os.putenv", "os.unsetenv", "os.environ.get", "os.environ.setdefault", "os.environ.pop", "getenv"}:
                 self.check_environment(node, label)
+            if target == "os.environ.update" and isinstance(label, ast.Dict):
+                for key in label.keys:
+                    self.check_environment(node, key)
             if (
-                target in {"logging.getLogger", "get_module_logger"}
+                (target == "logging.getLogger" or expression_name(node.func) == "get_module_logger")
                 and isinstance(label, ast.Constant)
                 and isinstance(label.value, str)
                 and not self.testing
@@ -393,11 +497,11 @@ class SourceInspector(ast.NodeVisitor):
     visit_MatchStar = visit_MatchAs
 
     def visit_AugAssign(self, node):
-        self.visit_target(node.target)
+        self.visit_target(node.target, value=node if isinstance(node.target, ast.Name) else None)
         self.generic_visit(node)
 
     def visit_Subscript(self, node):
-        if expression_name(node.value) == "os.environ":
+        if self.facts.qualified(node.value) == "os.environ":
             self.check_environment(node, node.slice)
         self.generic_visit(node)
 
@@ -410,6 +514,9 @@ class SourceInspector(ast.NodeVisitor):
             self.visit_target(target.value)
             return
         if isinstance(target, ast.Attribute):
+            if target.attr == "__name__" and (generated := self.facts.string(value)) is not None:
+                if not generated.isidentifier():
+                    self.report(target, generated, ("API004", "Generated names must be identifiers"))
             if expression_name(target.value) not in {"self", "cls"}:
                 return
             for index in reversed(range(len(self.stack))):
@@ -443,6 +550,22 @@ class SourceInspector(ast.NodeVisitor):
         self.visit_target(node.target, node.annotation, node.value)
         self.generic_visit(node)
 
+    def is_algorithm_binding(self, node, parent):
+        iterator = parent.iter
+        if isinstance(iterator, ast.Call) and self.facts.qualified(iterator.func) == "range":
+            return True
+        if node.id not in {"x", "y", "z"}:
+            return False
+        if isinstance(parent.target, (ast.List, ast.Tuple)):
+            return True
+        # A scalar consumed directly by a known math function is a mathematical operand.
+        expression = getattr(self.parents.get(parent), "elt", None)
+        return (
+            isinstance(expression, ast.Call)
+            and self.facts.qualified(expression.func).startswith("math.")
+            and any(isinstance(arg, ast.Name) and arg.id == node.id for arg in expression.args)
+        )
+
     def visit_Name(self, node):
         if isinstance(node.ctx, ast.Store) and isinstance(
             self.parents.get(node),
@@ -453,10 +576,15 @@ class SourceInspector(ast.NodeVisitor):
                 parent = self.parents.get(parent)
             if not isinstance(parent, (ast.Assign, ast.AnnAssign)):
                 if len(node.id) == 1 and node.id in {"i", "j", "k", "x", "y", "z"} and isinstance(parent, (ast.For, ast.comprehension)):
+                    if self.is_algorithm_binding(node, parent):
+                        self.facts.bind(node.id, UNKNOWN)
+                        return
+                    self.report(node, node.id, ("NAM027", "Distinguish the business position or member from an algorithm index"))
+                    self.facts.bind(node.id, UNKNOWN)
                     return
                 if isinstance(parent, ast.withitem) and parent.optional_vars is node:
                     context = parent.context_expr
-                    if self.facts.infer(context).role in {"stream", "session"}:
+                    if self.facts.infer(context).role in {"stream", "session", "connection", "transaction"}:
                         self.visit_target(node, value=context)
                         return
                 self.visit_target(node)

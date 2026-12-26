@@ -39,6 +39,7 @@ from .request import (
 from .response import ResponseStatusSelector, build_json_response, encode_json_result
 
 HTTP_API_BASE_PATH = f"/astrophoto/v{HTTP_API_VERSION}"
+_ROUTE_PARAMETER_PATTERN = re.compile(r"\{\w+\}")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -60,6 +61,14 @@ class JsonHttpRouteDefinition:
     is_body_required: bool = False
     maximum_body_byte_count: int = DEFAULT_JSON_LIMIT_BYTES
     is_poll_request: bool = False
+
+
+library_media_route_factory = partial(
+    JsonHttpRouteDefinition,
+    request_access_policy=RequestAccessPolicy.LIBRARY,
+    browser_target_kind=BrowserTargetKind.STORAGE,
+    storage_request_scope=RequestStorageScope.STORAGE,
+)
 
 
 @dataclass(slots=True)
@@ -201,14 +210,14 @@ def _build_json_route_handler(
                 request_correlation_id,
             ) as http_request_context:
                 validated_http_input = await asyncio.to_thread(parse_request_data, http_request_data)
-                route_action_result = http_route_definition.route_action_callback(http_request_context, validated_http_input)
-                if not inspect.isawaitable(route_action_result):
+                pending_route_action = http_route_definition.route_action_callback(http_request_context, validated_http_input)
+                if not inspect.isawaitable(pending_route_action):
                     raise TypeError("Async endpoint returned a non-awaitable")
-                awaited_action_value = await route_action_result
+                route_action_result = await pending_route_action
                 encoded_json_response = await run_blocking_work(
                     partial(
                         encode_json_result,
-                        awaited_action_value,
+                        route_action_result,
                         response_model_adapter,
                         http_route_definition.success_status_code,
                         request_correlation_id,
@@ -383,9 +392,9 @@ def register_http_routes(
     Returns:
         Runtime context owning the registered route batch.
     """
-    owned_route_keys = set()
+    occupied_route_patterns = set()
     previous_runtime_context = None
-    registered_route_keys = set()
+    registered_astrophoto_routes = set()
     route_validation_dispatcher = web.UrlDispatcher()
     for existing_route_definition in host_route_table:
         if not isinstance(existing_route_definition, web.RouteDef):
@@ -395,11 +404,11 @@ def register_http_routes(
             if previous_runtime_context is not None and registered_runtime_owner is not previous_runtime_context:
                 raise RuntimeError("Conflicting AstroPhoto runtimes")
             previous_runtime_context = registered_runtime_owner
-            registered_route_keys.add((existing_route_definition.method, existing_route_definition.path))
-        existing_route_pattern = re.sub(r"\{\w+\}", "{}", existing_route_definition.path)
-        owned_route_keys.add((existing_route_definition.method, existing_route_pattern))
+            registered_astrophoto_routes.add((existing_route_definition.method, existing_route_definition.path))
+        existing_route_pattern = _ROUTE_PARAMETER_PATTERN.sub("{}", existing_route_definition.path)
+        occupied_route_patterns.add((existing_route_definition.method, existing_route_pattern))
         if existing_route_pattern.startswith("/api" + HTTP_API_BASE_PATH + "/"):
-            owned_route_keys.add(
+            occupied_route_patterns.add(
                 (
                     existing_route_definition.method,
                     existing_route_pattern.removeprefix("/api"),
@@ -413,7 +422,7 @@ def register_http_routes(
             )
             for http_route_definition in http_route_definitions
         }
-        if len(registered_route_keys) != len(http_route_definitions) or registered_route_keys != expected_route_keys:
+        if len(registered_astrophoto_routes) != len(http_route_definitions) or registered_astrophoto_routes != expected_route_keys:
             raise RuntimeError("The registered AstroPhoto route set differs")
         return previous_runtime_context
 
@@ -427,18 +436,18 @@ def register_http_routes(
         ):
             raise ValueError("Expected an HTTP method and relative route path")
         registered_route_path = HTTP_API_BASE_PATH + http_route_definition.route_path_template
-        registered_route_pattern = re.sub(r"\{\w+\}", "{}", registered_route_path)
+        registered_route_pattern = _ROUTE_PARAMETER_PATTERN.sub("{}", registered_route_path)
         registered_route_key = (
             http_route_definition.http_method_name,
             registered_route_pattern,
         )
         if (
-            registered_route_key in owned_route_keys
-            or ("*", registered_route_pattern) in owned_route_keys
-            or (http_route_definition.http_method_name == "GET" and ("HEAD", registered_route_pattern) in owned_route_keys)
+            registered_route_key in occupied_route_patterns
+            or ("*", registered_route_pattern) in occupied_route_patterns
+            or (http_route_definition.http_method_name == "GET" and ("HEAD", registered_route_pattern) in occupied_route_patterns)
         ):
             raise RuntimeError(f"Another handler already owns {registered_route_path}")
-        owned_route_keys.add(registered_route_key)
+        occupied_route_patterns.add(registered_route_key)
         pending_route_handlers.append(
             (
                 http_route_definition.http_method_name,

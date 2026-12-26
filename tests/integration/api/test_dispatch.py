@@ -59,7 +59,7 @@ def test_smaller_json_budget_applies_to_fixed_and_chunked_body(
     expected_status_code,
 ):
     """Apply the stricter host or route JSON byte budget to both body forms."""
-    save_action_values = []
+    saved_sample_counts = []
 
     def save_json_value(http_request_context, validated_http_input):
         """Record one validated JSON value and return a count response.
@@ -71,7 +71,7 @@ def test_smaller_json_budget_applies_to_fixed_and_chunked_body(
         Returns:
             Aggregate count response acknowledging the action once.
         """
-        save_action_values.append(validated_http_input.validated_body_input.sample_value_count)
+        saved_sample_counts.append(validated_http_input.validated_body_input.sample_value_count)
         return AggregateCountResponse(count=1)
 
     async def generate_json_chunks():
@@ -104,7 +104,7 @@ def test_smaller_json_budget_applies_to_fixed_and_chunked_body(
                     data=request_body_value,
                 )
                 assert budget_http_response.status == expected_status_code
-            assert save_action_values == ([1, 1] if expected_status_code == 200 else [])
+            assert saved_sample_counts == ([1, 1] if expected_status_code == 200 else [])
 
     asyncio.run(verify_smaller_json_budget())
 
@@ -175,11 +175,11 @@ def test_file_error_mapping_preserves_lease_and_never_retries(
 
 def test_sync_wrapper_cannot_report_success_for_an_unawaited_delete():
     """Reject a synchronous handler that returns an un-awaited coroutine."""
-    remove_action_values = []
+    delete_action_events = []
 
     async def remove_async_value(http_request_context, validated_http_input):
         """Record one asynchronous delete action."""
-        remove_action_values.append("removed")
+        delete_action_events.append("removed")
 
     async def verify_unawaited_delete_rejection():
         """Compare wrapped and direct asynchronous delete handlers."""
@@ -202,9 +202,9 @@ def test_sync_wrapper_cannot_report_success_for_an_unawaited_delete():
         ]
         async with create_route_test_client(*http_route_definitions) as http_test_client:
             assert (await http_test_client.delete(HTTP_API_BASE_PATH + "/wrapped")).status == 500
-            assert not remove_action_values
+            assert not delete_action_events
             assert (await http_test_client.delete(HTTP_API_BASE_PATH + "/async")).status == 204
-            assert remove_action_values == ["removed"]
+            assert delete_action_events == ["removed"]
 
     asyncio.run(verify_unawaited_delete_rejection())
 
@@ -216,7 +216,7 @@ def test_authorization_precedes_json_and_chunked_budget_precedes_action():
         """Exercise denied, oversized, invalid, and valid JSON requests."""
         save_action_records = []
 
-        def save_chunked_value(http_request_context, validated_http_input):
+        def record_worker_sample_count(http_request_context, validated_http_input):
             """Record the worker thread and value for one valid JSON action.
 
             Args:
@@ -238,7 +238,7 @@ def test_authorization_precedes_json_and_chunked_budget_precedes_action():
         protected_json_route = JsonHttpRouteDefinition(
             http_method_name="POST",
             route_path_template="/save",
-            route_action_callback=save_chunked_value,
+            route_action_callback=record_worker_sample_count,
             request_access_policy=RequestAccessPolicy.LIBRARY,
             caller_access_kind=CallerAccessKind.AGENT,
             response_output_model=AggregateCountResponse,
@@ -492,7 +492,7 @@ def test_cached_bodies_respect_route_budget_and_do_not_disappear():
     async def verify_cached_body_budgets():
         """Submit cached bodies at zero and twenty-four byte route limits."""
         cached_http_application = web.Application(middlewares=[cache_request_body])
-        save_action_records = []
+        saved_cached_sample_counts = []
 
         def save_cached_value(http_request_context, validated_http_input):
             """Record one cached body value and return the same count.
@@ -505,7 +505,7 @@ def test_cached_bodies_respect_route_budget_and_do_not_disappear():
                 Aggregate count response equal to the validated sample value.
             """
             sample_value_count = validated_http_input.validated_body_input.sample_value_count
-            save_action_records.append(sample_value_count)
+            saved_cached_sample_counts.append(sample_value_count)
             return AggregateCountResponse(count=sample_value_count)
 
         http_route_definitions = [
@@ -546,7 +546,7 @@ def test_cached_bodies_respect_route_budget_and_do_not_disappear():
                 data=b'{"sample_value_count":1}',
                 headers={"Content-Type": "application/json"},
             )
-            assert accepted_http_response.status == 200 and save_action_records == [1]
+            assert accepted_http_response.status == 200 and saved_cached_sample_counts == [1]
 
     asyncio.run(verify_cached_body_budgets())
 

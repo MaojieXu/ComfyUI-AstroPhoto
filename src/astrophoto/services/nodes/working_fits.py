@@ -1,6 +1,6 @@
 """Inspect and convert working FITS files for node execution and previews."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from math import isfinite
 from typing import Any
@@ -10,16 +10,26 @@ from astropy.io import fits
 from astropy.io.fits.header import Header
 from numpy.typing import NDArray
 
-from ...nodes import RectangleGeometryValue, SamplingPointValues
+from ...nodes import RectangleGeometryValue
+
+type FitsHeaderAlias = Header | Mapping[str, Any]
+type FitsImageHduAlias = fits.PrimaryHDU | fits.ImageHDU | fits.CompImageHDU
+
+_WORKING_SCRATCH_BYTES = 16 * 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
 class FitsSampleScaleProcessor:
-    """Hold the coefficients that convert stored FITS samples to display values."""
+    """Map stored FITS samples to working or display values."""
 
     sample_scale_factor: float
     sample_zero_offset: float
     sample_blank_value: int | None
+
+    @property
+    def is_identity_scale(self) -> bool:
+        """Return whether every stored sample passes through without scaling or blank masking."""
+        return self.sample_scale_factor == 1 and self.sample_zero_offset == 0 and self.sample_blank_value is None
 
     def apply_sample_scale(self, stored_sample_pixels: NDArray[numpy.generic]) -> NDArray[numpy.float64]:
         """Apply the sample transform using double precision.
@@ -46,27 +56,21 @@ class FitsSampleScaleProcessor:
             stored_sample_pixels: Stored FITS sample values to convert.
 
         Returns:
-            Float32 working pixels in the original array shape.
+            Float32 pixels in the original shape, reusing unscaled Float32 input.
         """
-        if self.sample_scale_factor == 1 and self.sample_zero_offset == 0 and self.sample_blank_value is None:
+        if self.is_identity_scale:
             return stored_sample_pixels.astype(numpy.float32, copy=False)
-        converted_float_pixels = numpy.empty(stored_sample_pixels.shape, dtype=numpy.float32)
-        working_row_count = max(
-            1,
-            (16 << 20) // (8 * stored_sample_pixels.shape[-1] * (stored_sample_pixels.shape[0] if stored_sample_pixels.ndim == 3 else 1)),
-        )
-        for row_start_index in range(0, stored_sample_pixels.shape[-2], working_row_count):
-            converted_float_pixels[..., row_start_index : row_start_index + working_row_count, :] = self.apply_sample_scale(
-                stored_sample_pixels[
-                    ...,
-                    row_start_index : row_start_index + working_row_count,
-                    :,
-                ]
-            )
-        return converted_float_pixels
+        converted_working_pixels = numpy.empty(stored_sample_pixels.shape, dtype=numpy.float32)
+        image_channel_count = stored_sample_pixels.shape[0] if stored_sample_pixels.ndim == 3 else 1
+        scratch_row_bytes = numpy.dtype(numpy.float64).itemsize * stored_sample_pixels.shape[-1] * image_channel_count
+        block_row_count = max(1, _WORKING_SCRATCH_BYTES // scratch_row_bytes)
+        for row_start_index in range(0, stored_sample_pixels.shape[-2], block_row_count):
+            block_row_slice = slice(row_start_index, row_start_index + block_row_count)
+            converted_working_pixels[..., block_row_slice, :] = self.apply_sample_scale(stored_sample_pixels[..., block_row_slice, :])
+        return converted_working_pixels
 
 
-def select_primary_image_hdu(opened_fits_hdus: Iterable[Any]) -> Any:
+def select_supported_image_hdu(opened_fits_hdus: Iterable[object]) -> FitsImageHduAlias:
     """Select the first non-empty mono or RGB image HDU.
 
     Args:
@@ -74,6 +78,9 @@ def select_primary_image_hdu(opened_fits_hdus: Iterable[Any]) -> Any:
 
     Returns:
         The first supported image HDU.
+
+    Raises:
+        ValueError: No non-empty mono or RGB image was found.
     """
     for opened_image_hdu in opened_fits_hdus:
         if isinstance(opened_image_hdu, (fits.PrimaryHDU, fits.ImageHDU, fits.CompImageHDU)):
@@ -85,22 +92,28 @@ def select_primary_image_hdu(opened_fits_hdus: Iterable[Any]) -> Any:
     raise ValueError("Expected a mono or RGB FITS image HDU")
 
 
+def has_top_down_rows(fits_header_values: FitsHeaderAlias) -> bool:
+    """Return whether the FITS header explicitly declares display-oriented rows."""
+    return str(fits_header_values.get("ROWORDER", "")).strip().upper() == "TOP-DOWN"
+
+
 def translate_display_rectangle(
-    display_rectangle_bounds: RectangleGeometryValue | None,
+    display_rectangle_bounds: RectangleGeometryValue,
     image_height_pixels: int,
-    fits_header_values: Header,
-) -> RectangleGeometryValue | None:
-    """Translate a displayed rectangle to storage rows using FITS row order.
+    *,
+    is_top_down: bool,
+) -> RectangleGeometryValue:
+    """Translate a displayed crop to the row order of the source image.
 
     Args:
-        display_rectangle_bounds: Rectangle in displayed pixel coordinates, or None.
+        display_rectangle_bounds: Left, top, width and height in displayed pixels.
         image_height_pixels: Image height in pixels.
-        fits_header_values: FITS header carrying the optional ROWORDER card.
+        is_top_down: Whether storage starts with the top display row.
 
     Returns:
         Equivalent rectangle in storage row coordinates.
     """
-    if display_rectangle_bounds is None or str(fits_header_values.get("ROWORDER", "")).strip().upper() == "TOP-DOWN":
+    if is_top_down:
         return display_rectangle_bounds
     (
         horizontal_start_pixels,
@@ -116,34 +129,8 @@ def translate_display_rectangle(
     )
 
 
-def translate_display_points(
-    display_point_values: SamplingPointValues | None,
-    image_height_pixels: int,
-    fits_header_values: Header,
-) -> SamplingPointValues | None:
-    """Translate displayed points to storage rows using FITS row order.
-
-    Args:
-        display_point_values: Points in displayed pixel coordinates, or None.
-        image_height_pixels: Image height in pixels.
-        fits_header_values: FITS header carrying the optional ROWORDER card.
-
-    Returns:
-        Equivalent points in storage row coordinates.
-    """
-    if not display_point_values or str(fits_header_values.get("ROWORDER", "")).strip().upper() == "TOP-DOWN":
-        return display_point_values
-    return tuple(
-        (
-            horizontal_pixel_value,
-            image_height_pixels - 1 - vertical_pixel_value,
-        )
-        for horizontal_pixel_value, vertical_pixel_value in display_point_values
-    )
-
-
 def build_fits_sample_scale(
-    fits_header_values: Any,
+    fits_header_values: FitsHeaderAlias,
     *,
     minimum_display_value: float = 0.0,
     sample_value_divisor: float = 1.0,
@@ -168,7 +155,7 @@ def build_fits_sample_scale(
     )
 
 
-def resolve_working_sample_divisor(fits_header_values: Any) -> float:
+def resolve_working_sample_divisor(fits_header_values: FitsHeaderAlias) -> float:
     """Normalize ordinary unsigned camera codes while preserving calibrated samples.
 
     Args:
@@ -187,18 +174,3 @@ def resolve_working_sample_divisor(fits_header_values: Any) -> float:
     if fits_header_values["BITPIX"] == 16 and sample_zero_offset == 32768:
         return 65535.0
     return 1.0
-
-
-def resolve_working_sample_scale(fits_header_values: Any) -> FitsSampleScaleProcessor:
-    """Select the working pixel transform for one FITS source encoding.
-
-    Args:
-        fits_header_values: FITS header or equivalent mapping.
-
-    Returns:
-        Working sample conversion coefficients.
-    """
-    return build_fits_sample_scale(
-        fits_header_values,
-        sample_value_divisor=resolve_working_sample_divisor(fits_header_values),
-    )

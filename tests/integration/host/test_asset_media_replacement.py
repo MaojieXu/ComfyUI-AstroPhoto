@@ -19,8 +19,8 @@ from astrophoto.mcp.registry import build_operation_catalog
 from astrophoto.mcp.server import create_mcp_server
 
 
-@pytest.mark.parametrize("use_agent_client", [False, True])
-def test_replacement_scopes_failed_unit_then_repairs_missing_file(tmp_path, use_agent_client):
+@pytest.mark.parametrize("should_use_mcp_client", [False, True])
+def test_replacement_scopes_failed_unit_then_repairs_missing_file(tmp_path, should_use_mcp_client):
     async def run_replacement_protocol_flow():
         """Complete replacement, missing-file repair, and version checks over one protocol."""
         source_frame_path = tmp_path / "first.fit"
@@ -86,7 +86,7 @@ def test_replacement_scopes_failed_unit_then_repairs_missing_file(tmp_path, use_
                                 return observed_operation_result
                             await asyncio.sleep(0.02)
 
-                if use_agent_client:
+                if should_use_mcp_client:
                     initial_import_plan = await invoke_mcp_operation(
                         "asset_import_preview",
                         media_type="image",
@@ -107,7 +107,7 @@ def test_replacement_scopes_failed_unit_then_repairs_missing_file(tmp_path, use_
                         },
                     )
                 source_frame_path.unlink()
-                if use_agent_client:
+                if should_use_mcp_client:
                     assert type(initial_import_plan["preview_id"]) is int
                     refreshed_import_plan = await invoke_mcp_operation(
                         "asset_import_plan",
@@ -141,7 +141,7 @@ def test_replacement_scopes_failed_unit_then_repairs_missing_file(tmp_path, use_
                     "operation_id": accepted_operation_identifier,
                     "unit_index": 0,
                 }
-                if use_agent_client:
+                if should_use_mcp_client:
                     replacement_import_plan = await invoke_mcp_operation(
                         "asset_import_preview",
                         media_type="image",
@@ -179,7 +179,7 @@ def test_replacement_scopes_failed_unit_then_repairs_missing_file(tmp_path, use_
                     "preview_id": replacement_import_plan["preview_id"],
                     "idempotency_key": "replace",
                 }
-                if use_agent_client:
+                if should_use_mcp_client:
                     resumed_operation_response = await invoke_mcp_operation(
                         "asset_import_retry",
                         operation_id=accepted_operation_identifier,
@@ -236,7 +236,7 @@ def test_replacement_scopes_failed_unit_then_repairs_missing_file(tmp_path, use_
                     Returns:
                         Structured impact response or accepted operation metadata.
                     """
-                    if use_agent_client:
+                    if should_use_mcp_client:
                         return await invoke_mcp_operation(
                             "asset_repair",
                             asset_id=created_asset_identifier,
@@ -259,7 +259,7 @@ def test_replacement_scopes_failed_unit_then_repairs_missing_file(tmp_path, use_
                     and str(tmp_path) not in str(repair_impact_response)
                 )
                 repair_request_body["confirmation"] = repair_impact_response["confirmation"]
-                assert type(repair_impact_response["confirmation"]) is (int if use_agent_client else str)
+                assert type(repair_impact_response["confirmation"]) is (int if should_use_mcp_client else str)
                 queued_repair_response = await request_managed_file_repair(202)
                 await wait_for_operation_completion(queued_repair_response["operation_id"], "completed")
                 numpy.testing.assert_array_equal(fits.getdata(managed_file_path), source_pixel_array)

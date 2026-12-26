@@ -57,17 +57,17 @@ def test_literal_search_on_new_reader_and_writer_connections(
 )
 @pytest.mark.parametrize("sort_direction_value", ["asc", "desc"])
 def test_stable_pages_under_tied_timestamps(
-    isolated_transaction_manager,
-    equipment_catalog_records,
+    equipment_query_catalog,
     profile_query_function,
     sort_field_value,
     expected_profile_names,
     sort_direction_value,
 ):
+    equipment_query_manager, _ = equipment_query_catalog
     ordered_profile_names = expected_profile_names[::-1] if sort_direction_value == "desc" else expected_profile_names
     after_page_cursor = None
     for expected_page_index, expected_profile_name in enumerate(ordered_profile_names):
-        with isolated_transaction_manager.open_read_session() as database_read_session:
+        with equipment_query_manager.open_read_session() as database_read_session:
             profile_page_result = profile_query_function(
                 database_read_session,
                 profile_sort_field=sort_field_value,
@@ -81,7 +81,7 @@ def test_stable_pages_under_tied_timestamps(
             assert profile_page_result.matched_record_count == len(ordered_profile_names)
             after_page_cursor = profile_page_result.next_page_cursor
             assert (after_page_cursor is None) == (expected_page_index == len(ordered_profile_names) - 1)
-    with isolated_transaction_manager.open_read_session() as database_read_session:
+    with equipment_query_manager.open_read_session() as database_read_session:
         exhausted_profile_page = profile_query_function(
             database_read_session,
             profile_sort_field=sort_field_value,
@@ -93,11 +93,9 @@ def test_stable_pages_under_tied_timestamps(
         assert exhausted_profile_page.next_page_cursor is None
 
 
-def test_exact_page_limit_returns_no_next_cursor(
-    isolated_transaction_manager,
-    equipment_catalog_records,
-):
-    with isolated_transaction_manager.open_read_session() as database_read_session:
+def test_exact_page_limit_returns_no_next_cursor(equipment_query_catalog):
+    equipment_query_manager, equipment_catalog_records = equipment_query_catalog
+    with equipment_query_manager.open_read_session() as database_read_session:
         exact_device_page = list_device_profile_page(
             database_read_session,
             profile_status_filter="active",
@@ -137,17 +135,17 @@ def test_exact_page_limit_returns_no_next_cursor(
     ],
 )
 def test_tied_cursor_resumes_after_filtered_out_record(
-    isolated_transaction_manager,
-    equipment_catalog_records,
+    equipment_query_catalog,
     sort_direction_value,
     excluded_record_id,
     expected_device_names,
 ):
+    equipment_query_manager, equipment_catalog_records = equipment_query_catalog
     tie_timestamp_cursor = (
         "2026-12-18T10:00:00.000000Z",
         excluded_record_id,
     )
-    with isolated_transaction_manager.open_read_session() as database_read_session:
+    with equipment_query_manager.open_read_session() as database_read_session:
         resumed_device_page = list_device_profile_page(
             database_read_session,
             profile_status_filter="active",
@@ -166,11 +164,9 @@ def test_tied_cursor_resumes_after_filtered_out_record(
         )
 
 
-def test_empty_filtered_page_returns_zero_count_and_no_cursor(
-    isolated_transaction_manager,
-    equipment_catalog_records,
-):
-    with isolated_transaction_manager.open_read_session() as database_read_session:
+def test_empty_filtered_page_returns_zero_count_and_no_cursor(equipment_query_catalog):
+    equipment_query_manager, _ = equipment_query_catalog
+    with equipment_query_manager.open_read_session() as database_read_session:
         empty_device_page = list_device_profile_page(database_read_session, search_keyword_text="missing-device")
         assert empty_device_page.page_item_records == []
         assert empty_device_page.matched_record_count == 0

@@ -1,7 +1,6 @@
-"""Resolve the equipment actually used by an import or asset edit in its own transaction."""
+"""Resolve equipment for imports and edits, recording first use in the caller's write transaction."""
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
 
 from pydantic import MISSING
 from sqlalchemy import select
@@ -12,6 +11,7 @@ from ...core.errors.exceptions import AstroPhotoError
 from ...database.connection.transactions import DatabaseTransactionManager
 from ...database.models import EquipmentProfileRecord, EquipmentSetupRecord
 from ...database.models.assets import MediaAssetRecord
+from ...database.models.base import generate_record_timestamp_utc
 from ...database.repositories.assets.equipment import load_equipment_basis
 from ...database.repositories.equipment.devices import get_devices_by_ids, get_devices_by_name_keys
 from ...domain.equipment import normalize_search_name_key
@@ -42,7 +42,7 @@ def resolve_equipment_names(
         filter_profile_names: Optional filter name or list of names.
 
     Returns:
-        Mapping of Public filter fields to resolved equipment identifiers.
+        Mapping of public filter fields to resolved equipment identifiers.
 
     Raises:
         AstroPhotoError: If a name is absent or names the wrong equipment role.
@@ -139,23 +139,23 @@ def _resolve_equipment_selection(
         AstroPhotoError: If selected equipment conflicts with roles, membership, status, or versions.
     """
 
-    def resolve_selected_value(pending_field_value: int | None | MISSING, previous_field_value: int | None) -> int | None:
+    def resolve_association_id(requested_association_id: int | None | MISSING, stored_association_id: int | None) -> int | None:
         """Return the requested field value or preserve the existing association.
 
         Args:
-            pending_field_value: Value supplied by the current import or patch.
-            previous_field_value: Stored association retained when the field is omitted.
+            requested_association_id: Identifier supplied by the current import or patch.
+            stored_association_id: Association retained when the field is omitted.
 
         Returns:
             Effective equipment identifier or ``None`` for an explicit detach.
         """
-        return previous_field_value if pending_field_value is MISSING else pending_field_value
+        return stored_association_id if requested_association_id is MISSING else requested_association_id
 
-    equipment_setup_identifier = resolve_selected_value(
+    equipment_setup_identifier = resolve_association_id(
         pending_asset_input.equipment_setup_id,
         managed_asset_record.equipment_setup_id if managed_asset_record else None,
     )
-    filter_equipment_identifier = resolve_selected_value(
+    filter_equipment_identifier = resolve_association_id(
         pending_asset_input.filter_profile_identifier,
         managed_asset_record.media_asset_filter_id if managed_asset_record else None,
     )
@@ -199,11 +199,11 @@ def _resolve_equipment_selection(
             for setup_member_record in selected_setup_members
         }
     else:
-        camera_equipment_identifier = resolve_selected_value(
+        camera_equipment_identifier = resolve_association_id(
             pending_asset_input.camera_profile_identifier,
             managed_asset_record.media_asset_camera_id if managed_asset_record else None,
         )
-        primary_optics_identifier = resolve_selected_value(
+        primary_optics_identifier = resolve_association_id(
             pending_asset_input.primary_optics_id,
             managed_asset_record.primary_optics_id if managed_asset_record else None,
         )
@@ -266,10 +266,7 @@ def _resolve_equipment_selection(
             if (
                 matched_device_profile is None
                 or matched_device_profile.equipment_profile_equipment_type != expected_equipment_role
-                or (
-                    not pending_asset_input.is_historical_capture
-                    and matched_device_profile.equipment_profile_status != "active"
-                )
+                or (not pending_asset_input.is_historical_capture and matched_device_profile.equipment_profile_status != "active")
             ):
                 raise AstroPhotoError(ApplicationErrorCode.EQUIPMENT_CONFLICT)
     return _EquipmentSelectionResult(
@@ -314,9 +311,7 @@ def capture_equipment_basis(
         selected_device_versions = [
             EquipmentDeviceVersionReference(
                 id=selected_equipment_identifier,
-                row_version=resolved_equipment_selection.device_profiles_by_identifier[
-                    selected_equipment_identifier
-                ].profile_row_version,
+                row_version=resolved_equipment_selection.device_profiles_by_identifier[selected_equipment_identifier].profile_row_version,
             )
             for selected_equipment_identifier in sorted(resolved_equipment_selection.member_positions_by_identifier)
         ]
@@ -332,13 +327,16 @@ def apply_equipment_change(
     database_write_session: Session,
     managed_asset_record: MediaAssetRecord,
     asset_patch_data: AssetMetadataPatchInput,
-) -> None:
+) -> bool:
     """Apply validated equipment associations and preserve historical snapshots.
 
     Args:
         database_write_session: Caller-owned write session updating the asset.
         managed_asset_record: Persistent asset whose associations and snapshot change.
         asset_patch_data: Validated patch containing requested association changes.
+
+    Returns:
+        Whether the resolved equipment IDs changed, including detaching the last device.
     """
     resolved_equipment_selection = _resolve_equipment_selection(
         database_write_session,
@@ -347,31 +345,31 @@ def apply_equipment_change(
         asset_patch_data.equipment_association_basis,
     )
     equipment_setup_record = resolved_equipment_selection.equipment_setup_record
-    current_equipment_tuple = (
+    current_association_ids = (
         managed_asset_record.media_asset_camera_id,
         managed_asset_record.primary_optics_id,
         managed_asset_record.media_asset_filter_id,
         managed_asset_record.equipment_setup_id,
     )
-    target_equipment_tuple = (
+    requested_association_ids = (
         resolved_equipment_selection.camera_equipment_identifier,
         resolved_equipment_selection.primary_optics_identifier,
         resolved_equipment_selection.filter_equipment_identifier,
         equipment_setup_record.equipment_profile_id if equipment_setup_record else None,
     )
-    if current_equipment_tuple == target_equipment_tuple:
-        return
+    if current_association_ids == requested_association_ids:
+        return False
     (
         managed_asset_record.media_asset_camera_id,
         managed_asset_record.primary_optics_id,
         managed_asset_record.media_asset_filter_id,
         managed_asset_record.equipment_setup_id,
-    ) = target_equipment_tuple
+    ) = requested_association_ids
     if not resolved_equipment_selection.member_positions_by_identifier:
         managed_asset_record.media_asset_equipment_snapshot = None
-        return
+        return True
 
-    recorded_timestamp_utc = datetime.now(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
+    first_use_timestamp_utc = generate_record_timestamp_utc()
     snapshot_member_records = []
     for selected_equipment_identifier, resolved_member_position in resolved_equipment_selection.member_positions_by_identifier.items():
         matched_device_profile = resolved_equipment_selection.device_profiles_by_identifier[selected_equipment_identifier]
@@ -387,7 +385,7 @@ def apply_equipment_change(
             snapshot_member_record["cfa_pattern"] = cfa_pattern_value
         snapshot_member_records.append(snapshot_member_record)
         if matched_device_profile.first_used_at_utc is None:
-            matched_device_profile.first_used_at_utc = recorded_timestamp_utc
+            matched_device_profile.first_used_at_utc = first_use_timestamp_utc
     managed_asset_record.media_asset_equipment_snapshot = {
         "setup": (
             {
@@ -401,4 +399,5 @@ def apply_equipment_change(
         "members": snapshot_member_records,
     }
     if equipment_setup_record is not None and equipment_setup_record.first_used_at_utc is None:
-        equipment_setup_record.first_used_at_utc = recorded_timestamp_utc
+        equipment_setup_record.first_used_at_utc = first_use_timestamp_utc
+    return True

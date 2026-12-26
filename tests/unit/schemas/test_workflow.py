@@ -66,6 +66,17 @@ def test_native_zero_is_valid_for_graph_nodes_but_not_canvas_ids():
             )
 
 
+def test_node_size_roundtrips_at_largest_browser_safe_identifier():
+    node_change_payload = {"canvas_id": 2**53 - 1, "node_id": 2**53 - 1, "size": [240.0, 120.0]}
+    validated_node_change = ChangeWorkflowNodeCommand.model_validate(node_change_payload)
+    assert validated_node_change.node_canvas_dimensions == [240.0, 120.0]
+    assert validated_node_change.model_dump(by_alias=True, exclude_unset=True) == node_change_payload
+    with pytest.raises(ValidationError):
+        ChangeWorkflowNodeCommand.model_validate({**node_change_payload, "size": [0, 120]})
+    with pytest.raises(ValidationError):
+        ChangeWorkflowNodeCommand.model_validate({**node_change_payload, "canvas_id": 2**53})
+
+
 def test_json_roundtrip_preserves_extensions_and_batch_alias():
     workflow_graph_payload = {
         "version": 0.4,

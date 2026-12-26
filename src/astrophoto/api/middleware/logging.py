@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from time import monotonic
 from uuid import uuid4
@@ -23,12 +24,12 @@ class HttpRequestLog:
     is_background_poll_request: bool
     logging_policy_settings: RuntimeLoggingSettings
     request_correlation_id: str = field(default_factory=lambda: str(uuid4()))
-    request_started_monotonic: float = field(default_factory=monotonic)
+    request_start_monotonic_seconds: float = field(default_factory=monotonic)
     response_http_status: int | None = None
     request_failure_error: AstroPhotoError | None = None
     is_request_cancelled: bool = False
 
-    def bind_trace_log_context(self, traceparent_header_value: str):
+    def bind_trace_log_context(self, traceparent_header_value: str) -> AbstractContextManager[None]:
         """Bind request and trace identifiers for structured child logs.
 
         Args:
@@ -50,7 +51,7 @@ class HttpRequestLog:
 
     async def finish_request_log(self) -> None:
         """Write or suppress the final structured request log record."""
-        request_duration_ms = (monotonic() - self.request_started_monotonic) * 1000
+        request_duration_ms = (monotonic() - self.request_start_monotonic_seconds) * 1000
         if self.is_request_cancelled:
             request_log_outcome = "cancelled"
         elif self.response_http_status in (401, 403):

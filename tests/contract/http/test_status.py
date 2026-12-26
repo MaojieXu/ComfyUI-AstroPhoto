@@ -4,6 +4,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
+import pytest
 from filelock import FileLock
 from tests.support.http import create_route_test_client
 from tests.support.probe import IsolatedProbeService, ProbeRecordOutput
@@ -214,14 +215,15 @@ def test_live_status_and_degraded_storage(tmp_path):
     asyncio.run(verify_live_and_degraded_status())
 
 
+@pytest.mark.usefixtures("runtime_without_database")
 def test_permissions_precede_identity_and_body(tmp_path):
     """Apply permissions before identity and body validation."""
 
     async def verify_permissions_before_identity_and_body():
         """Reject denied callers before identity or body errors are reported."""
         for is_trusted_local_host in (True, False):
-            bound_application_instance = _create_status_application(
-                tmp_path,
+            bound_application_instance = AstroPhotoApplication(
+                RuntimeAppSettings(library_root_path=tmp_path),
                 is_trusted_local_host=is_trusted_local_host,
             )
             async with _open_status_http_client(
@@ -390,12 +392,16 @@ def test_real_read_write_headers_and_two_databases(tmp_path):
     asyncio.run(verify_storage_identity_headers_and_two_databases())
 
 
+@pytest.mark.usefixtures("runtime_without_database")
 def test_injected_mcp_contract_only(tmp_path):
     """Expose MCP detail and retry routes only when a listener is injected."""
 
     async def verify_injected_mcp_route_contract():
         """Exercise MCP permission, body, retry, and status projection rules."""
-        bound_application_instance = _create_status_application(tmp_path)
+        bound_application_instance = AstroPhotoApplication(
+            RuntimeAppSettings(library_root_path=tmp_path),
+            is_trusted_local_host=True,
+        )
         await bound_application_instance.start_application_lifecycle()
         is_listener_running = False
         listener_retry_count = 0
@@ -583,12 +589,16 @@ def test_injected_mcp_contract_only(tmp_path):
     asyncio.run(verify_injected_mcp_route_contract())
 
 
+@pytest.mark.usefixtures("runtime_without_database")
 def test_starting_and_closed_snapshots_and_idle_listener(tmp_path, monkeypatch):
     """Expose starting and closed storage snapshots and an idle MCP listener."""
 
     async def verify_starting_closed_and_idle_snapshots():
         """Read status and idle MCP details across simulated storage states."""
-        bound_application_instance = _create_status_application(tmp_path)
+        bound_application_instance = AstroPhotoApplication(
+            RuntimeAppSettings(library_root_path=tmp_path),
+            is_trusted_local_host=True,
+        )
         await bound_application_instance.start_application_lifecycle()
         storage_lifecycle_state = "opening"
         monkeypatch.setattr(
@@ -615,7 +625,7 @@ def test_starting_and_closed_snapshots_and_idle_listener(tmp_path, monkeypatch):
                 listener_startup_error=None,
             )
 
-        async def retry_read_only_listener():
+        async def raise_on_unexpected_listener_retry():
             """Reject a retry call on this read-only status snapshot fixture."""
             raise AssertionError("Read-only snapshot")
 
@@ -627,7 +637,7 @@ def test_starting_and_closed_snapshots_and_idle_listener(tmp_path, monkeypatch):
                 ),
                 *build_mcp_routes(
                     read_mcp_detail_status,
-                    retry_read_only_listener,
+                    raise_on_unexpected_listener_retry,
                 ),
                 application_runtime_context=bound_application_instance.application_runtime_context,
             ) as http_test_client:

@@ -10,15 +10,12 @@ from astrophoto.nodes import (
     NodeOutputPort,
     NodeParameterDescriptor,
     NodePreviewComponent,
+    RectangleGeometryValue,
     RectangleSelectorControl,
     load_localized_node_catalog,
 )
 
-from ...environment import (
-    Float32ImageArray,
-    translate_display_rectangle,
-    validate_debayered_header,
-)
+from ...environment import Float32ImageArray, load_non_mosaic_image, translate_display_rectangle
 
 node_locale_catalog = load_localized_node_catalog(__file__)
 
@@ -42,9 +39,9 @@ CROP_NODE_PREVIEW_COMPONENT = NodePreviewComponent(
 
 def crop_image_rectangle(
     source_image_pixels: Float32ImageArray,
-    crop_rectangle_bounds: tuple[int, int, int, int] | None,
+    crop_rectangle_bounds: RectangleGeometryValue | None,
 ) -> Float32ImageArray:
-    """Crop an image to a display-oriented pixel rectangle.
+    """Crop an image to the rectangle in storage row order.
 
     Args:
         source_image_pixels: Float32 image samples to crop.
@@ -87,18 +84,13 @@ def run_crop_node(node_execution_context: NodeExecutionContext) -> None:
     Args:
         node_execution_context: Active node execution context with resolved inputs and outputs.
     """
-    source_image_pixels, source_fits_header = node_execution_context.software_environment_context.load_working_image(
-        node_execution_context[SOURCE_IMAGE_INPUT]
-    )
-    validate_debayered_header(source_fits_header)
-    display_crop_rectangle = translate_display_rectangle(
+    source_image_pixels, source_fits_header = load_non_mosaic_image(node_execution_context, SOURCE_IMAGE_INPUT)
+    storage_crop_rectangle = translate_display_rectangle(
         node_execution_context[CROP_RECTANGLE_PARAMETER],
         source_image_pixels.shape[-2],
         source_fits_header,
     )
-    cropped_image_pixels = crop_image_rectangle(
-        source_image_pixels, display_crop_rectangle
-    )
+    cropped_image_pixels = crop_image_rectangle(source_image_pixels, storage_crop_rectangle)
     output_fits_header = source_fits_header
     if cropped_image_pixels.shape != source_image_pixels.shape:
         output_fits_header = node_execution_context.software_environment_context.create_grid_header(

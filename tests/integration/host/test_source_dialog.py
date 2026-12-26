@@ -37,12 +37,12 @@ def build_fake_dialog_root(dialog_root_state: dict[str, bool]):
 def test_source_dialog_skips_tk_outside_windows(monkeypatch, dialog_source_kind):
     dialog_root_state = build_dialog_root_state()
 
-    def report_unexpected_tk_root_creation():
+    def raise_unexpected_tk_root_error():
         """Fail if the non-Windows path attempts to open a Tk root."""
         raise AssertionError("Tk must not be opened outside Windows")
 
     fake_tkinter_module = ModuleType("tkinter")
-    fake_tkinter_module.Tk = report_unexpected_tk_root_creation
+    fake_tkinter_module.Tk = raise_unexpected_tk_root_error
     fake_tkinter_module.filedialog = SimpleNamespace()
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setitem(sys.modules, "tkinter", fake_tkinter_module)
@@ -62,11 +62,11 @@ def test_source_dialog_reports_busy_while_lock_is_held(monkeypatch):
     dialog_root_state = build_dialog_root_state()
     fake_tkinter_module = ModuleType("tkinter")
 
-    def report_unexpected_tk_root_creation():
+    def raise_unexpected_tk_root_error():
         """Fail if a busy dialog attempts to open another Tk root."""
         raise AssertionError("Busy dialog must not open Tk")
 
-    fake_tkinter_module.Tk = report_unexpected_tk_root_creation
+    fake_tkinter_module.Tk = raise_unexpected_tk_root_error
     fake_tkinter_module.filedialog = SimpleNamespace()
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setitem(sys.modules, "tkinter", fake_tkinter_module)

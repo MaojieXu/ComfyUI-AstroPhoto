@@ -15,9 +15,11 @@ from astrophoto.nodes import (
     load_localized_node_catalog,
 )
 
-from ...environment import Float32ImageArray, validate_debayered_header
+from ...environment import Float32ImageArray, has_rgb_planes, load_non_mosaic_image
 
 node_locale_catalog = load_localized_node_catalog(__file__)
+
+_DEFAULT_BOX_SIZE_PIXELS = 128
 
 SOURCE_IMAGE_INPUT = NodeInputPort.create_image_input(
     "image", port_display_label=node_locale_catalog.inputs.image
@@ -25,7 +27,7 @@ SOURCE_IMAGE_INPUT = NodeInputPort.create_image_input(
 BACKGROUND_BOX_SIZE_PIXEL_PARAMETER = NodeParameterDescriptor.create_integer_parameter(
     "box_size",
     localized_help_record=node_locale_catalog.parameters.box_size,
-    default_parameter_value=128,
+    default_parameter_value=_DEFAULT_BOX_SIZE_PIXELS,
     minimum_allowed_value=16,
     maximum_allowed_value=512,
     parameter_step_increment=16,
@@ -64,13 +66,13 @@ def _estimate_background_plane(source_image_plane: Float32ImageArray, pixel_box_
 
 def compute_background_subtraction(
     source_image_pixels: Float32ImageArray,
-    pixel_box_limit_pixels: int = 128,
+    maximum_box_size_pixels: int = _DEFAULT_BOX_SIZE_PIXELS,
 ) -> tuple[Float32ImageArray, Float32ImageArray]:
     """Estimate and subtract a per-plane background model from an image.
 
     Args:
         source_image_pixels: Float32 grayscale or RGB image samples.
-        pixel_box_limit_pixels: Maximum background analysis box dimension in pixels.
+        maximum_box_size_pixels: Maximum height and width of a background mesh box in pixels.
 
     Returns:
         Background-subtracted image and estimated background image as float32 arrays.
@@ -80,26 +82,20 @@ def compute_background_subtraction(
     """
     if source_image_pixels.ndim == 2:
         source_image_planes = source_image_pixels[None, ...]
-    elif source_image_pixels.ndim == 3 and source_image_pixels.shape[0] == 3:
+    elif has_rgb_planes(source_image_pixels):
         source_image_planes = source_image_pixels
     else:
         raise ValueError(f"Background Extraction requires a grayscale or RGB image, received {source_image_pixels.shape}")
-    if pixel_box_limit_pixels < 1:
+    if maximum_box_size_pixels < 1:
         raise ValueError("Background Extraction box size must be positive")
     image_height_pixels, image_width_pixels = source_image_pixels.shape[-2:]
     background_box_dimensions = (
-        min(image_height_pixels, pixel_box_limit_pixels),
-        min(image_width_pixels, pixel_box_limit_pixels),
+        min(image_height_pixels, maximum_box_size_pixels),
+        min(image_width_pixels, maximum_box_size_pixels),
     )
     estimated_background_image = numpy.empty_like(source_image_pixels, dtype=numpy.float32)
-    background_model_planes = (
-        estimated_background_image[None, ...] if source_image_pixels.ndim == 2 else estimated_background_image
-    )
-    for source_image_plane, background_model_plane in zip(
-        source_image_planes,
-        background_model_planes,
-        strict=True,
-    ):
+    background_model_planes = estimated_background_image.reshape(source_image_planes.shape)
+    for source_image_plane, background_model_plane in zip(source_image_planes, background_model_planes, strict=True):
         background_model_plane[...] = _estimate_background_plane(source_image_plane, background_box_dimensions)
     background_subtracted_image = numpy.asarray(
         source_image_pixels - estimated_background_image,
@@ -114,10 +110,7 @@ def run_background_extraction_node(node_execution_context: NodeExecutionContext)
     Args:
         node_execution_context: Active node execution context with resolved inputs and outputs.
     """
-    source_image_pixels, source_fits_header = node_execution_context.software_environment_context.load_working_image(
-        node_execution_context[SOURCE_IMAGE_INPUT]
-    )
-    validate_debayered_header(source_fits_header)
+    source_image_pixels, source_fits_header = load_non_mosaic_image(node_execution_context, SOURCE_IMAGE_INPUT)
     background_subtracted_image, estimated_background_image = compute_background_subtraction(
         source_image_pixels,
         node_execution_context[BACKGROUND_BOX_SIZE_PIXEL_PARAMETER],

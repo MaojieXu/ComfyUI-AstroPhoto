@@ -6,10 +6,30 @@ from unittest.mock import patch
 import pytest
 
 from astrophoto.storage.nodes.cache import (
+    decode_node_cache_label,
+    encode_cache_label,
     inspect_cache_inventory,
     map_node_directories,
     remove_cache_tree,
 )
+
+
+@pytest.mark.parametrize(
+    ("logical_cache_name", "expected_cache_label"),
+    [
+        ("AUX.fits", "%41UX.fits"),
+        ("R/G:B", "R%2FG%3AB"),
+        ("Ha #5%2F", "Ha #5%252F"),
+        ("M31. ", "M31%2E%20"),
+        ("\u730e\u6237\u5ea7", "\u730e\u6237\u5ea7"),
+    ],
+)
+def test_cache_label_round_trip_preserves_embedded_suffixes_and_escapes(
+    tmp_path: Path, logical_cache_name: str, expected_cache_label: str
+) -> None:
+    encoded_cache_label = encode_cache_label(logical_cache_name)
+    assert encoded_cache_label == expected_cache_label
+    assert decode_node_cache_label(tmp_path / f"{encoded_cache_label} #3.4") == logical_cache_name
 
 
 def test_cache_inventory_decodes_canvas_and_node_names(tmp_path: Path) -> None:

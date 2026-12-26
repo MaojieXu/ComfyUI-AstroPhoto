@@ -52,16 +52,16 @@ MIDTONE_HIGH_LEVEL_PARAMETER = NodeParameterDescriptor.create_float_parameter(
 
 
 def build_midtone_transfer_operation_tokens(
-    low_level_value: float,
-    mid_level_value: float,
-    high_level_value: float,
+    low_intensity_level: float,
+    midtone_intensity_level: float,
+    high_intensity_level: float,
 ) -> tuple[str, ...]:
     """Build validated Siril command tokens for a midtone transfer.
 
     Args:
-        low_level_value: Normalized low intensity level.
-        mid_level_value: Normalized center intensity level.
-        high_level_value: Normalized high intensity level.
+        low_intensity_level: Normalized low intensity level.
+        midtone_intensity_level: Normalized center intensity level.
+        high_intensity_level: Normalized high intensity level.
 
     Returns:
         Siril mtf command name and validated level tokens.
@@ -69,24 +69,9 @@ def build_midtone_transfer_operation_tokens(
     Raises:
         ValueError: The low level is not below the high level.
     """
-    validated_low_level = validate_ranged_number(
-        "low",
-        low_level_value,
-        minimum_parameter_value=0.0,
-        maximum_parameter_value=1.0,
-    )
-    validated_mid_level = validate_ranged_number(
-        "mid",
-        mid_level_value,
-        minimum_parameter_value=0.001,
-        maximum_parameter_value=0.999,
-    )
-    validated_high_level = validate_ranged_number(
-        "high",
-        high_level_value,
-        minimum_parameter_value=0.0,
-        maximum_parameter_value=1.0,
-    )
+    validated_low_level = validate_ranged_number(MIDTONE_LOW_LEVEL_PARAMETER, low_intensity_level)
+    validated_mid_level = validate_ranged_number(MIDTONE_CENTER_LEVEL_PARAMETER, midtone_intensity_level)
+    validated_high_level = validate_ranged_number(MIDTONE_HIGH_LEVEL_PARAMETER, high_intensity_level)
     if validated_low_level >= validated_high_level:
         raise ValueError("low must be less than high")
     return (

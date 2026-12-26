@@ -42,6 +42,18 @@ def test_working_store_rejects_cross_node_stage_mutations(tmp_path: Path) -> Non
     assert not (owner_node_directory / "working").exists()
 
 
+def test_working_stage_cleanup_refuses_the_node_root(tmp_path: Path) -> None:
+    owner_node_directory = tmp_path / "owner"
+    owner_node_directory.mkdir()
+    retained_file_path = owner_node_directory / "keep.fits"
+    retained_file_path.write_bytes(b"keep")
+    working_file_store = NodeWorkingFileStore(owner_node_directory)
+
+    with pytest.raises(ValueError, match="outside"):
+        working_file_store.remove_working_stage(owner_node_directory)
+    assert retained_file_path.read_bytes() == b"keep"
+
+
 def test_working_store_rejects_junction_working_target(tmp_path: Path) -> None:
     node_cache_directory = tmp_path / "cache" / "M31" / "Stretch #1"
     node_cache_directory.mkdir(parents=True)

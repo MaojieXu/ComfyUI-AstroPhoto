@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 import sqlalchemy
+from image_atoms import IMAGE_BRIDGE_QUALIFIED_NAME, IMAGE_TRACED_FUNCTION_NAMES, read_image_trace_metadata, resolve_trace_label
 
 repository_root_path = Path(__file__).resolve().parents[5]
 host_repository_root_path = repository_root_path.parents[1]
@@ -24,11 +25,9 @@ if (
 ):
     raise ValueError("Choose a dedicated image-* benchmark directory")
 scenario_command_arguments = sys.argv[2:]
-is_experiment_mode = scenario_command_arguments in (
-    ["--atoms"],
-    ["--control"],
-    ["--tree"],
-)
+is_atom_detail_mode = scenario_command_arguments == ["--atoms"]
+is_tree_mode = scenario_command_arguments == ["--tree"]
+is_experiment_mode = is_atom_detail_mode or is_tree_mode or scenario_command_arguments == ["--control"]
 listening_port_pair = (
     (18193, 18769) if is_experiment_mode else (18189, 18766)
 )
@@ -62,8 +61,6 @@ else:
             plugin_directory_path / package_relative_path,
             ignore=shutil.ignore_patterns("__pycache__", "tests"),
         )
-is_atom_detail_mode = scenario_command_arguments == ["--atoms"]
-is_tree_mode = scenario_command_arguments == ["--tree"]
 os.environ.update(
     ASTROPHOTO_DATA_HOME=str(
         plugin_directory_path / ".artifact/image-demo/.astrophoto"
@@ -93,20 +90,19 @@ event_log_stream = (
 event_log_stream.write(
     json.dumps([time.time_ns(), "startup", os.getpid()]) + "\n"
 )
-traced_function_names = set(
-    """upload preview _inspect_source inspect_fits matrix_probe commit _publish_image_batch prepare_file read_pixels write_matrix write_staged_file _register_asset _read render_matrix_preview _sample _stretch matrix_source load_matrix run_native_image_operation publish build_execution_receipt fingerprint_inputs _render render_pixels statistics render_panel observe _observe encode_png post_prompt task_done put _start run _close _acquire_source drain _run_command""".split()
-)
-traced_function_names.update(
-    "load_host_node_types install_host_extension _probe recover_startup sync begin_upload finish_upload _summary _file_count_rows _resolve _lease _read_line _execute resolve _parse call_tool _call _call_tool _wait_for_receipt _process resolve_source_signature run_native_image_operation __init_unused".split()
+traced_function_names = IMAGE_TRACED_FUNCTION_NAMES | set(
+    """
+    render_matrix_preview _collect_preview_pixels _stretch_preview_pixels _acquire_source_lease load_host_node_types
+    install_host_extension recover_startup_operations sync_canvas_cache _project_asset_summary _read_response_line
+    dispatch_workflow_request
+    """.split()
 )
 
 
-def stop_on_request():
+def stop_on_request() -> None:
     """Wait for the stop file, flush tree probes, and interrupt the main thread."""
-    while not (
-        benchmark_work_directory_path
-        / ("stop-reopen" if is_reopen_mode else "stop")
-    ).exists():
+    stop_signal_path = benchmark_work_directory_path / ("stop-reopen" if is_reopen_mode else "stop")
+    while not stop_signal_path.exists():
         time.sleep(0.1)
     if is_tree_mode:
         if os.environ.get("ASTROPHOTO_TUNE_PLAN"):
@@ -184,7 +180,7 @@ def record_before_sql_query(
         statement_execution_context: SQLAlchemy execution context object.
         is_many_execution: Whether the statement uses executemany semantics.
     """
-    statement_execution_context.demo_start = time.perf_counter_ns()
+    statement_execution_context.demo_start_ns = time.perf_counter_ns()
 
 
 def record_after_sql_query(
@@ -212,7 +208,7 @@ def record_after_sql_query(
                 "sql",
                 sql_statement_text.split()[0],
                 time.perf_counter_ns()
-                - statement_execution_context.demo_start,
+                - statement_execution_context.demo_start_ns,
             ]
         )
         + "\n"
@@ -287,11 +283,7 @@ def begin_code_tracing(executed_code_object, bytecode_instruction_offset):
                 time.time_ns(),
                 "start",
                 Path(source_file_name).name,
-                (
-                    "write_stage"
-                    if executed_code_object.co_name == "write_staged_file"
-                    else executed_code_object.co_qualname
-                ),
+                resolve_trace_label(executed_code_object.co_qualname),
             ]
         )
         + "\n"
@@ -309,44 +301,17 @@ def finish_code_tracing(
         returned_python_value: Return value produced by the code object.
     """
     extra_metadata_records = None
-    if executed_code_object.co_name == "run_native_image_operation":
-        caller_local_variables = sys._getframe(1).f_locals
-        output_image_tensor = caller_local_variables["output"]
-        extra_metadata_records = [
-            caller_local_variables["node"],
-            str(output_image_tensor.dtype),
-            list(output_image_tensor.shape),
-            [
-                output_image_tensor[
-                    0, sample_y_coordinate, sample_x_coordinate, 0
-                ].item()
-                for sample_y_coordinate, sample_x_coordinate in (
-                    (0, 0),
-                    (0, -1),
-                    (-1, 0),
-                    (-1, -1),
-                    (2504, 3326),
-                )
-            ],
-        ]
-    if (
-        executed_code_object.co_qualname
-        == "SirilImageExchangeAdapter.run_siril_autostretch_exchange"
-    ):
-        extra_metadata_records = sys._getframe(1).f_locals[
-            "self"
-        ].execution_trace_events
+    if executed_code_object.co_qualname in ("run_native_image_operation", IMAGE_BRIDGE_QUALIFIED_NAME):
+        extra_metadata_records = read_image_trace_metadata(
+            executed_code_object.co_qualname, sys._getframe(1).f_locals, is_line_trace=False
+        )
     event_log_stream.write(
         json.dumps(
             [
                 time.time_ns(),
                 "end",
                 Path(executed_code_object.co_filename).name,
-                (
-                    "write_stage"
-                    if executed_code_object.co_name == "write_staged_file"
-                    else executed_code_object.co_qualname
-                ),
+                resolve_trace_label(executed_code_object.co_qualname),
                 extra_metadata_records,
             ]
         )

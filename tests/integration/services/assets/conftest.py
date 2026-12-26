@@ -23,11 +23,11 @@ def asset_test_services(
         asset_record_service: Asset service bound to the same database.
         managed_media_paths: Managed paths bound to the same temporary root.
     """
-    equipment_cursor_tokens = EquipmentTokenCodec("asset-service-test", isolated_transaction_manager.library_instance_id)
+    equipment_token_codec = EquipmentTokenCodec("asset-service-test", isolated_transaction_manager.library_instance_id)
     return SimpleNamespace(
         assets=asset_record_service,
-        equipment=EquipmentProfileService(isolated_transaction_manager, equipment_cursor_tokens),
-        equipment_setups=EquipmentSetupService(isolated_transaction_manager, equipment_cursor_tokens),
+        equipment=EquipmentProfileService(isolated_transaction_manager, equipment_token_codec),
+        equipment_setups=EquipmentSetupService(isolated_transaction_manager, equipment_token_codec),
         files=managed_media_paths,
     )
 

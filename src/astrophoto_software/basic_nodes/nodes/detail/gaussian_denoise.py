@@ -14,11 +14,7 @@ from astrophoto.nodes import (
     load_localized_node_catalog,
 )
 
-from ...environment import (
-    Float32ImageArray,
-    validate_debayered_header,
-    validate_finite_pixels,
-)
+from ...environment import Float32ImageArray, load_spatial_filter_input
 
 node_locale_catalog = load_localized_node_catalog(__file__)
 
@@ -39,7 +35,7 @@ GAUSSIAN_SIGMA_PIXELS_PARAMETER = NodeParameterDescriptor.create_float_parameter
 )
 
 
-def denoise_gaussian_image(
+def apply_gaussian_filter(
     source_image_pixels: Float32ImageArray,
     gaussian_sigma_pixels: float,
 ) -> Float32ImageArray:
@@ -68,12 +64,8 @@ def run_gaussian_denoise_node(node_execution_context: NodeExecutionContext) -> N
     Args:
         node_execution_context: Active node execution context with resolved inputs and outputs.
     """
-    source_image_pixels, source_fits_header = node_execution_context.software_environment_context.load_working_image(
-        node_execution_context[SOURCE_IMAGE_INPUT]
-    )
-    validate_debayered_header(source_fits_header)
-    validate_finite_pixels(source_image_pixels)
-    denoised_image_pixels = denoise_gaussian_image(
+    source_image_pixels, source_fits_header = load_spatial_filter_input(node_execution_context, SOURCE_IMAGE_INPUT)
+    denoised_image_pixels = apply_gaussian_filter(
         source_image_pixels,
         node_execution_context[GAUSSIAN_SIGMA_PIXELS_PARAMETER],
     )

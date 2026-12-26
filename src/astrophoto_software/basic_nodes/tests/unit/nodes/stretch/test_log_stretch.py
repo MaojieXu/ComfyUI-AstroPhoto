@@ -3,18 +3,7 @@
 import numpy
 import pytest
 
-from astrophoto.nodes import (
-    BatchExecutionPolicy,
-    NodePreviewComponent,
-    SliderControlComponent,
-)
-from astrophoto_software.basic_nodes.nodes.stretch.log_stretch import (
-    LOG_SOURCE_IMAGE_INPUT,
-    LOG_STRETCH_NODE_DEFINITION,
-    LOG_STRETCH_STRENGTH_PARAMETER,
-    LOG_STRETCHED_IMAGE_OUTPUT,
-    stretch_log_image,
-)
+from astrophoto_software.basic_nodes.nodes.stretch.log_stretch import stretch_log_image
 
 
 def test_uses_raw_pixels_without_clipping_and_preserves_nan():
@@ -63,36 +52,3 @@ def test_rejects_invalid_strength():
                 numpy.array([0.5], dtype=numpy.float32),
                 invalid_strength_value,
             )
-
-
-def test_declaration_uses_strength_and_linear_display():
-    """Declare one strength slider, linear preview, and normalized output range."""
-    assert (
-        LOG_STRETCH_NODE_DEFINITION.node_type_identifier == "AstroPhotoLogStretchV2"
-    )
-    assert (
-        LOG_STRETCH_NODE_DEFINITION.category_label_text.english_text_value,
-        LOG_STRETCH_NODE_DEFINITION.category_label_text.chinese_text_value,
-    ) == ("Stretch", "拉伸")
-    assert LOG_STRETCH_NODE_DEFINITION.batch_execution_policy == BatchExecutionPolicy(
-        LOG_SOURCE_IMAGE_INPUT
-    )
-    assert tuple(
-        node_parameter_definition.declared_parameter_identifier
-        for node_parameter_definition in LOG_STRETCH_NODE_DEFINITION.declared_parameter_descriptors
-    ) == ("strength",)
-    assert LOG_STRETCH_STRENGTH_PARAMETER.default_parameter_value == 100.0
-    assert (
-        LOG_STRETCH_NODE_DEFINITION.declared_component_descriptors[0].bound_parameter_descriptor
-        == LOG_STRETCH_STRENGTH_PARAMETER
-    )
-    assert isinstance(
-        LOG_STRETCH_NODE_DEFINITION.declared_component_descriptors[0],
-        SliderControlComponent,
-    )
-    log_preview_component = LOG_STRETCH_NODE_DEFINITION.declared_component_descriptors[1]
-    assert (
-        isinstance(log_preview_component, NodePreviewComponent)
-        and log_preview_component.is_linear_display_enabled is True
-    )
-    assert LOG_STRETCHED_IMAGE_OUTPUT.declared_display_range == (0.0, 1.0)

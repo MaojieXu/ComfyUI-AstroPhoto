@@ -5,66 +5,15 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.nodes import (
-    NodeExecutionContext,
     NodePreviewComponent,
     SliderControlComponent,
 )
-from astrophoto_software.basic_nodes.environment import BasicNodesEnvironment
 from astrophoto_software.basic_nodes.nodes.background import (
     background_extraction,
 )
 
 
-def _create_node_context(
-    temporary_directory_path,
-    source_image_pixels,
-    box_size_pixels=8,
-    has_bayer_pattern=False,
-):
-    """Build a node context with a synthetic FITS input and output destinations.
-
-    Args:
-        temporary_directory_path: Pytest temporary directory receiving generated files.
-        source_image_pixels: Float32 source image samples written to the input FITS file.
-        box_size_pixels: Background mesh box limit in pixels.
-        has_bayer_pattern: Whether to write a Bayer pattern marker to the FITS header.
-
-    Returns:
-        Node context configured with the source input and generated output paths.
-    """
-    source_fits_path = temporary_directory_path / "input.fits"
-    fits_header_values = fits.Header(
-        {"ROWORDER": "TOP-DOWN", "EXPTIME": 60}
-    )
-    if has_bayer_pattern:
-        fits_header_values["BAYERPAT"] = "RGGB"
-    fits.writeto(
-        source_fits_path,
-        source_image_pixels,
-        fits_header_values,
-        overwrite=True,
-    )
-    return NodeExecutionContext(
-        {
-            background_extraction.SOURCE_IMAGE_INPUT: source_fits_path,
-            background_extraction.BACKGROUND_BOX_SIZE_PIXEL_PARAMETER: box_size_pixels,
-        },
-        {
-            background_extraction.BACKGROUND_SUBTRACTED_IMAGE_OUTPUT: (
-                temporary_directory_path / "result.fits",
-            ),
-            background_extraction.ESTIMATED_BACKGROUND_IMAGE_OUTPUT: (
-                temporary_directory_path / "background.fits",
-            ),
-        },
-        BasicNodesEnvironment(),
-        lambda: None,
-    )
-
-
-def test_background_extraction_removes_each_plane_model_and_preserves_nan(
-    tmp_path,
-):
+def test_background_extraction_removes_each_plane_model_and_preserves_nan(create_image_node_context):
     """Subtract each estimated plane model while preserving NaN samples."""
     plane_background_levels = numpy.asarray(
         [-0.25, 0.75, 2.0], dtype=numpy.float32
@@ -74,8 +23,11 @@ def test_background_extraction_removes_each_plane_model_and_preserves_nan(
     ).copy()
     source_image_pixels[:, 8, 8] += 5.0
     source_image_pixels[:, 0, 0] = numpy.nan
-    node_execution_context = _create_node_context(
-        tmp_path, source_image_pixels
+    node_execution_context = create_image_node_context(
+        background_extraction.BACKGROUND_EXTRACTION_NODE_DEFINITION,
+        source_image_pixels,
+        {background_extraction.BACKGROUND_BOX_SIZE_PIXEL_PARAMETER: 8},
+        exposure_time_seconds=60,
     )
     background_extraction.run_background_extraction_node(node_execution_context)
 
@@ -116,7 +68,7 @@ def test_background_extraction_removes_each_plane_model_and_preserves_nan(
     assert result_header_values["EXPTIME"] == model_header_values["EXPTIME"] == 60
 
 
-def test_box_size_preserves_input_pixels(tmp_path):
+def test_box_size_changes_background_without_modifying_input(create_image_node_context):
     """Use the requested mesh size without modifying source image pixels."""
     (
         pixel_row_indices,
@@ -128,8 +80,12 @@ def test_box_size_preserves_input_pixels(tmp_path):
         - 0.02 * pixel_row_indices
         + 0.002 * (pixel_column_indices - 7) ** 2
     ).astype(numpy.float32)
-    node_execution_context = _create_node_context(
-        tmp_path, source_image_pixels, box_size_pixels=16
+    original_image_pixels = source_image_pixels.copy()
+    node_execution_context = create_image_node_context(
+        background_extraction.BACKGROUND_EXTRACTION_NODE_DEFINITION,
+        source_image_pixels,
+        {background_extraction.BACKGROUND_BOX_SIZE_PIXEL_PARAMETER: 16},
+        exposure_time_seconds=60,
     )
     background_extraction.run_background_extraction_node(node_execution_context)
 
@@ -138,31 +94,27 @@ def test_box_size_preserves_input_pixels(tmp_path):
             background_extraction.ESTIMATED_BACKGROUND_IMAGE_OUTPUT
         )
     )
-    (
-        _unused_subtracted_pixels,
-        smaller_background_image,
-    ) = background_extraction.compute_background_subtraction(
-        source_image_pixels, pixel_box_limit_pixels=8
-    )
-    (
-        _unused_subtracted_pixels,
-        expected_background_image,
-    ) = background_extraction.compute_background_subtraction(
-        source_image_pixels, pixel_box_limit_pixels=16
-    )
+    _, finer_mesh_background = background_extraction.compute_background_subtraction(source_image_pixels, maximum_box_size_pixels=8)
+    _, expected_background_image = background_extraction.compute_background_subtraction(source_image_pixels, maximum_box_size_pixels=16)
     numpy.testing.assert_allclose(
         estimated_background_image, expected_background_image, atol=1e-6
     )
-    assert not numpy.allclose(estimated_background_image, smaller_background_image)
+    assert not numpy.allclose(estimated_background_image, finer_mesh_background)
+    numpy.testing.assert_array_equal(source_image_pixels, original_image_pixels)
+    numpy.testing.assert_array_equal(fits.getdata(node_execution_context[background_extraction.SOURCE_IMAGE_INPUT]), original_image_pixels)
 
 
-def test_background_extraction_rejects_bayer_and_invalid_inputs(tmp_path):
+def test_background_extraction_rejects_bayer_and_invalid_inputs(create_image_node_context):
     """Reject Bayer mosaics, non-RGB shapes, and non-positive box sizes."""
     source_image_pixels = numpy.ones((8, 8), dtype=numpy.float32)
     with pytest.raises(ValueError, match="Debayer"):
         background_extraction.run_background_extraction_node(
-            _create_node_context(
-                tmp_path, source_image_pixels, has_bayer_pattern=True
+            create_image_node_context(
+                background_extraction.BACKGROUND_EXTRACTION_NODE_DEFINITION,
+                source_image_pixels,
+                {background_extraction.BACKGROUND_BOX_SIZE_PIXEL_PARAMETER: 8},
+                exposure_time_seconds=60,
+                stored_bayer_pattern="RGGB",
             )
         )
     with pytest.raises(ValueError, match="grayscale or RGB"):
@@ -171,7 +123,7 @@ def test_background_extraction_rejects_bayer_and_invalid_inputs(tmp_path):
         )
     with pytest.raises(ValueError, match="positive"):
         background_extraction.compute_background_subtraction(
-            source_image_pixels, pixel_box_limit_pixels=0
+            source_image_pixels, maximum_box_size_pixels=0
         )
 
 
@@ -210,8 +162,12 @@ def test_background_extraction_node_declaration():
     assert extraction_node_definition.batch_execution_policy.has_size_matching_requirement
 
 
-def test_mesh_uses_actual_width_and_height(tmp_path, monkeypatch):
-    """Pass a square mesh bounded by both actual image dimensions."""
+@pytest.mark.parametrize(
+    ("source_image_shape", "expected_box_dimensions"),
+    [((130, 160), (128, 128)), ((30, 160), (30, 128)), ((130, 24), (128, 24))],
+)
+def test_mesh_uses_actual_width_and_height(create_image_node_context, monkeypatch, source_image_shape, expected_box_dimensions):
+    """Bound each mesh dimension independently to its image axis."""
     recorded_box_dimensions = []
 
     def record_background_plane_call(
@@ -235,10 +191,11 @@ def test_mesh_uses_actual_width_and_height(tmp_path, monkeypatch):
         record_background_plane_call,
     )
     background_extraction.run_background_extraction_node(
-        _create_node_context(
-            tmp_path,
-            numpy.ones((130, 160), dtype="f4"),
-            box_size_pixels=128,
+        create_image_node_context(
+            background_extraction.BACKGROUND_EXTRACTION_NODE_DEFINITION,
+            numpy.ones(source_image_shape, dtype="f4"),
+            {background_extraction.BACKGROUND_BOX_SIZE_PIXEL_PARAMETER: 128},
+            exposure_time_seconds=60,
         )
     )
-    assert recorded_box_dimensions == [(128, 128)]
+    assert recorded_box_dimensions == [expected_box_dimensions]

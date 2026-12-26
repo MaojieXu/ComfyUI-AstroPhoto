@@ -224,7 +224,7 @@ async def _measure_token_trial(
                 "discovery",
                 "list_tool_categories",
             )
-            operation_definitions_by_category = {
+            operation_names_by_category = {
                 "workflow": ["create_workflow", "add_node", "update_node"],
                 "equipment": [
                     "equipment_create",
@@ -259,8 +259,8 @@ async def _measure_token_trial(
                 if category_key_name == "assets":
                     asset_tool_names = [category_tool_entry["name"] for category_tool_entry in category_tool_entries]
                 discovered_counts_by_category[category_key_name] = len(category_tool_entries)
-                if category_key_name in operation_definitions_by_category:
-                    requested_operation_names = operation_definitions_by_category[category_key_name]
+                if category_key_name in operation_names_by_category:
+                    requested_operation_names = operation_names_by_category[category_key_name]
                     selected_tool_payload = await invoke_token_recorded_tool(
                         "discovery",
                         "list_category_tools",

@@ -1,15 +1,10 @@
 """Check absolute-pivot contrast and preservation of unclipped values and NaNs."""
 
-from pathlib import Path
-
 import numpy
 import pytest
+from astropy.io import fits
 
-from astrophoto.nodes import (
-    NodeExecutionContext,
-    NumberFieldControlComponent,
-    SliderControlComponent,
-)
+from astrophoto.nodes import NumberFieldControlComponent, SliderControlComponent
 from astrophoto_software.basic_nodes.nodes.color.contrast import (
     CONTRAST_ADJUSTED_IMAGE_OUTPUT,
     CONTRAST_FACTOR_PARAMETER,
@@ -19,54 +14,6 @@ from astrophoto_software.basic_nodes.nodes.color.contrast import (
     change_image_contrast,
     run_contrast_node,
 )
-
-
-class ContrastRecordingEnvironment:
-    """Record source images and generated results for contrast node tests."""
-
-    def __init__(self, source_image_pixels, fits_header_values=None):
-        """Store prepared source pixels and optional FITS header metadata.
-
-        Args:
-            source_image_pixels: Float32 image samples returned to the node backend.
-            fits_header_values: Optional header mapping copied for each load.
-        """
-        self.source_image_pixels = source_image_pixels
-        self.source_fits_header = (
-            {} if fits_header_values is None else fits_header_values
-        )
-        self.saved_result_pixels = None
-
-    def load_working_image(self, source_image_path):
-        """Return copied source pixels and header metadata for the node input."""
-        return self.source_image_pixels.copy(), dict(self.source_fits_header)
-
-    def save_float32_result(
-        self,
-        result_image_pixels,
-        fits_header_values,
-        destination_file_path,
-    ):
-        """Capture generated Float32 pixels without writing a file."""
-        self.saved_result_pixels = result_image_pixels
-
-
-def _create_contrast_context(
-    contrast_recording_environment,
-    contrast_scale_factor_value=2.0,
-    pivot_reference_level=0.5,
-):
-    """Create a node context with explicit contrast and pivot parameter values."""
-    return NodeExecutionContext(
-        declared_input_value_map={
-            SOURCE_IMAGE_INPUT: Path("input.fits"),
-            CONTRAST_FACTOR_PARAMETER: contrast_scale_factor_value,
-            PIVOT_LEVEL_PARAMETER: pivot_reference_level,
-        },
-        output_paths_by_port={CONTRAST_ADJUSTED_IMAGE_OUTPUT: (Path("result.fits"),)},
-        software_environment_context=contrast_recording_environment,
-        execution_checkpoint_callback=lambda: None,
-    )
 
 
 def test_contrast_uses_absolute_pivot_without_clipping():
@@ -93,28 +40,32 @@ def test_contrast_uses_absolute_pivot_without_clipping():
     )
 
 
-def test_contrast_execute_uses_parameters_and_rejects_bayer_input():
+def test_contrast_execute_uses_parameters_and_rejects_bayer_input(create_image_node_context):
     """Wire contrast parameters into execution and reject Bayer mosaics."""
     source_image_pixels = numpy.array(
         [[-1.0, 0.5, 2.0]], dtype=numpy.float32
     )
-    contrast_recording_environment = ContrastRecordingEnvironment(
-        source_image_pixels, {"EXPTIME": 10}
+    node_execution_context = create_image_node_context(
+        CONTRAST_NODE_DEFINITION,
+        source_image_pixels,
+        {CONTRAST_FACTOR_PARAMETER: 3.0, PIVOT_LEVEL_PARAMETER: 1.0},
+        exposure_time_seconds=10,
     )
-    run_contrast_node(
-        _create_contrast_context(contrast_recording_environment, 3.0, 1.0)
-    )
+    run_contrast_node(node_execution_context)
 
-    numpy.testing.assert_allclose(
-        contrast_recording_environment.saved_result_pixels,
-        (source_image_pixels - 1.0) * 3.0 + 1.0,
+    stored_result_pixels, stored_result_header = fits.getdata(
+        node_execution_context.get_output_path(CONTRAST_ADJUSTED_IMAGE_OUTPUT), header=True
     )
+    numpy.testing.assert_allclose(stored_result_pixels, [[-5.0, -0.5, 4.0]])
+    assert stored_result_header["EXPTIME"] == 10
     with pytest.raises(ValueError, match="Debayer"):
         run_contrast_node(
-            _create_contrast_context(
-                ContrastRecordingEnvironment(
-                    source_image_pixels, {"BAYERPAT": "RGGB"}
-                )
+            create_image_node_context(
+                CONTRAST_NODE_DEFINITION,
+                source_image_pixels,
+                {CONTRAST_FACTOR_PARAMETER: 2.0, PIVOT_LEVEL_PARAMETER: 0.5},
+                exposure_time_seconds=10,
+                stored_bayer_pattern="RGGB",
             )
         )
 

@@ -1,5 +1,7 @@
 """Verify Image Stack methods, invalid handling, and node execution."""
 
+from unittest.mock import Mock
+
 import numpy
 import pytest
 from astropy.io import fits
@@ -19,6 +21,7 @@ from astrophoto_software.basic_nodes.nodes.stacking.image_stack import (
     STACKED_IMAGE_OUTPUT,
     STACKING_METHOD_PARAMETER,
     calculate_stack_combination,
+    run_image_stack_node,
 )
 
 
@@ -63,8 +66,22 @@ def test_median_ignores_invalid_samples_and_leaves_empty_pixels_nan():
     )
 
 
-def test_sigma_clipped_mean_defaults_run_five_iterations_with_median_mad_std():
-    """Clip outliers with five iterations while a large sigma leaves samples intact."""
+def test_median_checks_block_finiteness_once(monkeypatch):
+    """Reject both signs of infinity in a read-only frame block with a single mask."""
+    source_block_pixels = numpy.array([[[numpy.inf, -numpy.inf]], [[1, 2]], [[3, 4]]], dtype=numpy.float32)
+    source_block_pixels.flags.writeable = False
+    finite_check_mock = Mock(wraps=numpy.isfinite)
+    with monkeypatch.context() as numpy_patch_context:
+        numpy_patch_context.setattr(numpy, "isfinite", finite_check_mock)
+        median_result_pixels = calculate_stack_combination(source_block_pixels, "median")
+    numpy.testing.assert_array_equal(median_result_pixels, [[2, 3]])
+    assert sum(
+        check_call_record.args[0] is source_block_pixels for check_call_record in finite_check_mock.call_args_list
+    ) == 1
+
+
+def test_sigma_clipped_mean_rejects_outliers_unless_threshold_is_high():
+    """Clip outliers at the default sigma while a large sigma leaves samples intact."""
     source_block_pixels = numpy.array(
         [0.0, 1.0, 2.0, 3.0, 4.0, 10.0, 100.0, numpy.nan], dtype=numpy.float32
     )
@@ -153,7 +170,7 @@ def test_image_stack_declares_single_result_and_minimal_parameters():
     assert stack_preview_component.default_preview_port is STACKED_IMAGE_OUTPUT
 
 
-def test_execute_writes_median_result_in_bounded_sections(tmp_path, monkeypatch):
+def test_execute_writes_median_result_in_bounded_sections(tmp_path, monkeypatch, stacking_frame_writer):
     """Stack median frames in bounded sections and save a Float32 FITS result."""
     frame_pixel_arrays = [
         numpy.array(
@@ -169,38 +186,25 @@ def test_execute_writes_median_result_in_bounded_sections(tmp_path, monkeypatch)
             dtype=numpy.float32,
         ),
     ]
-    frame_file_paths = []
-    for source_frame_index, source_frame_pixels in enumerate(frame_pixel_arrays):
-        frame_file_path = tmp_path / f"{source_frame_index:02d}.fits"
-        fits.writeto(
-            frame_file_path, source_frame_pixels, fits.Header({"EXPTIME": 60})
-        )
-        frame_file_paths.append(frame_file_path)
+    frame_file_paths = stacking_frame_writer(frame_pixel_arrays, exposure_time_seconds=60)
     output_file_path = tmp_path / "stacked.fits"
-    checkpoint_call_count = 0
-
-    def record_checkpoint_call():
-        """Count checkpoint callbacks requested during section stacking."""
-        nonlocal checkpoint_call_count
-        checkpoint_call_count += 1
+    checkpoint_progress_mock = Mock()
 
     monkeypatch.setattr(
-        sections, "_SECTION_BUFFER_MAX_BYTES", len(frame_pixel_arrays) * 2 * 4
+        sections, "_SECTION_BUFFER_MAX_BYTES", len(frame_pixel_arrays) * frame_pixel_arrays[0][0].nbytes
     )
     node_execution_context = NodeExecutionContext(
         {
-            SOURCE_FRAMES_INPUT: tuple(frame_file_paths),
+            SOURCE_FRAMES_INPUT: frame_file_paths,
             STACKING_METHOD_PARAMETER: "median",
             SIGMA_CLIPPING_THRESHOLD_PARAMETER: 3.0,
         },
         {STACKED_IMAGE_OUTPUT: (output_file_path,)},
         BasicNodesEnvironment(),
-        record_checkpoint_call,
+        checkpoint_progress_mock,
     )
 
-    from astrophoto_software.basic_nodes.nodes.stacking import image_stack
-
-    image_stack.run_image_stack_node(node_execution_context)
+    run_image_stack_node(node_execution_context)
 
     stacked_result_pixels, stacked_fits_header = fits.getdata(
         output_file_path, header=True
@@ -220,4 +224,4 @@ def test_execute_writes_median_result_in_bounded_sections(tmp_path, monkeypatch)
         stacked_fits_header["EXPTIME"] == 60
         and stacked_fits_header["BITPIX"] == -32
     )
-    assert checkpoint_call_count == len(frame_pixel_arrays) * 4 + 1
+    assert checkpoint_progress_mock.call_count == len(frame_pixel_arrays) * expected_stacked_pixels.shape[0] + 1

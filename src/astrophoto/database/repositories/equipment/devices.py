@@ -47,7 +47,8 @@ def list_device_profile_page(
             EquipmentProfileRecord.equipment_profile_equipment_type == device_equipment_type
         )
     if exact_profile_name is not None:
-        device_select_statement = device_select_statement.where(EquipmentProfileRecord.equipment_name_key == normalize_search_name_key(exact_profile_name))
+        exact_device_name_key = normalize_search_name_key(exact_profile_name)
+        device_select_statement = device_select_statement.where(EquipmentProfileRecord.equipment_name_key == exact_device_name_key)
     elif folded_search_query := normalize_search_name_key(search_keyword_text):
         device_select_statement = device_select_statement.where(build_device_search_predicate(folded_search_query))
     return load_profile_page(

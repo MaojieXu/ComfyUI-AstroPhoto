@@ -15,15 +15,12 @@ PROJECT_ROOT_PATH = Path(__file__).resolve().parents[5]
 
 def test_runtime_files_are_selected_and_tests_are_excluded():
     """Include runtime declarations in release contracts while excluding tests."""
-    runtime_file_paths = {
-        runtime_file_path.relative_to(PROJECT_ROOT_PATH).as_posix()
-        for runtime_file_path in (
-            PROJECT_ROOT_PATH / "src/astrophoto_software/basic_nodes"
-        ).rglob("*.py")
-        if not {"tests", "docs", "__pycache__"} & set(
-            runtime_file_path.relative_to(PROJECT_ROOT_PATH).parts
-        )
-    }
+    basic_nodes_root = PROJECT_ROOT_PATH / "src/astrophoto_software/basic_nodes"
+    runtime_file_paths = set()
+    for source_file_path in basic_nodes_root.rglob("*.py"):
+        project_relative_path = source_file_path.relative_to(PROJECT_ROOT_PATH)
+        if not {"tests", "docs", "__pycache__"}.intersection(project_relative_path.parts):
+            runtime_file_paths.add(project_relative_path.as_posix())
     declaration_file_paths = {
         "src/astrophoto_software/basic_nodes/__init__.py",
         "src/astrophoto_software/basic_nodes/bundle.py",
@@ -32,11 +29,11 @@ def test_runtime_files_are_selected_and_tests_are_excluded():
         "src/astrophoto_software/basic_nodes/nodes/resources/bundle.py",
     }
     selected_release_paths = set(registry_files(PROJECT_ROOT_PATH))
-    expected_contract_paths = set(contract_files(PROJECT_ROOT_PATH))
+    selected_contract_paths = set(contract_files(PROJECT_ROOT_PATH))
 
     assert declaration_file_paths <= runtime_file_paths
     assert runtime_file_paths <= selected_release_paths
-    assert runtime_file_paths <= expected_contract_paths
+    assert runtime_file_paths <= selected_contract_paths
     assert not allowed_file(
         "src/astrophoto_software/basic_nodes/tests/contract/test_bundle.py"
     )

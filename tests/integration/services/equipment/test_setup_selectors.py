@@ -24,18 +24,18 @@ def test_one_batch_lookup_under_write_lock_preserves_order_and_exact_ids(
     looked_up_name_keys = []
     lookup_devices_function = setup_service_module.get_devices_by_name_keys
 
-    def record_lookup_session(database_read_session, requested_name_keys):
+    def record_name_keys_under_write_lock(database_write_session, requested_name_keys):
         """Capture name keys while confirming the active writer lock.
 
         Args:
-            database_read_session: Database session used for the lookup.
+            database_write_session: Writer session resolving the requested members.
             requested_name_keys: Normalized name keys selected for the setup.
 
         Returns:
             Equipment profiles resolved by the original lookup function.
         """
         assert (
-            database_read_session.connection()
+            database_write_session.connection()
             .exec_driver_sql(
                 "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid = pg_backend_pid() "
                 "AND locktype = 'advisory' AND granted AND mode = 'ExclusiveLock')"
@@ -43,12 +43,12 @@ def test_one_batch_lookup_under_write_lock_preserves_order_and_exact_ids(
             .scalar_one()
         )
         looked_up_name_keys.append(requested_name_keys)
-        return lookup_devices_function(database_read_session, requested_name_keys)
+        return lookup_devices_function(database_write_session, requested_name_keys)
 
     monkeypatch.setattr(
         setup_service_module,
         "get_devices_by_name_keys",
-        record_lookup_session,
+        record_name_keys_under_write_lock,
     )
     created_setup_profile = equipment_setup_service.create_setup_profile(
         EquipmentSetupCreateSelectionInput(

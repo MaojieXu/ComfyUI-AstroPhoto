@@ -443,7 +443,7 @@ class DatabaseQueryInstrumentationEngine:
             def __iter__(self) -> Iterator[Any]:
                 """Iterate rows while recording one span for each fetched row.
                 """
-                iter_iterator_record = iter(self._wrapped_result_proxy)
+                result_row_iterator = iter(self._wrapped_result_proxy)
 
                 def generate_measured_rows() -> Iterator[Any]:
                     """Yield rows from the wrapped iterator and record each consumed row.
@@ -458,7 +458,7 @@ class DatabaseQueryInstrumentationEngine:
                                     "fingerprint": result_fingerprint_text,
                                 },
                             ) as measured_current_record:
-                                measurement_row_record = next(iter_iterator_record)
+                                measurement_row_record = next(result_row_iterator)
                                 measured_current_record.span_attribute_mapping[
                                     "rows_consumed"
                                 ] = 1
@@ -662,17 +662,17 @@ def calculate_database_statistics(recorded_measurement_values: list[float]) -> d
     """
     if not recorded_measurement_values:
         return {"samples": 0}
-    stats_ordered_record = sorted(recorded_measurement_values)
-    stats_position_record = (len(stats_ordered_record) - 1) * 0.95
-    stats_lower_record = int(stats_position_record)
-    stats_upper_record = min(stats_lower_record + 1, len(stats_ordered_record) - 1)
-    stats_p95_record = stats_ordered_record[stats_lower_record] + (stats_ordered_record[stats_upper_record] - stats_ordered_record[stats_lower_record]) * (stats_position_record - stats_lower_record)
+    sorted_latencies_ms = sorted(recorded_measurement_values)
+    percentile_sample_position = (len(sorted_latencies_ms) - 1) * 0.95
+    lower_sample_index = int(percentile_sample_position)
+    upper_sample_index = min(lower_sample_index + 1, len(sorted_latencies_ms) - 1)
+    latency_p95_ms = sorted_latencies_ms[lower_sample_index] + (sorted_latencies_ms[upper_sample_index] - sorted_latencies_ms[lower_sample_index]) * (percentile_sample_position - lower_sample_index)
     return {
         "samples": len(recorded_measurement_values),
         "total_ms": round(sum(recorded_measurement_values), 6),
         "avg_ms": round(sum(recorded_measurement_values) / len(recorded_measurement_values), 6),
         "max_ms": round(max(recorded_measurement_values), 6),
-        "p95_ms": round(stats_p95_record, 6) if len(recorded_measurement_values) >= 5 else None,
+        "p95_ms": round(latency_p95_ms, 6) if len(recorded_measurement_values) >= 5 else None,
     }
 
 
@@ -699,18 +699,18 @@ def build_database_summary(recorded_profile_spans: list[Any]) -> dict[str, Any]:
             operation_action_name = str(database_summary_attrs.get("sql_operation", "UNKNOWN"))
             database_summary_fingerprint = str(database_summary_attrs.get("fingerprint", ""))
             database_summary_role = str(database_summary_attrs.get("transaction_role") or "unknown")
-            database_table_names_mapping = tuple(database_summary_attrs.get("tables") or ())
+            statement_table_names = tuple(database_summary_attrs.get("tables") or ())
             database_summary_actions[operation_action_name] += 1
             target_table_name = database_summary_attrs.get("target_table")
-            elapsed_duration_seconds = recorded_profile_span.span_duration_ns / 1_000_000
+            statement_duration_ms = recorded_profile_span.span_duration_ns / 1_000_000
             database_summary_rowcount = database_summary_attrs.get("rowcount")
             database_summary_errors = 1 if recorded_profile_span.failure_message_text else 0
             database_summary_parameter_groups = int(database_summary_attrs.get("parameter_groups") or 0)
             database_summary_batch = 1 if database_summary_attrs.get("executemany") or database_summary_parameter_groups > 1 else 0
             if operation_action_name in {"BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE"}:
-                lookup_key_name = (operation_action_name, database_summary_fingerprint, database_summary_role)
+                transaction_control_key = (operation_action_name, database_summary_fingerprint, database_summary_role)
                 database_summary_bucket = database_summary_transaction_control_mapping.setdefault(
-                    lookup_key_name,
+                    transaction_control_key,
                     {
                         "calls": 0,
                         "batches": 0,
@@ -723,17 +723,17 @@ def build_database_summary(recorded_profile_spans: list[Any]) -> dict[str, Any]:
                 database_summary_bucket["batches"] += database_summary_batch
                 database_summary_bucket["parameter_groups"] += database_summary_parameter_groups
                 database_summary_bucket["errors"] += database_summary_errors
-                database_summary_bucket["_latencies"].append(elapsed_duration_seconds)
+                database_summary_bucket["_latencies"].append(statement_duration_ms)
                 continue
             if database_summary_attrs.get("unclassified"):
                 database_summary_unknown_mapping[database_summary_fingerprint]["calls"] += 1
                 continue
-            if operation_action_name == "SELECT" and len(database_table_names_mapping) > 1:
-                lookup_key_name = (database_summary_role, operation_action_name, database_summary_fingerprint)
+            if operation_action_name == "SELECT" and len(statement_table_names) > 1:
+                multi_table_query_key = (database_summary_role, operation_action_name, database_summary_fingerprint)
                 database_summary_bucket = database_summary_multi_table_mapping.setdefault(
-                    lookup_key_name,
+                    multi_table_query_key,
                     {
-                        "tables": list(database_table_names_mapping),
+                        "tables": list(statement_table_names),
                         "calls": 0,
                         "batches": 0,
                         "parameter_groups": 0,
@@ -750,15 +750,15 @@ def build_database_summary(recorded_profile_spans: list[Any]) -> dict[str, Any]:
                     database_summary_bucket["rowcount_known"] += 1
                     database_summary_bucket["rowcount_total"] += database_summary_rowcount
                 database_summary_bucket["errors"] += database_summary_errors
-                database_summary_bucket["_latencies"].append(elapsed_duration_seconds)
+                database_summary_bucket["_latencies"].append(statement_duration_ms)
                 continue
             database_table_name = str(
                 target_table_name
-                or (database_table_names_mapping[0] if database_table_names_mapping else "unknown")
+                or (statement_table_names[0] if statement_table_names else "unknown")
             )
-            lookup_key_name = (database_table_name, operation_action_name, database_summary_fingerprint, database_summary_role)
+            statement_group_key = (database_table_name, operation_action_name, database_summary_fingerprint, database_summary_role)
             database_summary_bucket = database_summary_sql_groups_mapping.setdefault(
-                lookup_key_name,
+                statement_group_key,
                 {
                     "calls": 0,
                     "batches": 0,
@@ -776,7 +776,7 @@ def build_database_summary(recorded_profile_spans: list[Any]) -> dict[str, Any]:
                 database_summary_bucket["rowcount_known"] += 1
                 database_summary_bucket["rowcount_total"] += database_summary_rowcount
             database_summary_bucket["errors"] += database_summary_errors
-            database_summary_bucket["_latencies"].append(elapsed_duration_seconds)
+            database_summary_bucket["_latencies"].append(statement_duration_ms)
         elif recorded_profile_span.declared_span_name in {
             "db.transaction.read",
             "db.transaction.write",
@@ -805,12 +805,12 @@ def build_database_summary(recorded_profile_spans: list[Any]) -> dict[str, Any]:
                 database_summary_fingerprint = str(
                     recorded_profile_span.span_attribute_mapping.get("fingerprint") or ""
                 )
-                measurement_row_records = recorded_profile_span.span_attribute_mapping.get(
+                consumed_row_count = recorded_profile_span.span_attribute_mapping.get(
                     "rows_consumed"
                 )
-                if database_summary_fingerprint and isinstance(measurement_row_records, int):
+                if database_summary_fingerprint and isinstance(consumed_row_count, int):
                     database_summary_returned_rows_mapping[database_summary_fingerprint][0] += 1
-                    database_summary_returned_rows_mapping[database_summary_fingerprint][1] += measurement_row_records
+                    database_summary_returned_rows_mapping[database_summary_fingerprint][1] += consumed_row_count
         elif recorded_profile_span.declared_span_name == "db.notify":
             activation_scope_value = str(
                 recorded_profile_span.span_attribute_mapping.get("scope") or "unknown"
@@ -818,23 +818,23 @@ def build_database_summary(recorded_profile_spans: list[Any]) -> dict[str, Any]:
             database_summary_notifications[activation_scope_value] += 1
             database_summary_phase_mapping["db.notify"].append(recorded_profile_span)
 
-    database_table_names_mapping: dict[str, dict[str, list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
+    statement_metrics_by_table: dict[str, dict[str, list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
     for (database_table_name, operation_action_name, database_summary_fingerprint, database_summary_role), database_summary_bucket in sorted(database_summary_sql_groups_mapping.items()):
-        database_summary_latencies = database_summary_bucket.pop("_latencies")
+        statement_latencies_ms = database_summary_bucket.pop("_latencies")
         database_summary_returned = database_summary_returned_rows_mapping.get(database_summary_fingerprint, [0, 0])
-        database_table_names_mapping[database_table_name][operation_action_name].append(
+        statement_metrics_by_table[database_table_name][operation_action_name].append(
             {
                 "fingerprint": database_summary_fingerprint,
                 "transaction_role": database_summary_role,
                 **database_summary_bucket,
                 "returned_rows_known": database_summary_returned[0],
                 "returned_rows_total": database_summary_returned[1],
-                "latency_ms": calculate_database_statistics(database_summary_latencies),
+                "latency_ms": calculate_database_statistics(statement_latencies_ms),
             }
         )
     database_summary_multi_values = []
     for (database_summary_role, operation_action_name, database_summary_fingerprint), database_summary_bucket in sorted(database_summary_multi_table_mapping.items()):
-        database_summary_latencies = database_summary_bucket.pop("_latencies")
+        statement_latencies_ms = database_summary_bucket.pop("_latencies")
         database_summary_returned = database_summary_returned_rows_mapping.get(database_summary_fingerprint, [0, 0])
         database_summary_multi_values.append(
             {
@@ -844,20 +844,20 @@ def build_database_summary(recorded_profile_spans: list[Any]) -> dict[str, Any]:
                 **database_summary_bucket,
                 "returned_rows_known": database_summary_returned[0],
                 "returned_rows_total": database_summary_returned[1],
-                "latency_ms": calculate_database_statistics(database_summary_latencies),
+                "latency_ms": calculate_database_statistics(statement_latencies_ms),
                 "reason": "statement_references_multiple_tables",
             }
         )
     database_summary_control_values = []
     for (operation_action_name, database_summary_fingerprint, database_summary_role), database_summary_bucket in sorted(database_summary_transaction_control_mapping.items()):
-        database_summary_latencies = database_summary_bucket.pop("_latencies")
+        statement_latencies_ms = database_summary_bucket.pop("_latencies")
         database_summary_control_values.append(
             {
                 "transaction_role": database_summary_role,
                 "action": operation_action_name,
                 "fingerprint": database_summary_fingerprint,
                 **database_summary_bucket,
-                "latency_ms": calculate_database_statistics(database_summary_latencies),
+                "latency_ms": calculate_database_statistics(statement_latencies_ms),
             }
         )
     database_summary_phase_summary_mapping = {
@@ -878,7 +878,7 @@ def build_database_summary(recorded_profile_spans: list[Any]) -> dict[str, Any]:
         for descriptive_name_text, recorded_measurement_values in sorted(database_summary_phase_mapping.items())
     }
     return {
-        "tables": {database_table_name: dict(database_summary_actions_map) for database_table_name, database_summary_actions_map in sorted(database_table_names_mapping.items())},
+        "tables": {database_table_name: dict(database_summary_actions_map) for database_table_name, database_summary_actions_map in sorted(statement_metrics_by_table.items())},
         "multi_table": database_summary_multi_values,
         "transaction_control": database_summary_control_values,
         "unknown": {database_summary_fingerprint: dict(recorded_measurement_values) for database_summary_fingerprint, recorded_measurement_values in sorted(database_summary_unknown_mapping.items())},

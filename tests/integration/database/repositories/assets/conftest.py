@@ -1,7 +1,7 @@
 """Provide deterministic asset repository fixtures."""
 
 import pytest
-from sqlalchemy import event
+from tests.support.postgres import open_query_manager
 
 from astrophoto.database.models import (
     AssetSourceRecord,
@@ -14,12 +14,84 @@ from astrophoto.database.models import (
 from astrophoto.domain.equipment import normalize_search_name_key
 
 
+@pytest.fixture(scope="session")
+def asset_catalog_endpoint(open_query_database):
+    """Keep one catalog clone for asset, equipment and file queries.
+
+    Args:
+        open_query_database: Factory for an application-role database clone.
+
+    Yields:
+        Connection settings for the committed catalog.
+    """
+    with open_query_database() as catalog_database_endpoint:
+        with open_query_manager(catalog_database_endpoint) as catalog_seed_manager:
+            _create_asset_catalog(catalog_seed_manager)
+        yield catalog_database_endpoint
+
+
+@pytest.fixture(scope="module")
+def asset_provenance_endpoint(open_query_database):
+    """Keep the source links in a separate clone for provenance queries.
+
+    Args:
+        open_query_database: Factory for an application-role database clone.
+
+    Yields:
+        Connection settings for the catalog with direct source links.
+    """
+    with open_query_database() as provenance_database_endpoint:
+        with open_query_manager(provenance_database_endpoint) as provenance_seed_manager:
+            _create_asset_catalog(provenance_seed_manager)
+            _create_asset_provenance(provenance_seed_manager)
+        yield provenance_database_endpoint
+
+
+@pytest.fixture
+def asset_query_manager(asset_catalog_endpoint, committed_change_scopes):
+    """Open independent transaction pools for one catalog query test.
+
+    Args:
+        asset_catalog_endpoint: Shared catalog connection settings.
+        committed_change_scopes: Change notifications for this test only.
+
+    Yields:
+        A transaction manager for reading the asset catalog.
+    """
+    with open_query_manager(asset_catalog_endpoint, committed_change_scopes) as catalog_transaction_manager:
+        yield catalog_transaction_manager
+
+
+@pytest.fixture
+def provenance_query_manager(asset_provenance_endpoint, committed_change_scopes):
+    """Open independent transaction pools for one provenance query test.
+
+    Args:
+        asset_provenance_endpoint: Shared provenance connection settings.
+        committed_change_scopes: Change notifications for this test only.
+
+    Yields:
+        A transaction manager for reading direct source links.
+    """
+    with open_query_manager(asset_provenance_endpoint, committed_change_scopes) as provenance_transaction_manager:
+        yield provenance_transaction_manager
+
+
 @pytest.fixture
 def asset_database_catalog(isolated_transaction_manager):
-    """Seed a compact asset catalog with equipment and managed files.
+    """Populate a private catalog for a test that writes to it.
 
     Args:
         isolated_transaction_manager: Isolated database transaction manager.
+    """
+    _create_asset_catalog(isolated_transaction_manager)
+
+
+def _create_asset_catalog(catalog_seed_manager):
+    """Seed a compact asset catalog with equipment and managed files.
+
+    Args:
+        catalog_seed_manager: Transaction manager for the empty catalog.
     """
     fixture_timestamp_utc = "2026-12-20T10:00:00.000000Z"
     seed_equipment_records = [
@@ -135,7 +207,7 @@ def asset_database_catalog(isolated_transaction_manager):
         ),
         _build_managed_file(6, 4, 0, "Flat.fit", "Flat.fits", 700, is_file_excluded=False),
     ]
-    with isolated_transaction_manager.open_write_transaction() as catalog_write_transaction:
+    with catalog_seed_manager.open_write_transaction() as catalog_write_transaction:
         catalog_write_transaction.database_write_session.add_all([*seed_equipment_records, seed_equipment_setup])
         catalog_write_transaction.database_write_session.flush()
         catalog_write_transaction.database_write_session.add(
@@ -172,6 +244,18 @@ def asset_source_provenance(isolated_transaction_manager, asset_database_catalog
     Returns:
         Source and result asset identifiers.
     """
+    return _create_asset_provenance(isolated_transaction_manager)
+
+
+def _create_asset_provenance(provenance_seed_manager):
+    """Link two files from the same source asset to one result.
+
+    Args:
+        provenance_seed_manager: Transaction manager for the seeded catalog.
+
+    Returns:
+        Source and result asset identifiers.
+    """
     seed_provenance_records = [
         AssetSourceRecord(
             result_asset_id=2,
@@ -188,7 +272,7 @@ def asset_source_provenance(isolated_transaction_manager, asset_database_catalog
             source_file_id=3,
         ),
     ]
-    with isolated_transaction_manager.open_write_transaction() as provenance_write_transaction:
+    with provenance_seed_manager.open_write_transaction() as provenance_write_transaction:
         provenance_write_transaction.database_write_session.add_all(seed_provenance_records)
         provenance_write_transaction.database_write_session.flush()
     return (1, 2)
@@ -249,39 +333,3 @@ def _build_managed_file(
 def managed_file_factory():
     """Return the managed-file constructor shared by repository fixtures."""
     return _build_managed_file
-
-
-@pytest.fixture
-def select_statement_recorder():
-    """Return a helper that records SELECT statements for one database session."""
-
-    def record_session_statements(database_read_session):
-        """Attach a SELECT recorder to a caller-owned database session.
-
-        Args:
-            database_read_session: Session whose executed SQL is observed.
-
-        Returns:
-            Mutable list receiving executed SELECT statement text.
-        """
-        observed_database_connection = database_read_session.connection()
-        recorded_select_statements = []
-
-        def record_select_statement(*event_callback_arguments):
-            """Record one executed SELECT statement.
-
-            Args:
-                event_callback_arguments: SQLAlchemy callback arguments with SQL at index two.
-            """
-            executed_sql_statement = event_callback_arguments[2]
-            if executed_sql_statement.lstrip().upper().startswith("SELECT"):
-                recorded_select_statements.append(executed_sql_statement)
-
-        event.listen(
-            observed_database_connection,
-            "before_cursor_execute",
-            record_select_statement,
-        )
-        return recorded_select_statements
-
-    return record_session_statements

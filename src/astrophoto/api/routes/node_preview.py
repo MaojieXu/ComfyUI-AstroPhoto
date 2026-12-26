@@ -82,6 +82,16 @@ def _resolve_source_selection(
     )
 
 
+def _build_publication_reference(node_result_reference: PublishedResultReference) -> PublishedNodeReference:
+    """Select the same canvas, node, generation and port for pixels and member names."""
+    return PublishedNodeReference(
+        node_result_reference.target_canvas_identifier,
+        node_result_reference.canvas_node_identifier,
+        node_result_reference.result_generation_identifier,
+        node_result_reference.target_output_port_name,
+    )
+
+
 def _acquire_published_image(
     node_result_store: NodeResultStore,
     node_result_reference: PublishedResultReference,
@@ -97,18 +107,13 @@ def _acquire_published_image(
     Returns:
         Published image source and its immutable result metadata.
     """
-    published_node_reference = PublishedNodeReference(
-        node_result_reference.target_canvas_identifier,
-        node_result_reference.canvas_node_identifier,
-        node_result_reference.result_generation_identifier,
-        node_result_reference.target_output_port_name,
-    )
+    published_node_reference = _build_publication_reference(node_result_reference)
     (
-        published_image_path,
-        _unused_publication_record,
+        published_image_source,
+        _,
         published_result_metadata,
     ) = publication_lease_stack.enter_context(node_result_store.acquire_published_image(published_node_reference))
-    return published_image_path, published_result_metadata
+    return published_image_source, published_result_metadata
 
 
 def _render_node_preview(
@@ -128,7 +133,7 @@ def _render_node_preview(
         raise AstroPhotoError(ApplicationErrorCode.CACHE_UNAVAILABLE)
     node_result_store = canvas_result_cache.node_result_store
     with ExitStack() as publication_lease_stack:
-        baseline_source_path = None
+        baseline_image_source = None
         baseline_display_value_bounds = None
         # Snapshot metadata and pin both publications before releasing the cache lock.
         with node_result_store.state_condition_lock:
@@ -143,7 +148,7 @@ def _render_node_preview(
                 )
                 if node_render_request.baseline_result_reference is not None:
                     (
-                        baseline_source_path,
+                        baseline_image_source,
                         baseline_result_metadata,
                     ) = _acquire_published_image(
                         node_result_store,
@@ -156,7 +161,7 @@ def _render_node_preview(
         original_pixel_shape = (
             published_image_source.matrix_pixel_shape[-2:] if isinstance(published_image_source, PublishedMatrixFrameRecord) else None
         )
-        raw_sample_values = None
+        sample_header_text = None
         if node_render_request.viewport_bounds_pixels and len(node_render_request.viewport_bounds_pixels) == 4:
             (
                 viewport_left_pixels,
@@ -176,7 +181,7 @@ def _render_node_preview(
                 and viewport_width_pixels == viewport_height_pixels == 1
                 and isinstance(published_image_source, PublishedMatrixFrameRecord)
             ):
-                raw_sample_values = ",".join(
+                sample_header_text = ",".join(
                     str(float(sample_channel_value))
                     for sample_channel_value in published_image_source.published_matrix_pixels.reshape(-1, *original_pixel_shape)[
                         :, viewport_top_pixels, viewport_left_pixels
@@ -188,7 +193,7 @@ def _render_node_preview(
             viewport_pixel_bounds=node_render_request.viewport_bounds_pixels,
             requested_stretch_mode=node_render_request.stretch_correction_mode,
             is_channel_linked=node_render_request.is_display_pair_linked,
-            baseline_source_path=baseline_source_path,
+            baseline_frame_or_path=baseline_image_source,
             display_value_bounds=published_result_metadata.display_value_bounds,
             baseline_value_bounds=baseline_display_value_bounds,
         )
@@ -198,8 +203,8 @@ def _render_node_preview(
         "X-AstroPhoto-Original-Height": str(original_pixel_shape[0] if original_pixel_shape else preview_pixel_frame.image_height_pixels),
         "X-AstroPhoto-Independent": "1" if has_independent_channels else "0",
     }
-    if raw_sample_values is not None:
-        pixel_metadata_headers["X-AstroPhoto-Sample"] = raw_sample_values
+    if sample_header_text is not None:
+        pixel_metadata_headers["X-AstroPhoto-Sample"] = sample_header_text
     if published_result_metadata.output_placement_rect is not None:
         pixel_metadata_headers["X-AstroPhoto-Placement"] = ",".join(map(str, published_result_metadata.output_placement_rect))
     return preview_pixel_frame, pixel_metadata_headers
@@ -267,12 +272,7 @@ def _read_member_names(
     try:
         return MemberNamesOutput(
             published_member_filenames=canvas_result_cache.node_result_store.list_member_filenames(
-                PublishedNodeReference(
-                    node_result_reference.target_canvas_identifier,
-                    node_result_reference.canvas_node_identifier,
-                    node_result_reference.result_generation_identifier,
-                    node_result_reference.target_output_port_name,
-                )
+                _build_publication_reference(node_result_reference)
             )
         )
     except (KeyError, RuntimeError) as published_metadata_error:

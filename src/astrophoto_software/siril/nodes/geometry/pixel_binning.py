@@ -43,10 +43,9 @@ def run_pixel_binning_node(node_execution_context: NodeExecutionContext) -> None
     Args:
         node_execution_context: Active node execution context with resolved inputs and outputs.
     """
-    binning_coefficient_value = validate_ranged_integer(
-        "coefficient",
+    binning_block_side_pixels = validate_ranged_integer(
+        BINNING_COEFFICIENT_PARAMETER,
         node_execution_context[BINNING_COEFFICIENT_PARAMETER],
-        minimum_parameter_value=2,
     )
     should_sum_binned_pixels = ensure_boolean_value(
         "sum", node_execution_context[SHOULD_SUM_BINNED_PIXELS_PARAMETER]
@@ -55,14 +54,14 @@ def run_pixel_binning_node(node_execution_context: NodeExecutionContext) -> None
         node_execution_context.input_sizes_by_port[SOURCE_IMAGE_INPUT]
     )
     if (
-        input_image_width_pixels % binning_coefficient_value != 0
-        or input_image_height_pixels % binning_coefficient_value != 0
+        input_image_width_pixels % binning_block_side_pixels != 0
+        or input_image_height_pixels % binning_block_side_pixels != 0
     ):
         raise ValueError(
             "Image width and height must be divisible by coefficient "
-            f"{binning_coefficient_value}"
+            f"{binning_block_side_pixels}"
         )
-    siril_operation_tokens = ["binxy", str(binning_coefficient_value)]
+    siril_operation_tokens = ["binxy", str(binning_block_side_pixels)]
     if should_sum_binned_pixels:
         siril_operation_tokens.append("-sum")
     node_execution_context.software_environment_context.run_image_operation(

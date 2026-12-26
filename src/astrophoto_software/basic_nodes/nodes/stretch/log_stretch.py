@@ -17,11 +17,11 @@ from astrophoto.nodes import (
     load_localized_node_catalog,
 )
 
-from ...environment import Float32ImageArray, validate_debayered_header
+from ...environment import Float32ImageArray, load_non_mosaic_image
 
 node_locale_catalog = load_localized_node_catalog(__file__)
 
-LOG_SOURCE_IMAGE_INPUT = NodeInputPort.create_image_input(
+SOURCE_IMAGE_INPUT = NodeInputPort.create_image_input(
     "image", port_display_label=node_locale_catalog.inputs.image
 )
 LOG_STRETCHED_IMAGE_OUTPUT = NodeOutputPort.create_image_output(
@@ -75,10 +75,7 @@ def run_log_stretch_node(node_execution_context: NodeExecutionContext) -> None:
     Args:
         node_execution_context: Active node execution context with resolved inputs and outputs.
     """
-    source_image_pixels, source_fits_header = node_execution_context.software_environment_context.load_working_image(
-        node_execution_context[LOG_SOURCE_IMAGE_INPUT]
-    )
-    validate_debayered_header(source_fits_header)
+    source_image_pixels, source_fits_header = load_non_mosaic_image(node_execution_context, SOURCE_IMAGE_INPUT)
     stretched_image_pixels = stretch_log_image(
         source_image_pixels,
         node_execution_context[LOG_STRETCH_STRENGTH_PARAMETER],
@@ -91,7 +88,7 @@ def run_log_stretch_node(node_execution_context: NodeExecutionContext) -> None:
 
 
 LOG_STRETCH_NODE_PREVIEW_COMPONENT = NodePreviewComponent(
-    LOG_SOURCE_IMAGE_INPUT,
+    SOURCE_IMAGE_INPUT,
     LOG_STRETCHED_IMAGE_OUTPUT,
     default_preview_port=LOG_STRETCHED_IMAGE_OUTPUT,
     is_linear_display_enabled=True,
@@ -103,13 +100,13 @@ LOG_STRETCH_NODE_DEFINITION = HostNodeDefinition(
     display_title_text=node_locale_catalog.title,
     category_label_text=node_locale_catalog.category,
     display_description_text=node_locale_catalog.description,
-    declared_input_ports=(LOG_SOURCE_IMAGE_INPUT,),
+    declared_input_ports=(SOURCE_IMAGE_INPUT,),
     declared_output_ports=(LOG_STRETCHED_IMAGE_OUTPUT,),
     declared_parameter_descriptors=(LOG_STRETCH_STRENGTH_PARAMETER,),
     declared_component_descriptors=(
         SliderControlComponent(LOG_STRETCH_STRENGTH_PARAMETER),
         LOG_STRETCH_NODE_PREVIEW_COMPONENT,
     ),
-    batch_execution_policy=BatchExecutionPolicy(LOG_SOURCE_IMAGE_INPUT),
+    batch_execution_policy=BatchExecutionPolicy(SOURCE_IMAGE_INPUT),
     execution_backend_callback=run_log_stretch_node,
 )

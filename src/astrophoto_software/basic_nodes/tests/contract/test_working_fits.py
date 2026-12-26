@@ -1,5 +1,8 @@
 """Check full-size working FITS, execution and publication."""
 
+from pathlib import Path
+from unittest.mock import create_autospec
+
 import numpy
 import pytest
 from astropy.io import fits
@@ -21,6 +24,36 @@ from astrophoto_software.basic_nodes.nodes.stretch import (
     auto_stretch,
     linear_stretch,
 )
+
+
+def test_working_image_skips_empty_primary_and_unsupported_extensions(tmp_path: Path) -> None:
+    """Use the first non-empty mono or RGB image and its own header."""
+    source_fits_path = tmp_path / "extensions.fits"
+    expected_image_pixels = numpy.arange(18, dtype=numpy.float32).reshape(3, 2, 3)
+    with fits.HDUList(
+        [
+            fits.PrimaryHDU(),
+            fits.ImageHDU(numpy.zeros((2, 2, 3), dtype=numpy.float32)),
+            fits.ImageHDU(expected_image_pixels, name="RGB"),
+            fits.ImageHDU(expected_image_pixels[0], name="OTHER"),
+        ]
+    ) as source_fits_hdus:
+        source_fits_hdus.writeto(source_fits_path)
+    basic_nodes_environment = BasicNodesEnvironment()
+    loaded_image_pixels, selected_image_header = basic_nodes_environment.load_working_image(source_fits_path)
+    assert loaded_image_pixels.dtype == numpy.float32
+    numpy.testing.assert_array_equal(loaded_image_pixels, expected_image_pixels)
+    assert selected_image_header["EXTNAME"] == "RGB"
+    selected_image_header["EXTNAME"] = "EDITED"
+    assert fits.getheader(source_fits_path, ext=2)["EXTNAME"] == "RGB"
+
+
+def test_working_image_rejects_two_plane_cube(tmp_path: Path) -> None:
+    """Reject a two-plane cube without treating it as RGB."""
+    source_fits_path = tmp_path / "unsupported.fits"
+    fits.writeto(source_fits_path, numpy.ones((2, 3, 4), dtype=numpy.float32))
+    with pytest.raises(ValueError, match="mono or RGB"):
+        BasicNodesEnvironment().load_working_image(source_fits_path)
 
 
 @pytest.mark.parametrize(
@@ -162,24 +195,15 @@ def test_full_grid_gaussian_trials_and_formal_read_the_same_source(
     node_result_store = NodeResultStore(
         RuntimeCacheSettings(minimum_free_bytes=0)
     )
-    for software_node_identifier, result_storage_kind in (
-        ("1", "source"),
-        (
-            "2",
-            registered_node_entry.declared_node_definition.node_type_identifier,
-        ),
-        (
-            "3",
-            registered_node_entry.declared_node_definition.node_type_identifier,
-        ),
-    ):
-        cache_root_path = tmp_path / software_node_identifier
+    filter_node_type = registered_node_entry.declared_node_definition.node_type_identifier
+    for canvas_node_identifier, registered_node_type in (("1", "source"), ("2", filter_node_type), ("3", filter_node_type)):
+        cache_root_path = tmp_path / canvas_node_identifier
         cache_root_path.mkdir()
         node_result_store.attach_node_cache(
             1,
-            software_node_identifier,
+            canvas_node_identifier,
             cache_root_path,
-            result_storage_kind,
+            registered_node_type,
         )
     _, published_node_references = node_result_store.publish_node_references(
         1,
@@ -189,35 +213,12 @@ def test_full_grid_gaussian_trials_and_formal_read_the_same_source(
         {},
         registered_node_type="source",
     )
-    recorded_source_paths = []
-    load_working_image = BasicNodesEnvironment.load_working_image
-
-    def record_working_image_load(
-        environment_instance_reference, source_image_path
-    ):
-        """Record each source path loaded by the environment under test.
-
-        Args:
-            environment_instance_reference: BasicNodesEnvironment instance owning the call.
-            source_image_path: Source FITS path requested by the node execution.
-
-        Returns:
-            Image samples and header returned by the original environment loader.
-        """
-        recorded_source_paths.append(source_image_path)
-        return load_working_image(
-            environment_instance_reference, source_image_path
-        )
-
-    monkeypatch.setattr(
-        BasicNodesEnvironment,
-        "load_working_image",
-        record_working_image_load,
+    working_image_load_probe = create_autospec(
+        BasicNodesEnvironment.load_working_image, side_effect=BasicNodesEnvironment.load_working_image
     )
-    expected_output_pixels = gaussian_denoise.denoise_gaussian_image(
-        source_image_pixels, 2.0
-    )
-    for software_node_identifier, is_preview_trial in (
+    monkeypatch.setattr(BasicNodesEnvironment, "load_working_image", working_image_load_probe)
+    expected_output_pixels = gaussian_denoise.apply_gaussian_filter(source_image_pixels, 2.0)
+    for canvas_node_identifier, is_preview_trial in (
         ("2", True),
         ("2", False),
         ("3", True),
@@ -226,27 +227,21 @@ def test_full_grid_gaussian_trials_and_formal_read_the_same_source(
             registered_node_entry,
             node_result_store,
             1,
-            software_node_identifier,
+            canvas_node_identifier,
             {"image": published_node_references[0], "sigma": 2.0},
             is_preview_trial,
         )
         with node_result_store.acquire_result_path(
             published_node_result.execution_result_references[0],
             is_formal_lease=not is_preview_trial,
-        ) as verified_source_file:
-            stored_image_pixels, stored_header_values = fits.getdata(
-                verified_source_file, header=True
-            )
+        ) as published_result_path:
+            stored_image_pixels, stored_header_values = fits.getdata(published_result_path, header=True)
             assert stored_header_values["BITPIX"] == -32
             assert stored_header_values["ROWORDER"] == "TOP-DOWN"
             numpy.testing.assert_array_equal(
                 stored_image_pixels, expected_output_pixels
             )
-    assert recorded_source_paths == [
-        source_fits_path,
-        source_fits_path,
-        source_fits_path,
-    ]
+    assert [image_load_call.args[1] for image_load_call in working_image_load_probe.call_args_list] == [source_fits_path] * 3
     assert not list(tmp_path.rglob("working"))
     numpy.testing.assert_array_equal(
         fits.getdata(source_fits_path), source_image_pixels

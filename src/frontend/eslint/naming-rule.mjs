@@ -1,3 +1,5 @@
+import { contractVisitors, importedTypes } from './naming-contracts.mjs'
+import { statSync } from 'node:fs'
 import { dirname, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -21,7 +23,7 @@ const FRONTEND_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 export const NAMING_TARGET_FILES = [
   'frontend-entry.ts',
   'src/**/*.{ts,tsx,vue,mts,cts}',
-  'tests/**/*.ts',
+  'tests/**/*.{ts,tsx,vue,mts,cts}',
   '*.mts',
 ]
 const baselineCache = new WeakMap()
@@ -33,12 +35,9 @@ const GENERIC_PATH_SEGMENTS = new Set([
   'e2e', 'support', 'performance', 'eslint', 'node_modules',
 ])
 
-const PROTOCOL_TYPE_NAME_SUFFIXES = new Set([
-  'Props', 'Emits', 'Options', 'Args', 'Response', 'Request', 'Payload', 'Receipt',
-  'Plan', 'Impact', 'Summary', 'Detail', 'Query', 'Input', 'Definition', 'Frame',
-  'Report', 'Page', 'Status', 'Config', 'Snapshot', 'Result',
-])
+const PROTOCOL_TYPE_NAME_SUFFIXES = ['Response', 'Request', 'Payload', 'Receipt', 'Query', 'Input', 'Output']
 
+const PIXEL_ARRAY = /^(?:Float(?:32|64)|U?Int(?:8|16|32)|Uint(?:8|16|32))Array$/
 const COMPARISON_OPERATORS = new Set([
   '==', '!=', '===', '!==', '<', '<=', '>', '>=', 'in', 'instanceof',
 ])
@@ -53,8 +52,8 @@ const BOOLEAN_CALL_METHODS = new Set([
 ])
 
 const COLLECTION_CALL_METHODS = new Set([
-  'map', 'filter', 'slice', 'splice', 'concat', 'flat', 'flatMap', 'split', 'entries',
-  'keys', 'values', 'from', 'fromEntries', 'matchAll', 'reduceRight',
+  'map', 'filter', 'splice', 'flat', 'flatMap', 'split', 'entries',
+  'keys', 'values', 'from', 'fromEntries', 'matchAll',
 ])
 
 const NUMERIC_CALL_METHODS = new Set([
@@ -69,7 +68,7 @@ const NUMERIC_CALLS = new Set([
 
 const FUNCTION_FACTORY_METHODS = new Set(['fn', 'spyOn'])
 
-function getBaselineCounts(rawBaseline, relativePath) {
+export function getBaselineCounts(rawBaseline, relativePath) {
   if (!rawBaseline || typeof rawBaseline !== 'object')
     return new Map()
   let normalizedBaseline = baselineCache.get(rawBaseline)
@@ -91,8 +90,11 @@ function normalizeRelativePath(rootDir, filename) {
   return relative(rootDir, filename).split(sep).join('/')
 }
 
-function isCorePath(relativePath) {
-  return relativePath.split('/').includes('core')
+export function permitsNamingHistory(relativePath, options) {
+  return Boolean(options.baseline)
+    && !relativePath.split('/').includes('core')
+    && !(options.zeroBaselinePaths ?? []).some(prefix =>
+      relativePath === prefix || relativePath.startsWith(prefix.endsWith('/') ? prefix : prefix + '/'))
 }
 
 function walkAst(node, callback) {
@@ -174,35 +176,46 @@ function getCalleeName(node) {
   return null
 }
 
-function getCallableRootName(candidate) {
+function getCallableRootName(candidate, state) {
   const node = unwrapExpression(candidate)
   if (!node)
     return null
-  if (node.type === 'Identifier')
-    return node.name
+  if (node.type === 'Identifier') {
+    const definition = state.resolveBinding(node)?.defs[0]
+    if (!definition) return node.name
+    if (definition.parent?.source?.value === 'vitest')
+      return definition.node.imported?.name
+    return null
+  }
   if (node.type === 'MemberExpression') {
     const propertyName = getPropertyKeyName(node.property)
     if (['each', 'only', 'skip', 'todo', 'concurrent', 'sequential', 'fails'].includes(propertyName))
-      return getCallableRootName(node.object)
-    return propertyName
+      return getCallableRootName(node.object, state)
+    const definition = state.resolveBinding(node.object)?.defs[0]
+    if (definition?.parent?.source?.value === 'vitest' && definition.node.type === 'ImportNamespaceSpecifier')
+      return propertyName
   }
   if (node.type === 'CallExpression')
-    return getCallableRootName(node.callee)
+    return getCallableRootName(node.callee, state)
   return null
 }
 
-function getRootCallName(node) {
-  return getCallableRootName(node.callee)
+function mergeFacets(...groups) {
+  const result = Object.assign({}, ...groups)
+  if (result.numeric || result.collection || result.tuple)
+    result.nonBoolean = true
+  if (result.boolean && result.nonBoolean)
+    return {}
+  return result
 }
 
-function mergeFacets(...facetGroups) {
-  return facetGroups.reduce((merged, group) => {
-    for (const key of ['function', 'callback', 'predicate', 'boolean', 'collection', 'numeric']) {
-      if (group?.[key])
-        merged[key] = true
-    }
-    return merged
-  }, {})
+function commonFacets(...groups) {
+  const first = groups[0] ?? {}
+  return Object.fromEntries(Object.entries(first).filter(([key, value]) => groups.every(group => {
+    const other = group[key]
+    return other === value || (Array.isArray(value) && Array.isArray(other)
+      && value.length === other.length && value.every((role, index) => role === other[index]))
+  })))
 }
 
 function inferTypeFacets(typeNode, typeDefinitions, visitedTypes = new Set()) {
@@ -210,6 +223,12 @@ function inferTypeFacets(typeNode, typeDefinitions, visitedTypes = new Set()) {
     return {}
   if (typeNode.type === 'TSTypeAnnotation' || typeNode.type === 'TSParenthesizedType')
     return inferTypeFacets(typeNode.typeAnnotation, typeDefinitions, visitedTypes)
+  if (typeNode.type === 'TSTupleType')
+    return { tuple: true, nonBoolean: true }
+  if (typeNode.type === 'TSTypeOperator' && typeNode.operator === 'readonly')
+    return inferTypeFacets(typeNode.typeAnnotation, typeDefinitions, visitedTypes)
+  if (typeNode.type === 'TSStringKeyword')
+    return { nonBoolean: true }
   if (typeNode.type === 'TSBooleanKeyword')
     return { boolean: true }
   if (typeNode.type === 'TSNumberKeyword')
@@ -219,6 +238,8 @@ function inferTypeFacets(typeNode, typeDefinitions, visitedTypes = new Set()) {
   if (typeNode.type === 'TSArrayType')
     return { collection: true }
   if (typeNode.type === 'TSLiteralType') {
+    if (typeof typeNode.literal?.value === 'string')
+      return { nonBoolean: true }
     if (typeof typeNode.literal?.value === 'boolean')
       return { boolean: true }
     if (typeof typeNode.literal?.value === 'number')
@@ -230,15 +251,7 @@ function inferTypeFacets(typeNode, typeDefinitions, visitedTypes = new Set()) {
     if (!members.length)
       return {}
     const memberFacets = members.map(member => inferTypeFacets(member, typeDefinitions, visitedTypes))
-    if (memberFacets.every(facets => facets.boolean))
-      return { boolean: true }
-    if (memberFacets.every(facets => facets.numeric))
-      return { numeric: true }
-    if (memberFacets.every(facets => facets.function))
-      return { function: true, callback: true }
-    if (memberFacets.every(facets => facets.collection))
-      return { collection: true }
-    return mergeFacets(...memberFacets)
+    return commonFacets(...memberFacets.map(group => mergeFacets(group)))
   }
   if (typeNode.type === 'TSIntersectionType') {
     const memberFacets = typeNode.types.map(member => inferTypeFacets(member, typeDefinitions, visitedTypes))
@@ -247,11 +260,22 @@ function inferTypeFacets(typeNode, typeDefinitions, visitedTypes = new Set()) {
   if (typeNode.type === 'TSTypeReference') {
     const typeName = typeNode.typeName?.type === 'Identifier' ? typeNode.typeName.name : null
     const typeArguments = typeNode.typeArguments?.params ?? []
+    if (typeName === 'AbortController') return { resource: ['controller'] }
+    if (typeName === 'AbortSignal') return { resource: ['signal'] }
+    if (typeName === 'ArrayBuffer') return { buffer: true }
+    if (PIXEL_ARRAY.test(typeName))
+      return { dtype: typeName.slice(0, -5).toLowerCase(), nonBoolean: true }
     if (['Array', 'ReadonlyArray', 'Set', 'ReadonlySet', 'Map', 'ReadonlyMap', 'WeakMap', 'WeakSet', 'Record'].includes(typeName))
       return { collection: true }
     if (['Partial', 'Required', 'Readonly', 'NonNullable', 'Ref', 'ShallowRef', 'ComputedRef', 'WritableComputedRef'].includes(typeName))
       return mergeFacets(...typeArguments.map(argument => inferTypeFacets(argument, typeDefinitions, visitedTypes)))
-    if (typeName && typeDefinitions.has(typeName) && !visitedTypes.has(typeName)) {
+    if (typeName && !visitedTypes.has(typeName)) {
+      if (!typeDefinitions.has(typeName)) {
+        const imported = typeDefinitions.resolveImport?.(typeName)
+        if (imported?.type === 'TSTypeAliasDeclaration')
+          return inferTypeFacets(imported.typeAnnotation, new Map())
+        return {}
+      }
       const nextVisited = new Set(visitedTypes).add(typeName)
       const definition = typeDefinitions.get(typeName)
       if (definition.type === 'TSTypeAliasDeclaration')
@@ -264,19 +288,23 @@ function inferTypeFacets(typeNode, typeDefinitions, visitedTypes = new Set()) {
 }
 
 function inferCallFacets(node, state) {
-  const calleeName = getCalleeName(node.callee)
   const callee = unwrapExpression(node.callee)
+  const calleeName = state.resolveCall(callee)
+  if (['Date.now', 'Date.parse', 'performance.now'].includes(calleeName))
+    return { numeric: true, unit: 'ms' }
+  if (['setTimeout', 'setInterval', 'window.setTimeout', 'window.setInterval'].includes(calleeName))
+    return { resource: ['timer', 'interval', 'handle', 'id', 'timeout'] }
   const typeArguments = getTypeArgumentNodes(node)
   if (callee?.type === 'Identifier') {
-    if (calleeName === 'ref' || calleeName === 'shallowRef' || calleeName === 'computed' || calleeName === 'reactive') {
+    if (['ref', 'shallowRef', 'computed', 'reactive'].includes(calleeName)) {
       const fromType = typeArguments.length ? inferTypeFacets(typeArguments[0], state.typeDefinitions) : {}
       if (calleeName === 'computed' && node.arguments.length) {
         const callback = unwrapExpression(node.arguments[0])
         if (callback?.type === 'ArrowFunctionExpression' || callback?.type === 'FunctionExpression')
-          return mergeFacets(fromType, inferExpressionFacets(callback.body, state, true))
+          return typeArguments.length ? fromType : inferExpressionFacets(callback.body, state, true)
       }
       if (node.arguments.length && calleeName !== 'computed')
-        return mergeFacets(fromType, inferExpressionFacets(node.arguments[0], state, false))
+        return typeArguments.length ? fromType : inferExpressionFacets(node.arguments[0], state, false)
       return fromType
     }
     if (calleeName === 'defineModel')
@@ -295,6 +323,12 @@ function inferCallFacets(node, state) {
     const objectName = getCalleeName(callee.object)
     if (BOOLEAN_CALL_METHODS.has(propertyName))
       return { boolean: true }
+    if (propertyName === 'slice' || propertyName === 'concat') {
+      const receiver = inferExpressionFacets(callee.object, state, false)
+      if (receiver.collection || receiver.tuple) return { collection: true }
+      if (propertyName === 'slice' && receiver.dtype) return { dtype: receiver.dtype, nonBoolean: true }
+      return {}
+    }
     if (COLLECTION_CALL_METHODS.has(propertyName))
       return { collection: true }
     if (NUMERIC_CALL_METHODS.has(propertyName))
@@ -313,9 +347,13 @@ function inferExpressionFacets(rawNode, state, allowReturn) {
   const node = unwrapExpression(rawNode)
   if (!node)
     return {}
+  if (node.type === 'Identifier')
+    return state.bindingFacts.get(state.resolveBinding(node)) ?? {}
   if (node.type === 'ArrowFunctionExpression' || node.type === 'FunctionExpression')
     return { function: true, callback: true, predicate: inferFunctionPredicate(node, state) }
   if (node.type === 'Literal') {
+    if (typeof node.value === 'string')
+      return { nonBoolean: true }
     if (typeof node.value === 'boolean')
       return { boolean: true }
     if (typeof node.value === 'number')
@@ -325,7 +363,12 @@ function inferExpressionFacets(rawNode, state, allowReturn) {
   if (node.type === 'ArrayExpression')
     return { collection: true }
   if (node.type === 'NewExpression') {
-    const calleeName = getCalleeName(node.callee)
+    const calleeName = state.resolveCall(node.callee)
+    if (calleeName === 'ArrayBuffer') return { buffer: true }
+    if (calleeName === 'AbortController')
+      return { resource: ['controller'] }
+    if (PIXEL_ARRAY.test(calleeName))
+      return { dtype: calleeName.slice(0, -5).toLowerCase(), nonBoolean: true }
     if (['Array', 'Set', 'Map', 'WeakSet', 'WeakMap'].includes(calleeName))
       return { collection: true }
     return {}
@@ -343,25 +386,49 @@ function inferExpressionFacets(rawNode, state, allowReturn) {
     if (ARITHMETIC_OPERATORS.has(node.operator)) {
       const left = inferExpressionFacets(node.left, state, false)
       const right = inferExpressionFacets(node.right, state, false)
-      if (node.operator === '+' && (left.numeric || right.numeric) && !left.boolean && !right.boolean)
-        return { numeric: true }
-      return mergeFacets(left, right)
+      if (node.operator === '/' && left.unit === 'ms' && node.right.value === 1000)
+        return { numeric: true, unit: 'seconds' }
+      if (node.operator === '*' && left.unit === 'seconds' && node.right.value === 1000)
+        return { numeric: true, unit: 'ms' }
+      if (node.operator === '-' && left.unit && left.unit === right.unit)
+        return left
+      return node.operator !== '+' || (left.numeric && right.numeric) ? { numeric: true } : {}
     }
     return {}
   }
   if (node.type === 'LogicalExpression')
-    return mergeFacets(inferExpressionFacets(node.left, state, false), inferExpressionFacets(node.right, state, false))
+    return commonFacets(inferExpressionFacets(node.left, state, false), inferExpressionFacets(node.right, state, false))
   if (node.type === 'ConditionalExpression') {
     const consequent = inferExpressionFacets(node.consequent, state, allowReturn)
     const alternate = inferExpressionFacets(node.alternate, state, allowReturn)
-    return mergeFacets(consequent, alternate)
+    return commonFacets(consequent, alternate)
   }
   if (node.type === 'CallExpression')
     return inferCallFacets(node, state)
   if (node.type === 'MemberExpression') {
     const propertyName = getPropertyKeyName(node.property)
+    const owner = unwrapExpression(node.object)
+    if (owner?.type === 'CallExpression' && getCalleeName(owner.callee)?.endsWith('.getBoundingClientRect')
+      && ['width', 'height', 'x', 'y', 'top', 'left', 'bottom', 'right'].includes(propertyName))
+      return { numeric: true, css: true }
+    if (['length', 'byteLength', 'signal', 'value'].includes(propertyName)) {
+      const origin = inferExpressionFacets(owner, state, false)
+      if (propertyName === 'byteLength' && (origin.dtype || origin.buffer))
+        return { numeric: true, unit: 'bytes' }
+      if (propertyName === 'length' && origin.dtype)
+        return { numeric: true, elements: true }
+      if (propertyName === 'signal' && origin.resource?.includes('controller'))
+        return { resource: ['signal'] }
+      if (propertyName === 'value' && origin.reactive)
+        return { ...origin, reactive: false }
+    }
     if (['length', 'size', 'devicePixelRatio'].includes(propertyName))
       return { numeric: true }
+  }
+  if (node.type === 'BlockStatement' && allowReturn) {
+    const last = node.body.at(-1)
+    if (last?.type === 'ReturnStatement' && !node.body.slice(0, -1).some(statement => statement.type !== 'VariableDeclaration'))
+      return inferExpressionFacets(last.argument, state, false)
   }
   if (node.type === 'ReturnStatement' && allowReturn)
     return inferExpressionFacets(node.argument, state, allowReturn)
@@ -405,16 +472,20 @@ function inferBindingFacets(node, initializer, state) {
   const annotation = getTypeAnnotationNode(node)
   const typeFacets = annotation ? inferTypeFacets(annotation, state.typeDefinitions) : {}
   const expressionFacets = initializer ? inferExpressionFacets(initializer, state, false) : {}
-  return mergeFacets(typeFacets, expressionFacets)
+  const facets = mergeFacets(expressionFacets, typeFacets)
+  if (initializer?.type === 'CallExpression' && ['ref', 'shallowRef', 'computed', 'defineModel'].includes(state.resolveCall(initializer.callee)))
+    facets.reactive = true
+  return facets
 }
 
-function resolveTypeMembers(typeNode, state) {
-  if (!typeNode)
+function resolveTypeMembers(typeNode, state, visited = new Set()) {
+  if (!typeNode || visited.has(typeNode))
     return []
+  visited.add(typeNode)
   if (typeNode.type === 'TSTypeLiteral')
     return typeNode.members
   if (typeNode.type === 'TSIntersectionType' || typeNode.type === 'TSUnionType')
-    return typeNode.types.flatMap(member => resolveTypeMembers(member, state))
+    return typeNode.types.flatMap(member => resolveTypeMembers(member, state, visited))
   if (typeNode.type === 'TSTypeReference' && typeNode.typeName?.type === 'Identifier') {
     const typeName = typeNode.typeName.name
     const definition = state.typeDefinitions.get(typeName)
@@ -423,24 +494,37 @@ function resolveTypeMembers(typeNode, state) {
     if (definition.type === 'TSInterfaceDeclaration')
       return definition.body.body
     if (definition.type === 'TSTypeAliasDeclaration')
-      return resolveTypeMembers(definition.typeAnnotation, state)
+      return resolveTypeMembers(definition.typeAnnotation, state, visited)
   }
   return []
 }
 
-function isProtocolShapePath(relativePath) {
-  return /(?:^|\/)(?:api|contracts|host)\//.test(relativePath)
-    || /(?:^|\/)schemas\//.test(relativePath)
-    || /(?:^|\/)runtime\/services\//.test(relativePath)
-    || /(?:^|\/)model\/types\.ts$/.test(relativePath)
-    || /(?:^|\/)types\.ts$/.test(relativePath)
-    || relativePath.endsWith('.d.ts')
+function isTransportMember(path, owner, key, member) {
+  if (!key)
+    return true
+  const wireModule = /(?:^|\/)(?:api|contracts|host|schemas|runtime\/services)\//.test(path)
+  const wireType = PROTOCOL_TYPE_NAME_SUFFIXES.some(suffix => owner.endsWith(suffix))
+  const snakeKey = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/
+  if (member.type !== 'TSPropertySignature')
+    return false
+  const peers = member.parent?.body ?? member.parent?.members ?? []
+  if (snakeKey.test(key)) {
+    if (wireType) return true
+    if (owner.endsWith('Options') || !(wireModule || /\/model\/types\.ts$/.test(path))) return false
+    const nested = member.parent?.parent?.type
+    return peers.some(peer => peer !== member && peer.type === 'TSPropertySignature'
+      && /^[a-z][a-z0-9_]*$/.test(getPropertyKeyName(peer.key) ?? ''))
+      || ['TSTypeAnnotation', 'TSIntersectionType', 'TSArrayType'].includes(nested)
+  }
+  return wireModule && wireType && /^[a-z][a-z0-9]*$/.test(key)
+    && peers.some(peer => peer.type === 'TSPropertySignature' && snakeKey.test(getPropertyKeyName(peer.key) ?? ''))
 }
 
-function isProtocolTypeName(typeName) {
-  if (!typeName)
-    return false
-  return [...PROTOCOL_TYPE_NAME_SUFFIXES].some(suffix => typeName.endsWith(suffix))
+function isExternalComponent(node) {
+  const path = node.parent.source?.value ?? ''
+  const name = node.exported?.name ?? node.local?.name
+  return (/^(?:@comfyorg\/design-system(?:\/|$)|reka-ui$)/.test(path) || path.endsWith('.vue'))
+    && /^[A-Z][a-zA-Z0-9]*$/.test(name)
 }
 
 function createDomainTokens(relativePath) {
@@ -522,6 +606,22 @@ export const namingRule = {
     const state = {
       relativePath,
       typeDefinitions: new Map(),
+      bindingFacts: new WeakMap(),
+      resolveBinding(node) {
+        if (node?.type !== 'Identifier') return undefined
+        for (let scope = sourceCode.getScope(node); scope; scope = scope.upper) {
+          const binding = scope.set.get(node.name)
+          if (binding) return binding
+        }
+      },
+      resolveCall(node) {
+        const name = getCalleeName(node)
+        const root = node?.type === 'MemberExpression' ? node.object : node
+        const definition = this.resolveBinding(root)?.defs[0]
+        if (!definition) return name
+        if (definition.parent?.source?.value !== 'vue') return null
+        return node.type === 'MemberExpression' ? getPropertyKeyName(node.property) : definition.node.imported?.name
+      },
       fileDomainTokens,
       classTokenStack,
     }
@@ -553,7 +653,7 @@ export const namingRule = {
     function validateIdentifier(node, kind, validationOptions = {}) {
       if (!node)
         return
-      const identifier = node.name
+      const identifier = node.name ?? getStaticString(node)
       if (!identifier)
         return
       const finding = checkIdentifierName(identifier, kind, {
@@ -581,6 +681,11 @@ export const namingRule = {
         return
       if (pattern.type === 'Identifier') {
         const facets = inferBindingFacets(pattern, bindingOptions.initializer, state)
+        if (kind === 'parameter' && pattern.typeAnnotation) {
+          const binding = state.resolveBinding(pattern)
+          if (binding && !binding.references.some(reference => reference.isWrite()))
+            state.bindingFacts.set(binding, facets)
+        }
         if (bindingOptions.protocol)
           return
         if (kind === 'prop') {
@@ -620,23 +725,54 @@ export const namingRule = {
       }
       if (pattern.type === 'ObjectPattern') {
         for (const property of pattern.properties) {
+          const propertyOptions = { ...bindingOptions, initializer: undefined }
           if (property.type === 'RestElement')
-            validateBindingPattern(property.argument, kind, bindingOptions)
+            validateBindingPattern(property.argument, kind, propertyOptions)
           else
-            validateBindingPattern(property.value, kind, bindingOptions)
+            validateBindingPattern(property.value, kind, propertyOptions)
         }
         return
       }
       if (pattern.type === 'ArrayPattern') {
         for (const element of pattern.elements)
-          validateBindingPattern(element, kind, bindingOptions)
+          validateBindingPattern(element, kind, { ...bindingOptions, initializer: undefined })
       }
     }
 
+    function isBrowserObserverStub(declaration) {
+      if (declaration.type !== 'ClassDeclaration') return false
+      const binding = sourceCode.getDeclaredVariables(declaration).find(variable => variable.scope.type !== 'class')
+      return binding?.references.some(({ identifier }) => {
+        const call = identifier.parent
+        if (call.type !== 'CallExpression' || call.arguments[1] !== identifier
+          || call.callee.type !== 'MemberExpression' || call.callee.computed
+          || call.callee.property.name !== 'stubGlobal') return false
+        const imported = state.resolveBinding(call.callee.object)?.defs[0]
+        return imported?.parent?.source?.value === 'vitest' && imported.node.imported?.name === 'vi'
+          && ['IntersectionObserver', 'MutationObserver', 'PerformanceObserver', 'ReportingObserver'].includes(getStaticString(call.arguments[0]))
+      })
+    }
+
+    function externalMethod(node) {
+      const method = node.type === 'FunctionExpression' ? node.parent : node
+      if (!['MethodDefinition', 'TSMethodSignature'].includes(method.type)) return false
+      const name = getPropertyKeyName(method.key)
+      const declaration = method.parent.parent
+      if (name === 'takeRecords' && method.kind === 'method' && !method.static && !method.value?.params.length)
+        return isBrowserObserverStub(declaration)
+      if (!isHostProtocolName(name)) return false
+      if (declaration.type === 'TSInterfaceDeclaration')
+        return /^(?:Host|Comfy)/.test(declaration.id?.name)
+      const base = declaration.superClass
+      if (base?.name === 'EventTarget' && /^(add|remove)(Custom)?EventListener$/.test(name)) return true
+      const definition = state.resolveBinding(base)?.defs[0]
+      return definition?.parent?.source?.value === '@comfyorg/comfyui-frontend-types'
+    }
+
     function validateFunctionParameters(node) {
-      if (isHostProtocolName(getFunctionScopeName(node)))
-        return
-      for (const parameter of node.params) {
+      const external = externalMethod(node)
+      for (const [index, parameter] of node.params.entries()) {
+        if (external && index < 2 && /^(add|remove)(Custom)?EventListener$/.test(getFunctionScopeName(node))) continue
         validateBindingPattern(parameter, 'parameter', {
           callback: true,
         })
@@ -698,6 +834,10 @@ export const namingRule = {
     function validateTemplateLoopPattern(pattern) {
       if (!pattern)
         return
+      if (Array.isArray(pattern)) {
+        for (const item of pattern) validateTemplateLoopPattern(item)
+        return
+      }
       if (pattern.type === 'VIdentifier' || pattern.type === 'Identifier') {
         const name = pattern.name
         if (['index', 'key'].includes(name))
@@ -741,16 +881,10 @@ export const namingRule = {
         return
       }
       if (expression.type === 'MemberExpression') {
-        if (!expression.computed) {
-          const keyName = getPropertyKeyName(expression.property)
-          if (keyName) {
-            const finding = checkMountKeyName(keyName)
-            if (finding)
-              recordViolation(expression.property, finding.code, keyName, finding.message, 'template')
-          }
-        } else {
-          inspectMountKeyExpression(expression.property)
-        }
+        const keyName = expression.computed ? getStaticString(expression.property) : getPropertyKeyName(expression.property)
+        const finding = checkMountKeyName(keyName)
+        if (finding)
+          recordViolation(expression.property, finding.code, keyName, finding.message, 'template')
         return
       }
       if (expression.type === 'ConditionalExpression') {
@@ -775,6 +909,7 @@ export const namingRule = {
     }
 
     function preScanAst() {
+      state.typeDefinitions.resolveImport = importedTypes(rootDir, context.filename, sourceCode.ast)
       walkAst(sourceCode.ast, node => {
         if (['TSInterfaceDeclaration', 'TSTypeAliasDeclaration'].includes(node.type)) {
           const typeName = node.id?.name
@@ -785,7 +920,7 @@ export const namingRule = {
       walkAst(sourceCode.ast, node => {
         if (node.type !== 'CallExpression')
           return
-        const rootName = getRootCallName(node)
+        const rootName = getCallableRootName(node.callee, state)
         if (['describe', 'it', 'test', 'bench'].includes(rootName)) {
           const title = getStaticString(node.arguments?.[0])
           if (title !== null) {
@@ -801,12 +936,23 @@ export const namingRule = {
           inspectDefineEmits(node)
         else if (rootName === 'defineModel')
           inspectDefineModel(node)
+        else if (rootName === 'defineSlots') {
+          for (const member of resolveTypeMembers(getTypeArgumentNodes(node)[0], state)) {
+            if (!member.key) continue
+            handledTypeMembers.add(member)
+            validateIdentifier(member.key, 'member')
+          }
+        }
       })
       walkAst(sourceCode.ast.templateBody, node => {
         if (node.type === 'VAttribute')
           inspectTemplateAttribute(node)
         else if (node.type === 'VForExpression')
           validateTemplateLoopPattern(node.left)
+        else if (node.type === 'VSlotScopeExpression')
+          validateTemplateLoopPattern(node.params)
+        else if (node.type === 'CallExpression')
+          inspectEmitCall(node)
       })
     }
 
@@ -835,12 +981,25 @@ export const namingRule = {
       }
     }
 
+    const emitBindings = new Set()
+    function inspectEmitCall(node) {
+      if (!emitBindings.has(getCalleeName(node.callee))) return
+      const eventName = getStaticString(node.arguments[0])
+      if (eventName) validateEventNode(node.arguments[0], eventName)
+    }
+
     function inspectDefineEmits(node) {
+      if (node.parent.type === 'VariableDeclarator' && node.parent.id.type === 'Identifier')
+        emitBindings.add(node.parent.id.name)
       const typeArgument = getTypeArgumentNodes(node)[0]
       if (typeArgument) {
         for (const { node: keyNode, name, member } of inferKeysFromType(typeArgument, state)) {
           handledTypeMembers.add(member)
           validateEventNode(keyNode, name)
+          for (const element of getTypeAnnotationNode(member)?.elementTypes ?? []) {
+            if (element.type === 'TSNamedTupleMember')
+              validateIdentifier(element.label, 'parameter', { facets: inferTypeFacets(element.elementType, state.typeDefinitions) })
+          }
         }
         return
       }
@@ -872,14 +1031,15 @@ export const namingRule = {
     }
 
     function reportViolations() {
-      const fileFinding = checkFileName(relativePath)
+      const componentPath = relativePath.replace(/(?:\.(?:browser|dom))?\.(?:test|spec)\.ts$/, '.vue')
+      const isComponentTest = componentPath !== relativePath
+        && statSync(resolve(rootDir, componentPath), { throwIfNoEntry: false })?.isFile()
+      const fileFinding = checkFileName(isComponentTest ? componentPath : relativePath)
       if (fileFinding) {
         const fileName = relativePath.split('/').at(-1) ?? relativePath
         recordViolation(sourceCode.ast, fileFinding.code, fileName, fileFinding.message, 'file')
       }
-      const canUseBaseline = Boolean(options.baseline)
-        && !isCorePath(relativePath)
-        && !(options.zeroBaselinePaths ?? []).some(prefix => relativePath === prefix || relativePath.startsWith(prefix.endsWith('/') ? prefix : `${prefix}/`))
+      const canUseBaseline = permitsNamingHistory(relativePath, options)
       const remaining = canUseBaseline ? getBaselineCounts(options.baseline, relativePath) : new Map()
       for (const violation of violations) {
         const count = remaining.get(violation.fingerprint) ?? 0
@@ -895,6 +1055,7 @@ export const namingRule = {
     }
 
     return {
+      ...contractVisitors(sourceCode, recordViolation, state),
       Program(node) {
         preScanAst()
         state.program = node
@@ -904,7 +1065,7 @@ export const namingRule = {
       },
       FunctionDeclaration(node) {
         if (node.id)
-          validateIdentifier(node.id, 'function')
+          validateIdentifier(node.id, 'function', { facets: { predicate: inferFunctionPredicate(node, state) } })
         pushFunctionContext(node)
         validateFunctionParameters(node)
       },
@@ -941,7 +1102,12 @@ export const namingRule = {
               return
           }
           const facets = inferBindingFacets(node.id, initializer, state)
+          const binding = state.resolveBinding(node.id)
+          if (binding && declarationKind === 'const')
+            state.bindingFacts.set(binding, facets)
           const isFunctionValue = facets.function === true
+          if (['ArrowFunctionExpression', 'FunctionExpression'].includes(initializer?.type))
+            facets.declaredFunction = true
           if (isFunctionValue) {
             validateIdentifier(node.id, 'variable', {
               facets: { ...facets, callback: true },
@@ -979,7 +1145,7 @@ export const namingRule = {
       },
       MethodDefinition(node) {
         const keyName = getPropertyKeyName(node.key)
-        if (!keyName || keyName === 'constructor' || isHostProtocolName(keyName))
+        if (!keyName || keyName === 'constructor' || externalMethod(node))
           return
         const facets = inferExpressionFacets(node.value, state, false)
         if (node.kind === 'get' || node.kind === 'set')
@@ -989,7 +1155,7 @@ export const namingRule = {
       },
       PropertyDefinition(node) {
         const keyName = getPropertyKeyName(node.key)
-        if (!keyName || isProtocolKey(keyName) || isHostProtocolName(keyName))
+        if (!keyName || isProtocolKey(keyName))
           return
         const facets = inferBindingFacets(node, unwrapExpression(node.value), state)
         validateIdentifier(node.key, 'member', { facets })
@@ -1016,10 +1182,23 @@ export const namingRule = {
         popTypeAliasOrInterface()
       },
       TSTypeParameter(node) {
+        const name = typeof node.name === 'string' ? node.name : node.name.name
+        if (node.parent?.params?.length > 1 && /^[A-Z]$/.test(name))
+          recordViolation(node, 'generic-role', name, 'Describe each type parameter by its role.')
         if (typeof node.name === 'string')
           validateIdentifier({ name: node.name, range: node.range, loc: node.loc }, 'typeParameter')
         else
           validateIdentifier(node.name, 'typeParameter')
+      },
+      ImportSpecifier(node) {
+        if (node.local.name !== node.imported.name && !isExternalComponent(node))
+          validateIdentifier(node.local, node.importKind === 'type' || node.parent.importKind === 'type' ? 'type' : 'variable',
+            { constant: /^[A-Z0-9_]+$/.test(node.local.name) })
+      },
+      ExportSpecifier(node) {
+        if (node.exported.name !== node.local.name && !isExternalComponent(node))
+          validateIdentifier(node.exported, node.exportKind === 'type' || node.parent.exportKind === 'type' ? 'type' : 'variable',
+            { constant: /^[A-Z0-9_]+$/.test(node.exported.name) })
       },
       TSEnumMember(node) {
         const keyName = getPropertyKeyName(node.id)
@@ -1029,13 +1208,8 @@ export const namingRule = {
       TSPropertySignature(node) {
         if (handledTypeMembers.has(node) || node.computed)
           return
-        if (isProtocolShapePath(relativePath))
-          return
         const keyName = getPropertyKeyName(node.key)
-        if (!keyName || isProtocolKey(keyName))
-          return
-        const parentName = currentScope()
-        if (isProtocolTypeName(parentName))
+        if (isTransportMember(relativePath, currentScope(), keyName, node) || isProtocolKey(keyName))
           return
         const annotation = getTypeAnnotationNode(node)
         const facets = annotation ? inferTypeFacets(annotation, state.typeDefinitions) : {}
@@ -1044,15 +1218,20 @@ export const namingRule = {
       TSMethodSignature(node) {
         if (handledTypeMembers.has(node) || node.computed)
           return
-        if (isProtocolShapePath(relativePath))
-          return
-        const keyName = getPropertyKeyName(node.key)
-        if (!keyName || isProtocolKey(keyName) || isHostProtocolName(keyName))
-          return
-        const parentName = currentScope()
-        if (isProtocolTypeName(parentName))
+        if (externalMethod(node))
           return
         validateIdentifier(node.key, 'function', { facets: { callback: true } })
+      },
+      CallExpression: inspectEmitCall,
+      Property(node) {
+        if (node.parent.type !== 'ObjectExpression' || node.shorthand) return
+        const key = node.computed ? getStaticString(node.key) : getPropertyKeyName(node.key)
+        let parent = node.parent.parent
+        while (parent?.type === 'Property' && parent.parent?.type === 'ObjectExpression')
+          parent = parent.parent.parent
+        if (!key || isProtocolKey(key) || !['ArrowFunctionExpression', 'FunctionExpression'].includes(node.value?.type)) return
+        if (parent?.type === 'ReturnStatement' || parent?.type === 'ArrowFunctionExpression')
+          validateIdentifier(node.key, 'function', { facets: inferExpressionFacets(node.value, state, false) })
       },
       CatchClause(node) {
         if (node.param?.type === 'Identifier' && ['error', 'reason'].includes(node.param.name))

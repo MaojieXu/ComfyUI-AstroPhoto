@@ -54,12 +54,12 @@ def write_source_files(project_root_path: Path, recorded_item_count: int, declar
         declared_sources_seed: Seed for deterministic pixel generation.
     """
     project_root_path.mkdir(parents=True, exist_ok=True)
-    sources_rng_record = numpy.random.default_rng(declared_sources_seed)
+    random_pixel_generator = numpy.random.default_rng(declared_sources_seed)
     source_file_paths = []
     for item_position_index in range(recorded_item_count):
         artifact_file_path = project_root_path / f"preview_{item_position_index:02d}.fits"
-        sources_pixels_record = sources_rng_record.integers(0, 20_000, (declared_sources_height_pixels, declared_sources_width_pixels), dtype=numpy.uint16)
-        fits.writeto(artifact_file_path, sources_pixels_record, overwrite=True)
+        source_frame_pixels = random_pixel_generator.integers(0, 20_000, (declared_sources_height_pixels, declared_sources_width_pixels), dtype=numpy.uint16)
+        fits.writeto(artifact_file_path, source_frame_pixels, overwrite=True)
         source_file_paths.append(artifact_file_path)
     return source_file_paths
 
@@ -123,8 +123,8 @@ def run_preview_service_benchmark(
     recorded_item_count = int(query_parameter_mapping["assets"])
     source_width_pixels = int(query_parameter_mapping["width"])
     source_height_pixels = int(query_parameter_mapping["height"])
-    artifact_root_record = (Path(__file__).resolve().parents[3] / ".artifact").resolve()
-    artifact_root_record.mkdir(parents=True, exist_ok=True)
+    benchmark_artifact_root = (Path(__file__).resolve().parents[3] / ".artifact").resolve()
+    benchmark_artifact_root.mkdir(parents=True, exist_ok=True)
     selected_variant_labels = (
         "preview-miss",
         "preview-hit",
@@ -134,7 +134,7 @@ def run_preview_service_benchmark(
     )
     if execution_context_record.execution_mode_name == "trace":
         selected_variant_labels = ("preview-concurrent-wait",)
-    with tempfile.TemporaryDirectory(prefix="preview-dataset-", dir=artifact_root_record) as temporary_directory_path:
+    with tempfile.TemporaryDirectory(prefix="preview-dataset-", dir=benchmark_artifact_root) as temporary_directory_path:
         source_file_paths = write_source_files(
             Path(temporary_directory_path),
             recorded_item_count,
@@ -150,8 +150,8 @@ def run_preview_service_benchmark(
                 is_warmup_round = (
                     item_position_index < execution_context_record.warmup_trial_count
                 )
-                with tempfile.TemporaryDirectory(prefix="preview-run-", dir=artifact_root_record) as run_temporary_record:
-                    project_root_path = Path(run_temporary_record)
+                with tempfile.TemporaryDirectory(prefix="preview-run-", dir=benchmark_artifact_root) as trial_directory_path:
+                    project_root_path = Path(trial_directory_path)
                     managed_media_bundle, managed_asset_records = prepare_asset_fixtures(project_root_path, source_file_paths)
                     event_loop_bridge = BenchmarkEventLoopRunner()
                     try:
@@ -206,31 +206,31 @@ def run_preview_service_benchmark(
                             """
                             with begin_benchmark_phase(benchmark_trial_record):
                                 if declared_operation_label in {"preview-miss", "preview-hit"}:
-                                    artifact_output_path = declared_operation_bridge.run_coroutine_to_completion(
+                                    preview_frame_buffer = declared_operation_bridge.run_coroutine_to_completion(
                                         domain_service_instance.load_asset_preview(
                                             managed_asset_records[0]["asset_id"],
                                             managed_asset_records[0]["version"],
                                             managed_asset_records[0]["file_id"],
                                         )
                                     )
-                                    declared_operation_phases["returned_bytes"] = len(artifact_output_path.packed_pixel_bytes)
+                                    declared_operation_phases["returned_bytes"] = len(preview_frame_buffer.packed_pixel_bytes)
                                     record_cache_observation()
-                                    return artifact_output_path
+                                    return preview_frame_buffer
                                 if declared_operation_label == "preview-rapid-switch":
-                                    operation_order_record = [0, 1, 2, 0, 1, 2][: max(6, recorded_item_count)]
-                                    artifact_output_paths = [
+                                    preview_asset_indices = [0, 1, 2, 0, 1, 2][: max(6, recorded_item_count)]
+                                    preview_frame_buffers = [
                                         declared_operation_bridge.run_coroutine_to_completion(
                                             domain_service_instance.load_asset_preview(
-                                                managed_asset_records[operation_position_record % len(managed_asset_records)]["asset_id"],
-                                                managed_asset_records[operation_position_record % len(managed_asset_records)]["version"],
-                                                managed_asset_records[operation_position_record % len(managed_asset_records)]["file_id"],
+                                                managed_asset_records[preview_asset_index % len(managed_asset_records)]["asset_id"],
+                                                managed_asset_records[preview_asset_index % len(managed_asset_records)]["version"],
+                                                managed_asset_records[preview_asset_index % len(managed_asset_records)]["file_id"],
                                             )
                                         )
-                                        for operation_position_record in operation_order_record
+                                        for preview_asset_index in preview_asset_indices
                                     ]
-                                    declared_operation_phases["returned_bytes"] = sum(len(recorded_entry_measurement.packed_pixel_bytes) for recorded_entry_measurement in artifact_output_paths)
+                                    declared_operation_phases["returned_bytes"] = sum(len(preview_frame_buffer.packed_pixel_bytes) for preview_frame_buffer in preview_frame_buffers)
                                     record_cache_observation()
-                                    return artifact_output_paths
+                                    return preview_frame_buffers
                                 if declared_operation_label == "preview-cancelled":
 
                                     async def run_cancelled_preview(*, managed_asset_records=managed_asset_records, domain_service_instance=domain_service_instance):
@@ -245,15 +245,15 @@ def run_preview_service_benchmark(
                                                 managed_asset_records[0]["asset_id"],
                                                 managed_asset_records[0]["version"],
                                                 managed_asset_records[0]["file_id"],
-                                                is_request_connected=lambda: False,
+                                                request_connection_predicate=lambda: False,
                                             )
                                         except asyncio.CancelledError:
                                             return "cancelled"
                                         return "completed"
 
-                                    operation_result_record = declared_operation_bridge.run_coroutine_to_completion(run_cancelled_preview())
+                                    preview_cancellation_status = declared_operation_bridge.run_coroutine_to_completion(run_cancelled_preview())
                                     record_cache_observation()
-                                    return operation_result_record
+                                    return preview_cancellation_status
 
                                 async def run_concurrent_previews(*, managed_asset_records=managed_asset_records, domain_service_instance=domain_service_instance):
                                     """Run the preview request under concurrent load."""
@@ -268,30 +268,30 @@ def run_preview_service_benchmark(
                                         )
                                     )
 
-                                artifact_output_paths = declared_operation_bridge.run_coroutine_to_completion(run_concurrent_previews())
-                                declared_operation_phases["returned_bytes"] = sum(len(recorded_entry_measurement.packed_pixel_bytes) for recorded_entry_measurement in artifact_output_paths)
+                                concurrent_frame_buffers = declared_operation_bridge.run_coroutine_to_completion(run_concurrent_previews())
+                                declared_operation_phases["returned_bytes"] = sum(len(preview_frame_buffer.packed_pixel_bytes) for preview_frame_buffer in concurrent_frame_buffers)
                                 record_cache_observation()
-                                return artifact_output_paths
+                                return concurrent_frame_buffers
 
-                        def validate_preview_result(artifact_output_paths, *, managed_asset_records=managed_asset_records, declared_label_record=variant_label_text, domain_service_instance=domain_service_instance) -> None:
+                        def validate_preview_result(preview_operation_result, *, managed_asset_records=managed_asset_records, declared_label_record=variant_label_text, domain_service_instance=domain_service_instance) -> None:
                             """Check the expected node preview outcome for this iteration.
 
                             Args:
-                                artifact_output_paths: Returned pixel frame buffers or cancellation sentinel.
+                                preview_operation_result: Returned pixel frame buffers or cancellation sentinel.
                                 managed_asset_records: Seeded asset identities, versions, files and paths.
                                 declared_label_record: Preview-cache variant whose expected result is asserted.
                                 domain_service_instance: Production preview service whose cache bounds are verified.
                             """
-                            if isinstance(artifact_output_paths, str):
-                                assert artifact_output_paths == "cancelled" and not domain_service_instance._frame_cache_by_identity
+                            if isinstance(preview_operation_result, str):
+                                assert preview_operation_result == "cancelled" and not domain_service_instance._frame_cache_by_identity
                             else:
-                                returned_pixel_frames = [artifact_output_paths] if isinstance(artifact_output_paths, PixelFrameBuffer) else artifact_output_paths
+                                returned_pixel_frames = [preview_operation_result] if isinstance(preview_operation_result, PixelFrameBuffer) else preview_operation_result
                                 assert returned_pixel_frames and all(
                                     len(decoded_pixel_frame.packed_pixel_bytes) == decoded_pixel_frame.image_width_pixels * decoded_pixel_frame.image_height_pixels * decoded_pixel_frame.image_channel_count > 0
                                     for decoded_pixel_frame in returned_pixel_frames
                                 )
                                 if declared_label_record == "preview-concurrent-wait":
-                                    assert all(artifact_output_path == artifact_output_paths[0] for artifact_output_path in artifact_output_paths)
+                                    assert all(preview_frame_buffer == preview_operation_result[0] for preview_frame_buffer in preview_operation_result)
                             assert domain_service_instance._cached_payload_byte_count <= domain_service_instance.preview_runtime_settings.preview_cache_capacity_bytes
                             if managed_asset_records:
                                 artifact_file_path = managed_asset_records[0]["path"]

@@ -5,10 +5,11 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from pydantic import MISSING
-from sqlalchemy import Select, and_, case, func, literal, or_, select
+from sqlalchemy import ColumnElement, Select, and_, case, func, literal, or_, select
 from sqlalchemy.orm import Session
 
-from ....domain.assets import calculate_sequence_exposure
+from ....core.constants import DEFAULT_PAGE_ITEM_COUNT
+from ....domain.assets import AssetMediaType, calculate_sequence_exposure
 from ....schemas.assets import AssetFilterInput, AssetSortFieldName, AssetStatisticsGroupKind
 from ....schemas.schema_models import SortDirectionValue
 from ...models.assets import ManagedFileRecord, MediaAssetRecord
@@ -44,16 +45,15 @@ def read_registered_size_bytes(database_read_session: Session) -> int:
     return int(database_read_session.scalar(select(func.sum(ManagedFileRecord.managed_file_size_bytes))) or 0)
 
 
-def _build_file_match_predicate(file_search_text: str):
+def _build_file_match_predicate(folded_search_text: str) -> ColumnElement[bool]:
     """Build a literal file-search predicate for managed filenames.
 
     Args:
-        file_search_text: Case-insensitive literal search text.
+        folded_search_text: Case-folded literal search text.
 
     Returns:
         SQL predicate matching original or stored managed filenames.
     """
-    folded_search_text = file_search_text.casefold()
     return or_(
         func.strpos(
             func.casefold(ManagedFileRecord.managed_file_original_filename.collate("pg_unicode_fast")),
@@ -140,7 +140,7 @@ def _build_asset_filter_statement(asset_filter_criteria: AssetFilterInput) -> Se
             select(ManagedFileRecord.managed_file_id)
             .where(
                 ManagedFileRecord.media_asset_id == MediaAssetRecord.media_asset_id,
-                _build_file_match_predicate(asset_filter_criteria.search_query_text),
+                _build_file_match_predicate(folded_search_text),
             )
             .exists()
         )
@@ -159,6 +159,7 @@ def _build_asset_filter_statement(asset_filter_criteria: AssetFilterInput) -> Se
 
 
 _NUMERIC_ASSET_SORT_FIELDS = ("exposure_s", "gain", "temperature_c")
+_NULLABLE_ASSET_SORT_FIELDS = ("captured", *_NUMERIC_ASSET_SORT_FIELDS)
 
 
 def _resolve_asset_sort_column(asset_sort_field: AssetSortFieldName):
@@ -178,7 +179,7 @@ def _build_asset_cursor_clause(
     asset_sort_field: AssetSortFieldName,
     asset_sort_direction: SortDirectionValue,
     asset_page_key: AssetPageKey,
-):
+) -> ColumnElement[bool]:
     """Build the keyset continuation predicate for one asset page.
 
     Args:
@@ -210,18 +211,14 @@ def _build_asset_cursor_clause(
             asset_identifier_comparison,
         ),
     )
-    return (
-        or_(sort_model_column.is_(None), later_row_clause)
-        if asset_sort_field == "captured" or asset_sort_field in _NUMERIC_ASSET_SORT_FIELDS
-        else later_row_clause
-    )
+    return or_(sort_model_column.is_(None), later_row_clause) if asset_sort_field in _NULLABLE_ASSET_SORT_FIELDS else later_row_clause
 
 
 def _apply_asset_sort_order(
     filtered_asset_statement: Select[tuple[MediaAssetRecord]],
     asset_sort_field: AssetSortFieldName,
     asset_sort_direction: SortDirectionValue,
-):
+) -> Select[tuple[MediaAssetRecord]]:
     """Apply deterministic ordering to an asset select statement.
 
     Args:
@@ -237,7 +234,7 @@ def _apply_asset_sort_order(
     identifier_sort_order = (
         MediaAssetRecord.media_asset_id.asc() if asset_sort_direction == "asc" else MediaAssetRecord.media_asset_id.desc()
     )
-    if asset_sort_field == "captured" or asset_sort_field in _NUMERIC_ASSET_SORT_FIELDS:
+    if asset_sort_field in _NULLABLE_ASSET_SORT_FIELDS:
         return filtered_asset_statement.order_by(
             case((sort_model_column.is_(None), 1), else_=0).asc(),
             primary_sort_order,
@@ -316,7 +313,7 @@ def _load_asset_file_matches(
         )
         .where(
             ManagedFileRecord.media_asset_id.in_(asset_record_ids),
-            _build_file_match_predicate(file_search_text),
+            _build_file_match_predicate(file_search_text.casefold()),
         )
         .subquery()
     )
@@ -337,6 +334,66 @@ def get_asset_record(database_read_session: Session, asset_record_id: int) -> Me
     return database_read_session.get(MediaAssetRecord, asset_record_id)
 
 
+def get_matching_asset_count(database_read_session: Session, asset_match_predicate: ColumnElement[bool]) -> int:
+    """Count matching asset rows before any ID cursor or page limit is applied.
+
+    Args:
+        database_read_session: Caller-owned session for the count.
+        asset_match_predicate: Filter on the asset table without joins.
+    """
+    return database_read_session.scalar(select(func.count()).select_from(MediaAssetRecord).where(asset_match_predicate)) or 0
+
+
+def load_asset_id_page(
+    database_read_session: Session,
+    asset_match_predicate: ColumnElement[bool],
+    *,
+    matched_asset_count: int,
+    maximum_item_count: int,
+    after_asset_id: int | None = None,
+) -> RepositoryPageResult[MediaAssetRecord, int]:
+    """Read matching assets in ascending ID order without narrowing the full count.
+
+    Args:
+        database_read_session: Session that produced the count.
+        asset_match_predicate: Membership condition before pagination.
+        matched_asset_count: Distinct assets across all pages.
+        maximum_item_count: Maximum records to return.
+        after_asset_id: Exclusive cursor from the previous page.
+    """
+    asset_page_statement = select(MediaAssetRecord).where(asset_match_predicate)
+    if after_asset_id is not None:
+        asset_page_statement = asset_page_statement.where(MediaAssetRecord.media_asset_id > after_asset_id)
+    page_asset_records = list(
+        database_read_session.scalars(asset_page_statement.order_by(MediaAssetRecord.media_asset_id).limit(maximum_item_count + 1))
+    )
+    next_page_cursor = None
+    if len(page_asset_records) > maximum_item_count:
+        page_asset_records.pop()
+        next_page_cursor = page_asset_records[-1].media_asset_id
+    return RepositoryPageResult(page_asset_records, matched_asset_count, next_page_cursor)
+
+
+def is_asset_name_registered(
+    database_access_session: Session, asset_media_type: AssetMediaType, asset_name_key: str, *, excluded_asset_id: int | None = None
+) -> bool:
+    """Check ownership in the same name scope as the asset uniqueness constraint.
+
+    Args:
+        database_access_session: Current recovery read or rename transaction.
+        asset_media_type: Category owning the target directory.
+        asset_name_key: Normalized name shared by all spellings of the target.
+        excluded_asset_id: Current owner to ignore when renaming an asset.
+    """
+    name_owner_query = select(MediaAssetRecord.media_asset_id).where(
+        MediaAssetRecord.asset_media_type == asset_media_type,
+        MediaAssetRecord.asset_name_key == asset_name_key,
+    )
+    if excluded_asset_id is not None:
+        name_owner_query = name_owner_query.where(MediaAssetRecord.media_asset_id != excluded_asset_id)
+    return database_access_session.scalar(name_owner_query.limit(1)) is not None
+
+
 def find_asset_records_by_name(
     database_read_session: Session,
     asset_name_key: str,
@@ -352,24 +409,12 @@ def find_asset_records_by_name(
     Returns:
         Full candidate count together with identifier-ordered asset records.
     """
-    matched_asset_count = (
-        database_read_session.scalar(
-            select(func.count()).select_from(MediaAssetRecord).where(MediaAssetRecord.asset_name_key == asset_name_key)
-        )
-        or 0
-    )
-    name_page_statement = select(MediaAssetRecord).where(MediaAssetRecord.asset_name_key == asset_name_key)
-    page_asset_records = list(
-        database_read_session.scalars(name_page_statement.order_by(MediaAssetRecord.media_asset_id).limit(maximum_item_count + 1))
-    )
-    next_page_cursor = None
-    if len(page_asset_records) > maximum_item_count:
-        page_asset_records.pop()
-        next_page_cursor = page_asset_records[-1].media_asset_id
-    return RepositoryPageResult(
-        page_item_records=page_asset_records,
-        matched_record_count=matched_asset_count,
-        next_page_cursor=next_page_cursor,
+    asset_name_predicate: ColumnElement[bool] = MediaAssetRecord.asset_name_key == asset_name_key
+    return load_asset_id_page(
+        database_read_session,
+        asset_name_predicate,
+        matched_asset_count=get_matching_asset_count(database_read_session, asset_name_predicate),
+        maximum_item_count=maximum_item_count,
     )
 
 
@@ -380,7 +425,7 @@ def list_asset_items(
     asset_sort_field: AssetSortFieldName = "created",
     asset_sort_direction: SortDirectionValue = "desc",
     asset_page_key: AssetPageKey | None = None,
-    maximum_item_count: int = 50,
+    maximum_item_count: int = DEFAULT_PAGE_ITEM_COUNT,
 ) -> RepositoryPageResult[AssetListItem, AssetPageKey]:
     """List filtered assets with stable keyset pages and aggregate file facts.
 

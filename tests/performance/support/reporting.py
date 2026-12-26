@@ -86,7 +86,7 @@ def resolve_git_identity_for_paths(identity_paths_record: tuple[str, ...]) -> di
     )
     identity_paths_code_suffixes = {".py", ".ts", ".mts", ".cts", ".js", ".mjs", ".json", ".toml", ".txt", ".css", ".vue"}
     is_identity_paths_dirty = bool(identity_paths_diff.strip())
-    for identity_paths_relative in sorted(recorded_entry_measurement for recorded_entry_measurement in identity_paths_untracked.split("\0") if recorded_entry_measurement):
+    for identity_paths_relative in sorted(untracked_path_text for untracked_path_text in identity_paths_untracked.split("\0") if untracked_path_text):
         if Path(identity_paths_relative).suffix.casefold() not in identity_paths_code_suffixes:
             continue
         artifact_file_path = REPOSITORY_ROOT_PATH / identity_paths_relative
@@ -198,10 +198,10 @@ def convert_report_paths(
     """
     if isinstance(report_payload_value, str):
         for artifact_file_path in replacement_file_paths:
-            paths_rendered_record = str(artifact_file_path)
-            if paths_rendered_record and paths_rendered_record in report_payload_value:
+            private_path_text = str(artifact_file_path)
+            if private_path_text and private_path_text in report_payload_value:
                 report_payload_value = report_payload_value.replace(
-                    paths_rendered_record, f"<{artifact_file_path.name or 'path'}>"
+                    private_path_text, f"<{artifact_file_path.name or 'path'}>"
                 )
         return report_payload_value
     if isinstance(report_payload_value, Path):
@@ -354,15 +354,15 @@ def calculate_row_summaries(
             if str(measurement_row_record.get("label", "")) == grouped_result_record["label"]
             and (measurement_row_record.get("load") if isinstance(measurement_row_record.get("load"), dict) else {}) == grouped_result_record["load"]
         ]
-        for selected_metric_record in sorted(discovered_metric_names):
+        for selected_metric_name in sorted(discovered_metric_names):
             recorded_measurement_values = [
-                float(measurement_row_record[selected_metric_record])
+                float(measurement_row_record[selected_metric_name])
                 for measurement_row_record in matching_measurement_rows
-                if isinstance(measurement_row_record.get(selected_metric_record), (int, float))
-                and not isinstance(measurement_row_record.get(selected_metric_record), bool)
+                if isinstance(measurement_row_record.get(selected_metric_name), (int, float))
+                and not isinstance(measurement_row_record.get(selected_metric_name), bool)
             ]
             if recorded_measurement_values:
-                grouped_result_record["metrics"][selected_metric_record] = (
+                grouped_result_record["metrics"][selected_metric_name] = (
                     calculate_value_summary(recorded_measurement_values)
                 )
     return sorted(grouped_result_records_mapping.values(), key=lambda recorded_entry_measurement: (recorded_entry_measurement["label"], json.dumps(recorded_entry_measurement["load"], sort_keys=True)))
@@ -374,7 +374,7 @@ def render_summary_markdown(benchmark_report_payload: dict[str, Any]) -> str:
     Args:
         benchmark_report_payload: Complete scenario report produced by one benchmark run.
     """
-    source_line_texts = [
+    report_markdown_lines = [
         f"# {benchmark_report_payload.get('title') or benchmark_report_payload.get('scenario')}",
         "",
         f"- Scenario: `{benchmark_report_payload.get('scenario')}`",
@@ -388,11 +388,11 @@ def render_summary_markdown(benchmark_report_payload: dict[str, Any]) -> str:
     ]
     for grouped_result_record in benchmark_report_payload.get("summary", []):
         summary_markdown_load = json.dumps(grouped_result_record.get("load", {}), ensure_ascii=False, sort_keys=True)
-        for selected_metric_record, aggregate_statistics_record in grouped_result_record.get("metrics", {}).items():
-            source_line_texts.append(
-                f"| {grouped_result_record.get('label', '')} | `{summary_markdown_load}` | {selected_metric_record} | {aggregate_statistics_record.get('count', 0)} | "
-                f"{format_display_path(aggregate_statistics_record.get('median'))} | {format_display_path(aggregate_statistics_record.get('p95'))} | "
-                f"{format_display_path(aggregate_statistics_record.get('min'))} | {format_display_path(aggregate_statistics_record.get('max'))} |"
+        for selected_metric_name, aggregate_statistics_record in grouped_result_record.get("metrics", {}).items():
+            report_markdown_lines.append(
+                f"| {grouped_result_record.get('label', '')} | `{summary_markdown_load}` | {selected_metric_name} | {aggregate_statistics_record.get('count', 0)} | "
+                f"{format_report_metric(aggregate_statistics_record.get('median'))} | {format_report_metric(aggregate_statistics_record.get('p95'))} | "
+                f"{format_report_metric(aggregate_statistics_record.get('min'))} | {format_report_metric(aggregate_statistics_record.get('max'))} |"
             )
     report_view_records = benchmark_report_payload.get("profile_views")
     if not isinstance(report_view_records, dict) or not report_view_records:
@@ -401,7 +401,7 @@ def render_summary_markdown(benchmark_report_payload: dict[str, Any]) -> str:
             if not measurement_row_record.get("warmup") and isinstance(measurement_row_record.get("profile"), dict):
                 report_view_records.setdefault(str(measurement_row_record.get("label", "default")), measurement_row_record["profile"])
     if report_view_records:
-        source_line_texts.extend(
+        report_markdown_lines.extend(
             [
                 "",
                 "## Profile views",
@@ -410,20 +410,20 @@ def render_summary_markdown(benchmark_report_payload: dict[str, Any]) -> str:
             ]
         )
         for summary_markdown_view_key, profiler_snapshot_record in list(report_view_records.items()):
-            _append_profile_view(source_line_texts, str(summary_markdown_view_key), profiler_snapshot_record)
-    return "\n".join(source_line_texts) + "\n"
+            _append_profile_view(report_markdown_lines, str(summary_markdown_view_key), profiler_snapshot_record)
+    return "\n".join(report_markdown_lines) + "\n"
 
 
-def _append_profile_view(source_line_texts: list[str], profile_view_key: str, profiler_snapshot_record: dict[str, Any]) -> None:
+def _append_profile_view(report_markdown_lines: list[str], profile_view_key: str, profiler_snapshot_record: dict[str, Any]) -> None:
     """Append database, hotspot, file-operation and future sections for one profiler snapshot.
 
     Args:
-        source_line_texts: Accumulated Markdown lines receiving the rendered profile view.
+        report_markdown_lines: Accumulated Markdown lines receiving the rendered profile view.
         profile_view_key: Label and workload identity heading for the profile view.
         profiler_snapshot_record: Structured profiler summary containing views and hotspots.
     """
     profile_view_functions = profiler_snapshot_record.get("functions", {})
-    source_line_texts.extend(
+    report_markdown_lines.extend(
         [
             "",
             f"### {profile_view_key}",
@@ -438,13 +438,13 @@ def _append_profile_view(source_line_texts: list[str], profile_view_key: str, pr
         ]
     )
     for descriptive_name_text, profile_view_info in sorted(profile_view_functions.items(), key=lambda recorded_entry_measurement: (-recorded_entry_measurement[1].get("inclusive_ms", 0), recorded_entry_measurement[0]))[:18]:
-        source_line_texts.append(
+        report_markdown_lines.append(
             f"| `{descriptive_name_text}` | {profile_view_info.get('calls', 0)} | {profile_view_info.get('errors', 0)} | "
-            f"{format_display_path(profile_view_info.get('inclusive_ms'))} | {format_display_path(profile_view_info.get('exclusive_ms'))} |"
+            f"{format_report_metric(profile_view_info.get('inclusive_ms'))} | {format_report_metric(profile_view_info.get('exclusive_ms'))} |"
         )
     profile_view_database = profiler_snapshot_record.get("database") or {}
     profile_view_transactions = profile_view_database.get("transactions") or {}
-    source_line_texts.extend(
+    report_markdown_lines.extend(
         [
             "",
             "#### M02 Database tables, actions and transactions",
@@ -455,50 +455,50 @@ def _append_profile_view(source_line_texts: list[str], profile_view_key: str, pr
     )
     for record_kind_name in ("read", "write"):
         recorded_entry_measurement = profile_view_transactions.get(record_kind_name) or {}
-        source_line_texts.append(
+        report_markdown_lines.append(
             f"| {record_kind_name} | {recorded_entry_measurement.get('attempted', 0)} | {recorded_entry_measurement.get('failed_or_rolled_back', 0)} | "
-            f"{format_display_path(recorded_entry_measurement.get('total_ms'))} | {format_display_path(recorded_entry_measurement.get('avg_ms'))} | {format_display_path(recorded_entry_measurement.get('max_ms'))} |"
+            f"{format_report_metric(recorded_entry_measurement.get('total_ms'))} | {format_report_metric(recorded_entry_measurement.get('avg_ms'))} | {format_report_metric(recorded_entry_measurement.get('max_ms'))} |"
         )
-    source_line_texts.extend(
+    report_markdown_lines.extend(
         [
             "",
-            f"Commits: {format_display_path(profile_view_transactions.get('commits'))}; commit errors: "
-            f"{format_display_path(profile_view_transactions.get('commit_errors'))}; rollbacks: {format_display_path(profile_view_transactions.get('rollbacks'))}",
+            f"Commits: {format_report_metric(profile_view_transactions.get('commits'))}; commit errors: "
+            f"{format_report_metric(profile_view_transactions.get('commit_errors'))}; rollbacks: {format_report_metric(profile_view_transactions.get('rollbacks'))}",
             "",
             "| Table | Action | SQL fingerprint | Calls | Batches | Param groups | Rowcount | Returned | Total ms | Max ms | Errors |",
             "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
         ]
     )
-    profile_view_table_rows = 0
+    rendered_statement_count = 0
     for database_table_name, profile_view_actions in sorted((profile_view_database.get("tables") or {}).items()):
         for operation_action_name, registry_entry_records in sorted(profile_view_actions.items()):
             for registry_entry_record in registry_entry_records:
-                if profile_view_table_rows >= 60:
+                if rendered_statement_count >= 60:
                     break
                 profile_view_rows_value = str(registry_entry_record.get("rowcount_total")) if registry_entry_record.get("rowcount_known") else "-"
                 profile_view_returned_value = str(registry_entry_record.get("returned_rows_total")) if registry_entry_record.get("returned_rows_known") else "-"
-                source_line_texts.append(
+                report_markdown_lines.append(
                     f"| `{database_table_name}` | {operation_action_name} | `{registry_entry_record.get('fingerprint', '')}` | {registry_entry_record.get('calls', 0)} | "
                     f"{registry_entry_record.get('batches', 0)} | {registry_entry_record.get('parameter_groups', 0)} | {profile_view_rows_value} | {profile_view_returned_value} | "
-                    f"{format_display_path((registry_entry_record.get('latency_ms') or {}).get('total_ms'))} | "
-                    f"{format_display_path((registry_entry_record.get('latency_ms') or {}).get('max_ms'))} | {registry_entry_record.get('errors', 0)} |"
+                    f"{format_report_metric((registry_entry_record.get('latency_ms') or {}).get('total_ms'))} | "
+                    f"{format_report_metric((registry_entry_record.get('latency_ms') or {}).get('max_ms'))} | {registry_entry_record.get('errors', 0)} |"
                 )
-                profile_view_table_rows += 1
+                rendered_statement_count += 1
     profile_view_multi = profile_view_database.get("multi_table") or []
     if profile_view_multi:
-        source_line_texts.append("")
-        source_line_texts.append(
+        report_markdown_lines.append("")
+        report_markdown_lines.append(
             f"Multi-table statements: {len(profile_view_multi)} unique fingerprints; "
             f"{sum(recorded_entry_measurement.get('calls', 0) for recorded_entry_measurement in profile_view_multi)} executions (counted once in multi_table)."
         )
     profile_view_hotspots = profiler_snapshot_record.get("hotspots") or {}
-    source_line_texts.extend(["", "#### M03 Function hotspots", ""])
+    report_markdown_lines.extend(["", "#### M03 Function hotspots", ""])
     for profile_view_title, lookup_key_name in (
         ("Exclusive time", "by_exclusive"),
         ("Inclusive time", "by_inclusive"),
         ("Call count", "by_calls"),
     ):
-        source_line_texts.extend(
+        report_markdown_lines.extend(
             [
                 f"**{profile_view_title}**",
                 "",
@@ -509,14 +509,14 @@ def _append_profile_view(source_line_texts: list[str], profile_view_key: str, pr
         for recorded_entry_measurement in (profile_view_hotspots.get(lookup_key_name) or [])[:8]:
             profile_view_callers = recorded_entry_measurement.get("callers") or {}
             profile_view_caller_text = ", ".join(f"{descriptive_name_text}:{recorded_measurement_value.get('calls', 0)}" for descriptive_name_text, recorded_measurement_value in list(profile_view_callers.items())[:2])
-            source_line_texts.append(
+            report_markdown_lines.append(
                 f"| `{recorded_entry_measurement.get('name')}` | {recorded_entry_measurement.get('calls', 0)} | {recorded_entry_measurement.get('errors', 0)} | "
-                f"{format_display_path(recorded_entry_measurement.get('total_inclusive_ms'))} | {format_display_path(recorded_entry_measurement.get('total_exclusive_ms'))} | "
-                f"{format_display_path(recorded_entry_measurement.get('mean_ms'))} | {format_display_path(recorded_entry_measurement.get('max_ms'))} | {profile_view_caller_text or '-'} |"
+                f"{format_report_metric(recorded_entry_measurement.get('total_inclusive_ms'))} | {format_report_metric(recorded_entry_measurement.get('total_exclusive_ms'))} | "
+                f"{format_report_metric(recorded_entry_measurement.get('mean_ms'))} | {format_report_metric(recorded_entry_measurement.get('max_ms'))} | {profile_view_caller_text or '-'} |"
             )
-        source_line_texts.append("")
+        report_markdown_lines.append("")
     profile_view_file_ops = profiler_snapshot_record.get("file_operations") or {}
-    source_line_texts.extend(
+    report_markdown_lines.extend(
         [
             "#### M04 File operations by stage",
             "",
@@ -527,15 +527,15 @@ def _append_profile_view(source_line_texts: list[str], profile_view_key: str, pr
     for workflow_stage_name, recorded_measurement_values in sorted((profile_view_file_ops.get("stages") or {}).items()):
         profile_view_boundaries = recorded_measurement_values.get("boundaries") or {}
         profile_view_primitives = recorded_measurement_values.get("primitives") or {}
-        source_line_texts.append(
+        report_markdown_lines.append(
             f"| {workflow_stage_name} | {sum(profile_view_value_record.get('calls', 0) for profile_view_value_record in profile_view_boundaries.values())} | "
-            f"{format_display_path(round(sum(profile_view_value_record.get('total_ms', 0) for profile_view_value_record in profile_view_boundaries.values()), 6))} | "
+            f"{format_report_metric(round(sum(profile_view_value_record.get('total_ms', 0) for profile_view_value_record in profile_view_boundaries.values()), 6))} | "
             f"{sum(profile_view_value_record.get('calls', 0) for profile_view_value_record in profile_view_primitives.values())} | "
-            f"{format_display_path(round(sum(profile_view_value_record.get('total_ms', 0) for profile_view_value_record in profile_view_primitives.values()), 6))} | "
-            f"{format_display_path(recorded_measurement_values.get('example_bytes'))} |"
+            f"{format_report_metric(round(sum(profile_view_value_record.get('total_ms', 0) for profile_view_value_record in profile_view_primitives.values()), 6))} | "
+            f"{format_report_metric(recorded_measurement_values.get('example_bytes'))} |"
         )
     profile_view_futures = profiler_snapshot_record.get("futures") or []
-    source_line_texts.extend(
+    report_markdown_lines.extend(
         [
             "",
             "#### M05 Thread and future timeline summary",
@@ -549,7 +549,7 @@ def _append_profile_view(source_line_texts: list[str], profile_view_key: str, pr
     )
 
 
-def format_display_path(recorded_measurement_value: Any) -> str:
+def format_report_metric(recorded_measurement_value: Any) -> str:
     """Format a nullable report metric for a Markdown table cell.
 
     Args:
@@ -599,26 +599,26 @@ def compare_benchmark_reports(
     if set(reports_base_groups_mapping) != set(reports_cand_groups_mapping):
         comparison_incompatibility_reasons.append("measured groups differ")
     collected_metric_records: list[dict[str, Any]] = []
-    for lookup_key_name in sorted(set(reports_base_groups_mapping).intersection(reports_cand_groups_mapping)):
-        reports_base_metrics = reports_base_groups_mapping[lookup_key_name].get("metrics", {})
-        reports_cand_metrics = reports_cand_groups_mapping[lookup_key_name].get("metrics", {})
-        for selected_metric_record in sorted(set(reports_base_metrics).intersection(reports_cand_metrics)):
-            reports_base_median = reports_base_metrics[selected_metric_record].get("median")
-            reports_cand_median = reports_cand_metrics[selected_metric_record].get("median")
-            reports_ratio_record = None
+    for measurement_group_key in sorted(set(reports_base_groups_mapping).intersection(reports_cand_groups_mapping)):
+        reports_base_metrics = reports_base_groups_mapping[measurement_group_key].get("metrics", {})
+        reports_cand_metrics = reports_cand_groups_mapping[measurement_group_key].get("metrics", {})
+        for selected_metric_name in sorted(set(reports_base_metrics).intersection(reports_cand_metrics)):
+            reports_base_median = reports_base_metrics[selected_metric_name].get("median")
+            reports_cand_median = reports_cand_metrics[selected_metric_name].get("median")
+            median_change_ratio = None
             reports_delta_pct = None
             if isinstance(reports_base_median, (int, float)) and isinstance(reports_cand_median, (int, float)):
                 if reports_base_median:
-                    reports_ratio_record = reports_cand_median / reports_base_median
-                    reports_delta_pct = (reports_ratio_record - 1.0) * 100.0
+                    median_change_ratio = reports_cand_median / reports_base_median
+                    reports_delta_pct = (median_change_ratio - 1.0) * 100.0
             collected_metric_records.append(
                 {
-                    "label": lookup_key_name[0],
-                    "load": reports_base_groups_mapping[lookup_key_name].get("load", {}),
-                    "metric": selected_metric_record,
+                    "label": measurement_group_key[0],
+                    "load": reports_base_groups_mapping[measurement_group_key].get("load", {}),
+                    "metric": selected_metric_name,
                     "baseline_median": reports_base_median,
                     "candidate_median": reports_cand_median,
-                    "ratio": round(reports_ratio_record, 6) if reports_ratio_record is not None else None,
+                    "ratio": round(median_change_ratio, 6) if median_change_ratio is not None else None,
                     "delta_pct": round(reports_delta_pct, 3) if reports_delta_pct is not None else None,
                     "comparable": not comparison_incompatibility_reasons,
                 }
@@ -638,7 +638,7 @@ def render_comparison_markdown(benchmark_report_payload: dict[str, Any]) -> str:
     Args:
         benchmark_report_payload: Comparison report returned by compare_benchmark_reports.
     """
-    source_line_texts = [
+    report_markdown_lines = [
         "# Benchmark comparison",
         "",
         f"- Compatible: `{benchmark_report_payload.get('compatible')}`",
@@ -649,9 +649,9 @@ def render_comparison_markdown(benchmark_report_payload: dict[str, Any]) -> str:
         "| --- | --- | --- | ---: | ---: | ---: | --- |",
     ]
     for measurement_row_record in benchmark_report_payload.get("metrics", []):
-        source_line_texts.append(
+        report_markdown_lines.append(
             f"| {measurement_row_record['label']} | `{json.dumps(measurement_row_record['load'], sort_keys=True)}` | {measurement_row_record['metric']} | "
-            f"{format_display_path(measurement_row_record['baseline_median'])} | {format_display_path(measurement_row_record['candidate_median'])} | "
-            f"{format_display_path(measurement_row_record['delta_pct'])} | {measurement_row_record['comparable']} |"
+            f"{format_report_metric(measurement_row_record['baseline_median'])} | {format_report_metric(measurement_row_record['candidate_median'])} | "
+            f"{format_report_metric(measurement_row_record['delta_pct'])} | {measurement_row_record['comparable']} |"
         )
-    return "\n".join(source_line_texts) + "\n"
+    return "\n".join(report_markdown_lines) + "\n"

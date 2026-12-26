@@ -14,11 +14,7 @@ from astrophoto.nodes import (
     load_localized_node_catalog,
 )
 
-from ...environment import (
-    Float32ImageArray,
-    validate_debayered_header,
-    validate_finite_pixels,
-)
+from ...environment import Float32ImageArray, load_spatial_filter_input
 
 node_locale_catalog = load_localized_node_catalog(__file__)
 
@@ -47,7 +43,7 @@ UNSHARP_AMOUNT_PARAMETER = NodeParameterDescriptor.create_float_parameter(
 )
 
 
-def filter_unsharp_image(
+def apply_unsharp_mask(
     source_image_pixels: Float32ImageArray,
     unsharp_radius_pixels: float,
     unsharp_mask_amount: float,
@@ -64,7 +60,7 @@ def filter_unsharp_image(
     """
     from skimage.filters import unsharp_mask
 
-    sharpened_image_pixels = unsharp_mask(  # type: ignore[no-untyped-call]
+    sharpened_image_pixels = unsharp_mask(
         source_image_pixels,
         radius=unsharp_radius_pixels,
         amount=unsharp_mask_amount,
@@ -80,12 +76,8 @@ def run_unsharp_mask_node(node_execution_context: NodeExecutionContext) -> None:
     Args:
         node_execution_context: Active node execution context with resolved inputs and outputs.
     """
-    source_image_pixels, source_fits_header = node_execution_context.software_environment_context.load_working_image(
-        node_execution_context[SOURCE_IMAGE_INPUT]
-    )
-    validate_debayered_header(source_fits_header)
-    validate_finite_pixels(source_image_pixels)
-    sharpened_image_pixels = filter_unsharp_image(
+    source_image_pixels, source_fits_header = load_spatial_filter_input(node_execution_context, SOURCE_IMAGE_INPUT)
+    sharpened_image_pixels = apply_unsharp_mask(
         source_image_pixels,
         node_execution_context[UNSHARP_RADIUS_PIXELS_PARAMETER],
         node_execution_context[UNSHARP_AMOUNT_PARAMETER],

@@ -1,7 +1,5 @@
 """HTTP routes for local Asset management actions."""
 
-from functools import partial
-
 from ...schemas.assets import (
     AssetDeletionImpactRecord,
     AssetDeletionInput,
@@ -30,27 +28,21 @@ from ...services.media.frame_deletion import delete_managed_frame, read_frame_de
 from ...services.media.operations import cancel_media_operation
 from ...services.media.receipts import read_export_receipt
 from ...services.media.repair import restore_managed_media_file
-from ..dependencies import RequestStorageScope, resolve_library_services
-from ..middleware.security import BrowserTargetKind, RequestAccessPolicy
-from ..router import JsonHttpRouteDefinition
+from ..dependencies import resolve_library_services
+from ..router import JsonHttpRouteDefinition, library_media_route_factory
 from .assets import AssetFilePathInput
 from .media import WORKBENCH_CALLER_SCOPE
 
-media_route_factory = partial(
-    JsonHttpRouteDefinition,
-    request_access_policy=RequestAccessPolicy.LIBRARY,
-    browser_target_kind=BrowserTargetKind.STORAGE,
-    storage_request_scope=RequestStorageScope.STORAGE,
-)
+_ASSET_ITEM_PATH = "/assets/{id}"
+_ASSET_FRAME_PATH = _ASSET_ITEM_PATH + "/files/{file_id}"
 
 
 def build_open_folder_routes() -> list[JsonHttpRouteDefinition]:
     """Build the HTTP route opening the registered Asset folder."""
-    asset_collection_path = "/assets/{id}"
     return [
-        media_route_factory(
+        library_media_route_factory(
             http_method_name="POST",
-            route_path_template=asset_collection_path + "/open-folder",
+            route_path_template=_ASSET_ITEM_PATH + "/open-folder",
             path_input_model=IdentifierPathInput,
             body_input_model=EmptyInputModel,
             is_body_required=True,
@@ -65,11 +57,10 @@ def build_open_folder_routes() -> list[JsonHttpRouteDefinition]:
 
 def build_frame_delete_routes() -> list[JsonHttpRouteDefinition]:
     """Build HTTP routes inspecting and deleting one managed Asset frame."""
-    asset_frame_path = "/assets/{id}/files/{file_id}"
     return [
-        media_route_factory(
+        library_media_route_factory(
             http_method_name="GET",
-            route_path_template=asset_frame_path + "/deletion-impact",
+            route_path_template=_ASSET_FRAME_PATH + "/deletion-impact",
             maximum_body_byte_count=0,
             path_input_model=AssetFilePathInput,
             response_output_model=FrameDeletionImpactRecord,
@@ -79,9 +70,9 @@ def build_frame_delete_routes() -> list[JsonHttpRouteDefinition]:
                 validated_http_input.validated_path_input.managed_file_identifier,
             ),
         ),
-        media_route_factory(
+        library_media_route_factory(
             http_method_name="DELETE",
-            route_path_template=asset_frame_path,
+            route_path_template=_ASSET_FRAME_PATH,
             path_input_model=AssetFilePathInput,
             body_input_model=AssetDeletionInput,
             is_body_required=True,
@@ -98,11 +89,10 @@ def build_frame_delete_routes() -> list[JsonHttpRouteDefinition]:
 
 def build_asset_delete_routes() -> list[JsonHttpRouteDefinition]:
     """Build HTTP routes inspecting and deleting one registered Asset."""
-    asset_collection_path = "/assets/{id}"
     return [
-        media_route_factory(
+        library_media_route_factory(
             http_method_name="GET",
-            route_path_template=asset_collection_path + "/deletion-impact",
+            route_path_template=_ASSET_ITEM_PATH + "/deletion-impact",
             maximum_body_byte_count=0,
             path_input_model=IdentifierPathInput,
             response_output_model=AssetDeletionImpactRecord,
@@ -111,9 +101,9 @@ def build_asset_delete_routes() -> list[JsonHttpRouteDefinition]:
                 validated_http_input.validated_path_input.path_resource_identifier,
             ),
         ),
-        media_route_factory(
+        library_media_route_factory(
             http_method_name="DELETE",
-            route_path_template=asset_collection_path,
+            route_path_template=_ASSET_ITEM_PATH,
             path_input_model=IdentifierPathInput,
             body_input_model=AssetDeletionInput,
             is_body_required=True,
@@ -130,9 +120,9 @@ def build_asset_delete_routes() -> list[JsonHttpRouteDefinition]:
 def build_repair_routes() -> list[JsonHttpRouteDefinition]:
     """Build the HTTP route restoring one missing managed Asset file."""
     return [
-        media_route_factory(
+        library_media_route_factory(
             http_method_name="POST",
-            route_path_template="/assets/{id}/files/{file_id}/repairs",
+            route_path_template=_ASSET_FRAME_PATH + "/repairs",
             path_input_model=AssetFilePathInput,
             body_input_model=AssetRepairInput,
             is_body_required=True,
@@ -151,7 +141,7 @@ def build_repair_routes() -> list[JsonHttpRouteDefinition]:
 def build_export_routes() -> list[JsonHttpRouteDefinition]:
     """Build HTTP routes creating, scheduling, verifying, and reading exports."""
     return [
-        media_route_factory(
+        library_media_route_factory(
             http_method_name="POST",
             route_path_template="/asset-export-destinations",
             body_input_model=ExportDestinationInput,
@@ -162,9 +152,9 @@ def build_export_routes() -> list[JsonHttpRouteDefinition]:
                 validated_http_input.validated_body_input,
             ),
         ),
-        media_route_factory(
+        library_media_route_factory(
             http_method_name="POST",
-            route_path_template="/assets/{id}/exports",
+            route_path_template=_ASSET_ITEM_PATH + "/exports",
             path_input_model=IdentifierPathInput,
             body_input_model=AssetExportRequestInput,
             is_body_required=True,
@@ -176,7 +166,7 @@ def build_export_routes() -> list[JsonHttpRouteDefinition]:
                 validated_http_input.validated_body_input,
             ),
         ),
-        media_route_factory(
+        library_media_route_factory(
             http_method_name="GET",
             route_path_template="/asset-exports/{id}",
             path_input_model=IdentifierPathInput,
@@ -187,7 +177,7 @@ def build_export_routes() -> list[JsonHttpRouteDefinition]:
                 validated_http_input.validated_path_input.path_resource_identifier,
             ),
         ),
-        media_route_factory(
+        library_media_route_factory(
             http_method_name="POST",
             route_path_template="/asset-exports/{id}/verify",
             path_input_model=IdentifierPathInput,
@@ -201,7 +191,7 @@ def build_export_routes() -> list[JsonHttpRouteDefinition]:
                 validated_http_input.validated_body_input,
             ),
         ),
-        media_route_factory(
+        library_media_route_factory(
             http_method_name="POST",
             route_path_template="/asset-exports/{id}/cancel",
             path_input_model=IdentifierPathInput,

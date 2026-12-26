@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { appendFile } from 'node:fs/promises'
+import { runImageMcpClient } from './image_mcp.mjs'
 const require = createRequire(new URL('../../../../frontend/package.json', import.meta.url))
 const { chromium } = require('playwright')
 const work = resolve(process.argv[2])
@@ -135,9 +136,8 @@ await page.waitForFunction(prev=>events.length>prev&&events.at(-1)?.length===4,p
 await page.keyboard.press('Escape')
 await appendFile(resolve(work,'display.jsonl'),JSON.stringify(await page.evaluate(()=>[events,timings]))+'\n')
 await page.screenshot({path:resolve(work,'display.png')})
-const {execFileSync}=await import('node:child_process')
 const ids=await page.evaluate(()=>[inputNode.id,outputNode.id])
-execFileSync(resolve(process.env.USERPROFILE,'.local/bin/uv.exe'),['run','--no-sync','python','src/astrophoto_software/siril/tests/performance/image_client.py',work,...ids.map(String)],{stdio:'inherit',env:{...process.env,UV_CACHE_DIR:resolve('.artifact/image-uv')}})
+runImageMcpClient('image_client.py', work, ...ids.map(String))
 console.log(await view.locator('button').evaluateAll(bs=>bs.map(b=>[b.title,b.getAttribute('aria-label')])))
 await mark('formal')
 const submitted=page.waitForResponse(r=>r.url().endsWith('/api/prompt')&&r.request().method()==='POST')

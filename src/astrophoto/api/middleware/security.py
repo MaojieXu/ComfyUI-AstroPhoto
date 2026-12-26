@@ -151,6 +151,7 @@ def _is_access_policy_allowed(
     is_same_origin_fetch = http_request_headers.get("Sec-Fetch-Site") == "same-origin"
     has_origin_header = "Origin" in http_request_headers
     is_browser_request = is_same_origin_fetch or has_origin_header
+    # Reject mixed markers once before evaluating each policy's required caller.
     if is_agent_caller and is_browser_request:
         return False
     match request_access_policy:
@@ -159,7 +160,7 @@ def _is_access_policy_allowed(
         case RequestAccessPolicy.STORAGE:
             return is_browser_request or has_local_marker
         case RequestAccessPolicy.SAME_ORIGIN:
-            return is_browser_request and not is_agent_caller
+            return is_browser_request
         case RequestAccessPolicy.EQUIPMENT:
             return has_local_marker or not is_browser_request
         case RequestAccessPolicy.DIRECT | RequestAccessPolicy.LIBRARY:
@@ -167,11 +168,11 @@ def _is_access_policy_allowed(
                 request_access_policy != RequestAccessPolicy.DIRECT or "Authorization" not in http_request_headers
             )
         case RequestAccessPolicy.CANVAS_SOCKET:
-            return has_origin_header and not is_agent_caller
+            return has_origin_header
         case RequestAccessPolicy.CANVAS_AGENT:
-            return is_agent_caller and not is_browser_request
+            return is_agent_caller
         case RequestAccessPolicy.MCP_RETRY:
-            return is_same_origin_fetch and not is_agent_caller
+            return is_same_origin_fetch
         case _:
             return False
 
@@ -239,14 +240,14 @@ def check_http_request_access(
         Validated caller identity with runtime echo and instance expectations.
     """
     is_direct_local = is_direct_local_request(incoming_http_request, is_trusted_local_host)
-    has_agent_header = incoming_http_request.headers.get("X-AstroPhoto-Agent") == "1"
+    is_agent_caller = incoming_http_request.headers.get("X-AstroPhoto-Agent") == "1"
     # The caller restriction only narrows a domain policy. It never grants access.
     is_request_allowed = request_access_policy == RequestAccessPolicy.PUBLIC or (
-        is_direct_local and _is_access_policy_allowed(incoming_http_request, request_access_policy, has_agent_header)
+        is_direct_local and _is_access_policy_allowed(incoming_http_request, request_access_policy, is_agent_caller)
     )
     if caller_kind_requirement is not None:
         is_request_allowed = (
-            is_request_allowed and is_direct_local and has_agent_header == (caller_kind_requirement == CallerAccessKind.AGENT)
+            is_request_allowed and is_direct_local and is_agent_caller == (caller_kind_requirement == CallerAccessKind.AGENT)
         )
     if target_kind_requirement is not None:
         is_request_allowed = (
@@ -275,7 +276,7 @@ def check_http_request_access(
     if target_kind_requirement == BrowserTargetKind.STORAGE and requested_instance_identifier is None:
         raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
     return RequestCallerIdentity(
-        has_agent_header,
+        is_agent_caller,
         incoming_http_request.remote or "",
         requested_instance_identifier,
         is_direct_local and expected_runtime_identifier is not None,

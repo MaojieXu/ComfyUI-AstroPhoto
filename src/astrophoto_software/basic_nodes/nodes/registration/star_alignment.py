@@ -1,8 +1,5 @@
 """Register a FITS image on a fixed reference star grid."""
 
-from collections.abc import Callable
-from typing import Any, cast
-
 import numpy
 
 from astrophoto.nodes import (
@@ -15,7 +12,7 @@ from astrophoto.nodes import (
     load_localized_node_catalog,
 )
 
-from ...environment import Float32ImageArray, validate_debayered_header
+from ...environment import Float32ImageArray, has_rgb_planes, validate_debayered_header
 
 node_locale_catalog = load_localized_node_catalog(__file__)
 
@@ -42,27 +39,23 @@ def _calculate_masked_luminance(
     """Calculate luminance while masking samples that contain missing values.
 
     Args:
-        source_image_pixels: Float32 grayscale or channel-last RGB image samples.
+        source_image_pixels: Float32 grayscale or channel-first RGB image samples.
 
     Returns:
         Masked Float32 luminance image where invalid pixels are excluded.
     """
-    is_pixel_finite = numpy.isfinite(source_image_pixels)
+    finite_sample_mask = numpy.isfinite(source_image_pixels)
     if source_image_pixels.ndim == 3:
-        is_luminance_invalid = ~is_pixel_finite.all(axis=-1)
+        invalid_luminance_mask = ~finite_sample_mask.all(axis=0)
         luminance_pixel_values = numpy.mean(
-            numpy.where(is_pixel_finite, source_image_pixels, 0.0),
-            axis=-1,
-            dtype=numpy.float64,
+            numpy.where(finite_sample_mask, source_image_pixels, 0.0), axis=0, dtype=numpy.float64
         )
     else:
-        is_luminance_invalid = ~is_pixel_finite
-        luminance_pixel_values = numpy.where(
-            is_pixel_finite, source_image_pixels, 0.0
-        )
+        invalid_luminance_mask = ~finite_sample_mask
+        luminance_pixel_values = numpy.where(finite_sample_mask, source_image_pixels, 0.0)
     return numpy.ma.MaskedArray(
         numpy.asarray(luminance_pixel_values, dtype=numpy.float32),
-        mask=is_luminance_invalid,
+        mask=invalid_luminance_mask,
         copy=False,
     )
 
@@ -78,79 +71,39 @@ def register_image_to_reference(
         reference_image_pixels: Float32 channel-first grayscale or RGB reference image.
 
     Returns:
-        Float32 aligned image samples matching the source shape.
+        Float32 samples on the reference grid with uncovered pixels set to NaN.
 
     Raises:
-        ValueError: Input dimensions do not match or star matching fails.
+        ValueError: Input channel layouts differ, are unsupported, or star matching fails.
     """
     import astroalign
 
-    if (
-        source_image_pixels.ndim != reference_image_pixels.ndim
-        or source_image_pixels.ndim not in (2, 3)
-        or (
-            source_image_pixels.ndim == 3
-            and (
-                source_image_pixels.shape[0] != 3
-                or reference_image_pixels.shape[0] != 3
-            )
-        )
-    ):
+    is_monochrome_pair = source_image_pixels.ndim == reference_image_pixels.ndim == 2
+    if not is_monochrome_pair and not (has_rgb_planes(source_image_pixels) and has_rgb_planes(reference_image_pixels)):
         raise ValueError(
             "Star Alignment needs matching grayscale or RGB images: "
             f"{source_image_pixels.shape} vs {reference_image_pixels.shape}"
         )
-    moving_image_pixels = (
-        numpy.moveaxis(source_image_pixels, 0, -1)
-        if source_image_pixels.ndim == 3
-        else source_image_pixels
-    )
-    fixed_image_pixels = (
-        numpy.moveaxis(reference_image_pixels, 0, -1)
-        if reference_image_pixels.ndim == 3
-        else reference_image_pixels
-    )
-    moving_luminance_pixels = _calculate_masked_luminance(moving_image_pixels)
-    fixed_luminance_pixels = _calculate_masked_luminance(fixed_image_pixels)
-    find_transform_callback: Callable[..., tuple[Any, Any]] = cast(
-        Callable[..., tuple[Any, Any]], astroalign.find_transform
-    )
-    apply_transform_callback: Callable[..., tuple[Any, Any]] = cast(
-        Callable[..., tuple[Any, Any]], astroalign.apply_transform
-    )
+    moving_luminance_pixels = _calculate_masked_luminance(source_image_pixels)
+    fixed_luminance_pixels = _calculate_masked_luminance(reference_image_pixels)
     try:
-        star_pixel_transform, _ = find_transform_callback(
-            moving_luminance_pixels, fixed_luminance_pixels
-        )
+        star_pixel_transform, _ = astroalign.find_transform(moving_luminance_pixels, fixed_luminance_pixels)
     except (ValueError, astroalign.MaxIterError) as star_alignment_error:
         raise ValueError(
             f"Star Alignment failed matching stars: {star_alignment_error}"
         ) from star_alignment_error
 
-    reference_luminance_pixels = fixed_luminance_pixels.data
-    moving_channel_pixels = (
-        (moving_image_pixels,)
-        if source_image_pixels.ndim == 2
-        else tuple(
-            moving_image_pixels[..., rgb_channel_index]
-            for rgb_channel_index in range(3)
-        )
+    masked_source_planes = (
+        (moving_luminance_pixels,)
+        if is_monochrome_pair
+        else (_calculate_masked_luminance(channel_image_pixels) for channel_image_pixels in source_image_pixels)
     )
     aligned_channel_pixels: list[Float32ImageArray] = []
-    for source_channel_pixels in moving_channel_pixels:
-        is_channel_finite = numpy.isfinite(source_channel_pixels)
-        finite_channel_pixels = numpy.where(
-            is_channel_finite, source_channel_pixels, 0.0
-        ).astype(numpy.float32, copy=False)
-        masked_channel_pixels = numpy.ma.MaskedArray(
-            finite_channel_pixels,
-            mask=~is_channel_finite,
-            copy=False,
-        )
-        aligned_channel_plane, _ = apply_transform_callback(
+    for masked_channel_pixels in masked_source_planes:
+        aligned_channel_plane, _ = astroalign.apply_transform(
             star_pixel_transform,
             masked_channel_pixels,
-            reference_luminance_pixels,
+            fixed_luminance_pixels.data,
             fill_value=float("nan"),
             propagate_mask=True,
         )
@@ -158,12 +111,7 @@ def register_image_to_reference(
             numpy.asarray(aligned_channel_plane, dtype=numpy.float32)
         )
 
-    aligned_image_pixels = (
-        numpy.stack(aligned_channel_pixels, axis=0)
-        if source_image_pixels.ndim == 3
-        else aligned_channel_pixels[0]
-    )
-    return aligned_image_pixels
+    return aligned_channel_pixels[0] if is_monochrome_pair else numpy.stack(aligned_channel_pixels, axis=0)
 
 
 def run_star_alignment_node(node_execution_context: NodeExecutionContext) -> None:

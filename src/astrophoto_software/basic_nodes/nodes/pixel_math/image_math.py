@@ -13,7 +13,8 @@ from astrophoto.nodes import (
     load_localized_node_catalog,
 )
 
-from ...environment import Float32ImageArray
+from ...environment import Float32ImageArray, has_rgb_planes
+from . import ARITHMETIC_OPERATION_CHOICES
 
 node_locale_catalog = load_localized_node_catalog(__file__)
 
@@ -26,12 +27,11 @@ RIGHT_IMAGE_INPUT = NodeInputPort.create_image_input(
 IMAGE_MATH_RESULT_OUTPUT = NodeOutputPort.create_image_output(
     "result", port_display_label=node_locale_catalog.outputs.result
 )
-IMAGE_MATH_OPERATION_CHOICES = ("add", "subtract", "multiply", "divide")
 IMAGE_MATH_OPERATION_PARAMETER = NodeParameterDescriptor.create_choice_parameter(
     "operation",
     localized_help_record=node_locale_catalog.parameters.operation,
     default_parameter_value="add",
-    choice_option_values=IMAGE_MATH_OPERATION_CHOICES,
+    choice_option_values=ARITHMETIC_OPERATION_CHOICES,
 )
 
 
@@ -57,19 +57,9 @@ def calculate_image_arithmetic(
     right_image_pixels = numpy.asarray(source_right_pixels, dtype=numpy.float32)
     if left_image_pixels.shape == right_image_pixels.shape:
         result_image_shape = left_image_pixels.shape
-    elif (
-        left_image_pixels.ndim == 3
-        and left_image_pixels.shape[0] == 3
-        and right_image_pixels.shape == left_image_pixels.shape[1:]
-    ):
-        right_image_pixels = right_image_pixels[numpy.newaxis, ...]
+    elif has_rgb_planes(left_image_pixels) and right_image_pixels.shape == left_image_pixels.shape[1:]:
         result_image_shape = left_image_pixels.shape
-    elif (
-        right_image_pixels.ndim == 3
-        and right_image_pixels.shape[0] == 3
-        and left_image_pixels.shape == right_image_pixels.shape[1:]
-    ):
-        left_image_pixels = left_image_pixels[numpy.newaxis, ...]
+    elif has_rgb_planes(right_image_pixels) and left_image_pixels.shape == right_image_pixels.shape[1:]:
         result_image_shape = right_image_pixels.shape
     else:
         raise ValueError(

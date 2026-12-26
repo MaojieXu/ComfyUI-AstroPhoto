@@ -10,12 +10,10 @@ from astrophoto.database.repositories.assets import (
 
 
 def test_sources_are_direct_ordered_provenance(
-    isolated_transaction_manager,
-    asset_database_catalog,
-    asset_source_provenance,
+    provenance_query_manager,
 ):
     """Return direct provenance rows in position order."""
-    with isolated_transaction_manager.open_read_session() as database_read_session:
+    with provenance_query_manager.open_read_session() as database_read_session:
         first_source_page = list_asset_sources(database_read_session, 2, maximum_item_count=1)
         following_source_page = list_asset_sources(
             database_read_session,
@@ -70,12 +68,10 @@ def test_append_sources_uses_next_position_without_rewriting_existing(
 
 
 def test_reference_page_deduplicates_multiple_source_files_from_same_asset(
-    isolated_transaction_manager,
-    asset_database_catalog,
-    asset_source_provenance,
+    provenance_query_manager,
 ):
     """Count and return one referenced result per distinct result asset."""
-    with isolated_transaction_manager.open_read_session() as database_read_session:
+    with provenance_query_manager.open_read_session() as database_read_session:
         reference_page_result = list_asset_references(
             database_read_session,
             1,
@@ -96,6 +92,36 @@ def test_reference_page_deduplicates_multiple_source_files_from_same_asset(
     assert reference_page_result.matched_record_count == 1
     assert reference_page_result.next_page_cursor is None
     assert unsupported_page_result is None
+
+
+def test_reference_cursor_excludes_previous_result_but_counts_all_distinct_results(
+    isolated_transaction_manager,
+    asset_database_catalog,
+    asset_source_provenance,
+):
+    """Keep the count independent of both duplicate frame references and the cursor."""
+    with isolated_transaction_manager.open_write_transaction() as provenance_write_transaction:
+        append_asset_sources(
+            provenance_write_transaction.database_write_session,
+            3,
+            [AssetSourceInput(source_asset_id=1, source_summary_payload={"row_version": 1})],
+        )
+    with isolated_transaction_manager.open_read_session() as database_read_session:
+        first_result_page = list_asset_references(database_read_session, 1, "derived_result", maximum_item_count=1)
+        assert first_result_page is not None
+        assert [result_asset_record.media_asset_id for result_asset_record in first_result_page.page_item_records] == [2]
+        assert first_result_page.next_page_cursor == 2
+        last_result_page = list_asset_references(
+            database_read_session,
+            1,
+            "derived_result",
+            after_asset_id=first_result_page.next_page_cursor,
+            maximum_item_count=1,
+        )
+        assert last_result_page is not None
+        assert [result_asset_record.media_asset_id for result_asset_record in last_result_page.page_item_records] == [3]
+        assert last_result_page.next_page_cursor is None
+        assert first_result_page.matched_record_count == last_result_page.matched_record_count == 2
 
 
 def test_deleted_source_marks_only_the_selected_frame_or_remaining_sources(

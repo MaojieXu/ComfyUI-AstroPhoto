@@ -3,9 +3,7 @@
 from tune_probes import replace_source_text
 
 
-def configure_architecture_probe(
-    bridge_module_path, workspace_directory_path, selected_architecture_variant
-):
+def configure_architecture_probe(bridge_module_path, workspace_directory_path, selected_architecture_variant):
     """Inject peer process identifiers into the isolated bridge copy for EX-ref.
 
     Args:
@@ -15,10 +13,10 @@ def configure_architecture_probe(
     """
     if selected_architecture_variant != "EX-ref":
         raise ValueError("Historical architectures support offline analysis only")
-    injection_anchor_line = "        self.worker = self._receive(check)"
+    injection_anchor_line = "        self.siril_pipe_session._is_worker_channel_active = True"
     replace_source_text(
         bridge_module_path,
         injection_anchor_line,
-        injection_anchor_line
-        + f"\n        Path({str(workspace_directory_path / 'peers.json')!r}).write_text(json.dumps([self.cli._process.pid, self.worker[0]]))",
+        injection_anchor_line + f"\n        Path({str(workspace_directory_path / 'peers.json')!r}).write_text("
+        "json.dumps([self.siril_pipe_session._child_siril_process.pid, self.worker_process_identity[0]]))",
     )

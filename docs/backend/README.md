@@ -32,7 +32,7 @@
 
 | 技术 | 何时使用 |
 | --- | --- |
-| Python、uv | 独立开发环境，宿主只安装运行依赖 |
+| Python、uv | 本地开发和测试共用宿主 .venv，CI 独立安装 |
 | Pydantic、Pydantic Settings | 校验业务输入输出和启动环境变量 |
 | dataclass、StrEnum | 内部诊断事实、稳定的业务错误码和分类 |
 | pathlib、tempfile、os | 路径检查、同目录暂存和文件发布 |

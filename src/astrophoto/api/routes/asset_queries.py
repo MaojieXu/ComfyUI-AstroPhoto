@@ -9,37 +9,7 @@ from ...schemas.assets import (
     AssetSourcePageQueryInput,
     AssetStatisticsQueryInput,
 )
-from ...schemas.schema_models import ProtocolQueryModel
-
-
-def parse_decimal_query_value(encoded_decimal_value: object, decimal_field_name: str) -> int:
-    """Parse one ASCII decimal query value without accepting signs or leading zeroes.
-
-    Args:
-        encoded_decimal_value: Raw query-string value requiring canonical digits.
-        decimal_field_name: Public field label used in the validation message.
-
-    Returns:
-        Parsed integer value represented by the canonical ASCII decimal text.
-    """
-    if (
-        not isinstance(encoded_decimal_value, str)
-        or not encoded_decimal_value.isascii()
-        or not encoded_decimal_value.isdecimal()
-        or encoded_decimal_value.startswith("0")
-    ):
-        raise ValueError(f"Expected a decimal {decimal_field_name}")
-    return int(encoded_decimal_value)
-
-
-class PageQueryModel(ProtocolQueryModel):
-    """Parse strict decimal page-size query values."""
-
-    @field_validator("maximum_item_count", mode="before", check_fields=False)
-    @classmethod
-    def parse_page_limit(cls, encoded_limit_value: object) -> int:
-        """Parse one canonical decimal page-size value."""
-        return parse_decimal_query_value(encoded_limit_value, "page size")
+from ...schemas.schema_models import HttpPageQueryModel, ProtocolQueryModel, parse_positive_decimal
 
 
 class AssetFilterQueryModel(ProtocolQueryModel):
@@ -56,7 +26,7 @@ class AssetFilterQueryModel(ProtocolQueryModel):
     @classmethod
     def parse_resource_id(cls, encoded_resource_id: object) -> int:
         """Parse one positive decimal resource identifier."""
-        return parse_decimal_query_value(encoded_resource_id, "resource ID")
+        return parse_positive_decimal(encoded_resource_id, "a decimal resource ID")
 
     @field_validator(
         "asset_identifier_values",
@@ -83,7 +53,7 @@ class AssetFilterQueryModel(ProtocolQueryModel):
             raise ValueError("Expected comma-separated values")
         encoded_array_items = encoded_array_value.split(",")
         if validation_field_info.field_name in ("filter_profile_identifiers", "asset_identifier_values"):
-            return [parse_decimal_query_value(encoded_array_item, "resource ID") for encoded_array_item in encoded_array_items]
+            return [parse_positive_decimal(encoded_array_item, "a decimal resource ID") for encoded_array_item in encoded_array_items]
         return encoded_array_items
 
     @field_validator(
@@ -105,13 +75,13 @@ class StatisticsQueryModel(AssetFilterQueryModel, AssetStatisticsQueryInput):
     pass
 
 
-class AssetListQueryModel(AssetFilterQueryModel, PageQueryModel, AssetPageQueryInput):
+class AssetListQueryModel(AssetFilterQueryModel, HttpPageQueryModel, AssetPageQueryInput):
     """Combine HTTP Asset filters and pagination with the shared query."""
 
     pass
 
 
-class AssetFilesQueryModel(PageQueryModel, AssetFilePageQueryInput):
+class AssetFilesQueryModel(HttpPageQueryModel, AssetFilePageQueryInput):
     """Parse Asset-file query parameters with a zero-based start position."""
 
     @field_validator("expected_asset_version", "start_file_position", mode="before")
@@ -128,16 +98,16 @@ class AssetFilesQueryModel(PageQueryModel, AssetFilePageQueryInput):
         """
         if validation_field_info.field_name == "start_file_position" and encoded_integer_value == "0":
             return 0
-        return parse_decimal_query_value(encoded_integer_value, validation_field_info.field_name)
+        return parse_positive_decimal(encoded_integer_value, f"a decimal {validation_field_info.field_name}")
 
 
-class AssetRelationQueryModel(PageQueryModel, AssetRelationPageQueryInput):
+class AssetRelationQueryModel(HttpPageQueryModel, AssetRelationPageQueryInput):
     """Combine page-size parsing with Asset relation query fields."""
 
     pass
 
 
-class AssetSourceQueryModel(PageQueryModel, AssetSourcePageQueryInput):
+class AssetSourceQueryModel(HttpPageQueryModel, AssetSourcePageQueryInput):
     """Combine page-size parsing with Asset source query fields."""
 
     pass

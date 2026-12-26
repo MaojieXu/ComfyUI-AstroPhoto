@@ -38,6 +38,8 @@ from .results import (
     PublishedResultMetadata,
 )
 
+ALL_BATCH_FRAMES = -1
+
 
 @dataclass(frozen=True)
 class ManagedAssetMemberRecord:
@@ -52,7 +54,7 @@ def resolve_managed_member_paths(
     media_runtime_service: MediaLibraryService,
     asset_member_references: set[ManagedAssetMemberRecord],
 ) -> dict[ManagedAssetMemberRecord, Path]:
-    """Resolve once per unique managed member while preserving caller order.
+    """Check member ownership and revision before verifying each file on disk.
 
     Args:
         media_runtime_service: Runtime supplying database sessions and managed paths.
@@ -67,7 +69,7 @@ def resolve_managed_member_paths(
             {managed_member_record.managed_asset_identifier for managed_member_record in asset_member_references},
             {managed_member_record.managed_file_identifier for managed_member_record in asset_member_references},
         )
-        pending_member_paths = {}
+        registered_member_locations = {}
         for managed_member_record in asset_member_references:
             matched_member_row = managed_member_rows.get(managed_member_record.managed_file_identifier)
             if not matched_member_row or matched_member_row[0].media_asset_id != managed_member_record.managed_asset_identifier:
@@ -77,7 +79,7 @@ def resolve_managed_member_paths(
                 raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
             if database_asset_record.asset_media_type == "video" or managed_file_record.is_file_excluded:
                 raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
-            pending_member_paths[managed_member_record] = (
+            registered_member_locations[managed_member_record] = (
                 media_runtime_service.managed_media_paths.build_asset_relative_key(
                     database_asset_record.asset_media_type,
                     database_asset_record.media_asset_name,
@@ -89,7 +91,7 @@ def resolve_managed_member_paths(
     for managed_member_record, (
         relative_storage_key,
         expected_file_fingerprint,
-    ) in pending_member_paths.items():
+    ) in registered_member_locations.items():
         try:
             if (
                 read_managed_file_identity(media_runtime_service.managed_media_paths, relative_storage_key).encode_file_identity()
@@ -111,9 +113,7 @@ class PublishedNodeExecutionResult:
     result_publication_kind: NodePublicationKind
     execution_result_references: tuple[PublishedNodeReference, ...]
 
-    def resolve_output_port(
-        self, declared_output_port: NodeOutputPort
-    ) -> PublishedNodeReference | tuple[PublishedNodeReference, ...]:
+    def resolve_output_port(self, declared_output_port: NodeOutputPort) -> PublishedNodeReference | tuple[PublishedNodeReference, ...]:
         """Select this publication's reference or references for one declared output.
 
         Args:
@@ -123,12 +123,11 @@ class PublishedNodeExecutionResult:
             One node reference or the ordered matching sequence references.
         """
         if declared_output_port.port_media_kind in ("sequence", "folder"):
+            member_port_prefix = declared_output_port.node_port_identifier + "."
             return tuple(
                 result_node_reference
                 for result_node_reference in self.execution_result_references
-                if result_node_reference.output_port_identifier.startswith(
-                    declared_output_port.node_port_identifier + "."
-                )
+                if result_node_reference.output_port_identifier.startswith(member_port_prefix)
             )
         return next(
             result_node_reference
@@ -166,10 +165,12 @@ def _resolve_frame_indices(
                     first_result_reference.result_publication_generation,
                 )
                 or not candidate_result_reference.output_port_identifier.startswith(port_prefix_text)
-                or not candidate_result_reference.output_port_identifier[len(port_prefix_text) :].isdecimal()
             ):
                 break
-            observed_frame_indices.append(int(candidate_result_reference.output_port_identifier[len(port_prefix_text) :]))
+            frame_index_text = candidate_result_reference.output_port_identifier[len(port_prefix_text) :]
+            if not frame_index_text.isdecimal():
+                break
+            observed_frame_indices.append(int(frame_index_text))
         else:
             if len(set(observed_frame_indices)) == len(observed_frame_indices):
                 return (
@@ -233,11 +234,7 @@ def run_node_operation(
     image_backend_callback = registered_node_definition.execution_backend_callback
     if image_backend_callback is None:
         raise ValueError("Expected an image computation")
-    batch_execution_policy = (
-        registered_node_definition.batch_execution_policy
-        if registered_node_entry.is_batch_variant
-        else None
-    )
+    batch_execution_policy = registered_node_definition.batch_execution_policy if registered_node_entry.is_batch_variant else None
     batch_source_field = batch_execution_policy.batch_source_input if batch_execution_policy else None
     resolved_parameter_values: dict[NodeInputPort[Any] | NodeParameterDescriptor[Any], object] = {
         declared_node_parameter: supplied_parameter_values.get(
@@ -250,7 +247,7 @@ def run_node_operation(
         NodeInputPort[Any],
         tuple[PublishedNodeReference | ManagedAssetMemberRecord, ...],
     ] = {}
-    for declared_input_field, actual_input_argument in zip(
+    for declared_input_field, registered_input_port in zip(
         registered_node_definition.declared_input_ports,
         registered_node_entry.registered_input_ports,
         strict=True,
@@ -262,11 +259,7 @@ def run_node_operation(
                 continue
         else:
             supplied_field_value = supplied_parameter_values[declared_input_field.node_port_identifier]
-        source_reference_values = (
-            supplied_field_value
-            if actual_input_argument.port_media_kind == "sequence"
-            else (supplied_field_value,)
-        )
+        source_reference_values = supplied_field_value if registered_input_port.port_media_kind == "sequence" else (supplied_field_value,)
         if (
             not isinstance(source_reference_values, tuple)
             or not source_reference_values
@@ -282,65 +275,67 @@ def run_node_operation(
             raise ValueError("Invalid input or canvas")
         source_references_by_field[declared_input_field] = source_reference_values
     parameter_key_values = tuple(resolved_parameter_values.values())
-    if registered_node_entry.software_bundle_definition.external_program_definition:
+    registered_software_bundle = registered_node_entry.software_bundle_definition
+    external_program_definition = registered_software_bundle.external_program_definition
+    if external_program_definition:
         if configured_external_program is None:
             raise ValueError("External program is not configured")
         parameter_key_values += (configured_external_program,)
-    full_cache_key = (
+    complete_input_cache_key = (
         registered_node_definition.node_type_identifier,
         tuple(source_references_by_field.values()),
         parameter_key_values,
     )
-    cache_key_value: object = full_cache_key
-    selected_batch_frame = (
-        supplied_parameter_values.get("astrophoto_frame", -1) if batch_source_field is not None and is_preview_execution else -1
+    execution_cache_key: object = complete_input_cache_key
+    selected_frame_index = (
+        supplied_parameter_values.get("astrophoto_frame", ALL_BATCH_FRAMES)
+        if batch_source_field is not None and is_preview_execution
+        else ALL_BATCH_FRAMES
     )
-    if type(selected_batch_frame) is not int or selected_batch_frame < -1:
+    if type(selected_frame_index) is not int or selected_frame_index < ALL_BATCH_FRAMES:
         raise ValueError("Invalid Batch trial frame")
-    candidate_frame_indices, current_frame_count = (
+    execution_frame_indices, source_frame_count = (
         _resolve_frame_indices(node_result_store, source_references_by_field[batch_source_field])
         if batch_source_field is not None
         else ((0,), 1)
     )
-    if selected_batch_frame >= 0 and batch_source_field is not None:
-        if selected_batch_frame not in candidate_frame_indices:
-            raise ValueError("Batch trial frame is unavailable")
-        source_references_by_field[batch_source_field] = (
-            source_references_by_field[batch_source_field][candidate_frame_indices.index(selected_batch_frame)],
-        )
-        candidate_frame_indices = (selected_batch_frame,)
-        cache_key_value = (
+    if selected_frame_index >= 0 and batch_source_field is not None:
+        try:
+            selected_input_position = execution_frame_indices.index(selected_frame_index)
+        except ValueError:
+            raise ValueError("Batch trial frame is unavailable") from None
+        source_references_by_field[batch_source_field] = (source_references_by_field[batch_source_field][selected_input_position],)
+        execution_frame_indices = (selected_frame_index,)
+        execution_cache_key = (
             registered_node_definition.node_type_identifier,
             tuple(source_references_by_field.values()),
             parameter_key_values,
-            selected_batch_frame,
-            current_frame_count,
+            selected_frame_index,
+            source_frame_count,
         )
-    elif len(candidate_frame_indices) != current_frame_count:
+    elif len(execution_frame_indices) != source_frame_count:
         raise ValueError("Complete Batch execution requires the whole input sequence")
     managed_member_references = {
-        source_node_reference
+        input_member_reference
         for input_field_references in source_references_by_field.values()
-        for source_node_reference in input_field_references
-        if isinstance(source_node_reference, ManagedAssetMemberRecord)
+        for input_member_reference in input_field_references
+        if isinstance(input_member_reference, ManagedAssetMemberRecord)
     }
-    if managed_member_references and not media_runtime_service:
-        raise ValueError("Managed storage unavailable")
-    resolved_managed_paths = (
-        resolve_managed_member_paths(media_runtime_service, managed_member_references)
-        if managed_member_references and media_runtime_service
-        else {}
-    )
-    if selected_batch_frame >= 0:
+    managed_paths_by_member: dict[ManagedAssetMemberRecord, Path] = {}
+    if managed_member_references:
+        if not media_runtime_service:
+            raise ValueError("Managed storage unavailable")
+        managed_paths_by_member = resolve_managed_member_paths(media_runtime_service, managed_member_references)
+    if selected_frame_index >= 0:
         complete_formal_publication = node_result_store.lookup_published_results(
             target_canvas_identifier,
             canvas_node_identifier,
-            full_cache_key,
+            complete_input_cache_key,
             registered_node_type=registered_node_definition.node_type_identifier,
             is_formal_only_lookup=True,
         )
         # A multi-frame receipt omits region diagnostics. A frame preview needs its own report.
-        needs_frame_report = current_frame_count > 1 and any(
+        needs_frame_report = source_frame_count > 1 and any(
             isinstance(selector_control_component, RegionGroupSelectorControl)
             and selector_control_component.automatic_filter_parameter is not None
             and resolved_parameter_values[selector_control_component.automatic_filter_parameter]
@@ -352,7 +347,7 @@ def run_node_operation(
         found_formal_publication = node_result_store.lookup_published_results(
             target_canvas_identifier,
             canvas_node_identifier,
-            full_cache_key,
+            complete_input_cache_key,
             registered_node_type=registered_node_definition.node_type_identifier,
             is_formal_only_lookup=True,
         )
@@ -362,18 +357,16 @@ def run_node_operation(
     matched_cached_publication = node_result_store.lookup_published_results(
         target_canvas_identifier,
         canvas_node_identifier,
-        cache_key_value,
+        execution_cache_key,
         registered_node_type=registered_node_definition.node_type_identifier,
         is_formal_only_lookup=not is_preview_execution,
     )
     if matched_cached_publication:
         return PublishedNodeExecutionResult(*matched_cached_publication)
     result_publication_kind: NodePublicationKind = "preview" if is_preview_execution else "output"
-    missing_input_fields = tuple(
-        declared_input_field
-        for declared_input_field, input_field_references in source_references_by_field.items()
-        if not input_field_references
-    )
+    for declared_input_field, input_field_references in source_references_by_field.items():
+        if not input_field_references:
+            resolved_parameter_values[declared_input_field] = None
     with ExitStack() as resource_context_stack:
         working_frames_by_reference: dict[
             PublishedNodeReference | ManagedAssetMemberRecord,
@@ -382,34 +375,34 @@ def run_node_operation(
         conversion_member_references: list[ManagedAssetMemberRecord] = []
         estimated_stage_bytes = 0
         for input_field_references in source_references_by_field.values():
-            for source_node_reference in input_field_references:
-                if source_node_reference in working_frames_by_reference:
+            for input_member_reference in input_field_references:
+                if input_member_reference in working_frames_by_reference:
                     continue
                 if execution_interrupt_callback:
                     execution_interrupt_callback()
-                if isinstance(source_node_reference, ManagedAssetMemberRecord):
+                if isinstance(input_member_reference, ManagedAssetMemberRecord):
                     (
                         inspected_working_frame,
                         required_conversion_bytes,
-                    ) = inspect_preview_input(resolved_managed_paths[source_node_reference])
+                    ) = inspect_preview_input(managed_paths_by_member[input_member_reference])
                     if required_conversion_bytes:
-                        conversion_member_references.append(source_node_reference)
+                        conversion_member_references.append(input_member_reference)
                         estimated_stage_bytes += required_conversion_bytes
                 else:
                     inspected_working_frame = resource_context_stack.enter_context(
                         node_result_store.acquire_working_frame(
-                            source_node_reference,
+                            input_member_reference,
                             is_formal_lease=not is_preview_execution,
                             execution_interrupt_callback=execution_interrupt_callback,
                         )
                     )
-                working_frames_by_reference[source_node_reference] = inspected_working_frame
+                working_frames_by_reference[input_member_reference] = inspected_working_frame
                 estimated_stage_bytes += inspected_working_frame.working_filesystem_path.stat().st_size
         with node_result_store.begin_result_stage(
             target_canvas_identifier,
             canvas_node_identifier,
             result_publication_kind,
-            cache_key_value,
+            execution_cache_key,
             estimated_stage_bytes,
             registered_node_type=registered_node_definition.node_type_identifier,
         ) as result_execution_session:
@@ -422,12 +415,9 @@ def run_node_operation(
                     execution_interrupt_callback()
 
             backend_execution_environment = (
-                registered_node_entry.software_bundle_definition.external_program_definition.program_creation_callback(
-                    configured_external_program.path
-                )
-                if configured_external_program
-                and registered_node_entry.software_bundle_definition.external_program_definition
-                else registered_node_entry.software_bundle_definition.environment_provider_callback()
+                external_program_definition.program_creation_callback(configured_external_program.executable_file_path)
+                if configured_external_program and external_program_definition
+                else registered_software_bundle.environment_provider_callback()
             )
             for conversion_ordinal_index, conversion_member_record in enumerate(conversion_member_references):
                 validate_execution_checkpoint()
@@ -444,9 +434,10 @@ def run_node_operation(
                 )
             prepared_frames_by_input_field = {
                 declared_input_field: tuple(
-                    working_frames_by_reference[source_node_reference] for source_node_reference in input_field_references
+                    working_frames_by_reference[input_member_reference] for input_member_reference in input_field_references
                 )
                 for declared_input_field, input_field_references in source_references_by_field.items()
+                if input_field_references
             }
             if (
                 batch_execution_policy
@@ -461,23 +452,27 @@ def run_node_operation(
             ):
                 raise ValueError("Batch input dimensions differ")
 
-            for output_position_index, frame_index_value in enumerate(candidate_frame_indices):
+            # Batching expands a declared image input. Sequence ports keep all their paths.
+            sequence_paths_by_port = {
+                declared_input_field: tuple(source_frame_record.working_filesystem_path for source_frame_record in input_field_frames)
+                for declared_input_field, input_field_frames in prepared_frames_by_input_field.items()
+                if declared_input_field.port_media_kind == "sequence"
+            }
+            display_range_source_port = batch_source_field or next(iter(prepared_frames_by_input_field), None)
+            is_single_frame_execution = len(execution_frame_indices) == 1
+            for selection_position_index, source_frame_index in enumerate(execution_frame_indices):
                 validate_execution_checkpoint()
                 execution_parameter_values = resolved_parameter_values.copy()
-                for missing_input_field in missing_input_fields:
-                    execution_parameter_values[missing_input_field] = None
                 input_dimensions_by_field: dict[NodeInputPort[Any], tuple[int, int]] = {}
                 input_bounds_by_field: dict[NodeInputPort[Any], tuple[float, float]] = {}
                 for declared_input_field, input_field_frames in prepared_frames_by_input_field.items():
-                    if not input_field_frames:
-                        continue
-                    selected_working_frame = input_field_frames[output_position_index if declared_input_field is batch_source_field else 0]
+                    selected_working_frame = input_field_frames[
+                        selection_position_index if declared_input_field is batch_source_field else 0
+                    ]
                     if selected_working_frame.display_value_bounds is not None:
                         input_bounds_by_field[declared_input_field] = selected_working_frame.display_value_bounds
-                    if declared_input_field.port_media_kind == "sequence":
-                        execution_parameter_values[declared_input_field] = tuple(
-                            source_frame_record.working_filesystem_path for source_frame_record in input_field_frames
-                        )
+                    if declared_input_field in sequence_paths_by_port:
+                        execution_parameter_values[declared_input_field] = sequence_paths_by_port[declared_input_field]
                     else:
                         input_dimensions_by_field[declared_input_field] = selected_working_frame.working_pixel_dimensions
                         execution_parameter_values[declared_input_field] = selected_working_frame.working_filesystem_path
@@ -495,7 +490,7 @@ def run_node_operation(
                         ]
                         if declared_output_port.port_media_kind == "sequence"
                         else [
-                            f"{declared_output_port.node_port_identifier}.{frame_index_value}"
+                            f"{declared_output_port.node_port_identifier}.{source_frame_index}"
                             if batch_source_field
                             else declared_output_port.node_port_identifier
                         ]
@@ -514,26 +509,18 @@ def run_node_operation(
                 )
                 image_backend_callback(node_execution_context)
                 validate_execution_checkpoint()
-                reference_batch_field = batch_source_field or next(
-                    (
-                        declared_input_field
-                        for declared_input_field, input_field_frames in prepared_frames_by_input_field.items()
-                        if input_field_frames
-                    ),
-                    None,
-                )
-                inherited_display_bounds = input_bounds_by_field.get(reference_batch_field) if reference_batch_field else None
+                inherited_display_bounds = input_bounds_by_field.get(display_range_source_port) if display_range_source_port else None
                 first_output_path = output_paths_by_port[registered_node_definition.declared_output_ports[0]][0]
-                is_single_frame_execution = len(candidate_frame_indices) == 1
                 for declared_output_port, output_file_paths in output_paths_by_port.items():
+                    crop_placement_rect = resolved_crop_rectangles.get(declared_output_port)
                     for staged_output_path in output_file_paths:
-                        crop_placement_rect = resolved_crop_rectangles.get(declared_output_port)
                         staged_output_dimensions = _inspect_output_dimensions(staged_output_path)
                         if crop_placement_rect is not None and staged_output_dimensions != crop_placement_rect[2:]:
                             raise ValueError(
                                 f"Crop output {declared_output_port.node_port_identifier} has dimensions {staged_output_dimensions}, "
                                 f"expected {crop_placement_rect[2:]}"
                             )
+                        should_attach_frame_report = is_single_frame_execution and staged_output_path == first_output_path
                         result_execution_session.result_metadata_by_port[staged_output_path.stem] = PublishedResultMetadata(
                             staged_output_dimensions,
                             resolve_display_range(
@@ -542,19 +529,19 @@ def run_node_operation(
                             )
                             or inherited_display_bounds,
                             crop_placement_rect,
-                            current_frame_count if batch_source_field else len(output_file_paths),
+                            source_frame_count if batch_source_field else len(output_file_paths),
                             measured_region_reports=tuple(node_execution_context.region_statistics_records)
-                            if is_single_frame_execution and staged_output_path == first_output_path
+                            if should_attach_frame_report
                             else (),
                             sampling_pixel_dimensions=node_execution_context.sampling_dimension_size
-                            if is_single_frame_execution and staged_output_path == first_output_path
+                            if should_attach_frame_report
                             else None,
                         )
     return PublishedNodeExecutionResult(
         result_publication_kind,
         tuple(
             result_execution_session.create_node_reference(output_port_name)
-            for output_port_name in result_execution_session.staged_result_store.port_relative_file_keys
+            for output_port_name in result_execution_session.staged_result_store.relative_file_keys_by_port
         ),
     )
 
@@ -611,10 +598,7 @@ def _resolve_geometry_parameters(
                 )
             resolved_parameter_values[declared_node_parameter] = parsed_region_records
     return {
-        node_entry_component.crop_output_port: crop_rectangles_by_parameter[
-            node_entry_component.bound_parameter_descriptor
-        ]
+        node_entry_component.crop_output_port: crop_rectangles_by_parameter[node_entry_component.bound_parameter_descriptor]
         for node_entry_component in registered_node_entry.resolved_component_descriptors
-        if isinstance(node_entry_component, RectangleSelectorControl)
-        and node_entry_component.crop_output_port is not None
+        if isinstance(node_entry_component, RectangleSelectorControl) and node_entry_component.crop_output_port is not None
     }

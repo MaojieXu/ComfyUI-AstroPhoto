@@ -6,9 +6,10 @@ from math import ceil, sqrt
 import numpy
 from PIL import Image, ImageDraw, ImageFont
 
-from ....schemas.node_preview import ParameterComparisonRequest
+from ....schemas.node_preview import SEARCH_ROUND_CANDIDATE_COUNT, ParameterComparisonRequest
 from ...software import SoftwareRegistryService
 from ..results import ImageParameterTrialRecord, NodeResultStore, PublishedNodeReference
+from ..working_fits import FitsSampleScaleProcessor
 from .display import (
     PREVIEW_STRETCH_TARGETS,
     _read_fits_header,
@@ -19,15 +20,25 @@ from .display import (
 from .frames import PublishedMatrixFrameRecord
 from .observation import compute_fitted_pixel_size, encode_preview_png
 from .search import generate_parameter_candidates
-from .stretch import LINEAR_CHANNEL_STRETCH, calculate_channel_statistics, render_preview_panel
+from .stretch import LINEAR_CHANNEL_STRETCH, ChannelStretchParameters, PixelArrayAlias, calculate_channel_statistics, render_preview_panel
 
 type ParameterValueFields = dict[str, float | int | bool]
+
+_PANEL_GAP_PIXELS = 6
+_PANEL_FONT_PIXELS = 14
+_PANEL_MIN_WIDTH_PIXELS = 110
+_PANEL_LABEL_PADDING_PIXELS = 10
+_PANEL_TITLE_HEIGHT_PIXELS = 25
+_PARAMETER_LINE_HEIGHT_PIXELS = 17
+_PANEL_TEXT_LEFT_PIXELS = 4
+_TITLE_TOP_OFFSET_PIXELS = 2
+_PARAMETERS_TOP_OFFSET_PIXELS = 22
 
 
 class InvalidVariantParameterError(ValueError):
     """Reject one invalid or out-of-range parameter variant."""
 
-    def __init__(self, variant_ordinal_index: int, invalid_parameter_identifier: str):
+    def __init__(self, variant_ordinal_index: int, invalid_parameter_identifier: str) -> None:
         """Record the rejected variant position and parameter name.
 
         Args:
@@ -42,30 +53,38 @@ class InvalidVariantParameterError(ValueError):
 def _validate_parameter_variants(
     image_trial_record: ImageParameterTrialRecord,
     requested_parameter_changes: list[ParameterValueFields],
-) -> list[ParameterValueFields]:
+    ranked_baseline_patch: ParameterValueFields | None,
+) -> tuple[ParameterValueFields, list[ParameterValueFields]]:
     """Validate variant parameter names, value types, and bounds.
 
     Args:
         image_trial_record: Current published trial whose parameters form the baseline.
         requested_parameter_changes: Requested partial parameter patches.
+        ranked_baseline_patch: Previous winner to validate before this round, if any.
 
     Returns:
-        Complete validated parameter maps in requested order.
+        Comparison baseline and complete parameter maps in requested order.
     """
     registered_parameters_by_identifier = {
         registered_node_parameter.declared_parameter_identifier: registered_node_parameter
         for registered_node_parameter in image_trial_record.node_entry_registration.declared_node_definition.declared_parameter_descriptors
     }
-    validated_parameter_variants = []
-    for variant_ordinal_index, requested_parameter_patch in enumerate(requested_parameter_changes, 1):
+
+    def validate_parameter_patch(requested_parameter_patch: ParameterValueFields, variant_ordinal_index: int) -> ParameterValueFields:
+        """Apply a valid patch to the original values, never to a previous winner.
+
+        Args:
+            requested_parameter_patch: Candidate changes relative to the published parameters.
+            variant_ordinal_index: One-based position within the selection being validated.
+        """
         for requested_parameter_identifier, requested_parameter_value in requested_parameter_patch.items():
             declared_node_parameter = registered_parameters_by_identifier.get(requested_parameter_identifier)
-            if declared_node_parameter is None or not (
-                type(requested_parameter_value) is type(declared_node_parameter.default_parameter_value)
-                or (
-                    type(declared_node_parameter.default_parameter_value) is float
-                    and type(requested_parameter_value) is int
-                )
+            if declared_node_parameter is None:
+                raise InvalidVariantParameterError(variant_ordinal_index, requested_parameter_identifier)
+            default_parameter_type = type(declared_node_parameter.default_parameter_value)
+            requested_parameter_type = type(requested_parameter_value)
+            if requested_parameter_type is not default_parameter_type and not (
+                default_parameter_type is float and requested_parameter_type is int
             ):
                 raise InvalidVariantParameterError(variant_ordinal_index, requested_parameter_identifier)
             if (
@@ -76,8 +95,17 @@ def _validate_parameter_variants(
                 and requested_parameter_value > declared_node_parameter.maximum_allowed_value
             ):
                 raise InvalidVariantParameterError(variant_ordinal_index, requested_parameter_identifier)
-        validated_parameter_variants.append(image_trial_record.selected_parameter_values | requested_parameter_patch)
-    return validated_parameter_variants
+        return image_trial_record.selected_parameter_values | requested_parameter_patch
+
+    baseline_parameter_values = (
+        image_trial_record.selected_parameter_values
+        if ranked_baseline_patch is None
+        else validate_parameter_patch(ranked_baseline_patch, 1)
+    )
+    return baseline_parameter_values, [
+        validate_parameter_patch(requested_parameter_patch, variant_ordinal_index)
+        for variant_ordinal_index, requested_parameter_patch in enumerate(requested_parameter_changes, 1)
+    ]
 
 
 def compare_node_parameters(
@@ -86,7 +114,7 @@ def compare_node_parameters(
     published_image_reference: PublishedNodeReference,
     preview_comparison_request: ParameterComparisonRequest,
     application_stopping_predicate: Callable[[], bool],
-) -> tuple[bytes, dict]:
+) -> tuple[bytes, dict[str, object]]:
     """Compute transient parameter variants and render one comparison sheet.
 
     Args:
@@ -100,38 +128,35 @@ def compare_node_parameters(
         Encoded comparison PNG and the public comparison metadata.
     """
     image_trial_record = node_result_store.resolve_image_trial_record(published_image_reference)
-    parameter_offset_count = 0
-    baseline_parameter_values = image_trial_record.selected_parameter_values
+    prior_candidate_count = 0
+    ranked_baseline_patch = None
     winning_variant_index = None
     requested_parameter_changes = preview_comparison_request.parameter_variant_changes
-    if preview_comparison_request.parameter_search_options is not None:
-        if not {"shadowsclip", "targetbg"} <= image_trial_record.selected_parameter_values.keys():
+    parameter_search_options = preview_comparison_request.parameter_search_options
+    if parameter_search_options is not None:
+        published_parameter_values = image_trial_record.selected_parameter_values
+        if not {"shadowsclip", "targetbg"} <= published_parameter_values.keys():
             raise ValueError("PREVIEW_UNSUPPORTED")
-        candidate_history_points = generate_parameter_candidates(
-            preview_comparison_request.parameter_search_options,
-            image_trial_record.selected_parameter_values["shadowsclip"],
-            image_trial_record.selected_parameter_values["targetbg"],
+        candidate_parameter_history = generate_parameter_candidates(
+            parameter_search_options,
+            published_parameter_values["shadowsclip"],
+            published_parameter_values["targetbg"],
         )
-        parameter_offset_count = len(candidate_history_points) - 10
-        requested_parameter_changes = candidate_history_points[-10:]
-        ranking_variant_indexes = (
-            preview_comparison_request.parameter_search_options.finalist_candidate_indices
-            or preview_comparison_request.parameter_search_options.leader_candidate_indices
-        )
-        if ranking_variant_indexes:
-            winning_variant_index = ranking_variant_indexes[0]
-            baseline_parameter_values = _validate_parameter_variants(
-                image_trial_record, [candidate_history_points[winning_variant_index - 1]]
-            )[0]
+        prior_candidate_count = len(candidate_parameter_history) - SEARCH_ROUND_CANDIDATE_COUNT
+        requested_parameter_changes = candidate_parameter_history[prior_candidate_count:]
+        ranked_candidate_indices = parameter_search_options.finalist_candidate_indices or parameter_search_options.leader_candidate_indices
+        if ranked_candidate_indices:
+            winning_variant_index = ranked_candidate_indices[0]
+            ranked_baseline_patch = candidate_parameter_history[winning_variant_index - 1]
     assert requested_parameter_changes is not None
-    validated_parameter_variants = _validate_parameter_variants(image_trial_record, requested_parameter_changes)
-    image_registered_bundle = image_trial_record.node_entry_registration.software_bundle_definition
-    image_backend_callback = (
-        image_trial_record.node_entry_registration.declared_node_definition.image_backend_callback
+    baseline_parameter_values, validated_parameter_variants = _validate_parameter_variants(
+        image_trial_record, requested_parameter_changes, ranked_baseline_patch
     )
-    if image_backend_callback is None or not software_control_service.is_software_enabled(image_registered_bundle):
+    registered_software_bundle = image_trial_record.node_entry_registration.software_bundle_definition
+    image_backend_callback = image_trial_record.node_entry_registration.declared_node_definition.image_backend_callback
+    if image_backend_callback is None or not software_control_service.is_software_enabled(registered_software_bundle):
         raise ValueError("PREVIEW_UNSUPPORTED")
-    configured_external_program = software_control_service.get_software_program(image_registered_bundle)
+    configured_external_program = software_control_service.get_software_program(registered_software_bundle)
     if configured_external_program is None:
         raise ValueError("PREVIEW_UNSUPPORTED")
 
@@ -156,33 +181,39 @@ def compare_node_parameters(
         ):
             raise ValueError("PREVIEW_UNSUPPORTED")
         source_pixel_planes = _read_pixel_planes(original_matrix_frame)
-        source_pixel_values = source_pixel_planes.transpose(1, 2, 0)[None]
-        source_height_pixels, source_width_pixels = source_pixel_values.shape[1:3]
+        source_batch_pixels = source_pixel_planes.transpose(1, 2, 0)[None]
+        source_height_pixels, source_width_pixels = source_pixel_planes.shape[-2:]
+        source_pixel_dimensions = (source_width_pixels, source_height_pixels)
         panel_pixel_dimensions = compute_fitted_pixel_size(
-            (source_width_pixels, source_height_pixels),
+            source_pixel_dimensions,
             preview_comparison_request.preview_maximum_edge_pixels,
         )
         target_midtone_level = PREVIEW_STRETCH_TARGETS.get(preview_comparison_request.stretch_correction_mode)
-        shared_channel_curves = None
+        shared_channel_curves: tuple[ChannelStretchParameters, ...] | None = None
+        source_header_values = _read_fits_header(original_matrix_frame)
+        # The leased input and output have at most two ranges. Curves still depend on each panel's pixels.
+        display_scales_by_bounds: dict[tuple[float, float] | None, FitsSampleScaleProcessor] = {}
 
-        def render_trial_panel(variant_pixel_planes, display_value_bounds) -> Image.Image:
-            """Render one transient output panel with the requested preview curve.
+        def render_trial_panel(panel_pixel_planes: PixelArrayAlias, display_value_bounds: tuple[float, float] | None) -> Image.Image:
+            """Render an original, published or transient panel with the requested preview curve.
 
             Args:
-                variant_pixel_planes: Channel-first floating-point pixels to display.
+                panel_pixel_planes: Channel-first pixel samples borrowed for this tile.
                 display_value_bounds: Optional explicit black and white display values.
 
             Returns:
                 RGB Pillow image for one comparison tile.
             """
             nonlocal shared_channel_curves
-            sample_scale_value = _resolve_display_sample_scale(_read_fits_header(original_matrix_frame), display_value_bounds)
+            if display_value_bounds not in display_scales_by_bounds:
+                display_scales_by_bounds[display_value_bounds] = _resolve_display_sample_scale(source_header_values, display_value_bounds)
+            display_sample_scale = display_scales_by_bounds[display_value_bounds]
             display_channel_stretches = shared_channel_curves or (
                 (LINEAR_CHANNEL_STRETCH,)
                 if target_midtone_level is None
                 else calculate_channel_statistics(
-                    variant_pixel_planes,
-                    sample_scale_value,
+                    panel_pixel_planes,
+                    display_sample_scale,
                     preview_comparison_request.is_display_pair_linked,
                     target_midtone_level,
                 )
@@ -190,14 +221,14 @@ def compare_node_parameters(
             if preview_comparison_request.stretch_pairing_scope == "shared":
                 shared_channel_curves = display_channel_stretches
             rendered_panel_pixels = render_preview_panel(
-                variant_pixel_planes,
+                panel_pixel_planes,
                 display_channel_stretches,
                 True,
-                sample_scale_value,
-                (source_width_pixels, source_height_pixels),
+                display_sample_scale,
+                source_pixel_dimensions,
                 is_byte_output=True,
             )
-            if panel_pixel_dimensions != (source_width_pixels, source_height_pixels):
+            if panel_pixel_dimensions != source_pixel_dimensions:
                 rendered_panel_pixels = _render_box_overview(rendered_panel_pixels, *panel_pixel_dimensions)
             return Image.fromarray(rendered_panel_pixels).convert("RGB")
 
@@ -214,20 +245,20 @@ def compare_node_parameters(
             """
             validate_preview_comparison_state()
             if (
-                not software_control_service.is_software_enabled(image_registered_bundle)
-                or software_control_service.get_software_program(image_registered_bundle) != configured_external_program
+                not software_control_service.is_software_enabled(registered_software_bundle)
+                or software_control_service.get_software_program(registered_software_bundle) != configured_external_program
             ):
                 raise RuntimeError("Software changed")
             variant_output_pixels = image_backend_callback(
                 configured_external_program.executable_file_path,
-                source_pixel_values,
+                source_batch_pixels,
                 source_key=image_trial_record.source_node_reference,
                 cancel=validate_preview_comparison_state,
                 **variant_parameter_values,
             )
             if (
                 not configured_external_program.is_program_current()
-                or variant_output_pixels.shape != source_pixel_values.shape
+                or variant_output_pixels.shape != source_batch_pixels.shape
                 or variant_output_pixels.dtype != numpy.float32
             ):
                 raise RuntimeError("Program or output changed")
@@ -264,30 +295,34 @@ def compare_node_parameters(
     rendered_panel_labels = [
         "Original",
         current_panel_label,
-        *(f"#{parameter_offset_count + panel_ordinal_index}" for panel_ordinal_index in range(1, len(validated_parameter_variants) + 1)),
+        *(f"#{prior_candidate_count + variant_ordinal_index}" for variant_ordinal_index in range(1, len(validated_parameter_variants) + 1)),
     ]
     panel_column_count = ceil(sqrt(len(displayed_panel_tiles)))
-    panel_gap_pixels = 6
-    rendered_panel_font = ImageFont.load_default(size=14)
+    rendered_panel_font = ImageFont.load_default(size=_PANEL_FONT_PIXELS)
+    panel_parameter_maps = [None, baseline_parameter_values, *validated_parameter_variants]
+    panel_parameter_lines = [
+        [f"{parameter_field_name} = {panel_parameter_values[parameter_field_name]}" for parameter_field_name in changed_parameter_names]
+        if panel_parameter_values
+        else []
+        for panel_parameter_values in panel_parameter_maps
+    ]
     panel_cell_width_pixels = max(
         panel_pixel_dimensions[0],
-        110,
+        _PANEL_MIN_WIDTH_PIXELS,
         *(
-            ceil(rendered_panel_font.getlength(f"{changed_parameter_name} = {displayed_parameter_values[changed_parameter_name]}")) + 10
-            for displayed_parameter_values in [
-                baseline_parameter_values,
-                *validated_parameter_variants,
-            ]
-            for changed_parameter_name in changed_parameter_names
+            ceil(rendered_panel_font.getlength(parameter_label_text)) + _PANEL_LABEL_PADDING_PIXELS
+            for panel_label_lines in panel_parameter_lines
+            for parameter_label_text in panel_label_lines
         ),
     )
-    panel_title_height_pixels = 25 + len(changed_parameter_names) * 17
-    panel_stride_pixels = panel_pixel_dimensions[1] + panel_title_height_pixels + panel_gap_pixels
+    panel_header_height_pixels = _PANEL_TITLE_HEIGHT_PIXELS + len(changed_parameter_names) * _PARAMETER_LINE_HEIGHT_PIXELS
+    panel_row_stride_pixels = panel_pixel_dimensions[1] + panel_header_height_pixels + _PANEL_GAP_PIXELS
+    panel_column_stride_pixels = panel_cell_width_pixels + _PANEL_GAP_PIXELS
     rendered_comparison_sheet = Image.new(
         "RGB",
         (
-            panel_column_count * (panel_cell_width_pixels + panel_gap_pixels) + panel_gap_pixels,
-            ceil(len(displayed_panel_tiles) / panel_column_count) * panel_stride_pixels + panel_gap_pixels,
+            panel_column_count * panel_column_stride_pixels + _PANEL_GAP_PIXELS,
+            ceil(len(displayed_panel_tiles) / panel_column_count) * panel_row_stride_pixels + _PANEL_GAP_PIXELS,
         ),
         "#10151c",
     )
@@ -297,49 +332,48 @@ def compare_node_parameters(
         rendered_panel_label,
         rendered_panel_tile,
         displayed_parameter_values,
+        panel_label_lines,
     ) in enumerate(
         zip(
             rendered_panel_labels,
             displayed_panel_tiles,
-            [None, baseline_parameter_values, *validated_parameter_variants],
+            panel_parameter_maps,
+            panel_parameter_lines,
             strict=True,
         )
     ):
-        panel_left_pixels = panel_gap_pixels + panel_ordinal_index % panel_column_count * (panel_cell_width_pixels + panel_gap_pixels)
-        panel_top_pixels = panel_gap_pixels + panel_ordinal_index // panel_column_count * panel_stride_pixels
+        panel_left_pixels = _PANEL_GAP_PIXELS + panel_ordinal_index % panel_column_count * panel_column_stride_pixels
+        panel_top_pixels = _PANEL_GAP_PIXELS + panel_ordinal_index // panel_column_count * panel_row_stride_pixels
+        text_left_pixels = panel_left_pixels + _PANEL_TEXT_LEFT_PIXELS
         sheet_draw_context.text(
-            (panel_left_pixels + 4, panel_top_pixels + 2),
+            (text_left_pixels, panel_top_pixels + _TITLE_TOP_OFFSET_PIXELS),
             rendered_panel_label,
             font=rendered_panel_font,
             fill="#76d5ff",
         )
-        if displayed_parameter_values:
-            for label_row_index, changed_parameter_name in enumerate(changed_parameter_names):
-                sheet_draw_context.text(
-                    (
-                        panel_left_pixels + 4,
-                        panel_top_pixels + 22 + 17 * label_row_index,
-                    ),
-                    f"{changed_parameter_name} = {displayed_parameter_values[changed_parameter_name]}",
-                    font=rendered_panel_font,
-                    fill="white",
-                )
-        panel_offset_values = [
+        for label_row_index, parameter_label_text in enumerate(panel_label_lines):
+            sheet_draw_context.text(
+                (text_left_pixels, panel_top_pixels + _PARAMETERS_TOP_OFFSET_PIXELS + _PARAMETER_LINE_HEIGHT_PIXELS * label_row_index),
+                parameter_label_text,
+                font=rendered_panel_font,
+                fill="white",
+            )
+        tile_position_pixels = [
             panel_left_pixels + (panel_cell_width_pixels - panel_pixel_dimensions[0]) // 2,
-            panel_top_pixels + panel_title_height_pixels,
+            panel_top_pixels + panel_header_height_pixels,
         ]
-        rendered_comparison_sheet.paste(rendered_panel_tile, tuple(panel_offset_values))
+        rendered_comparison_sheet.paste(rendered_panel_tile, tuple(tile_position_pixels))
         rendered_panel_metadata.append(
             dict(
                 label=rendered_panel_label,
                 parameters=displayed_parameter_values,
-                position=panel_offset_values,
+                position=tile_position_pixels,
             )
         )
     return encode_preview_png(numpy.asarray(rendered_comparison_sheet)), dict(
         generation=published_image_reference.result_publication_generation,
         source_generation=image_trial_record.source_node_reference.result_publication_generation,
-        original_size=[source_width_pixels, source_height_pixels],
+        original_size=list(source_pixel_dimensions),
         panel_size=list(panel_pixel_dimensions),
         panels=rendered_panel_metadata,
         computations=len(rendered_panels_by_parameter_key) - 1 + int(winning_variant_index is not None),

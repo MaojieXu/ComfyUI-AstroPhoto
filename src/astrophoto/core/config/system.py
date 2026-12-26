@@ -1,5 +1,6 @@
 """Validated local operator settings, loaded once per application."""
 
+from datetime import timedelta
 from typing import Literal, Self
 
 from pydantic import BaseModel, Field, model_validator
@@ -16,6 +17,16 @@ class RuntimeSettingsBase(
     validate_default=True,
 ):
     """Reject typos and invalid scalar types before opening storage."""
+
+    @classmethod
+    def resolve_settings_wire_name(cls, settings_field_name: str) -> str:
+        """Return the alias declared by this TOML section or HTTP projection.
+
+        Args:
+            settings_field_name: Python field name on this settings model.
+        """
+        settings_field_alias = cls.model_fields[settings_field_name].alias
+        return settings_field_alias if isinstance(settings_field_alias, str) else settings_field_name
 
 
 class RuntimeImageSettings(RuntimeSettingsBase):
@@ -88,9 +99,7 @@ class RuntimePostgresSettings(RuntimeDatabaseSettings):
         default=5, alias="connect_seconds", description="Database connection timeout in seconds (positive)."
     )
     connection_pool_count: int = Field(default=3, alias="pool_size", description="Persistent connections per pool (at least 1).")
-    connection_pool_overflow_count: int = Field(
-        default=2, alias="max_overflow", description="Extra connections per pool (zero or more)."
-    )
+    connection_pool_overflow_count: int = Field(default=2, alias="max_overflow", description="Extra connections per pool (zero or more).")
     maximum_server_connection_count: int = Field(
         default=100,
         alias="max_connections",
@@ -110,17 +119,16 @@ class RuntimePostgresSettings(RuntimeDatabaseSettings):
     @model_validator(mode="after")
     def validate_postgres_connection_budget(self) -> Self:
         """Require positive timeouts and enough connections for both pools plus the server reserve."""
-        if min(
+        positive_connection_limits = (
             self.startup_timeout_seconds,
             self.shutdown_timeout_seconds,
             self.connection_timeout_seconds,
             self.listener_port_attempt_count,
             self.connection_pool_count,
-        ) < 1:
-            raise ValueError("Expected positive PostgreSQL limits")
-        pooled_connection_count = _POSTGRES_BUDGETED_POOL_COUNT * (
-            self.connection_pool_count + self.connection_pool_overflow_count
         )
+        if min(positive_connection_limits) < 1:
+            raise ValueError("Expected positive PostgreSQL limits")
+        pooled_connection_count = _POSTGRES_BUDGETED_POOL_COUNT * (self.connection_pool_count + self.connection_pool_overflow_count)
         if (
             self.connection_pool_overflow_count < 0
             or self.maximum_server_connection_count < pooled_connection_count + _POSTGRES_RESERVED_CONNECTION_COUNT
@@ -147,9 +155,7 @@ class RuntimeZarrSettings(RuntimeSettingsBase):
     zstd_compression_level: int = Field(
         default=3, ge=0, le=22, alias="zstd_level", description="Lossless Zstandard compression level (0 to 22)."
     )
-    concurrent_operation_count: int = Field(
-        default=4, gt=0, alias="concurrency", description="Zarr concurrent operations (at least 1)."
-    )
+    concurrent_operation_count: int = Field(default=4, gt=0, alias="concurrency", description="Zarr concurrent operations (at least 1).")
 
 
 RUNTIME_DEFAULT_ZARR_SETTINGS = RuntimeZarrSettings()
@@ -205,6 +211,11 @@ class RuntimeMediaSettings(RuntimeMediaLimits):
     def import_pixel_budget_bytes(self) -> int:
         """Share the working-set estimate across concurrently admitted operations."""
         return self.conversion_memory_bytes // self.media_worker_count // self.conversion_buffer_factor
+
+    @property
+    def import_preview_lifetime(self) -> timedelta:
+        """Use the same duration for import previews and temporary upload grants."""
+        return timedelta(seconds=self.preview_ttl_seconds)
 
 
 class RuntimeSystemSettings(RuntimeSettingsBase):

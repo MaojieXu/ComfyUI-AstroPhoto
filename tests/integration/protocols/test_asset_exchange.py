@@ -74,7 +74,7 @@ async def _verify_agent_asset_export(
         {"name": "asset_operation_lookup", "arguments": operation_lookup_payload},
     )
     assert operation_lookup_result.structured_content["operation_id"] == export_operation_identifier
-    completion_deadline_time = time.monotonic() + 10
+    export_deadline_seconds = time.monotonic() + 10
     while True:
         export_receipt_result = await mcp_protocol_client.call_tool(
             "call_tool",
@@ -83,7 +83,7 @@ async def _verify_agent_asset_export(
         export_receipt_payload = export_receipt_result.structured_content
         if export_receipt_payload["status"] not in ("queued", "running"):
             break
-        assert time.monotonic() < completion_deadline_time, "MCP export timed out"
+        assert time.monotonic() < export_deadline_seconds, "MCP export timed out"
         await asyncio.sleep(0.02)
     assert export_receipt_payload["status"] == "completed"
     assert export_receipt_payload["copied_count"] == 1
@@ -164,7 +164,7 @@ async def _import_http_image_asset(
         expected_http_status_code=404,
         json={**operation_lookup_payload, "idempotency_key": "missing"},
     )
-    completion_deadline_time = time.monotonic() + 10
+    import_deadline_seconds = time.monotonic() + 10
     while True:
         import_receipt_payload = await send_http_test_request(
             http_test_client,
@@ -174,7 +174,7 @@ async def _import_http_image_asset(
         )
         if import_receipt_payload["status"] in {"completed", "failed", "cancelled", "partial"}:
             break
-        assert time.monotonic() < completion_deadline_time, "HTTP import did not finish before timeout"
+        assert time.monotonic() < import_deadline_seconds, "HTTP import did not finish before timeout"
         await asyncio.sleep(0.02)
 
     assert import_receipt_payload["status"] == "completed"

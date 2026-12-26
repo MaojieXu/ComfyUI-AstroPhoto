@@ -24,11 +24,11 @@ def test_light_subtracts_bias_only_when_dark_does_not_contain_it():
         [[2.0, 2.0], [2.0, 2.0]], dtype=numpy.float32
     )
 
-    contained_calibrated_pixels = apply_image_calibration(
+    dark_only_corrected_pixels = apply_image_calibration(
         source_image_pixels, master_dark_pixels=master_dark_pixels
     )
     numpy.testing.assert_array_equal(
-        contained_calibrated_pixels,
+        dark_only_corrected_pixels,
         source_image_pixels - master_dark_pixels,
     )
     with pytest.raises(ValueError, match="rejects master_bias with master_dark"):
@@ -36,18 +36,18 @@ def test_light_subtracts_bias_only_when_dark_does_not_contain_it():
             source_image_pixels,
             master_bias_pixels=master_bias_pixels,
             master_dark_pixels=master_dark_pixels,
-            has_master_dark_bias=True,
+            is_bias_in_master_dark=True,
         )
 
-    separate_calibrated_pixels = apply_image_calibration(
+    dark_and_bias_corrected_pixels = apply_image_calibration(
         source_image_pixels,
         master_bias_pixels=master_bias_pixels,
         master_dark_pixels=master_dark_pixels,
-        has_master_dark_bias=False,
+        is_bias_in_master_dark=False,
     )
     numpy.testing.assert_array_equal(
-        separate_calibrated_pixels,
-        source_image_pixels - master_bias_pixels - master_dark_pixels,
+        dark_and_bias_corrected_pixels,
+        source_image_pixels - master_dark_pixels - master_bias_pixels,
     )
 
 
@@ -87,6 +87,20 @@ def test_flat_division_uses_global_finite_positive_median_and_keeps_signed_value
         equal_nan=True,
     )
     assert flat_calibrated_pixels[0, 0, 0] < 0.0
+
+
+def test_flat_correction_masks_overflow_without_modifying_input():
+    """Reject an infinite normalized response as well as an overflowing quotient."""
+    maximum_sample_value = numpy.finfo(numpy.float32).max
+    source_image_pixels = numpy.array([[maximum_sample_value, 6.0, 9.0, -2.0], [1.0, 1.0, 1.0, 1.0]], dtype=numpy.float32)
+    master_flat_pixels = numpy.array([[0.25, 0.5, maximum_sample_value, 0.5], [0.0, -1.0, numpy.inf, numpy.nan]], dtype=numpy.float32)
+    source_image_pixels.flags.writeable = False
+    master_flat_pixels.flags.writeable = False
+    calibrated_image_pixels = apply_image_calibration(source_image_pixels, master_flat_pixels=master_flat_pixels)
+    numpy.testing.assert_array_equal(
+        calibrated_image_pixels,
+        [[numpy.nan, 6.0, numpy.nan, -2.0], [numpy.nan, numpy.nan, numpy.nan, numpy.nan]],
+    )
 
 
 def test_master_flat_without_finite_positive_pixels_raises():
@@ -135,72 +149,31 @@ def test_flat_calibration_subtracts_bias_or_dark_flat_without_rescaling():
 
 
 @pytest.mark.parametrize(
-    ("calibration_keyword_values", "expected_error_message"),
+    ("calibration_processing_mode", "connected_master_names", "expected_error_message"),
     [
-        (
-            {"calibration_processing_mode": "light"},
-            "requires at least one calibration master",
-        ),
-        (
-            {
-                "calibration_processing_mode": "light",
-                "master_dark_flat_pixels": True,
-            },
-            "does not accept master_dark_flat",
-        ),
-        (
-            {"calibration_processing_mode": "flat"},
-            "requires master_bias or master_dark_flat",
-        ),
-        (
-            {
-                "calibration_processing_mode": "flat",
-                "master_dark_pixels": True,
-            },
-            "does not accept master_dark",
-        ),
-        (
-            {
-                "calibration_processing_mode": "flat",
-                "master_flat_pixels": True,
-            },
-            "does not accept master_flat",
-        ),
-        (
-            {
-                "calibration_processing_mode": "flat",
-                "master_bias_pixels": True,
-                "master_dark_flat_pixels": True,
-            },
-            "either master_bias or master_dark_flat",
-        ),
+        ("light", (), "requires at least one calibration master"),
+        ("light", ("master_dark_flat_pixels",), "does not accept master_dark_flat"),
+        ("flat", (), "requires master_bias or master_dark_flat"),
+        ("flat", ("master_dark_pixels",), "does not accept master_dark"),
+        ("flat", ("master_flat_pixels",), "does not accept master_flat"),
+        ("flat", ("master_flat_pixels", "master_dark_pixels"), "does not accept master_dark, master_flat"),
+        ("flat", ("master_bias_pixels", "master_dark_flat_pixels"), "either master_bias or master_dark_flat"),
     ],
 )
-def test_rejects_invalid_mode_connections(
-    calibration_keyword_values, expected_error_message
-):
+def test_calibration_rejects_invalid_master_connections(calibration_processing_mode, connected_master_names, expected_error_message):
     """Reject invalid calibration master combinations for the selected mode.
 
     Args:
-        calibration_keyword_values: Keyword values describing connected master inputs.
+        calibration_processing_mode: Light or flat frame mode.
+        connected_master_names: Master parameters supplied with actual arrays.
         expected_error_message: Validation diagnostic expected from the calibration function.
     """
     source_image_pixels = numpy.ones((2, 2), dtype=numpy.float32)
-    calibration_keyword_values_by_name = {
-        calibration_keyword_name: (
-            source_image_pixels
-            if isinstance(supplied_keyword_value, bool)
-            else supplied_keyword_value
-        )
-        for (
-            calibration_keyword_name,
-            supplied_keyword_value,
-        ) in calibration_keyword_values.items()
-    }
     with pytest.raises(ValueError, match=expected_error_message):
         apply_image_calibration(
             source_image_pixels,
-            **calibration_keyword_values_by_name,
+            calibration_processing_mode=calibration_processing_mode,
+            **dict.fromkeys(connected_master_names, source_image_pixels),
         )
 
 
@@ -224,6 +197,47 @@ def test_rejects_unknown_mode_and_mismatched_shapes():
             calibration_processing_mode="flat",
             master_bias_pixels=numpy.ones((2, 3), dtype=numpy.float32),
         )
+    with pytest.raises(ValueError, match="master_dark shape"):
+        apply_image_calibration(source_image_pixels, master_dark_pixels=numpy.ones((3, 2, 2), dtype=numpy.float32))
+
+
+@pytest.mark.parametrize(
+    ("calibration_processing_mode", "connected_master_values", "expected_calibrated_pixels"),
+    [
+        ("light", {"master_bias": 1, "master_dark": 2, "master_flat": [[0.5, 1], [1, 2]]}, [[14, 7], [7, 3.5]]),
+        ("flat", {"master_dark_flat": 4}, [[6, 6], [6, 6]]),
+    ],
+)
+def test_calibration_loads_connected_masters_by_port(
+    tmp_path, calibration_processing_mode, connected_master_values, expected_calibrated_pixels
+):
+    """Load each connected file for its own role and skip disconnected inputs."""
+    input_image_paths = {}
+    for input_image_port in image_calibration.IMAGE_CALIBRATION_NODE_DEFINITION.declared_input_ports:
+        input_port_name = input_image_port.node_port_identifier
+        fixture_pixel_values = 10 if input_port_name == "image" else connected_master_values.get(input_port_name)
+        if fixture_pixel_values is None:
+            input_image_paths[input_image_port] = None
+            continue
+        input_image_path = tmp_path / f"{input_port_name}.fits"
+        fits.writeto(input_image_path, numpy.full((2, 2), fixture_pixel_values, dtype=numpy.float32))
+        input_image_paths[input_image_port] = input_image_path
+    calibrated_output_path = tmp_path / "result.fits"
+    node_execution_context = NodeExecutionContext(
+        {
+            **input_image_paths,
+            image_calibration.CALIBRATION_TYPE_PARAMETER: calibration_processing_mode,
+            image_calibration.DARK_CONTAINS_BIAS_PARAMETER: False,
+        },
+        {image_calibration.CALIBRATED_IMAGE_OUTPUT: (calibrated_output_path,)},
+        BasicNodesEnvironment(),
+        lambda: None,
+        input_sizes_by_port={
+            input_image_port: (2, 2) for input_image_port, input_image_path in input_image_paths.items() if input_image_path is not None
+        },
+    )
+    image_calibration.run_image_calibration_node(node_execution_context)
+    numpy.testing.assert_array_equal(fits.getdata(calibrated_output_path), expected_calibrated_pixels)
 
 
 def test_execute_preserves_bayer_mosaic_and_header(tmp_path):
@@ -276,6 +290,11 @@ def test_execute_preserves_bayer_mosaic_and_header(tmp_path):
     node_execution_context.input_sizes_by_port[
         image_calibration.MASTER_BIAS_INPUT
     ] = (2, 2)
+    fits.writeto(master_bias_path, numpy.ones((3, 2, 2), dtype=numpy.float32), overwrite=True)
+    with pytest.raises(ValueError, match="master_bias shape"):
+        image_calibration.run_image_calibration_node(node_execution_context)
+    assert not calibrated_output_path.exists()
+    fits.writeto(master_bias_path, master_bias_pixels, overwrite=True)
     image_calibration.run_image_calibration_node(node_execution_context)
 
     calibrated_result_pixels, calibrated_header_values = fits.getdata(

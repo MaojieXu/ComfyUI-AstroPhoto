@@ -69,7 +69,6 @@ def build_library_services(
         media_runtime_settings=environment_settings_service.runtime_settings_manager.get_runtime_settings().effective_media_settings
         if environment_settings_service
         else media_operation_runner.media_runtime_settings,
-        application_runtime_id=application_runtime_id,
     )
     if environment_settings_service:
         environment_settings_service.runtime_settings_manager.register_media_listener(library_media_runtime.apply_media_settings)
@@ -82,7 +81,9 @@ def build_library_services(
             database_transaction_manager,
             managed_media_paths,
             preview_preferences_provider=(
-                lambda: environment_settings_service.runtime_settings_manager.current_saved_environment.runtime_preview_preferences.project_preview_settings()
+                lambda: (
+                    environment_settings_service.runtime_settings_manager.current_saved_environment.runtime_preview_preferences.project_preview_settings()
+                )
             )
             if environment_settings_service
             else None,

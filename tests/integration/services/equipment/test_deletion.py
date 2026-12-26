@@ -75,10 +75,10 @@ def test_delete_releases_name_and_repeated_delete_finds_no_target(
         == primary_camera_profile
     )
     assert not committed_change_scopes
-    completed_operation_result = equipment_profile_service.delete_equipment_profile(
+    profile_deletion_receipt = equipment_profile_service.delete_equipment_profile(
         primary_camera_profile.equipment_profile_identifier, confirmed_delete_input
     )
-    assert completed_operation_result == CommittedWriteReceipt(
+    assert profile_deletion_receipt == CommittedWriteReceipt(
         DeletedEquipmentResource(
             deleted_resource_identifier=primary_camera_profile.equipment_profile_identifier
         ),
@@ -97,7 +97,7 @@ def test_delete_releases_name_and_repeated_delete_finds_no_target(
             repeated_delete_action()
         assert raised_equipment_error.value.application_error_code is ApplicationErrorCode.RESOURCE_NOT_FOUND
     assert committed_change_scopes == [DatabaseChangeScope.EQUIPMENT]
-    replacement_equipment_profile = equipment_profile_service.create_equipment_profile(
+    replacement_profile_receipt = equipment_profile_service.create_equipment_profile(
         EquipmentProfileCreateInput(
             name=primary_camera_profile.profile_display_name,
             product_name=primary_camera_profile.product_name_text,
@@ -105,7 +105,7 @@ def test_delete_releases_name_and_repeated_delete_finds_no_target(
         )
     )
     assert (
-        replacement_equipment_profile.confirmed_write_result.equipment_profile_identifier
+        replacement_profile_receipt.confirmed_write_result.equipment_profile_identifier
         != primary_camera_profile.equipment_profile_identifier
     )
 
@@ -126,12 +126,12 @@ def test_new_dependency_after_preflight_blocks_old_confirmation(
     expected_deletion_blockers,
 ):
     """Reject a stale confirmation after a new active or inactive setup appears."""
-    original_profile_detail = build_confirmed_device_delete_input(equipment_profile_service, primary_camera_profile)
+    original_delete_input = build_confirmed_device_delete_input(equipment_profile_service, primary_camera_profile)
     create_attached_setup(
         primary_camera_profile.equipment_profile_identifier,
         requested_profile_status=requested_setup_status,
     )
-    before_operation_state = equipment_profile_service.get_equipment_profile(
+    previous_profile_detail = equipment_profile_service.get_equipment_profile(
         primary_camera_profile.equipment_profile_identifier
     )
     device_deletion_impact = equipment_profile_service.read_equipment_deletion_impact(
@@ -146,7 +146,7 @@ def test_new_dependency_after_preflight_blocks_old_confirmation(
     assert device_deletion_impact.deletion_confirmation_token is MISSING
     assert "confirmation" not in device_deletion_impact.model_dump(by_alias=True)
     for invalid_confirmation_token in (
-        original_profile_detail.deletion_confirmation_token,
+        original_delete_input.deletion_confirmation_token,
         "invalid",
     ):
         with pytest.raises(AstroPhotoError) as raised_equipment_error:
@@ -163,7 +163,7 @@ def test_new_dependency_after_preflight_blocks_old_confirmation(
         equipment_profile_service.get_equipment_profile(
             primary_camera_profile.equipment_profile_identifier
         )
-        == before_operation_state
+        == previous_profile_detail
     )
     assert not committed_change_scopes
 
@@ -175,7 +175,7 @@ def test_version_precedes_both_usage_and_confirmation_checks(
     create_attached_setup,
 ):
     """Reject stale versions before dependency or confirmation checks."""
-    original_profile_detail = build_confirmed_device_delete_input(equipment_profile_service, primary_camera_profile)
+    original_delete_input = build_confirmed_device_delete_input(equipment_profile_service, primary_camera_profile)
     equipment_profile_service.update_equipment_profile(
         primary_camera_profile.equipment_profile_identifier,
         EquipmentProfilePatchInput(expected_version=1, notes="Changed"),
@@ -183,7 +183,7 @@ def test_version_precedes_both_usage_and_confirmation_checks(
     committed_change_scopes.clear()
     with pytest.raises(AstroPhotoError) as stale_version_error:
         equipment_profile_service.delete_equipment_profile(
-            primary_camera_profile.equipment_profile_identifier, original_profile_detail
+            primary_camera_profile.equipment_profile_identifier, original_delete_input
         )
     assert stale_version_error.value.application_error_code is ApplicationErrorCode.REVISION_CONFLICT
     with pytest.raises(AstroPhotoError) as wrong_scope_error:
@@ -191,14 +191,14 @@ def test_version_precedes_both_usage_and_confirmation_checks(
             primary_camera_profile.equipment_profile_identifier,
             EquipmentDeletionInput(
                 expected_version=2,
-                confirmation=original_profile_detail.deletion_confirmation_token,
+                confirmation=original_delete_input.deletion_confirmation_token,
             ),
         )
     assert wrong_scope_error.value.public_error_details == {"reason": "confirmation_invalid"}
     create_attached_setup(primary_camera_profile.equipment_profile_identifier)
     with pytest.raises(AstroPhotoError) as used_device_error:
         equipment_profile_service.delete_equipment_profile(
-            primary_camera_profile.equipment_profile_identifier, original_profile_detail
+            primary_camera_profile.equipment_profile_identifier, original_delete_input
         )
     assert used_device_error.value.application_error_code is ApplicationErrorCode.REVISION_CONFLICT
     assert (
@@ -576,7 +576,7 @@ def test_setup_rejects_device_confirmation_and_stale_member_revision(
             name="Night", camera_id=primary_camera_profile.equipment_profile_identifier
         )
     ).confirmed_write_result
-    original_profile_detail = build_confirmed_setup_delete_input(
+    original_delete_input = build_confirmed_setup_delete_input(
         equipment_setup_service, setup_profile_detail.equipment_profile_identifier
     )
     with pytest.raises(AstroPhotoError) as crossed_confirmation_error:
@@ -594,7 +594,7 @@ def test_setup_rejects_device_confirmation_and_stale_member_revision(
     committed_change_scopes.clear()
     with pytest.raises(AstroPhotoError) as stale_setup_error:
         equipment_setup_service.delete_setup_profile(
-            setup_profile_detail.equipment_profile_identifier, original_profile_detail
+            setup_profile_detail.equipment_profile_identifier, original_delete_input
         )
     assert stale_setup_error.value.application_error_code is ApplicationErrorCode.REVISION_CONFLICT
     with pytest.raises(AstroPhotoError) as invalid_confirmation_error:
@@ -602,7 +602,7 @@ def test_setup_rejects_device_confirmation_and_stale_member_revision(
             setup_profile_detail.equipment_profile_identifier,
             EquipmentDeletionInput(
                 expected_version=2,
-                confirmation=original_profile_detail.deletion_confirmation_token,
+                confirmation=original_delete_input.deletion_confirmation_token,
             ),
         )
     assert invalid_confirmation_error.value.public_error_details == {"reason": "confirmation_invalid"}

@@ -3,7 +3,7 @@
 from aiohttp import web
 from pydantic import Field, field_validator
 
-from ...schemas.schema_models import IdentifierPathInput, ProtocolQueryModel, ResourceIdentifierValue
+from ...schemas.schema_models import IdentifierPathInput, ProtocolQueryModel, ResourceIdentifierValue, parse_positive_decimal
 from ..dependencies import (
     HttpRequestContext,
     RequestStorageScope,
@@ -13,7 +13,6 @@ from ..middleware.security import BrowserTargetKind, RequestAccessPolicy
 from ..pixels import write_pixel_response
 from ..request import HttpRequestData, build_invalid_request_error
 from ..router import NativeHttpResponse, NativeHttpRouteDefinition
-from .asset_queries import parse_decimal_query_value
 
 
 class PreviewQueryModel(ProtocolQueryModel):
@@ -24,7 +23,7 @@ class PreviewQueryModel(ProtocolQueryModel):
 
     @field_validator("expected_asset_version", "target_file_identifier", mode="before")
     @classmethod
-    def parse_identifier_value(cls, encoded_identifier_value, validation_field_info):
+    def parse_identifier_value(cls, encoded_identifier_value: object, validation_field_info) -> int:
         """Parse one canonical decimal preview selector.
 
         Args:
@@ -34,7 +33,7 @@ class PreviewQueryModel(ProtocolQueryModel):
         Returns:
             Parsed resource identifier accepted by the declared field.
         """
-        return parse_decimal_query_value(encoded_identifier_value, validation_field_info.field_name)
+        return parse_positive_decimal(encoded_identifier_value, f"a decimal {validation_field_info.field_name}")
 
 
 async def stream_asset_preview(
@@ -68,7 +67,9 @@ async def stream_asset_preview(
         validated_http_input.validated_path_input.path_resource_identifier,
         validated_http_input.validated_query_input.expected_asset_version,
         validated_http_input.validated_query_input.target_file_identifier,
-        is_request_connected=lambda: incoming_http_request.transport is not None and not incoming_http_request.transport.is_closing(),
+        request_connection_predicate=lambda: (
+            incoming_http_request.transport is not None and not incoming_http_request.transport.is_closing()
+        ),
     )
     return await write_pixel_response(incoming_http_request, native_http_response, asset_preview_frame)
 

@@ -20,11 +20,10 @@ class ExpectedRollbackError(Exception):
 
 
 def test_id_name_lookup_returns_exact_candidates_across_media_types(
-    isolated_transaction_manager,
-    asset_database_catalog,
+    asset_query_manager,
 ):
     """Resolve exact normalized names without confusing media types."""
-    with isolated_transaction_manager.open_read_session() as database_read_session:
+    with asset_query_manager.open_read_session() as database_read_session:
         selected_asset_record = get_asset_record(database_read_session, 2)
         name_candidate_page = find_asset_records_by_name(database_read_session, "jupiter video", 10)
         candidate_asset_ids = [candidate_asset_record.media_asset_id for candidate_asset_record in name_candidate_page.page_item_records]
@@ -38,12 +37,11 @@ def test_id_name_lookup_returns_exact_candidates_across_media_types(
 
 
 def test_tri_state_calibration_filter_uses_is_null(
-    isolated_transaction_manager,
-    asset_database_catalog,
+    asset_query_manager,
 ):
     """Treat undeclared and uncalibrated states as distinct predicates."""
     asset_filter_query = AssetFilterInput(calibration_state=["uncalibrated", "undeclared"])
-    with isolated_transaction_manager.open_read_session() as database_read_session:
+    with asset_query_manager.open_read_session() as database_read_session:
         filtered_asset_page = list_asset_items(
             database_read_session,
             asset_filter_query,
@@ -58,11 +56,10 @@ def test_tri_state_calibration_filter_uses_is_null(
 
 
 def test_file_search_is_literal_and_returns_first_matching_file(
-    isolated_transaction_manager,
-    asset_database_catalog,
+    asset_query_manager,
 ):
     """Match percent characters literally and retain the earliest file."""
-    with isolated_transaction_manager.open_read_session() as database_read_session:
+    with asset_query_manager.open_read_session() as database_read_session:
         search_asset_page = list_asset_items(database_read_session, AssetFilterInput(q="LIGHT_%1"))
         matching_asset_item = search_asset_page.page_item_records[0]
         matched_file_record = matching_asset_item.matched_file_record
@@ -76,11 +73,10 @@ def test_file_search_is_literal_and_returns_first_matching_file(
 
 
 def test_asset_name_search_leaves_file_match_empty(
-    isolated_transaction_manager,
-    asset_database_catalog,
+    asset_query_manager,
 ):
     """Do not report a file match when only the asset name matched."""
-    with isolated_transaction_manager.open_read_session() as database_read_session:
+    with asset_query_manager.open_read_session() as database_read_session:
         search_asset_page = list_asset_items(database_read_session, AssetFilterInput(q="ngc 7000"))
         asset_record_ids = [
             selected_asset_item.selected_asset_record.media_asset_id for selected_asset_item in search_asset_page.page_item_records
@@ -91,11 +87,10 @@ def test_asset_name_search_leaves_file_match_empty(
 
 
 def test_inventory_statistics_share_filters_and_count_excluded_files(
-    isolated_transaction_manager,
-    asset_database_catalog,
+    asset_query_manager,
 ):
     """Aggregate the same filtered inventory while counting excluded files."""
-    with isolated_transaction_manager.open_read_session() as database_read_session:
+    with asset_query_manager.open_read_session() as database_read_session:
         statistics_total_record, statistics_group_records = calculate_asset_statistics(
             database_read_session,
             AssetFilterInput(),
@@ -120,12 +115,11 @@ def test_inventory_statistics_share_filters_and_count_excluded_files(
 
 
 def test_statistics_unknown_state_can_be_selected_without_page_limit(
-    isolated_transaction_manager,
-    asset_database_catalog,
+    asset_query_manager,
 ):
     """Compute undeclared-state totals without applying a page limit."""
     asset_filter_query = AssetFilterInput(calibration_state=["undeclared"])
-    with isolated_transaction_manager.open_read_session() as database_read_session:
+    with asset_query_manager.open_read_session() as database_read_session:
         statistics_total_record, statistics_group_records = calculate_asset_statistics(database_read_session, asset_filter_query)
     assert (
         statistics_total_record.matched_asset_count,
@@ -138,8 +132,7 @@ def test_statistics_unknown_state_can_be_selected_without_page_limit(
 
 
 def test_captured_time_keyset_keeps_unknown_timestamps_last(
-    isolated_transaction_manager,
-    asset_database_catalog,
+    asset_query_manager,
 ):
     """Continue after known capture timestamps before nullable rows."""
     asset_filter_query = AssetFilterInput()
@@ -147,7 +140,7 @@ def test_captured_time_keyset_keeps_unknown_timestamps_last(
         asset_sort_value="2026-12-19T21:00:00.000000Z",
         asset_record_id=1,
     )
-    with isolated_transaction_manager.open_read_session() as database_read_session:
+    with asset_query_manager.open_read_session() as database_read_session:
         captured_asset_page = list_asset_items(
             database_read_session,
             asset_filter_query,
@@ -178,12 +171,11 @@ def test_captured_time_keyset_keeps_unknown_timestamps_last(
     )
 
 
-def test_id_direction_breaks_name_timestamp_ties_consistently(
-    isolated_transaction_manager,
-    asset_database_catalog,
+def test_descending_asset_ids_break_creation_timestamp_ties(
+    asset_query_manager,
 ):
-    """Use asset identifier direction to break equal timestamp ties."""
-    with isolated_transaction_manager.open_read_session() as database_read_session:
+    """Order assets with equal creation timestamps by descending ID across pages."""
+    with asset_query_manager.open_read_session() as database_read_session:
         first_asset_page = list_asset_items(
             database_read_session,
             AssetFilterInput(),
@@ -215,11 +207,10 @@ def test_id_direction_breaks_name_timestamp_ties_consistently(
 
 
 def test_unknown_capture_times_continue_in_both_directions(
-    isolated_transaction_manager,
-    asset_database_catalog,
+    asset_query_manager,
 ):
     """Page through unknown capture timestamps in either sort direction."""
-    with isolated_transaction_manager.open_read_session() as database_read_session:
+    with asset_query_manager.open_read_session() as database_read_session:
         for asset_sort_direction in ("asc", "desc"):
             next_asset_cursor = None
             collected_asset_ids = []
@@ -239,12 +230,11 @@ def test_unknown_capture_times_continue_in_both_directions(
 
 
 def test_asset_pages_and_counts_avoid_nested_count_subqueries(
-    isolated_transaction_manager,
-    asset_database_catalog,
+    asset_query_manager,
     select_statement_recorder,
 ):
     """Execute direct count queries while preserving cursor-independent totals."""
-    with isolated_transaction_manager.open_read_session() as database_read_session:
+    with asset_query_manager.open_read_session() as database_read_session:
         recorded_select_statements = select_statement_recorder(database_read_session)
         first_asset_page = list_asset_items(
             database_read_session,

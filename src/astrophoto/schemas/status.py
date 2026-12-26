@@ -13,7 +13,7 @@ type ListenerConfigurationFieldName = Literal["port", "graceful_shutdown_seconds
 
 
 class LibraryStorageStatus(ProtocolOutputModel):
-    """Describe current matrix-storage availability."""
+    """Describe the library lifecycle and identify the current storage instance."""
 
     storage_lifecycle_status: Literal["opening", "ready", "unavailable", "closing", "closed"] = Field(alias="status")
     library_instance_identifier: str | None = Field(alias="instance_id")
@@ -60,7 +60,7 @@ class RuntimeStatusResponse(ProtocolOutputModel):
 
 
 class McpClientActivityRecord(ProtocolOutputModel):
-    """Record activity for one connected MCP client."""
+    """Summarize recent MCP calls grouped by client display name."""
 
     client_display_name: str | None = Field(alias="name")
     recent_activity_timestamp: datetime = Field(alias="last_seen")

@@ -7,6 +7,7 @@ import re
 import statistics
 import sys
 from collections import defaultdict
+from itertools import chain, pairwise
 from pathlib import Path
 
 import numpy
@@ -22,8 +23,13 @@ PERFORMANCE_ARTIFACT_ROOT_PATH = (
     REPOSITORY_ROOT_PATH / ".artifact/performance"
 )
 ORIGINAL_IMAGE_FILE_PATH = Path(
-    r"C:\Users\Administrator\Desktop\娴嬭瘯鏁版嵁\NGC 7000\NA Nebula DSW - Hdrz57x600.fit"
+    r"C:\Users\Administrator\Desktop\测试数据\NGC 7000\NA Nebula DSW - Hdrz57x600.fit"
 )
+EXPECTED_MATRIX_SHAPE = (1, 5008, 6652, 1)
+EXPECTED_MATRIX_FILE_BYTES = 133_252_992
+EXPECTED_AGENT_CENTER_SAMPLES = [80, 91, 97, 102, 113]
+TRACE_WINDOW_LEAD_MS = 15
+TRACE_WINDOW_TAIL_MS = 30
 measured_sample_rows = []
 measured_sql_rows = []
 measured_source_line_rows = []
@@ -91,21 +97,19 @@ def save_csv_artifact(
         csv_row_writer.writerows(report_row_values)
 
 
-def collect_case_measurements(case_label_name, original_image_pixels):
-    """Collect image timings and verify them against the recorded library.
+def read_verified_image_matrix(case_work_directory_path: Path, original_image_pixels: numpy.ndarray) -> tuple[Path, numpy.ndarray]:
+    """Verify one completed experiment's catalog, file layout and source pixels.
 
     Args:
-        case_label_name: Benchmark case label identifying the image-* directory.
+        case_work_directory_path: Isolated experiment workspace containing the closed host.
         original_image_pixels: Original source pixels used to verify stored arrays.
+
+    Returns:
+        Registered NPY file and read-only matrix mapping.
     """
-    case_work_directory_path = PERFORMANCE_ARTIFACT_ROOT_PATH / (
-        "image-" + case_label_name
-    )
-    assert (
-        case_work_directory_path.resolve().parent
-        == PERFORMANCE_ARTIFACT_ROOT_PATH
-        and read_json_artifact(case_work_directory_path, "closed")[1] == 0
-    )
+    if case_work_directory_path.resolve().parent != PERFORMANCE_ARTIFACT_ROOT_PATH or not case_work_directory_path.name.startswith("image-"):
+        raise ValueError("Expected a dedicated image experiment")
+    assert read_json_artifact(case_work_directory_path, "closed")[1] == 0
     library_data_directory_path = (
         case_work_directory_path
         / "custom_nodes"
@@ -118,27 +122,35 @@ def collect_case_measurements(case_label_name, original_image_pixels):
         assert library_database_connection.execute(
             "select count(*) from assets"
         ).fetchone() == (1,)
-        assert library_database_connection.execute(
+        managed_file_rows = library_database_connection.execute(
             "select managed_file_format,managed_file_size_bytes,managed_file_position,managed_file_sample_type from managed_files"
-        ).fetchall() == [("npy", 133252992, 0, "float32")]
+        ).fetchall()
+        assert managed_file_rows == [("npy", EXPECTED_MATRIX_FILE_BYTES, 0, "float32")], managed_file_rows
     registered_matrix_file_paths = list(
         library_data_directory_path.rglob("*.npy")
     )
-    assert len(registered_matrix_file_paths) == 1 and not list(
-        library_data_directory_path.rglob("*.fit*")
-    )
+    assert len(registered_matrix_file_paths) == 1 and not any(library_data_directory_path.rglob("*.fit*"))
+    registered_matrix_path = registered_matrix_file_paths[0]
     imported_float32_array = numpy.load(
-        registered_matrix_file_paths[0], mmap_mode="r", allow_pickle=False
+        registered_matrix_path, mmap_mode="r", allow_pickle=False
     )
-    assert imported_float32_array.shape == (
-        1,
-        5008,
-        6652,
-        1,
-    ) and imported_float32_array.dtype == numpy.float32
+    assert imported_float32_array.shape == EXPECTED_MATRIX_SHAPE
+    assert imported_float32_array.dtype == numpy.float32 and imported_float32_array.flags.c_contiguous
     numpy.testing.assert_array_equal(
         imported_float32_array[0, :, :, 0], original_image_pixels
     )
+    return registered_matrix_path, imported_float32_array
+
+
+def collect_case_measurements(case_label_name: str, original_image_pixels: numpy.ndarray) -> None:
+    """Collect image timings and verify them against the recorded library.
+
+    Args:
+        case_label_name: Benchmark case label identifying the image-* directory.
+        original_image_pixels: Original source pixels used to verify stored arrays.
+    """
+    case_work_directory_path = PERFORMANCE_ARTIFACT_ROOT_PATH / ("image-" + case_label_name)
+    registered_matrix_path, imported_float32_array = read_verified_image_matrix(case_work_directory_path, original_image_pixels)
     browser_trace_record = read_json_artifact(
         case_work_directory_path, "browser"
     )
@@ -263,16 +275,14 @@ def collect_case_measurements(case_label_name, original_image_pixels):
             )
             == 5
         )
-    gc_cycle_start_times_ms = [
-        auxiliary_event_record[0] / 1e6
-        for auxiliary_event_record in auxiliary_event_records
-        if auxiliary_event_record[1:] == ["gc", "start", 2]
-    ]
-    gc_cycle_end_times_ms = [
-        auxiliary_event_record[0] / 1e6
-        for auxiliary_event_record in auxiliary_event_records
-        if auxiliary_event_record[1:] == ["gc", "stop", 2]
-    ]
+    completed_gc_spans_ms = []
+    pending_gc_start_ms = None
+    for auxiliary_event_record in auxiliary_event_records:
+        if auxiliary_event_record[1:] == ["gc", "start", 2]:
+            pending_gc_start_ms = auxiliary_event_record[0] / 1e6
+        elif auxiliary_event_record[1:] == ["gc", "stop", 2] and pending_gc_start_ms is not None:
+            completed_gc_spans_ms.append((pending_gc_start_ms, auxiliary_event_record[0] / 1e6))
+            pending_gc_start_ms = None
     measurement_stage_name = "1.import"
     measurement_trial_index = 0
 
@@ -333,7 +343,7 @@ def collect_case_measurements(case_label_name, original_image_pixels):
 
     def add_measurement_row(
         metric_key_name,
-        elapsed_time_ms,
+        sample_metric_value,
         call_count_value=1,
         measurement_kind_name="part",
     ):
@@ -341,7 +351,7 @@ def collect_case_measurements(case_label_name, original_image_pixels):
 
         Args:
             metric_key_name: Metric label recorded for the interval.
-            elapsed_time_ms: Measured elapsed duration in milliseconds.
+            sample_metric_value: Duration in milliseconds or a byte count for payload metrics.
             call_count_value: Number of calls included in the measurement.
             measurement_kind_name: Row kind such as part, nested, or overlap.
         """
@@ -354,7 +364,7 @@ def collect_case_measurements(case_label_name, original_image_pixels):
                 measurement_kind_name,
                 metric_key_name,
                 call_count_value,
-                round(elapsed_time_ms, 5),
+                round(sample_metric_value, 5),
             ]
         )
 
@@ -388,27 +398,13 @@ def collect_case_measurements(case_label_name, original_image_pixels):
         Returns:
             Trace records grouped by traced function name.
         """
-        for gc_start_time_ms in gc_cycle_start_times_ms:
+        for gc_start_time_ms, gc_end_time_ms in completed_gc_spans_ms:
             if window_start_ms <= gc_start_time_ms < window_end_ms:
-                gc_end_time_ms = next(
-                    (
-                        gc_end_candidate_ms
-                        for gc_end_candidate_ms in gc_cycle_end_times_ms
-                        if gc_end_candidate_ms >= gc_start_time_ms
-                    ),
-                    None,
-                )
-                if gc_end_time_ms:
-                    add_span_measurement(
-                        "gc2",
-                        gc_start_time_ms,
-                        gc_end_time_ms,
-                        "overlap",
-                    )
+                add_span_measurement("gc2", gc_start_time_ms, gc_end_time_ms, "overlap")
         if not has_atom_trace:
             return {}
         trace_records_by_function_name = defaultdict(list)
-        for traced_record_row in host_trace_records + worker_trace_records:
+        for traced_record_row in chain(host_trace_records, worker_trace_records):
             if window_start_ms <= traced_record_row[0] / 1e6 < window_end_ms:
                 trace_records_by_function_name[traced_record_row[4]].append(
                     traced_record_row
@@ -506,17 +502,20 @@ def collect_case_measurements(case_label_name, original_image_pixels):
 
     def read_source_line_metric(
         function_name_value,
-        source_match_text,
+        source_line_prefix,
         metric_key_name,
         function_trace_records=None,
+        *,
+        source_line_offset=0,
     ):
-        """Sum recorded line durations whose source text matches a fragment.
+        """Sum recorded time on a statement selected by its source prefix.
 
         Args:
             function_name_value: Traced function name whose lines are read.
-            source_match_text: Source text fragment selecting matching lines.
+            source_line_prefix: Leading text of a recorded line after stripping indentation.
             metric_key_name: Metric label recorded for the matched lines.
             function_trace_records: Optional explicit trace records to inspect.
+            source_line_offset: Relative line of the timed statement when the marker is on an argument.
 
         Returns:
             Total matched duration in milliseconds.
@@ -526,19 +525,24 @@ def collect_case_measurements(case_label_name, original_image_pixels):
             if function_trace_records is None
             else function_trace_records
         )
-        matching_line_marks = [
-            line_mark_record
-            for selected_trace_record in selected_trace_records
-            for line_mark_record in selected_trace_record[7]
-            if source_match_text in line_mark_record[3]
-        ]
+        matching_line_marks = []
+        for selected_trace_record in selected_trace_records:
+            for line_mark_record in selected_trace_record[7]:
+                if not line_mark_record[3].startswith(source_line_prefix):
+                    continue
+                if source_line_offset:
+                    line_mark_record = next(
+                        measured_line_record for measured_line_record in selected_trace_record[7]
+                        if measured_line_record[0] == line_mark_record[0] + source_line_offset
+                    )
+                matching_line_marks.append(line_mark_record)
         if not matching_line_marks:
             raise KeyError(
                 (
                     case_label_name,
                     measurement_stage_name,
                     function_name_value,
-                    source_match_text,
+                    source_line_prefix,
                 )
             )
         matched_duration_ms = (
@@ -614,7 +618,7 @@ def collect_case_measurements(case_label_name, original_image_pixels):
         browser_steps_record["listed"],
         "nested",
     )
-    timeline_mark_times = [
+    timeline_mark_times_ms = [
         browser_steps_record["selection"],
         browser_steps_record["selected"],
         upload_request_record["start"],
@@ -641,33 +645,24 @@ def collect_case_measurements(case_label_name, original_image_pixels):
         "headers to count",
         "count to row",
     ]
-    for (
-        timeline_title_text,
-        segment_start_ms,
-        segment_end_ms,
-    ) in zip(
+    for timeline_title_text, (segment_start_ms, segment_end_ms) in zip(
         timeline_title_texts,
-        timeline_mark_times[:-1],
-        timeline_mark_times[1:],
+        pairwise(timeline_mark_times_ms),
         strict=True,
     ):
         add_span_measurement(
             timeline_title_text, segment_start_ms, segment_end_ms
         )
-    if asset_list_request_records:
-        add_measurement_row(
-            "asset list requests incl parallel",
-            sum(
-                list_request_record["headers"]
-                - list_request_record["start"]
-                for list_request_record in asset_list_request_records
-            ),
-            len(asset_list_request_records),
-            "overlap",
-        )
+    last_list_request_start_ms = max(list_request_record["start"] for list_request_record in asset_list_request_records)
+    add_measurement_row(
+        "asset list requests incl parallel",
+        sum(list_request_record["headers"] - list_request_record["start"] for list_request_record in asset_list_request_records),
+        len(asset_list_request_records),
+        "overlap",
+    )
     trace_records_by_function_name = collect_window_measurements(
-        browser_steps_record["selection"] - 15,
-        browser_steps_record["listed"] + 30,
+        browser_steps_record["selection"] - TRACE_WINDOW_LEAD_MS,
+        browser_steps_record["listed"] + TRACE_WINDOW_TAIL_MS,
     )
     if has_atom_trace:
         upload_function_name = "import_routes.<locals>.upload"
@@ -687,60 +682,61 @@ def collect_case_measurements(case_label_name, original_image_pixels):
                     "_BudgetedWriter.write"
                 ]
             )
-            == registered_matrix_file_paths[0].stat().st_size
+            == registered_matrix_path.stat().st_size
         )
         read_source_line_metric(
-            upload_function_name, "async for chunk", "receive chunks"
+            upload_function_name, "async for upload_chunk_bytes", "receive chunks"
         )
         chunk_wait_duration_ms = read_source_line_metric(
             upload_function_name,
-            "partial(writer.write",
+            "partial(upload_file_writer.write_upload_chunk",
             "await chunk writes",
+            source_line_offset=-1,
         )
         chunk_write_duration_ms = read_source_line_metric(
             "UploadWriter.write",
-            "_stream.write(upload_chunk_bytes)",
+            "if self._upload_file_stream.write(upload_chunk_bytes)",
             "upload stream writes",
         )
         add_measurement_row(
             "write dispatch and checks",
             chunk_wait_duration_ms - chunk_write_duration_ms,
-            kind="residual",
+            measurement_kind_name="residual",
         )
         read_source_line_metric(
-            "UploadWriter.finish", "os.fsync", "upload fsync"
+            "UploadWriter.finish", "self._upload_file_stream.flush()", "upload flush"
         )
         read_source_line_metric(
-            "read_pixels", "hdus[0].data", "FITS data"
+            "read_pixels", "source_pixel_array = fits_hdu_list[0].data", "FITS data"
         )
         read_source_line_metric(
-            "read_pixels", "raw = _native_pixels(", "FITS native endian"
+            "read_pixels", "native_pixel_array = _build_native_pixels(", "FITS native endian"
         )
-        read_source_line_metric("write_matrix", "hwc =", "axis layout")
+        read_source_line_metric("write_matrix", "channel_last_pixels =", "axis layout")
         read_source_line_metric(
             "write_matrix",
-            "matrix = np.ascontiguousarray",
+            "image_pixel_matrix = numpy.ascontiguousarray",
             "C layout",
         )
         matrix_save_duration_ms = read_source_line_metric(
-            "write_matrix", "_write_npy(", "NPY output"
+            "write_matrix", "_write_npy_matrix(", "NPY output"
         )
         matrix_stream_duration_ms = read_source_line_metric(
             "_BudgetedWriter.write",
-            "super().write",
+            "written_byte_count = super().write",
             "NPY stream writes",
         )
         add_measurement_row(
             "NPY serialization and checks",
             matrix_save_duration_ms - matrix_stream_duration_ms,
-            kind="residual",
+            measurement_kind_name="residual",
         )
         read_source_line_metric(
             "write_stage", "os.fsync", "NPY fsync"
         )
         read_source_line_metric(
             "_publish_image_batch",
-            "runtime.database.open_write_transaction()",
+            "with media_runtime_service.database_transaction_manager.open_write_transaction()",
             "operation transaction boundaries",
         )
         for function_name_value in (
@@ -778,24 +774,12 @@ def collect_case_measurements(case_label_name, original_image_pixels):
             overlap_start_ms: Overlap interval start time in milliseconds.
             overlap_end_ms: Overlap interval end time in milliseconds.
         """
-        overlap_duration_ms = 0
-        for gc_start_time_ms in gc_cycle_start_times_ms:
-            gc_end_time_ms = next(
-                (
-                    gc_end_candidate_ms
-                    for gc_end_candidate_ms in gc_cycle_end_times_ms
-                    if gc_end_candidate_ms >= gc_start_time_ms
-                ),
-                None,
-            )
-            if gc_end_time_ms:
-                overlap_duration_ms += max(
-                    0,
-                    min(gc_end_time_ms, overlap_end_ms)
-                    - max(gc_start_time_ms, overlap_start_ms),
-                )
+        overlap_duration_ms = sum(
+            max(0, min(gc_end_time_ms, overlap_end_ms) - max(gc_start_time_ms, overlap_start_ms))
+            for gc_start_time_ms, gc_end_time_ms in completed_gc_spans_ms
+        )
         add_measurement_row(
-            metric_key_name, overlap_duration_ms, kind="overlap"
+            metric_key_name, overlap_duration_ms, measurement_kind_name="overlap"
         )
 
     recorded_click_tuples = [
@@ -805,10 +789,10 @@ def collect_case_measurements(case_label_name, original_image_pixels):
         ]
     ]
     (
-        check_click_time,
-        details_click_time,
-        confirm_click_time,
-        images_click_time,
+        check_click_time_ms,
+        details_click_time_ms,
+        confirm_click_time_ms,
+        images_click_time_ms,
     ) = [
         next(
             click_time_ms
@@ -827,74 +811,68 @@ def collect_case_measurements(case_label_name, original_image_pixels):
         browser_steps_record["listed"],
         [
             ("select file", browser_steps_record["selected"]),
-            ("click check", check_click_time),
+            ("click check", check_click_time_ms),
             ("dispatch upload", upload_request_record["start"]),
             ("upload", upload_request_record["headers"]),
             ("dispatch preview", preview_request_record["start"]),
             ("preview", preview_request_record["headers"]),
-            ("click enter details", details_click_time),
+            ("click enter details", details_click_time_ms),
             ("enter details", browser_steps_record["details"]),
             ("confirm ready", browser_steps_record["confirm"]),
-            ("click confirm", confirm_click_time),
+            ("click confirm", confirm_click_time_ms),
             ("submit", confirm_request_record["start"]),
             ("receipt", confirm_request_record["headers"]),
-            (
-                "wait for final refresh",
-                max(
-                    list_request_record["start"]
-                    for list_request_record in asset_list_request_records
-                ),
-            ),
+            ("wait for final refresh", last_list_request_start_ms),
             ("refresh to count", browser_steps_record["count"]),
-            ("click images", images_click_time),
+            ("click images", images_click_time_ms),
             ("row visible", browser_steps_record["listed"]),
         ],
     )
     add_span_measurement(
         "selected to check click",
         browser_steps_record["selected"],
-        check_click_time,
+        check_click_time_ms,
         "nested",
     )
     add_span_measurement(
         "check click to upload",
-        check_click_time,
+        check_click_time_ms,
         upload_request_record["start"],
         "nested",
     )
     add_span_measurement(
         "preview headers to details click",
         preview_request_record["headers"],
-        details_click_time,
+        details_click_time_ms,
         "nested",
     )
     add_span_measurement(
         "details click to done",
-        details_click_time,
+        details_click_time_ms,
         browser_steps_record["details"],
         "nested",
     )
     add_span_measurement(
         "confirm ready to click",
         browser_steps_record["confirm"],
-        confirm_click_time,
+        confirm_click_time_ms,
         "nested",
     )
     add_span_measurement(
         "click to commit",
-        confirm_click_time,
+        confirm_click_time_ms,
         confirm_request_record["start"],
         "nested",
     )
     add_span_measurement(
         "count to list click",
         browser_steps_record["count"],
-        images_click_time,
+        images_click_time_ms,
         "nested",
     )
     add_span_measurement(
         "list click to row",
-        images_click_time,
+        images_click_time_ms,
         browser_steps_record["listed"],
         "nested",
     )
@@ -917,20 +895,14 @@ def collect_case_measurements(case_label_name, original_image_pixels):
     )
     add_span_measurement(
         "last list request to count",
-        max(
-            list_request_record["start"]
-            for list_request_record in asset_list_request_records
-        ),
+        last_list_request_start_ms,
         browser_steps_record["count"],
         "nested",
     )
     add_span_measurement(
         "commit response to last list request",
         confirm_request_record["headers"],
-        max(
-            list_request_record["start"]
-            for list_request_record in asset_list_request_records
-        ),
+        last_list_request_start_ms,
         "nested",
     )
     if has_atom_trace:
@@ -949,19 +921,19 @@ def collect_case_measurements(case_label_name, original_image_pixels):
             browser_steps_record["count"],
             "cross-clock",
         )
-        storage_identity_check_durations = [
+        storage_identity_check_durations_ns = [
             auxiliary_event_record[2]
             for auxiliary_event_record in auxiliary_event_records
             if auxiliary_event_record[1] == "sql"
             and "FROM storage_identity" in auxiliary_event_record[3]
             and browser_steps_record["selection"]
             <= auxiliary_event_record[0] / 1e6
-            < browser_steps_record["listed"] + 30
+            < browser_steps_record["listed"] + TRACE_WINDOW_TAIL_MS
         ]
         add_measurement_row(
             "storage identity SQL",
-            sum(storage_identity_check_durations) / 1e6,
-            len(storage_identity_check_durations),
+            sum(storage_identity_check_durations_ns) / 1e6,
+            len(storage_identity_check_durations_ns),
             "overlap",
         )
         add_measurement_row(
@@ -978,7 +950,7 @@ def collect_case_measurements(case_label_name, original_image_pixels):
                 )
             )
             / 1e6,
-            kind="residual",
+            measurement_kind_name="residual",
         )
     if is_agent_case:
         agent_measurement_record = read_json_artifact(
@@ -990,11 +962,6 @@ def collect_case_measurements(case_label_name, original_image_pixels):
                 for agent_trial_record in agent_measurement_record["trials"]
             }
         ) == 5
-        assert [
-            agent_call_record["center"]
-            for agent_call_record in agent_measurement_record["calls"]
-            if "center" in agent_call_record
-        ] == [80, 91, 97, 102, 113]
     for prompt_trial_index, prompt_request_record in enumerate(
         prompt_request_records
     ):
@@ -1004,21 +971,22 @@ def collect_case_measurements(case_label_name, original_image_pixels):
         measurement_trial_index = prompt_trial_index
         if is_agent_case:
             (
-                target_background_value,
+                _target_background_level,
                 first_operation_index,
-                last_operation_index,
-                expected_generation_value,
+                operation_stop_index,
+                expected_preview_generation,
             ) = agent_measurement_record["trials"][prompt_trial_index]
             agent_operation_records = agent_measurement_record["calls"][
-                first_operation_index:last_operation_index
+                first_operation_index:operation_stop_index
             ]
             window_start_ms = agent_operation_records[0]["start"] / 1e6
             preview_operation_record = agent_operation_records[-1]
             window_end_ms = preview_operation_record["end"] / 1e6
             assert (
                 preview_operation_record["generation"]
-                == expected_generation_value
+                == expected_preview_generation
             )
+            assert preview_operation_record["center"] == EXPECTED_AGENT_CENTER_SAMPLES[prompt_trial_index]
             if not prompt_trial_index:
                 add_measurement_row(
                     "connect",
@@ -1027,7 +995,7 @@ def collect_case_measurements(case_label_name, original_image_pixels):
                         - agent_measurement_record["start"]
                     )
                     / 1e6,
-                    kind="setup",
+                    measurement_kind_name="setup",
                 )
                 add_measurement_row(
                     "discover",
@@ -1036,7 +1004,7 @@ def collect_case_measurements(case_label_name, original_image_pixels):
                         - agent_measurement_record["ready"]
                     )
                     / 1e6,
-                    kind="setup",
+                    measurement_kind_name="setup",
                 )
                 add_measurement_row(
                     "list_canvas",
@@ -1045,7 +1013,7 @@ def collect_case_measurements(case_label_name, original_image_pixels):
                         - agent_measurement_record["calls"][0]["start"]
                     )
                     / 1e6,
-                    kind="setup",
+                    measurement_kind_name="setup",
                 )
             for agent_call_record in agent_operation_records:
                 if agent_call_record["name"] != "get_preview":
@@ -1057,34 +1025,25 @@ def collect_case_measurements(case_label_name, original_image_pixels):
                         )
                         / 1e6,
                     )
-            preview_poll_records = [
+            prior_preview_polls = [
                 agent_call_record
-                for agent_call_record in agent_operation_records
+                for agent_call_record in agent_operation_records[:-1]
                 if agent_call_record["name"] == "get_preview"
             ]
+            prior_poll_duration_ns = sum(
+                preview_poll_record["received"] - preview_poll_record["start"] for preview_poll_record in prior_preview_polls
+            )
             refresh_operation_record = next(
                 agent_call_record
                 for agent_call_record in agent_operation_records
                 if agent_call_record["name"] == "refresh_preview"
             )
-            add_measurement_row(
-                "wait until final poll",
-                (
-                    preview_operation_record["start"]
-                    - refresh_operation_record["received"]
-                )
-                / 1e6,
-                len(preview_poll_records) - 1,
-            )
+            polling_window_ns = preview_operation_record["start"] - refresh_operation_record["received"]
+            add_measurement_row("wait until final poll", polling_window_ns / 1e6, len(prior_preview_polls))
             add_measurement_row(
                 "unsuccessful poll RTT",
-                sum(
-                    preview_poll_record["received"]
-                    - preview_poll_record["start"]
-                    for preview_poll_record in preview_poll_records[:-1]
-                )
-                / 1e6,
-                len(preview_poll_records) - 1,
+                prior_poll_duration_ns / 1e6,
+                len(prior_preview_polls),
                 "overlap",
             )
             add_measurement_row(
@@ -1118,10 +1077,10 @@ def collect_case_measurements(case_label_name, original_image_pixels):
                     - refresh_operation_record["start"]
                 )
                 / 1e6,
-                kind="nested",
+                measurement_kind_name="nested",
             )
             add_measurement_row(
-                "PNG bytes", preview_operation_record["size"], kind="bytes"
+                "PNG bytes", preview_operation_record["size"], measurement_kind_name="bytes"
             )
         else:
             display_frame_record = browser_timing_record["frames"][
@@ -1178,19 +1137,19 @@ def collect_case_measurements(case_label_name, original_image_pixels):
                     window_end_ms,
                     "nested",
                 )
-                preview_click_times = [
+                preview_click_times_ms = [
                     click_time_ms
                     for click_time_ms, recorded_click_title in browser_timing_record[
                         "clicks"
                     ]
-                    if click_time_ms > browser_steps_record["linked"]
+                    if browser_steps_record["trigger"] <= click_time_ms <= prompt_request_record["start"]
                     and "Preview" in recorded_click_title
                 ]
-                if preview_click_times:
+                if preview_click_times_ms:
                     add_span_measurement(
                         "trigger to click",
                         browser_steps_record["trigger"],
-                        preview_click_times[0],
+                        preview_click_times_ms[0],
                         "nested",
                     )
                 asset_detail_request_records = [
@@ -1281,24 +1240,11 @@ def collect_case_measurements(case_label_name, original_image_pixels):
                 display_frame_record["drawn"],
                 "nested",
             )
-            add_measurement_row(
-                "long tasks",
-                sum(
-                    task_duration_ms
-                    for task_time_ms, task_duration_ms in browser_timing_record[
-                        "tasks"
-                    ]
-                    if window_start_ms <= task_time_ms < window_end_ms
-                ),
-                sum(
-                    1
-                    for task_time_ms, _task_duration_ms in browser_timing_record[
-                        "tasks"
-                    ]
-                    if window_start_ms <= task_time_ms < window_end_ms
-                ),
-                "overlap",
-            )
+            long_task_durations_ms = [
+                task_duration_ms for task_time_ms, task_duration_ms in browser_timing_record["tasks"]
+                if window_start_ms <= task_time_ms < window_end_ms
+            ]
+            add_measurement_row("long tasks", sum(long_task_durations_ms), len(long_task_durations_ms), "overlap")
         if is_agent_case:
             recorded_timeline_points = [
                 (agent_operation_record["name"], agent_operation_record["received"] / 1e6)
@@ -1334,9 +1280,10 @@ def collect_case_measurements(case_label_name, original_image_pixels):
                     ("drag to source", browser_steps_record["dropped"]),
                     ("add and link", browser_steps_record["linked"]),
                     ("toggle ready", browser_steps_record["trigger"]),
-                    ("click preview", preview_click_times[0]),
                 ]
             )
+            if not prompt_trial_index and preview_click_times_ms:
+                recorded_timeline_points.append(("click preview", preview_click_times_ms[0]))
             recorded_timeline_points.extend(
                 [
                     ("dispatch prompt", prompt_request_record["start"]),
@@ -1485,17 +1432,8 @@ def collect_case_measurements(case_label_name, original_image_pixels):
             )
             add_measurement_row(
                 "poll sleep and overhead",
-                (
-                    preview_operation_record["start"]
-                    - refresh_operation_record["received"]
-                    - sum(
-                        preview_poll_record["received"]
-                        - preview_poll_record["start"]
-                        for preview_poll_record in preview_poll_records[:-1]
-                    )
-                )
-                / 1e6,
-                len(preview_poll_records) - 1,
+                (polling_window_ns - prior_poll_duration_ns) / 1e6,
+                len(prior_preview_polls),
                 "overlap",
             )
         else:
@@ -1523,10 +1461,10 @@ def collect_case_measurements(case_label_name, original_image_pixels):
                 history_request_records[-1]["headers"],
                 "nested",
             )
-            if not prompt_trial_index and preview_click_times:
+            if not prompt_trial_index and preview_click_times_ms:
                 add_span_measurement(
                     "preview click to POST",
-                    preview_click_times[0],
+                    preview_click_times_ms[0],
                     prompt_request_record["start"],
                     "nested",
                 )
@@ -1557,7 +1495,7 @@ def collect_case_measurements(case_label_name, original_image_pixels):
             trace_records_by_function_name["PromptQueue.task_done"][0][1]
             / 1e6
         )
-        task_start_time_ms = (
+        task_enqueued_time_ms = (
             trace_records_by_function_name["PromptQueue.put"][0][1] / 1e6
         )
         bridge_function_record = trace_records_by_function_name[
@@ -1566,12 +1504,12 @@ def collect_case_measurements(case_label_name, original_image_pixels):
         add_span_measurement(
             "POST to queue",
             prompt_request_record["start"],
-            task_start_time_ms,
+            task_enqueued_time_ms,
             "cross-clock",
         )
         add_span_measurement(
             "queue to first execution",
-            task_start_time_ms,
+            task_enqueued_time_ms,
             execute_image_records[0][0] / 1e6,
             "inside",
         )
@@ -1590,7 +1528,7 @@ def collect_case_measurements(case_label_name, original_image_pixels):
             )
         add_span_measurement(
             "queued to done",
-            task_start_time_ms,
+            task_enqueued_time_ms,
             task_done_time_ms,
             "inside",
         )
@@ -1629,7 +1567,7 @@ def collect_case_measurements(case_label_name, original_image_pixels):
                 "cross-clock",
             )
             read_source_line_metric(
-                "Entry.run", "image = ImageContent(", "base64 encode"
+                "Entry.run", "data=b64encode(", "base64 encode"
             )
         else:
             render_pixels_record = trace_records_by_function_name[
@@ -1663,7 +1601,7 @@ def collect_case_measurements(case_label_name, original_image_pixels):
             add_measurement_row(
                 metric_key_name,
                 (end_time_ns - start_time_ns) / 1e6,
-                kind="inside",
+                measurement_kind_name="inside",
             )
 
         def add_trace_span(
@@ -1726,24 +1664,24 @@ def collect_case_measurements(case_label_name, original_image_pixels):
             )
             read_source_line_metric(
                 "execute_image",
-                "signature = source_signature",
+                "source_file_signature = resolve_source_signature(",
                 "first source signature",
                 execute_image_records[:1],
             )
             read_source_line_metric(
                 "execute_image",
-                "if source_signature",
+                "resolve_source_signature(",
                 "verify source after read",
                 execute_image_records[:1],
             )
             read_source_line_metric(
                 "execute_image",
-                "torch.from_numpy",
+                "output_image_tensor = torch.from_numpy",
                 "source tensor",
                 execute_image_records[:1],
             )
             read_source_line_metric(
-                "read_array", "numpy.fromfile", "NPY fromfile"
+                "read_array", "array = numpy.fromfile", "NPY fromfile"
             )
         add_trace_span("input view", "prepare", "mapped")
         add_trace_span("XISF prepare or reuse", "mapped", "send")
@@ -1788,23 +1726,23 @@ def collect_case_measurements(case_label_name, original_image_pixels):
                 - worker_stage_times_ns[2]
             )
             / 1e6,
-            kind="inside",
+            measurement_kind_name="inside",
         )
         read_source_line_metric(
             "execute_image",
-            "torch.from_numpy",
+            "output_image_tensor = torch.from_numpy",
             "result tensor",
             [result_execution_record],
         )
         read_source_line_metric(
             "execute_image",
-            "ref = publish",
+            "published_result_reference = publish_native_image(",
             "publish IMAGE",
             [result_execution_record],
         )
         read_source_line_metric(
             "execute_image",
-            "data = receipt",
+            "execution_receipt_payload = build_execution_receipt(",
             "output receipt",
             [result_execution_record],
         )
@@ -1819,62 +1757,57 @@ def collect_case_measurements(case_label_name, original_image_pixels):
             history_request_records[-1]["headers"],
             "cross-clock",
         )
-        for source_match_text, metric_key_name in [
-            ("~np.isfinite", "finite"),
-            ("values -= curve.black", "subtract"),
-            ("values /= span", "normalize"),
-            ("np.clip(", "clip"),
-            ("np.multiply(values, denominator_scale", "denominator mul"),
-            ("np.add(", "denominator add"),
-            ("np.multiply(values, maximum", "numerator"),
-            ("np.divide(", "divide"),
-        ]:
-            read_source_line_metric(
-                "_apply_curve", source_match_text, metric_key_name
-            )
-        read_source_line_metric(
-            "FitsSampleScaleProcessor.apply_sample_scale",
-            "astype(np.float64)",
-            "astype float64",
-        )
-        read_source_line_metric(
-            "render_panel", "rows[start", "write mapped rows"
-        )
-        if is_agent_case:
-            read_source_line_metric(
-                "render_panel", "Image.fromarray", "resize"
-            )
-            read_source_line_metric(
-                "render_panel", "np.rint(np.asarray", "round cast"
-            )
+        if "_encode_linear_pixel_bytes" in trace_records_by_function_name:
+            for source_line_prefix, metric_key_name in (
+                ("numpy.isfinite(", "finite"),
+                ("numpy.clip(", "clip"),
+                ("clamped_sample_values *=", "scale bytes"),
+                ("numpy.rint(", "round"),
+                ("target_pixel_bytes[block_row_slice] =", "write mapped rows"),
+            ):
+                read_source_line_metric("_encode_linear_pixel_bytes", source_line_prefix, metric_key_name)
         else:
-            read_source_line_metric("render_panel", "np.rint(", "round")
-            read_source_line_metric(
-                "render_pixels", "frame = PixelFrame(", "pack bytes"
-            )
+            for source_line_prefix, metric_key_name in (
+                ("working_pixel_values[~numpy.isfinite", "finite"),
+                ("working_pixel_values -=", "subtract"),
+                ("working_pixel_values /=", "normalize"),
+                ("numpy.clip(", "clip"),
+                ("numpy.multiply(working_pixel_values, denominator_linear_scale", "denominator mul"),
+                ("numpy.add(", "denominator add"),
+                ("numpy.multiply(working_pixel_values, output_maximum_code", "numerator"),
+                ("numpy.divide(", "divide"),
+            ):
+                read_source_line_metric("_apply_curve", source_line_prefix, metric_key_name)
+            read_source_line_metric("_encode_stretched_pixel_rows", "stretched_row_values[:]", "copy float64")
+            read_source_line_metric("_encode_stretched_pixel_rows", "numpy.rint(", "round")
+            read_source_line_metric("_encode_stretched_pixel_rows", "output_pixel_bytes[block_row_slice] =", "write mapped rows")
+        if is_agent_case:
+            read_source_line_metric("_observe", "rendered_preview_panel = _render_box_overview(", "resize")
+        else:
+            read_source_line_metric("render_pixels", "rendered_display_frame = PixelFrameBuffer(", "pack bytes")
 
 
 def build_distribution_summary(measurement_value_pairs):
-    """Summarize one group of call count and duration pairs.
+    """Summarize call counts and sample values for a single metric.
 
     Args:
-        measurement_value_pairs: Pairs of call count and measured duration in milliseconds.
+        measurement_value_pairs: Call counts paired with durations in milliseconds or sizes in bytes.
 
     Returns:
         Ordered summary statistics for the measurement group.
     """
     sorted_measurement_values = sorted(
-        measured_duration_ms
-        for _call_count_value, measured_duration_ms in measurement_value_pairs
+        sample_metric_value
+        for _call_count_value, sample_metric_value in measurement_value_pairs
     )
-    median_duration_ms = statistics.median(sorted_measurement_values)
+    median_metric_value = statistics.median(sorted_measurement_values)
     return [
         len(sorted_measurement_values),
         sum(
             call_count_value
-            for call_count_value, _measured_duration_ms in measurement_value_pairs
+            for call_count_value, _sample_metric_value in measurement_value_pairs
         ),
-        round(median_duration_ms, 5),
+        round(median_metric_value, 5),
         min(sorted_measurement_values),
         max(sorted_measurement_values),
         sorted_measurement_values[
@@ -1888,10 +1821,10 @@ def build_distribution_summary(measurement_value_pairs):
                 max(sorted_measurement_values)
                 - min(sorted_measurement_values)
             )
-            / median_duration_ms,
+            / median_metric_value,
             1,
         )
-        if median_duration_ms > 0
+        if median_metric_value > 0
         else "",
     ]
 
@@ -1964,14 +1897,14 @@ if __name__ == "__main__":
         measurement_kind_name,
         metric_key_name,
         call_count_value,
-        elapsed_time_ms,
+        sample_metric_value,
     ) in measured_sample_rows:
         measurement_value_pairs_by_summary_key[
             measurement_mode_name,
             measurement_stage_name,
             measurement_kind_name,
             metric_key_name,
-        ].append((call_count_value, elapsed_time_ms))
+        ].append((call_count_value, sample_metric_value))
     summary_report_rows = []
     for (
         summary_key_tuple,

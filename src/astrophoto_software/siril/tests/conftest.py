@@ -48,13 +48,13 @@ def execute_siril_node(tmp_path: Path) -> Callable[..., NodeExecutionContext]:
         """
         (source_image_input,) = siril_node_definition.declared_input_ports
         (result_image_output,) = siril_node_definition.declared_output_ports
-        parameter_values_by_identifier: dict[
+        input_values_by_declaration: dict[
             NodeInputPort[Any] | NodeParameterDescriptor[Any], object
         ] = {
             source_image_input: source_image_path
         }
         for node_parameter_declaration in siril_node_definition.declared_parameter_descriptors:
-            parameter_values_by_identifier[node_parameter_declaration] = (
+            input_values_by_declaration[node_parameter_declaration] = (
                 parameter_value_overrides.pop(
                     node_parameter_declaration.declared_parameter_identifier,
                     node_parameter_declaration.default_parameter_value,
@@ -67,7 +67,7 @@ def execute_siril_node(tmp_path: Path) -> Callable[..., NodeExecutionContext]:
             source_image_input: (image_width_pixels, image_height_pixels)
         }
         node_execution_context = NodeExecutionContext(
-            declared_input_value_map=parameter_values_by_identifier,
+            declared_input_value_map=input_values_by_declaration,
             output_paths_by_port={result_image_output: (tmp_path / "result.fits",)},
             software_environment_context=siril_driver_environment,
             execution_checkpoint_callback=lambda: None,

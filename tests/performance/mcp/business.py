@@ -65,7 +65,7 @@ async def _invoke_mcp_protocol_operation(
     mcp_operation_name: str,
     mcp_operation_arguments: dict[str, object],
     *,
-    should_use_public_entry: bool,
+    should_wrap_business_operation: bool,
 ):
     """Invoke one MCP public entry or wrapped business operation.
 
@@ -73,12 +73,12 @@ async def _invoke_mcp_protocol_operation(
         mcp_protocol_client: Client connected to the real MCP listener endpoint.
         mcp_operation_name: Public operation or entry tool name to invoke.
         mcp_operation_arguments: Argument mapping forwarded to the selected tool.
-        should_use_public_entry: Whether to route through the four public entries.
+        should_wrap_business_operation: Whether to wrap the operation in a call_tool request.
 
     Returns:
         Successful FastMCP tool result for the selected operation.
     """
-    if should_use_public_entry:
+    if should_wrap_business_operation:
         mcp_tool_result = await mcp_protocol_client.call_tool(
             "call_tool",
             {"name": mcp_operation_name, "arguments": mcp_operation_arguments},
@@ -117,7 +117,7 @@ async def _resolve_mcp_last_page_cursor(
             mcp_protocol_client,
             "equipment_list",
             equipment_query_arguments,
-            should_use_public_entry=True,
+            should_wrap_business_operation=True,
         )
         next_page_cursor = mcp_tool_result.structured_content.get("next_cursor")
         if next_page_cursor is None:
@@ -290,7 +290,7 @@ def measure_mcp_equipment_list(
                                         mcp_protocol_client,
                                         discovery_tool_name,
                                         discovery_operation_arguments,
-                                        should_use_public_entry=False,
+                                        should_wrap_business_operation=False,
                                     )
                                 )
                             discovery_metric_values["response_bytes"] = _calculate_mcp_result_bytes(mcp_tool_result)
@@ -349,7 +349,7 @@ def measure_mcp_equipment_list(
                                     fresh_mcp_client,
                                     "usage_guide",
                                     {},
-                                    should_use_public_entry=False,
+                                    should_wrap_business_operation=False,
                                 )
 
                         with _build_trial_profiler_span(connect_trial_context):
@@ -424,7 +424,7 @@ def measure_mcp_equipment_list(
                                                 mcp_protocol_client,
                                                 "equipment_list",
                                                 equipment_query_parameters,
-                                                should_use_public_entry=True,
+                                                should_wrap_business_operation=True,
                                             )
                                         )
                                     measured_metric_values["response_bytes"] = _calculate_mcp_result_bytes(mcp_tool_result)
@@ -530,7 +530,7 @@ def measure_mcp_equipment_list(
                                         mcp_protocol_client,
                                         "equipment_get",
                                         get_operation_arguments,
-                                        should_use_public_entry=True,
+                                        should_wrap_business_operation=True,
                                     )
                                 )
                             get_metric_values["response_bytes"] = _calculate_mcp_result_bytes(mcp_tool_result)
@@ -799,7 +799,7 @@ def measure_mcp_asset_library(
                                                 mcp_protocol_client,
                                                 mcp_tool_name,
                                                 mcp_operation_arguments,
-                                                should_use_public_entry=True,
+                                                should_wrap_business_operation=True,
                                             )
                                         )
                                     measured_metric_values["response_bytes"] = _calculate_mcp_result_bytes(mcp_tool_result)

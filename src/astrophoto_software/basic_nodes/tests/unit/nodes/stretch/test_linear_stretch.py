@@ -1,4 +1,4 @@
-"""Check manual linear mapping, clipping, and NaN propagation."""
+"""Check manual linear mapping, unclipped highlights, and NaN propagation."""
 
 import numpy
 import pytest
@@ -10,10 +10,10 @@ from astrophoto.nodes import (
 )
 from astrophoto_software.basic_nodes.nodes.stretch.linear_stretch import (
     LINEAR_BLACK_LEVEL_PARAMETER,
-    LINEAR_SOURCE_IMAGE_INPUT,
     LINEAR_STRETCH_NODE_DEFINITION,
     LINEAR_STRETCHED_IMAGE_OUTPUT,
     LINEAR_WHITE_LEVEL_PARAMETER,
+    SOURCE_IMAGE_INPUT,
     stretch_linear_image,
 )
 
@@ -81,7 +81,7 @@ def test_declaration_uses_manual_bounds_and_linear_display():
         LINEAR_STRETCH_NODE_DEFINITION.category_label_text.chinese_text_value,
     ) == ("Stretch", "拉伸")
     assert LINEAR_STRETCH_NODE_DEFINITION.batch_execution_policy == BatchExecutionPolicy(
-        LINEAR_SOURCE_IMAGE_INPUT
+        SOURCE_IMAGE_INPUT
     )
     assert tuple(
         node_parameter_definition.declared_parameter_identifier

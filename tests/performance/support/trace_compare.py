@@ -79,11 +79,11 @@ def _build_trace_summary(trace_file_path: Path) -> dict[str, Any]:
             6,
         ),
         "categories": {
-            span_name_key: {
+            span_category_name: {
                 "calls": int(span_metrics_value["calls"]),
                 "inclusive_ms": round(span_metrics_value["inclusive_ms"], 6),
             }
-            for span_name_key, span_metrics_value in sorted(
+            for span_category_name, span_metrics_value in sorted(
                 span_values_by_category.items()
             )
         },

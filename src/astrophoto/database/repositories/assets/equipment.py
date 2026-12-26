@@ -2,15 +2,17 @@
 
 from typing import Literal
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import ColumnElement, or_
 from sqlalchemy.orm import Session
 
+from ....core.constants import DEFAULT_PAGE_ITEM_COUNT
 from ....domain.equipment import EquipmentTypeKind
 from ...models import EquipmentSetupRecord
 from ...models.assets import MediaAssetRecord
 from ..equipment.setups import load_setup_members
 from ..pagination import RepositoryPageResult
 from .projections import EquipmentBasisSnapshot
+from .queries import get_matching_asset_count, load_asset_id_page
 
 type EquipmentUsageKind = EquipmentTypeKind | Literal["equipment_setup"]
 
@@ -28,18 +30,13 @@ def load_equipment_basis(
     Returns:
         Current setup record and its ordered member rows keyed by setup ID.
     """
-    if equipment_setup_id is None:
-        return EquipmentBasisSnapshot(
-            equipment_setup_record=None,
-            equipment_setup_members_by_id={},
-        )
-    equipment_setup_record = database_read_session.get(EquipmentSetupRecord, equipment_setup_id)
+    equipment_setup_record = database_read_session.get(EquipmentSetupRecord, equipment_setup_id) if equipment_setup_id is not None else None
     if equipment_setup_record is None:
         return EquipmentBasisSnapshot(
             equipment_setup_record=None,
             equipment_setup_members_by_id={},
         )
-    equipment_setup_members = load_setup_members(database_read_session, [equipment_setup_id])
+    equipment_setup_members = load_setup_members(database_read_session, [equipment_setup_record.equipment_profile_id])
     return EquipmentBasisSnapshot(
         equipment_setup_record=equipment_setup_record,
         equipment_setup_members_by_id=equipment_setup_members,
@@ -49,7 +46,7 @@ def load_equipment_basis(
 def _build_equipment_asset_predicate(
     usage_equipment_kind: EquipmentUsageKind,
     equipment_record_id: int,
-):
+) -> ColumnElement[bool]:
     """Build the shared direct or captured equipment usage predicate.
 
     Args:
@@ -91,10 +88,10 @@ def get_equipment_asset_reference_count(
     usage_equipment_kind: EquipmentUsageKind,
     equipment_record_id: int,
 ) -> int:
-    """Count assets that directly or historically reference one device.
+    """Count assets that directly or historically reference a device or setup.
 
     Args:
-        database_read_session: Caller-owned database session.
+        database_read_session: Session used for the count, including under the deletion lock.
         usage_equipment_kind: Equipment type or setup usage category.
         equipment_record_id: Device or setup identifier to match.
 
@@ -102,7 +99,7 @@ def get_equipment_asset_reference_count(
         Number of matching asset records.
     """
     usage_asset_predicate = _build_equipment_asset_predicate(usage_equipment_kind, equipment_record_id)
-    return database_read_session.scalar(select(func.count()).select_from(MediaAssetRecord).where(usage_asset_predicate)) or 0
+    return get_matching_asset_count(database_read_session, usage_asset_predicate)
 
 
 def list_equipment_usage_assets(
@@ -111,9 +108,9 @@ def list_equipment_usage_assets(
     equipment_record_id: int,
     *,
     after_asset_id: int | None = None,
-    maximum_item_count: int = 50,
+    maximum_item_count: int = DEFAULT_PAGE_ITEM_COUNT,
 ) -> RepositoryPageResult[MediaAssetRecord, int]:
-    """List assets whose direct or captured equipment references use one device.
+    """List assets that reference a device or setup directly or in a capture snapshot.
 
     Args:
         database_read_session: Caller-owned database session.
@@ -126,19 +123,10 @@ def list_equipment_usage_assets(
         Full match count together with one ordered asset page.
     """
     usage_asset_predicate = _build_equipment_asset_predicate(usage_equipment_kind, equipment_record_id)
-    matched_asset_count = get_equipment_asset_reference_count(database_read_session, usage_equipment_kind, equipment_record_id)
-    asset_usage_statement = select(MediaAssetRecord).where(usage_asset_predicate)
-    if after_asset_id is not None:
-        asset_usage_statement = asset_usage_statement.where(MediaAssetRecord.media_asset_id > after_asset_id)
-    page_asset_records = list(
-        database_read_session.scalars(asset_usage_statement.order_by(MediaAssetRecord.media_asset_id).limit(maximum_item_count + 1))
-    )
-    next_page_cursor = None
-    if len(page_asset_records) > maximum_item_count:
-        page_asset_records.pop()
-        next_page_cursor = page_asset_records[-1].media_asset_id
-    return RepositoryPageResult(
-        page_item_records=page_asset_records,
-        matched_record_count=matched_asset_count,
-        next_page_cursor=next_page_cursor,
+    return load_asset_id_page(
+        database_read_session,
+        usage_asset_predicate,
+        matched_asset_count=get_matching_asset_count(database_read_session, usage_asset_predicate),
+        maximum_item_count=maximum_item_count,
+        after_asset_id=after_asset_id,
     )

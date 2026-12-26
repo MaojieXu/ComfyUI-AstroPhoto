@@ -21,6 +21,11 @@ from astrophoto_software.basic_nodes.nodes.calibration.image_calibration import 
     SOURCE_IMAGE_INPUT,
 )
 
+registered_entries_by_type = {
+    registered_node_entry.declared_node_definition.node_type_identifier: registered_node_entry
+    for registered_node_entry in register_software_bundles(BASIC_NODES_BUNDLE)
+}
+
 
 def test_image_calibration_declaration():
     """Declare calibration inputs, parameters, controls, and preview in order."""
@@ -63,10 +68,6 @@ def test_image_calibration_declaration():
         CALIBRATED_IMAGE_OUTPUT,
     )
     assert [
-        node_parameter_definition.declared_parameter_identifier
-        for node_parameter_definition in image_calibration_node_definition.declared_parameter_descriptors
-    ] == ["calibration_type", "dark_contains_bias"]
-    assert [
         (
             node_parameter_definition.declared_parameter_identifier,
             node_parameter_definition.default_parameter_value,
@@ -76,23 +77,23 @@ def test_image_calibration_declaration():
     assert CALIBRATION_TYPE_PARAMETER.choice_option_values == ("light", "flat")
     assert DARK_CONTAINS_BIAS_PARAMETER.default_parameter_value is True
 
-    tracked_control_components = [
+    declared_control_components = [
         calibration_node_component
         for calibration_node_component in image_calibration_node_definition.declared_component_descriptors
         if not isinstance(calibration_node_component, NodePreviewComponent)
     ]
     assert [
         type(calibration_node_component)
-        for calibration_node_component in tracked_control_components
+        for calibration_node_component in declared_control_components
     ] == [
         ChoiceSelectControl,
         ToggleControlComponent,
     ]
     assert [
         calibration_node_component.bound_parameter_descriptor
-        for calibration_node_component in tracked_control_components
+        for calibration_node_component in declared_control_components
     ] == list(image_calibration_node_definition.declared_parameter_descriptors)
-    assert tracked_control_components[1].control_visibility_condition == (
+    assert declared_control_components[1].control_visibility_condition == (
         CALIBRATION_TYPE_PARAMETER,
         ("light",),
     )
@@ -111,28 +112,19 @@ def test_image_calibration_declaration():
 def test_image_calibration_single_and_batch_registration():
     """Register single and batch variants with the projected view schema."""
     image_calibration_node_definition = IMAGE_CALIBRATION_NODE_DEFINITION
-    registered_node_entries_by_identifier = {
-        registered_node_entry.declared_node_definition.node_type_identifier: registered_node_entry
-        for registered_node_entry in register_software_bundles(BASIC_NODES_BUNDLE)
-    }
-    single_node_registration = registered_node_entries_by_identifier[
-        "AstroPhotoImageCalibrationV2"
-    ]
-    batch_node_registration = registered_node_entries_by_identifier[
-        "AstroPhotoImageCalibrationV2Batch"
-    ]
+    single_node_registration = registered_entries_by_type["AstroPhotoImageCalibrationV2"]
+    batch_node_registration = registered_entries_by_type["AstroPhotoImageCalibrationV2Batch"]
     assert (
         not single_node_registration.is_batch_variant
         and batch_node_registration.is_batch_variant
     )
     assert single_node_registration.software_bundle_definition is BASIC_NODES_BUNDLE
-    assert [
-        input_field_definition.node_port_identifier
-        for input_field_definition in single_node_registration.registered_input_ports
-    ] == [
-        input_field_definition.node_port_identifier
-        for input_field_definition in image_calibration_node_definition.declared_input_ports
+    declared_input_identifiers = [
+        declared_input_port.node_port_identifier for declared_input_port in image_calibration_node_definition.declared_input_ports
     ]
+    assert [
+        registered_input_port.node_port_identifier for registered_input_port in single_node_registration.registered_input_ports
+    ] == declared_input_identifiers
     assert [
         input_field_definition.port_media_kind
         for input_field_definition in single_node_registration.registered_input_ports
@@ -151,10 +143,7 @@ def test_image_calibration_single_and_batch_registration():
     ] == ["sequence"]
 
     view_layout_schema = build_view_schema(single_node_registration)
-    assert view_layout_schema["inputs"] == [
-        input_field_definition.node_port_identifier
-        for input_field_definition in image_calibration_node_definition.declared_input_ports
-    ]
+    assert view_layout_schema["inputs"] == declared_input_identifiers
     assert "batch" not in view_layout_schema
     assert build_view_schema(batch_node_registration)["batch"] == "image"
     assert view_layout_schema["controls"] == [
@@ -245,14 +234,7 @@ def test_image_calibration_single_and_batch_registration():
 def test_image_calibration_bilingual_resources():
     """Project bilingual labels and descriptions for the calibration node."""
     image_calibration_node_definition = IMAGE_CALIBRATION_NODE_DEFINITION
-    node_locale_entry = build_node_locale_entry(
-        next(
-            registered_node_entry
-            for registered_node_entry in register_software_bundles(BASIC_NODES_BUNDLE)
-            if registered_node_entry.declared_node_definition.node_type_identifier
-            == "AstroPhotoImageCalibrationV2"
-        )
-    )
+    node_locale_entry = build_node_locale_entry(registered_entries_by_type["AstroPhotoImageCalibrationV2"])
     assert node_locale_entry["display_name"] == "图像校准"
     assert node_locale_entry["description"]
     assert set(node_locale_entry["inputs"]) == {

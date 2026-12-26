@@ -1,7 +1,37 @@
 """Provide isolated listener, settings and storage roots for public tests."""
 
+from unittest.mock import Mock
+from uuid import uuid4
+
 import pytest
 from tests.support.temp_roots import open_isolated_appdata_root
+
+
+@pytest.fixture
+def runtime_without_database(monkeypatch):
+    """Exercise host admission and protocol handlers without persistent operations.
+
+    Args:
+        monkeypatch: Restore the storage boundary and startup recovery after this test.
+    """
+    from astrophoto import app
+    from astrophoto.storage.library import runtime as library_runtime_module
+
+    library_instance_identifier = str(uuid4())
+    runtime_transaction_stub = Mock(spec_set=library_runtime_module.DatabaseTransactionManager)
+    runtime_transaction_stub.library_instance_id = library_instance_identifier
+    runtime_transaction_stub.open_read_session.side_effect = AssertionError("Unexpected database read")
+    runtime_transaction_stub.open_write_transaction.side_effect = AssertionError("Unexpected database write")
+    monkeypatch.setattr(
+        library_runtime_module.LibraryPostgresManager,
+        "open_library_database",
+        Mock(return_value=(library_instance_identifier, None)),
+    )
+    monkeypatch.setattr(library_runtime_module, "DatabaseTransactionManager", Mock(return_value=runtime_transaction_stub))
+    monkeypatch.setattr(app, "recover_startup_operations", lambda media_runtime_service: None)
+    yield
+    runtime_transaction_stub.open_read_session.assert_not_called()
+    runtime_transaction_stub.open_write_transaction.assert_not_called()
 
 
 @pytest.fixture(autouse=True)

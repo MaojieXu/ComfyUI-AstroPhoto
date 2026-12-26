@@ -3,11 +3,31 @@
 from contextlib import contextmanager
 from pathlib import Path
 
+from astrophoto.core.config import RuntimeDatabaseSettings
 from astrophoto.core.config.system import RUNTIME_DEFAULT_POSTGRES_SETTINGS
+from astrophoto.database import DatabaseTransactionManager
 from astrophoto.database.postgres.cluster import PostgresServerController
 from astrophoto.database.postgres.credentials import PostgresCredentialStore
 from astrophoto.storage.library.layout import LibraryStorageLayout
 from astrophoto.storage.library.postgres import LibraryPostgresManager, validate_library_postgres_layout
+
+
+def open_query_manager(application_database_endpoint, committed_change_scopes=None):
+    """Build fresh transaction pools for one seed operation or test.
+
+    Args:
+        application_database_endpoint: Application credentials for the selected test database.
+        committed_change_scopes: Optional per-test list collecting committed changes.
+
+    Returns:
+        A context manager that disposes both pools on exit.
+    """
+    return DatabaseTransactionManager(
+        application_database_endpoint,
+        library_instance_id="first",
+        database_runtime_settings=RuntimeDatabaseSettings(lock_timeout_seconds=0.15),
+        database_change_listener=committed_change_scopes.append if committed_change_scopes is not None else None,
+    )
 
 
 @contextmanager

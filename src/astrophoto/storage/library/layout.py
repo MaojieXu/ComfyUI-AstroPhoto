@@ -8,7 +8,9 @@ from filelock import FileLock
 
 from ...core.config.toml import RUNTIME_PREFERENCES_FILENAME, RUNTIME_SYSTEM_FILENAME
 from ...core.filesystem import local_filesystem_driver
-from ...core.filesystem.paths import resolve_checked_path, validate_storage_path
+from ...core.filesystem.paths import ensure_no_links, resolve_checked_path, validate_storage_path
+
+_BOOTSTRAP_SETTINGS_FILENAMES = frozenset({RUNTIME_SYSTEM_FILENAME, RUNTIME_PREFERENCES_FILENAME})
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,17 +48,16 @@ class LibraryStorageLayout:
         return self.database_directory_path / "logs"
 
     def validate_library_storage_volume(self) -> None:
-        """Reject linked paths and drives that are not local volumes."""
-        library_root_path = validate_storage_path(self.library_root_path)
-        # Reject network mappings before probing any filesystem entry.
-        if not local_filesystem_driver.is_local_storage_volume(library_root_path):
+        """Check drive type before probing the library root and its sibling lock for links."""
+        validated_root_path = validate_storage_path(self.library_root_path)
+        if not local_filesystem_driver.is_local_storage_volume(validated_root_path):
             raise ValueError("Expected a local volume")
-        resolve_checked_path(library_root_path)
+        ensure_no_links(validated_root_path)
         resolve_checked_path(self.library_lock_path)
 
 
 def can_initialize_library(library_storage_layout: LibraryStorageLayout) -> bool:
-    """Allow only an absent root, an empty root or regular bootstrap files.
+    """Allow only an absent root, an empty root or unshared bootstrap settings files.
 
     Args:
         library_storage_layout: Layout whose library root may be initialized.
@@ -65,7 +66,7 @@ def can_initialize_library(library_storage_layout: LibraryStorageLayout) -> bool
     if not library_root_path.exists():
         return True
     return all(
-        root_entry_path.name in {RUNTIME_SYSTEM_FILENAME, RUNTIME_PREFERENCES_FILENAME}
+        root_entry_path.name in _BOOTSTRAP_SETTINGS_FILENAMES
         and resolve_checked_path(root_entry_path).is_file()
         and root_entry_path.stat().st_nlink == 1
         for root_entry_path in library_root_path.iterdir()
@@ -86,11 +87,11 @@ def acquire_library_lock(library_storage_layout: LibraryStorageLayout) -> FileLo
     library_storage_layout.validate_library_storage_volume()
     library_lock_path = library_storage_layout.library_lock_path
     try:
-        lock_file_stat = library_lock_path.stat()
+        existing_lock_stat = library_lock_path.stat()
     except FileNotFoundError:
         pass
     else:
-        if lock_file_stat.st_nlink != 1 or lock_file_stat.st_size:
+        if existing_lock_stat.st_nlink != 1 or existing_lock_stat.st_size:
             raise ValueError("Unexpected lock file")
     library_root_lock = FileLock(library_lock_path, thread_local=False)
     library_root_lock.acquire(timeout=0)

@@ -7,7 +7,9 @@ import os
 import shutil
 import subprocess
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
+from unittest.mock import Mock
 
 import numpy
 import pytest
@@ -68,9 +70,8 @@ class RecordingSirilSession:
         self.recorded_command_calls: list[
             tuple[Path, tuple[str, ...], Callable[[], None], float]
         ] = []
-        self.command_run_callback: (
-            Callable[[Path, tuple[str, ...], Callable[[], None], float], None] | None
-        ) = None
+        self.staged_result_stems: list[Path] = []
+        self.result_writer_callback: Callable[[Path], object] | None = _write_float_fits
 
     def build_isolated_siril_environment(
         self, workspace_directory_path: Path
@@ -110,13 +111,17 @@ class RecordingSirilSession:
                 operation_timeout_seconds,
             )
         )
-        if self.command_run_callback is not None:
-            self.command_run_callback(
-                executable_filesystem_path,
-                siril_command_lines,
-                cancellation_check_callback,
-                operation_timeout_seconds,
-            )
+        staged_result_stem = _extract_result_stem(siril_command_lines)
+        assert staged_result_stem.parent.is_dir()
+        assert not staged_result_stem.exists()
+        self.staged_result_stems.append(staged_result_stem)
+        if self.result_writer_callback is not None:
+            self.result_writer_callback(staged_result_stem.with_suffix(".fit"))
+
+    def assert_single_workspace_removed(self) -> None:
+        """Check that one session ran and released its task directory."""
+        (staged_result_stem,) = self.staged_result_stems
+        assert not staged_result_stem.parent.exists()
 
 
 @pytest.fixture
@@ -138,21 +143,8 @@ def recording_siril_session(monkeypatch):
     return recording_fake_session
 
 
-def _write_source_fits(source_file_path: Path) -> None:
-    """Write one deterministic Float32 FITS source image.
-
-    Args:
-        source_file_path: Destination path for the synthetic source image.
-    """
-    fits.writeto(
-        source_file_path,
-        numpy.linspace(0, 1, 256, dtype=numpy.float32).reshape(16, 16),
-        overwrite=False,
-    )
-
-
-def _write_output_fits(output_file_path: Path) -> None:
-    """Write one deterministic Float32 FITS result image.
+def _write_float_fits(output_file_path: Path) -> None:
+    """Write one deterministic Float32 FITS image for a source or staged result.
 
     Args:
         output_file_path: Destination path for the synthetic result image.
@@ -211,24 +203,50 @@ def _extract_result_stem(siril_command_lines: tuple[str, ...]) -> Path:
     return result_base_path
 
 
-def _write_staged_result(siril_command_lines: tuple[str, ...]) -> Path:
-    """Write the FITS result file expected for a staged Siril command sequence.
+@pytest.fixture
+def run_isolated_stretch(monkeypatch, tmp_path, recording_siril_session) -> Callable[..., None]:
+    """Bind a real driver to a local source, exclusive target and recording session.
 
     Args:
-        siril_command_lines: Ordered Siril commands containing the save target.
+        monkeypatch: Guard against launching a process during construction.
+        tmp_path: Isolated directory for the executable, source and destination.
+        recording_siril_session: Replacement session supplying staged outputs.
 
     Returns:
-        Staged result base path whose sibling .fit file was written.
+        Driver operation with representative defaults and optional keyword overrides.
     """
-    result_base_path = _extract_result_stem(siril_command_lines)
-    output_file_path = result_base_path.with_name(result_base_path.name + ".fit")
-    _write_output_fits(output_file_path)
-    return result_base_path
+    siril_executable_path = tmp_path / "siril-cli.exe"
+    siril_executable_path.write_bytes(b"")
+    source_image_path = tmp_path / "source.fits"
+    _write_float_fits(source_image_path)
+    siril_command_driver = _create_ready_driver(monkeypatch, siril_executable_path)
+    return partial(
+        siril_command_driver.run_autostretch_operation,
+        source_filesystem_path=source_image_path,
+        target_filesystem_path=tmp_path / "target.fits",
+        shadows_clipping_value=-2.8,
+        target_background_value=0.25,
+        is_linked_channels=True,
+        operation_cancellation_callback=lambda: None,
+    )
 
 
-def test_detect_returns_first_identified_candidate_without_validation(
-    monkeypatch, tmp_path
-):
+@pytest.fixture
+def isolated_siril_detection(monkeypatch):
+    """Limit detection to test paths and forbid validation or process launch.
+
+    Args:
+        monkeypatch: Replace the discovery environment and execution boundaries.
+    """
+    for search_environment_key in ("PATH", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "LOCALAPPDATA"):
+        monkeypatch.setenv(search_environment_key, "")
+    monkeypatch.setattr(driver, "_read_windows_product_name", Mock(return_value="Siril"))
+    monkeypatch.setattr(driver, "validate_siril_executable", Mock(side_effect=pytest.fail.Exception("detect called validate")))
+    monkeypatch.setattr(subprocess, "run", Mock(side_effect=pytest.fail.Exception("detect launched a process")))
+
+
+@pytest.mark.usefixtures("isolated_siril_detection")
+def test_detect_returns_first_identified_candidate_without_validation(monkeypatch, tmp_path):
     """Return the first trusted PATH candidate without validating its version."""
     path_bin_directory = tmp_path / "path-bin"
     path_bin_directory.mkdir()
@@ -243,29 +261,11 @@ def test_detect_returns_first_identified_candidate_without_validation(
     monkeypatch.setenv("PATH", str(path_bin_directory))
     monkeypatch.setenv("ProgramFiles", str(tmp_path / "Program Files"))
     monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path / "Program Files (x86)"))
-    monkeypatch.setenv("ProgramW6432", "")
-    monkeypatch.setenv("LOCALAPPDATA", "")
-    monkeypatch.setattr(
-        driver,
-        "_read_windows_product_name",
-        lambda candidate_executable_path: "Siril",
-    )
-    monkeypatch.setattr(
-        driver,
-        "validate_siril_executable",
-        lambda candidate_executable_path: pytest.fail("detect called validate"),
-    )
-    monkeypatch.setattr(
-        subprocess,
-        "run",
-        lambda *ignored_call_arguments, **ignored_keyword_arguments: pytest.fail(
-            "detect launched a process"
-        ),
-    )
 
     assert driver.detect_siril_executable() == first_executable_path
 
 
+@pytest.mark.usefixtures("isolated_siril_detection")
 def test_detect_skips_missing_path_entry_and_finds_windows_standard(
     monkeypatch, tmp_path
 ):
@@ -277,103 +277,36 @@ def test_detect_skips_missing_path_entry_and_finds_windows_standard(
     standard_executable_path.write_bytes(b"")
     monkeypatch.setenv("PATH", str(tmp_path / "missing"))
     monkeypatch.setenv("ProgramFiles", str(tmp_path / "Program Files"))
-    monkeypatch.setenv("ProgramFiles(x86)", "")
-    monkeypatch.setenv("ProgramW6432", "")
-    monkeypatch.setenv("LOCALAPPDATA", "")
-    monkeypatch.setattr(
-        driver,
-        "_read_windows_product_name",
-        lambda candidate_executable_path: "Siril",
-    )
-    monkeypatch.setattr(
-        driver,
-        "validate_siril_executable",
-        lambda candidate_executable_path: pytest.fail("detect called validate"),
-    )
-    monkeypatch.setattr(
-        subprocess,
-        "run",
-        lambda *ignored_call_arguments, **ignored_keyword_arguments: pytest.fail(
-            "detect launched a process"
-        ),
-    )
 
     assert driver.detect_siril_executable() == standard_executable_path
 
 
+@pytest.mark.usefixtures("isolated_siril_detection")
 def test_detect_skips_missing_and_unrelated_product_metadata(monkeypatch, tmp_path):
     """Skip candidates with missing or unrelated Windows product metadata."""
     if os.name != "nt":
         pytest.skip("Windows product metadata only applies on Windows")
-    missing_metadata_directory = tmp_path / "missing-metadata"
-    unrelated_metadata_directory = tmp_path / "unrelated"
-    valid_metadata_directory = tmp_path / "valid"
-    for metadata_search_directory in (
-        missing_metadata_directory,
-        unrelated_metadata_directory,
-        valid_metadata_directory,
-    ):
-        metadata_search_directory.mkdir()
-    missing_metadata_executable = missing_metadata_directory / "siril-cli.exe"
-    unrelated_metadata_executable = unrelated_metadata_directory / "siril-cli.exe"
-    valid_metadata_executable = valid_metadata_directory / "siril-cli.exe"
-    for candidate_executable_file in (
-        missing_metadata_executable,
-        unrelated_metadata_executable,
-        valid_metadata_executable,
-    ):
-        candidate_executable_file.write_bytes(b"")
+    search_root_path = tmp_path.resolve()
+    valid_executable_path = search_root_path / "valid" / "siril-cli.exe"
     product_names_by_path = {
-        missing_metadata_executable.resolve(): None,
-        unrelated_metadata_executable.resolve(): "Microsoft Windows Operating System",
-        valid_metadata_executable.resolve(): "  sIrIl CLI  ",
+        search_root_path / "missing-metadata" / "siril-cli.exe": None,
+        search_root_path / "unrelated" / "siril-cli.exe": "Microsoft Windows Operating System",
+        valid_executable_path: "  sIrIl CLI  ",
     }
-    monkeypatch.setenv(
-        "PATH",
-        os.pathsep.join(
-            str(metadata_search_directory)
-            for metadata_search_directory in (
-                missing_metadata_directory,
-                unrelated_metadata_directory,
-                valid_metadata_directory,
-            )
-        ),
-    )
-    monkeypatch.setenv("ProgramFiles", "")
-    monkeypatch.setenv("ProgramFiles(x86)", "")
-    monkeypatch.setenv("ProgramW6432", "")
-    monkeypatch.setenv("LOCALAPPDATA", "")
+    for candidate_executable_path in product_names_by_path:
+        candidate_executable_path.parent.mkdir()
+        candidate_executable_path.write_bytes(b"")
+    monkeypatch.setenv("PATH", os.pathsep.join(str(candidate_executable_path.parent) for candidate_executable_path in product_names_by_path))
     monkeypatch.setattr(
         driver, "_read_windows_product_name", product_names_by_path.__getitem__
     )
-    monkeypatch.setattr(
-        driver,
-        "validate_siril_executable",
-        lambda candidate_executable_path: pytest.fail("detect called validate"),
-    )
-    monkeypatch.setattr(
-        subprocess,
-        "run",
-        lambda *ignored_call_arguments, **ignored_keyword_arguments: pytest.fail(
-            "detect launched a process"
-        ),
-    )
-
-    assert driver.detect_siril_executable() == valid_metadata_executable
+    assert driver.detect_siril_executable() == valid_executable_path
 
 
+@pytest.mark.usefixtures("isolated_siril_detection")
 def test_detect_skips_relative_path_entries(monkeypatch):
     """Return None when the only search-path entry is relative."""
     monkeypatch.setenv("PATH", "relative-bin")
-    monkeypatch.setenv("ProgramFiles", "")
-    monkeypatch.setenv("ProgramFiles(x86)", "")
-    monkeypatch.setenv("ProgramW6432", "")
-    monkeypatch.setenv("LOCALAPPDATA", "")
-    monkeypatch.setattr(
-        driver,
-        "validate_siril_executable",
-        lambda candidate_executable_path: pytest.fail("detect called validate"),
-    )
 
     assert driver.detect_siril_executable() is None
 
@@ -437,7 +370,7 @@ def test_validate_rejects_renamed_windows_executable_before_launch(
     """Reject a renamed unrelated Windows executable before launching it."""
     if os.name != "nt":
         pytest.skip("Windows version resources only apply on Windows")
-    system_root_directory = dict(os.environ).get("SystemRoot", r"C:\Windows")
+    system_root_directory = os.environ.get("SYSTEMROOT", r"C:\Windows")
     system_where_executable_path = (
         Path(system_root_directory) / "System32" / "where.exe"
     )
@@ -503,38 +436,25 @@ def test_validate_uses_cli_version_for_supported_range(
     """Report supported status from the CLI version string across version cases."""
     candidate_executable_path = tmp_path / "siril-cli.exe"
     candidate_executable_path.write_bytes(b"")
-    recorded_process_calls = []
     monkeypatch.setattr(
         driver,
         "_read_windows_product_name",
         lambda candidate_path_value: "Siril",
     )
 
-    def run_version_process(process_command_arguments, **process_keyword_options):
-        """Record one version subprocess call and return the canned result.
-
-        Args:
-            process_command_arguments: Argument vector passed to subprocess.run.
-            process_keyword_options: Keyword options passed to subprocess.run.
-
-        Returns:
-            Canned CompletedProcess supplied by the parametrized test case.
-        """
-        recorded_process_calls.append(
-            (process_command_arguments, process_keyword_options)
-        )
-        return completed_process_result
-
-    monkeypatch.setattr(subprocess, "run", run_version_process)
+    version_probe_mock = Mock(return_value=completed_process_result)
+    monkeypatch.setattr(subprocess, "run", version_probe_mock)
 
     assert driver.validate_siril_executable(candidate_executable_path) == (
         expected_validation_pair
     )
-    assert len(recorded_process_calls) == 1
-    version_process_command, version_process_options = recorded_process_calls[0]
+    version_probe_mock.assert_called_once()
+    (version_process_command,) = version_probe_mock.call_args.args
+    version_process_options = version_probe_mock.call_args.kwargs
     assert version_process_command == [str(candidate_executable_path), "--version"]
     assert version_process_options["shell"] is False
-    assert version_process_options["timeout"] == driver.VERSION_TIMEOUT_SECONDS
+    assert version_process_options["timeout"] == 5.0
+    assert version_process_options["creationflags"] == (getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0)
     assert Path(version_process_options["cwd"]).name.startswith(
         "astrophoto-siril-version-"
     )
@@ -611,7 +531,7 @@ def test_validate_maps_timeout_and_launch_failure_to_invalid(
 
     def raise_version_timeout(*ignored_call_arguments, **ignored_keyword_arguments):
         """Raise a version check timeout for the launched process."""
-        raise subprocess.TimeoutExpired("siril", driver.VERSION_TIMEOUT_SECONDS)
+        raise subprocess.TimeoutExpired("siril", driver.VERSION_PROBE_TIMEOUT_SECONDS)
 
     monkeypatch.setattr(subprocess, "run", raise_version_timeout)
     assert driver.validate_siril_executable(candidate_executable_path) == (
@@ -672,29 +592,10 @@ def test_run_image_sends_fixed_operation_and_cleans_task_directory(
     executable_file_path.write_bytes(b"")
     source_image_path = tmp_path / "source image.fits"
     target_image_path = tmp_path / "output image.fits"
-    _write_source_fits(source_image_path)
-    staged_result_stems: list[Path] = []
-
-    def record_session_run(
-        executable_filesystem_path,
-        siril_command_lines,
-        cancellation_check_callback,
-        operation_timeout_seconds,
-    ):
-        """Verify the session call arguments and stage a generated result image.
-
-        Args:
-            executable_filesystem_path: Executable path requested for the batch.
-            siril_command_lines: Ordered Siril command lines to stage.
-            cancellation_check_callback: Cancellation callback passed to the batch.
-            operation_timeout_seconds: Timeout budget requested for the batch.
-        """
-        assert executable_filesystem_path == executable_file_path.resolve()
-        assert operation_timeout_seconds == driver.PROCESS_TIMEOUT_SECONDS
-        staged_result_stems.append(_write_staged_result(siril_command_lines))
-
-    recording_siril_session.command_run_callback = record_session_run
+    _write_float_fits(source_image_path)
     siril_command_driver = _create_ready_driver(monkeypatch, executable_file_path)
+    operation_render_spy = Mock(wraps=driver._render_operation_command)
+    monkeypatch.setattr(driver, "_render_operation_command", operation_render_spy)
 
     siril_command_driver.run_image_operation(
         source_image_path,
@@ -709,11 +610,9 @@ def test_run_image_sends_fixed_operation_and_cleans_task_directory(
         cancellation_check_callback,
         operation_timeout_seconds,
     ) = recording_siril_session.recorded_command_calls[0]
-    staged_result_stem = staged_result_stems[0]
-    assert (
-        executable_filesystem_path == siril_command_driver.executable_filesystem_path
-    )
-    assert operation_timeout_seconds == driver.PROCESS_TIMEOUT_SECONDS
+    (staged_result_stem,) = recording_siril_session.staged_result_stems
+    assert executable_filesystem_path == siril_command_driver.executable_filesystem_path == executable_file_path.resolve()
+    assert operation_timeout_seconds == driver.IMAGE_OPERATION_TIMEOUT_SECONDS
     assert callable(cancellation_check_callback)
     assert siril_command_lines == (
         f'load "{source_image_path.resolve().as_posix()}"',
@@ -723,6 +622,7 @@ def test_run_image_sends_fixed_operation_and_cleans_task_directory(
     )
     assert not staged_result_stem.parent.exists()
     assert target_image_path.is_file()
+    operation_render_spy.assert_called_once_with(("mtf", "0.0", "0.5", "1.0"))
 
 
 @pytest.mark.parametrize(
@@ -743,7 +643,7 @@ def test_run_image_rejects_invalid_operation_tokens_without_running(
     executable_file_path.write_bytes(b"")
     source_image_path = tmp_path / "source.fits"
     target_image_path = tmp_path / "target.fits"
-    _write_source_fits(source_image_path)
+    _write_float_fits(source_image_path)
     siril_command_driver = _create_ready_driver(monkeypatch, executable_file_path)
 
     with pytest.raises((TypeError, ValueError)):
@@ -765,7 +665,7 @@ def test_run_image_rejects_non_callable_cancel(
     executable_file_path = tmp_path / "siril-cli.exe"
     executable_file_path.write_bytes(b"")
     source_image_path = tmp_path / "source.fits"
-    _write_source_fits(source_image_path)
+    _write_float_fits(source_image_path)
     siril_command_driver = _create_ready_driver(monkeypatch, executable_file_path)
 
     with pytest.raises(TypeError, match="callable"):
@@ -789,43 +689,25 @@ def test_autostretch_sends_ordered_commands_and_cleans_task_directory(
     executable_file_path.write_bytes(b"")
     source_image_path = tmp_path / "source image.fits"
     target_image_path = tmp_path / "output image.fits"
-    _write_source_fits(source_image_path)
+    _write_float_fits(source_image_path)
     source_bytes_before_run = source_image_path.read_bytes()
     source_stat_before_run = source_image_path.stat()
     recorded_cancel_calls: list[int] = []
-    staged_result_stems: list[Path] = []
 
     def record_cancellation_call() -> None:
         """Record each cancellation poll issued around the session run."""
         recorded_cancel_calls.append(len(recorded_cancel_calls) + 1)
 
-    def record_session_run(
-        executable_filesystem_path,
-        siril_command_lines,
-        cancellation_check_callback,
-        operation_timeout_seconds,
-    ):
-        """Verify session parameters and stage the autostretch result file.
+    def write_stretch_result(staged_result_path: Path) -> None:
+        """Verify that the first cancellation poll precedes output creation.
 
         Args:
-            executable_filesystem_path: Executable path requested for the batch.
-            siril_command_lines: Ordered Siril command lines to stage.
-            cancellation_check_callback: Cancellation callback passed to the batch.
-            operation_timeout_seconds: Timeout budget requested for the batch.
+            staged_result_path: File requested by the save command.
         """
-        assert executable_filesystem_path == executable_file_path.resolve()
-        assert cancellation_check_callback is record_cancellation_call
-        assert operation_timeout_seconds == driver.PROCESS_TIMEOUT_SECONDS
         assert recorded_cancel_calls == [1]
-        staged_result_stem = _extract_result_stem(siril_command_lines)
-        assert staged_result_stem.parent.is_dir()
-        assert not staged_result_stem.exists()
-        staged_result_stems.append(staged_result_stem)
-        _write_output_fits(
-            staged_result_stem.with_name(staged_result_stem.name + ".fit")
-        )
+        _write_float_fits(staged_result_path)
 
-    recording_siril_session.command_run_callback = record_session_run
+    recording_siril_session.result_writer_callback = write_stretch_result
     siril_command_driver = _create_ready_driver(monkeypatch, executable_file_path)
 
     siril_command_driver.run_autostretch_operation(
@@ -844,15 +726,12 @@ def test_autostretch_sends_ordered_commands_and_cleans_task_directory(
         cancellation_check_callback,
         operation_timeout_seconds,
     ) = recording_siril_session.recorded_command_calls[0]
-    assert (
-        executable_filesystem_path == siril_command_driver.executable_filesystem_path
-    )
+    assert executable_filesystem_path == siril_command_driver.executable_filesystem_path == executable_file_path.resolve()
     assert cancellation_check_callback is record_cancellation_call
-    assert operation_timeout_seconds == driver.PROCESS_TIMEOUT_SECONDS
+    assert operation_timeout_seconds == driver.IMAGE_OPERATION_TIMEOUT_SECONDS
     assert recorded_cancel_calls == [1, 2]
     assert recording_siril_session.isolated_environment_paths == []
-    assert len(staged_result_stems) == 1
-    staged_result_stem = staged_result_stems[0]
+    (staged_result_stem,) = recording_siril_session.staged_result_stems
     assert staged_result_stem.parent.name.startswith("astrophoto-siril-")
     assert siril_command_lines == (
         f'load "{source_image_path.resolve().as_posix()}"',
@@ -867,13 +746,12 @@ def test_autostretch_sends_ordered_commands_and_cleans_task_directory(
     assert not staged_result_stem.parent.exists()
     assert target_image_path.is_file()
     with fits.open(target_image_path, mode="readonly") as opened_fits_hdus:
-        output_image_data = opened_fits_hdus[0].data
-        assert output_image_data is not None and output_image_data.dtype.itemsize == 4
+        output_image_pixels = opened_fits_hdus[0].data
+        assert output_image_pixels is not None and output_image_pixels.dtype.itemsize == 4
     assert source_image_path.read_bytes() == source_bytes_before_run
-    assert (
-        source_image_path.stat().st_mtime_ns,
-        source_image_path.stat().st_size,
-    ) == (source_stat_before_run.st_mtime_ns, source_stat_before_run.st_size)
+    source_stat_after_run = source_image_path.stat()
+    assert source_stat_after_run.st_mtime_ns == source_stat_before_run.st_mtime_ns
+    assert source_stat_after_run.st_size == source_stat_before_run.st_size
 
 
 def test_autostretch_uses_shared_session_and_distinct_task_directories(
@@ -886,27 +764,8 @@ def test_autostretch_uses_shared_session_and_distinct_task_directories(
     second_source_image_path = tmp_path / "second.fits"
     first_target_image_path = tmp_path / "first-output.fits"
     second_target_image_path = tmp_path / "second-output.fits"
-    _write_source_fits(first_source_image_path)
-    _write_source_fits(second_source_image_path)
-    staged_result_stems: list[Path] = []
-
-    def record_session_run(
-        executable_filesystem_path,
-        siril_command_lines,
-        cancellation_check_callback,
-        operation_timeout_seconds,
-    ):
-        """Stage a result image for each shared session autostretch call.
-
-        Args:
-            executable_filesystem_path: Executable path requested for the batch.
-            siril_command_lines: Ordered Siril command lines to stage.
-            cancellation_check_callback: Cancellation callback passed to the batch.
-            operation_timeout_seconds: Timeout budget requested for the batch.
-        """
-        staged_result_stems.append(_write_staged_result(siril_command_lines))
-
-    recording_siril_session.command_run_callback = record_session_run
+    _write_float_fits(first_source_image_path)
+    _write_float_fits(second_source_image_path)
     first_siril_command_driver = _create_ready_driver(
         monkeypatch, executable_file_path
     )
@@ -932,6 +791,7 @@ def test_autostretch_uses_shared_session_and_distinct_task_directories(
     )
 
     assert len(recording_siril_session.recorded_command_calls) == 2
+    staged_result_stems = recording_siril_session.staged_result_stems
     assert len(staged_result_stems) == 2
     assert staged_result_stems[0].parent != staged_result_stems[1].parent
     assert all(
@@ -943,71 +803,26 @@ def test_autostretch_uses_shared_session_and_distinct_task_directories(
 
 
 def test_autostretch_rejects_bad_parameters_and_existing_or_same_target(
-    monkeypatch, tmp_path, recording_siril_session
+    tmp_path, recording_siril_session, run_isolated_stretch
 ):
     """Reject non-finite values, invalid ranges, wrong types, and unsafe targets."""
-    executable_file_path = tmp_path / "siril-cli.exe"
-    executable_file_path.write_bytes(b"")
-    source_image_path = tmp_path / "source.fits"
-    _write_source_fits(source_image_path)
     existing_target_file_path = tmp_path / "existing.fits"
     existing_target_file_path.write_bytes(b"keep")
-    siril_command_driver = _create_ready_driver(monkeypatch, executable_file_path)
 
+    with pytest.raises(TypeError, match="^shadowsclip must be a finite number$"):
+        run_isolated_stretch(shadows_clipping_value=True)
     with pytest.raises(ValueError, match="finite"):
-        siril_command_driver.run_autostretch_operation(
-            source_image_path,
-            tmp_path / "out.fits",
-            shadows_clipping_value=float("nan"),
-            target_background_value=0.25,
-            is_linked_channels=True,
-            operation_cancellation_callback=lambda: None,
-        )
+        run_isolated_stretch(shadows_clipping_value=float("nan"))
     with pytest.raises(ValueError, match="between"):
-        siril_command_driver.run_autostretch_operation(
-            source_image_path,
-            tmp_path / "out.fits",
-            shadows_clipping_value=-2.8,
-            target_background_value=1.1,
-            is_linked_channels=True,
-            operation_cancellation_callback=lambda: None,
-        )
+        run_isolated_stretch(target_background_value=1.1)
     with pytest.raises(TypeError, match="boolean"):
-        siril_command_driver.run_autostretch_operation(
-            source_image_path,
-            tmp_path / "out.fits",
-            shadows_clipping_value=-2.8,
-            target_background_value=0.25,
-            is_linked_channels=1,
-            operation_cancellation_callback=lambda: None,
-        )
+        run_isolated_stretch(is_linked_channels=1)
     with pytest.raises(TypeError, match="callable"):
-        siril_command_driver.run_autostretch_operation(
-            source_image_path,
-            tmp_path / "out.fits",
-            shadows_clipping_value=-2.8,
-            target_background_value=0.25,
-            is_linked_channels=True,
-            operation_cancellation_callback=None,
-        )
+        run_isolated_stretch(operation_cancellation_callback=None)
     with pytest.raises(ValueError, match="differ"):
-        siril_command_driver.run_autostretch_operation(
-            source_image_path,
-            source_image_path,
-            shadows_clipping_value=-2.8,
-            target_background_value=0.25,
-            is_linked_channels=True,
-            operation_cancellation_callback=lambda: None,
-        )
+        run_isolated_stretch(target_filesystem_path=tmp_path / "source.fits")
     with pytest.raises(FileExistsError):
-        siril_command_driver.run_autostretch_operation(
-            source_image_path,
-            existing_target_file_path,
-            shadows_clipping_value=-2.8,
-            target_background_value=0.25,
-            is_linked_channels=True,
-            operation_cancellation_callback=lambda: None,
-        )
+        run_isolated_stretch(target_filesystem_path=existing_target_file_path)
 
     assert existing_target_file_path.read_bytes() == b"keep"
     assert recording_siril_session.recorded_command_calls == []
@@ -1030,488 +845,196 @@ def test_autostretch_rejects_bad_parameters_and_existing_or_same_target(
     ],
 )
 def test_autostretch_rejects_invalid_isolated_output_before_publish(
-    invalid_output_writer, monkeypatch, tmp_path, recording_siril_session
+    invalid_output_writer, tmp_path, recording_siril_session, run_isolated_stretch
 ):
     """Reject invalid staged FITS outputs before publishing to the target path."""
-    executable_file_path = tmp_path / "siril-cli.exe"
-    executable_file_path.write_bytes(b"")
-    source_image_path = tmp_path / "source.fits"
-    target_image_path = tmp_path / "target.fits"
-    _write_source_fits(source_image_path)
-    task_directory_paths: list[Path] = []
-
-    def record_session_run(
-        executable_filesystem_path,
-        siril_command_lines,
-        cancellation_check_callback,
-        operation_timeout_seconds,
-    ):
-        """Write invalid staged output bytes and record the created task directory.
-
-        Args:
-            executable_filesystem_path: Executable path requested for the batch.
-            siril_command_lines: Ordered Siril command lines to stage.
-            cancellation_check_callback: Cancellation callback passed to the batch.
-            operation_timeout_seconds: Timeout budget requested for the batch.
-        """
-        staged_result_stem = _extract_result_stem(siril_command_lines)
-        task_directory_paths.append(staged_result_stem.parent)
-        invalid_output_writer(
-            staged_result_stem.with_name(staged_result_stem.name + ".fit")
-        )
-
-    recording_siril_session.command_run_callback = record_session_run
-    siril_command_driver = _create_ready_driver(monkeypatch, executable_file_path)
+    recording_siril_session.result_writer_callback = invalid_output_writer
 
     with pytest.raises(RuntimeError, match="invalid FITS|must be 32-bit float"):
-        siril_command_driver.run_autostretch_operation(
-            source_image_path,
-            target_image_path,
-            shadows_clipping_value=-2.8,
-            target_background_value=0.25,
-            is_linked_channels=True,
-            operation_cancellation_callback=lambda: None,
-        )
+        run_isolated_stretch()
 
-    assert not target_image_path.exists()
-    assert len(task_directory_paths) == 1 and not task_directory_paths[0].exists()
+    assert not (tmp_path / "target.fits").exists()
+    recording_siril_session.assert_single_workspace_removed()
     assert recording_siril_session.isolated_environment_paths == []
 
 
 def test_autostretch_requires_created_result_fit(
-    monkeypatch, tmp_path, recording_siril_session
+    tmp_path, recording_siril_session, run_isolated_stretch
 ):
     """Fail when the session does not create the expected staged result.fit."""
-    executable_file_path = tmp_path / "siril-cli.exe"
-    executable_file_path.write_bytes(b"")
-    source_image_path = tmp_path / "source.fits"
-    target_image_path = tmp_path / "target.fits"
-    _write_source_fits(source_image_path)
-    task_directory_paths: list[Path] = []
-
-    def record_session_run(
-        executable_filesystem_path,
-        siril_command_lines,
-        cancellation_check_callback,
-        operation_timeout_seconds,
-    ):
-        """Record the task directory without creating any staged result file.
-
-        Args:
-            executable_filesystem_path: Executable path requested for the batch.
-            siril_command_lines: Ordered Siril command lines to stage.
-            cancellation_check_callback: Cancellation callback passed to the batch.
-            operation_timeout_seconds: Timeout budget requested for the batch.
-        """
-        task_directory_paths.append(_extract_result_stem(siril_command_lines).parent)
-
-    recording_siril_session.command_run_callback = record_session_run
-    siril_command_driver = _create_ready_driver(monkeypatch, executable_file_path)
+    recording_siril_session.result_writer_callback = None
 
     with pytest.raises(RuntimeError, match="did not create result.fit"):
-        siril_command_driver.run_autostretch_operation(
-            source_image_path,
-            target_image_path,
-            shadows_clipping_value=-2.8,
-            target_background_value=0.25,
-            is_linked_channels=True,
-            operation_cancellation_callback=lambda: None,
-        )
+        run_isolated_stretch()
 
-    assert not target_image_path.exists()
-    assert len(task_directory_paths) == 1 and not task_directory_paths[0].exists()
+    assert not (tmp_path / "target.fits").exists()
+    recording_siril_session.assert_single_workspace_removed()
 
 
 def test_autostretch_propagates_session_failure_without_touching_target(
-    monkeypatch, tmp_path, recording_siril_session
+    tmp_path, recording_siril_session, run_isolated_stretch
 ):
     """Propagate a session error and remove the staged task directory."""
-    executable_file_path = tmp_path / "siril-cli.exe"
-    executable_file_path.write_bytes(b"")
-    source_image_path = tmp_path / "source.fits"
-    target_image_path = tmp_path / "target.fits"
-    _write_source_fits(source_image_path)
-    task_directory_paths: list[Path] = []
-
-    def raise_session_failure(
-        executable_filesystem_path,
-        siril_command_lines,
-        cancellation_check_callback,
-        operation_timeout_seconds,
-    ):
-        """Record the task directory and raise a simulated Siril failure.
-
-        Args:
-            executable_filesystem_path: Executable path requested for the batch.
-            siril_command_lines: Ordered Siril command lines to stage.
-            cancellation_check_callback: Cancellation callback passed to the batch.
-            operation_timeout_seconds: Timeout budget requested for the batch.
-        """
-        task_directory_paths.append(_extract_result_stem(siril_command_lines).parent)
-        raise RuntimeError("Siril autostretch failed with exit code 3")
-
-    recording_siril_session.command_run_callback = raise_session_failure
-    siril_command_driver = _create_ready_driver(monkeypatch, executable_file_path)
+    recording_siril_session.result_writer_callback = Mock(side_effect=RuntimeError("Siril autostretch failed with exit code 3"))
 
     with pytest.raises(RuntimeError, match="exit code 3"):
-        siril_command_driver.run_autostretch_operation(
-            source_image_path,
-            target_image_path,
-            shadows_clipping_value=-2.8,
-            target_background_value=0.25,
-            is_linked_channels=True,
-            operation_cancellation_callback=lambda: None,
-        )
+        run_isolated_stretch()
 
-    assert not target_image_path.exists()
-    assert len(task_directory_paths) == 1 and not task_directory_paths[0].exists()
+    assert not (tmp_path / "target.fits").exists()
+    recording_siril_session.assert_single_workspace_removed()
 
 
 def test_autostretch_cancel_before_session_does_not_start_run(
-    monkeypatch, tmp_path, recording_siril_session
+    tmp_path, recording_siril_session, run_isolated_stretch
 ):
     """Raise cancellation before the session starts when the first poll raises."""
-    executable_file_path = tmp_path / "siril-cli.exe"
-    executable_file_path.write_bytes(b"")
-    source_image_path = tmp_path / "source.fits"
-    target_image_path = tmp_path / "target.fits"
-    _write_source_fits(source_image_path)
-    recording_siril_session.command_run_callback = (
-        lambda *ignored_call_arguments: pytest.fail(
-            "session ran after cancellation"
-        )
-    )
-
-    def raise_operation_cancellation() -> None:
-        """Raise a cancelling signal when the callback is polled."""
-        raise CancelledOperationError("stop")
-
-    siril_command_driver = _create_ready_driver(monkeypatch, executable_file_path)
-
     with pytest.raises(CancelledOperationError, match="stop"):
-        siril_command_driver.run_autostretch_operation(
-            source_image_path,
-            target_image_path,
-            shadows_clipping_value=-2.8,
-            target_background_value=0.25,
-            is_linked_channels=True,
-            operation_cancellation_callback=raise_operation_cancellation,
-        )
+        run_isolated_stretch(operation_cancellation_callback=Mock(side_effect=CancelledOperationError("stop")))
 
     assert recording_siril_session.recorded_command_calls == []
-    assert not target_image_path.exists()
+    assert not (tmp_path / "target.fits").exists()
 
 
 def test_autostretch_cancel_after_session_prevents_publish(
-    monkeypatch, tmp_path, recording_siril_session
+    tmp_path, recording_siril_session, run_isolated_stretch
 ):
     """Raise cancellation after the run and avoid publishing the result."""
-    executable_file_path = tmp_path / "siril-cli.exe"
-    executable_file_path.write_bytes(b"")
-    source_image_path = tmp_path / "source.fits"
-    target_image_path = tmp_path / "target.fits"
-    _write_source_fits(source_image_path)
-    recorded_cancel_calls: list[int] = []
-    task_directory_paths: list[Path] = []
-
-    def record_cancellation_call() -> None:
-        """Count cancellation polls and raise once the session has finished."""
-        recorded_cancel_calls.append(len(recorded_cancel_calls) + 1)
-        if len(recorded_cancel_calls) >= 2:
-            raise CancelledOperationError("stop")
-
-    def record_session_run(
-        executable_filesystem_path,
-        siril_command_lines,
-        cancellation_check_callback,
-        operation_timeout_seconds,
-    ):
-        """Stage a valid result and record its task directory.
-
-        Args:
-            executable_filesystem_path: Executable path requested for the batch.
-            siril_command_lines: Ordered Siril command lines to stage.
-            cancellation_check_callback: Cancellation callback passed to the batch.
-            operation_timeout_seconds: Timeout budget requested for the batch.
-        """
-        task_directory_paths.append(_write_staged_result(siril_command_lines).parent)
-
-    recording_siril_session.command_run_callback = record_session_run
-    siril_command_driver = _create_ready_driver(monkeypatch, executable_file_path)
+    cancellation_check_mock = Mock(side_effect=[None, CancelledOperationError("stop")])
 
     with pytest.raises(CancelledOperationError, match="stop"):
-        siril_command_driver.run_autostretch_operation(
-            source_image_path,
-            target_image_path,
-            shadows_clipping_value=-2.8,
-            target_background_value=0.25,
-            is_linked_channels=True,
-            operation_cancellation_callback=record_cancellation_call,
-        )
+        run_isolated_stretch(operation_cancellation_callback=cancellation_check_mock)
 
-    assert recorded_cancel_calls == [1, 2]
-    assert not target_image_path.exists()
-    assert len(task_directory_paths) == 1 and not task_directory_paths[0].exists()
+    assert cancellation_check_mock.call_count == 2
+    assert not (tmp_path / "target.fits").exists()
+    recording_siril_session.assert_single_workspace_removed()
 
 
 def test_autostretch_passes_timeout_and_propagates_session_timeout(
-    monkeypatch, tmp_path, recording_siril_session
+    monkeypatch, tmp_path, recording_siril_session, run_isolated_stretch
 ):
     """Pass the configured process timeout and propagate a session timeout error."""
-    executable_file_path = tmp_path / "siril-cli.exe"
-    executable_file_path.write_bytes(b"")
-    source_image_path = tmp_path / "source.fits"
-    target_image_path = tmp_path / "target.fits"
-    _write_source_fits(source_image_path)
-    task_directory_paths: list[Path] = []
-    monkeypatch.setattr(driver, "PROCESS_TIMEOUT_SECONDS", 7.5)
+    monkeypatch.setattr(driver, "IMAGE_OPERATION_TIMEOUT_SECONDS", 7.5)
 
-    def raise_session_timeout(
-        executable_filesystem_path,
-        siril_command_lines,
-        cancellation_check_callback,
-        operation_timeout_seconds,
-    ):
-        """Stage a result path and raise the expected session timeout.
+    def raise_session_timeout(staged_result_path: Path) -> None:
+        """Simulate a timeout after creating a valid result.
 
         Args:
-            executable_filesystem_path: Executable path requested for the batch.
-            siril_command_lines: Ordered Siril command lines to stage.
-            cancellation_check_callback: Cancellation callback passed to the batch.
-            operation_timeout_seconds: Timeout budget requested for the batch.
+            staged_result_path: Command output that must not be published.
         """
-        task_directory_paths.append(_write_staged_result(siril_command_lines).parent)
+        _write_float_fits(staged_result_path)
         raise TimeoutError("Siril autostretch exceeded 7.5 seconds")
 
-    recording_siril_session.command_run_callback = raise_session_timeout
-    siril_command_driver = _create_ready_driver(monkeypatch, executable_file_path)
+    recording_siril_session.result_writer_callback = raise_session_timeout
 
     with pytest.raises(TimeoutError, match="exceeded"):
-        siril_command_driver.run_autostretch_operation(
-            source_image_path,
-            target_image_path,
-            shadows_clipping_value=-2.8,
-            target_background_value=0.25,
-            is_linked_channels=True,
-            operation_cancellation_callback=lambda: None,
-        )
+        run_isolated_stretch()
 
-    assert recording_siril_session.recorded_command_calls[0][3] == 7.5
-    assert not target_image_path.exists()
-    assert len(task_directory_paths) == 1 and not task_directory_paths[0].exists()
+    ((_, _, _, received_timeout_seconds),) = recording_siril_session.recorded_command_calls
+    assert received_timeout_seconds == 7.5
+    assert not (tmp_path / "target.fits").exists()
+    recording_siril_session.assert_single_workspace_removed()
 
 
 def test_autostretch_source_change_during_session_run_prevents_publish(
-    monkeypatch, tmp_path, recording_siril_session
+    tmp_path, recording_siril_session, run_isolated_stretch
 ):
     """Prevent publication when the source file changes during the session run."""
-    executable_file_path = tmp_path / "siril-cli.exe"
-    executable_file_path.write_bytes(b"")
     source_image_path = tmp_path / "source.fits"
-    target_image_path = tmp_path / "target.fits"
-    _write_source_fits(source_image_path)
-    task_directory_paths: list[Path] = []
 
-    def record_session_run(
-        executable_filesystem_path,
-        siril_command_lines,
-        cancellation_check_callback,
-        operation_timeout_seconds,
-    ):
+    def replace_source_image(staged_result_path: Path) -> None:
         """Stage a result and mutate the source to simulate concurrent changes.
 
         Args:
-            executable_filesystem_path: Executable path requested for the batch.
-            siril_command_lines: Ordered Siril command lines to stage.
-            cancellation_check_callback: Cancellation callback passed to the batch.
-            operation_timeout_seconds: Timeout budget requested for the batch.
+            staged_result_path: Session result for the original input.
         """
-        task_directory_paths.append(_write_staged_result(siril_command_lines).parent)
+        _write_float_fits(staged_result_path)
         source_image_path.write_bytes(b"changed during processing")
 
-    recording_siril_session.command_run_callback = record_session_run
-    siril_command_driver = _create_ready_driver(monkeypatch, executable_file_path)
+    recording_siril_session.result_writer_callback = replace_source_image
 
     with pytest.raises(RuntimeError, match="Source image changed"):
-        siril_command_driver.run_autostretch_operation(
-            source_image_path,
-            target_image_path,
-            shadows_clipping_value=-2.8,
-            target_background_value=0.25,
-            is_linked_channels=True,
-            operation_cancellation_callback=lambda: None,
-        )
+        run_isolated_stretch()
 
-    assert not target_image_path.exists()
-    assert len(task_directory_paths) == 1 and not task_directory_paths[0].exists()
+    assert not (tmp_path / "target.fits").exists()
+    recording_siril_session.assert_single_workspace_removed()
 
 
 def test_autostretch_publish_does_not_overwrite_target_created_during_run(
-    monkeypatch, tmp_path, recording_siril_session
+    tmp_path, recording_siril_session, run_isolated_stretch
 ):
     """Raise FileExistsError without replacing a target created during the run."""
-    executable_file_path = tmp_path / "siril-cli.exe"
-    executable_file_path.write_bytes(b"")
-    source_image_path = tmp_path / "source.fits"
     target_image_path = tmp_path / "target.fits"
-    _write_source_fits(source_image_path)
-    task_directory_paths: list[Path] = []
 
-    def record_session_run(
-        executable_filesystem_path,
-        siril_command_lines,
-        cancellation_check_callback,
-        operation_timeout_seconds,
-    ):
+    def create_competing_target(staged_result_path: Path) -> None:
         """Stage a result and create the destination file during the run.
 
         Args:
-            executable_filesystem_path: Executable path requested for the batch.
-            siril_command_lines: Ordered Siril command lines to stage.
-            cancellation_check_callback: Cancellation callback passed to the batch.
-            operation_timeout_seconds: Timeout budget requested for the batch.
+            staged_result_path: Generated result whose destination is taken.
         """
-        task_directory_paths.append(_write_staged_result(siril_command_lines).parent)
+        _write_float_fits(staged_result_path)
         target_image_path.write_bytes(b"other owner")
 
-    recording_siril_session.command_run_callback = record_session_run
-    siril_command_driver = _create_ready_driver(monkeypatch, executable_file_path)
+    recording_siril_session.result_writer_callback = create_competing_target
 
     with pytest.raises(FileExistsError):
-        siril_command_driver.run_autostretch_operation(
-            source_image_path,
-            target_image_path,
-            shadows_clipping_value=-2.8,
-            target_background_value=0.25,
-            is_linked_channels=True,
-            operation_cancellation_callback=lambda: None,
-        )
+        run_isolated_stretch()
 
     assert target_image_path.read_bytes() == b"other owner"
-    assert len(task_directory_paths) == 1 and not task_directory_paths[0].exists()
+    recording_siril_session.assert_single_workspace_removed()
+
+
+@pytest.fixture
+def cross_device_link_mock(monkeypatch):
+    """Force exclusive copy by failing the initial hard link across volumes.
+
+    Args:
+        monkeypatch: Replace the link call for this publication attempt.
+
+    Returns:
+        Mock recording the cross-volume link attempt.
+    """
+    hard_link_mock = Mock(side_effect=OSError(errno.EXDEV, "cross-device link"))
+    monkeypatch.setattr(driver.os, "link", hard_link_mock)
+    return hard_link_mock
 
 
 def test_autostretch_publish_falls_back_to_exclusive_copy(
-    monkeypatch, tmp_path, recording_siril_session
+    tmp_path, run_isolated_stretch, cross_device_link_mock
 ):
     """Publish through an exclusive copy when hard linking is unsupported."""
-    executable_file_path = tmp_path / "siril-cli.exe"
-    executable_file_path.write_bytes(b"")
-    source_image_path = tmp_path / "source.fits"
+    run_isolated_stretch()
+    cross_device_link_mock.assert_called_once()
     target_image_path = tmp_path / "target.fits"
-    _write_source_fits(source_image_path)
-
-    def record_session_run(
-        executable_filesystem_path,
-        siril_command_lines,
-        cancellation_check_callback,
-        operation_timeout_seconds,
-    ):
-        """Stage one valid result file for the publication fallback path.
-
-        Args:
-            executable_filesystem_path: Executable path requested for the batch.
-            siril_command_lines: Ordered Siril command lines to stage.
-            cancellation_check_callback: Cancellation callback passed to the batch.
-            operation_timeout_seconds: Timeout budget requested for the batch.
-        """
-        _write_staged_result(siril_command_lines)
-
-    recording_siril_session.command_run_callback = record_session_run
-
-    def raise_cross_device_link_error(source_file_path, target_file_path):
-        """Raise a cross-device link error to force the copy fallback.
-
-        Args:
-            source_file_path: Staged source file path passed to os.link.
-            target_file_path: Published target file path passed to os.link.
-        """
-        raise OSError(errno.EXDEV, "cross-device link")
-
-    monkeypatch.setattr(driver.os, "link", raise_cross_device_link_error)
-    siril_command_driver = _create_ready_driver(monkeypatch, executable_file_path)
-
-    siril_command_driver.run_autostretch_operation(
-        source_image_path,
-        target_image_path,
-        shadows_clipping_value=-2.8,
-        target_background_value=0.25,
-        is_linked_channels=True,
-        operation_cancellation_callback=lambda: None,
-    )
-
     assert target_image_path.is_file()
     with fits.open(target_image_path, mode="readonly") as opened_fits_hdus:
-        output_image_data = opened_fits_hdus[0].data
-        assert (
-            output_image_data is not None
-            and output_image_data.dtype.kind == "f"
-            and output_image_data.dtype.itemsize == 4
-        )
+        output_image_pixels = opened_fits_hdus[0].data
+        assert output_image_pixels is not None
+        assert output_image_pixels.dtype.kind == "f"
+        assert output_image_pixels.dtype.itemsize == 4
 
 
 def test_autostretch_copy_failure_removes_only_the_exclusively_created_target(
-    monkeypatch, tmp_path, recording_siril_session
+    monkeypatch, tmp_path, run_isolated_stretch, cross_device_link_mock
 ):
     """Remove a partially copied target after an exclusive copy failure."""
-    executable_file_path = tmp_path / "siril-cli.exe"
-    executable_file_path.write_bytes(b"")
-    source_image_path = tmp_path / "source.fits"
-    target_image_path = tmp_path / "target.fits"
-    _write_source_fits(source_image_path)
-
-    def record_session_run(
-        executable_filesystem_path,
-        siril_command_lines,
-        cancellation_check_callback,
-        operation_timeout_seconds,
-    ):
-        """Stage one valid result file before the simulated copy failure.
-
-        Args:
-            executable_filesystem_path: Executable path requested for the batch.
-            siril_command_lines: Ordered Siril command lines to stage.
-            cancellation_check_callback: Cancellation callback passed to the batch.
-            operation_timeout_seconds: Timeout budget requested for the batch.
-        """
-        _write_staged_result(siril_command_lines)
-
-    recording_siril_session.command_run_callback = record_session_run
-
-    def raise_cross_device_link_error(source_file_path, target_file_path):
-        """Raise a cross-device link error to force the copy fallback.
-
-        Args:
-            source_file_path: Staged source file path passed to os.link.
-            target_file_path: Published target file path passed to os.link.
-        """
-        raise OSError(errno.EXDEV, "cross-device link")
 
     def raise_file_copy_failure(
-        source_file_stream, destination_file_stream, copied_byte_count
+        source_file_stream, destination_file_stream, copy_buffer_bytes
     ):
         """Write partial bytes and raise after the exclusive target is created.
 
         Args:
             source_file_stream: Open staged source file object.
             destination_file_stream: Open exclusive destination file object.
-            copied_byte_count: Number of bytes requested for the copy.
+            copy_buffer_bytes: Buffer size passed to the stream copier.
         """
         destination_file_stream.write(b"partial")
         raise OSError("disk full")
 
-    monkeypatch.setattr(driver.os, "link", raise_cross_device_link_error)
     monkeypatch.setattr(driver.shutil, "copyfileobj", raise_file_copy_failure)
-    siril_command_driver = _create_ready_driver(monkeypatch, executable_file_path)
 
     with pytest.raises(OSError, match="disk full"):
-        siril_command_driver.run_autostretch_operation(
-            source_image_path,
-            target_image_path,
-            shadows_clipping_value=-2.8,
-            target_background_value=0.25,
-            is_linked_channels=True,
-            operation_cancellation_callback=lambda: None,
-        )
+        run_isolated_stretch()
 
-    assert not target_image_path.exists()
+    cross_device_link_mock.assert_called_once()
+    assert not (tmp_path / "target.fits").exists()

@@ -29,8 +29,8 @@
 
 真实 ComfyUI 验收从仓库根运行 [verify_equipment](../../tests/support/host/verify_equipment.py)。两种模式的证据分别保存在 `.artifact/tests/e2e/equipment-<模式>-<运行编号>/result.json`。
 
-- `uv run --no-sync python -m tests.support.host.verify_equipment isolated` 使用空闲的 18188 和 8766、原宿主解释器和独立数据根。正式服务创建八件设备、建组、调序、验证冲突与删除范围，检查 WebSocket 资源事件。受控关闭后重开同库，比较两端结果、端口及锁释放。
-- `uv run --no-sync python -m tests.support.host.verify_equipment production` 核对已运行的 8188 和 8765、实际库身份、能力、业务发现及两端列表一致性。检查 Probe 缺席，不提交有效业务修改。
+- `..\..\.venv\Scripts\python.exe -m tests.support.host.verify_equipment isolated` 使用空闲的 18188 和 8766、原宿主解释器和独立数据根。正式服务创建八件设备、建组、调序、验证冲突与删除范围，检查 WebSocket 资源事件。受控关闭后重开同库，比较两端结果、端口及锁释放。
+- `..\..\.venv\Scripts\python.exe -m tests.support.host.verify_equipment production` 核对已运行的 8188 和 8765、实际库身份、能力、业务发现及两端列表一致性。检查 Probe 缺席，不提交有效业务修改。
 
 ## 媒体导入宿主验收
 
@@ -38,21 +38,13 @@
 
 [媒体导入宿主验证](../../tests/support/host/verify_media_imports.py)覆盖 FITS 原始样本与 `BLANK`、TIFF float16、调色板 RGB/RGBA、16 位 PNG 多模式与首帧、合成 DNG，并核对预检、任务完成、素材与文件元数据、输出大小、FITS 像素、删除清理及删除前后原件不变。证据写入 `.artifact/tests/e2e/media-imports-<模式>-<运行编号>/result.json`。
 
-- `uv run --no-sync python -m tests.support.host.verify_media_imports isolated` 使用空闲的 18188 和 8766、原宿主解释器和独立数据根，创建专属素材并完成导入、回读与删除；同时检查无效 `.x3f` 被 rawpy 拒绝、`.heic` 仍被阻断。
-- `uv run --no-sync python -m tests.support.host.verify_media_imports production` 只读核对已运行的 8188 和 8765、实际库身份、导入能力和媒体能力声明，不提交业务写入。需要验证写入、转换和清理时使用 `isolated`。
-
-## 可选 RAW 相机回归
-
-从 [raw.pixls.us 目录](https://raw.pixls.us/) 选取逐项标注 [CC0](https://creativecommons.org/publicdomain/zero/1.0/) 的下列文件，按链接文字保存到仓库的 `.artifact/tests/raw-cc0/`。样本不入 Git，测试不联网，缺失时按文件跳过。
-
-- 通过临时库实际导入并逐像素对照 rawpy 有效区域的样本包括 [1230.cr2](https://raw.pixls.us/getfile.php/1230/nice/Canon%20-%20EOS%20Digital%20Rebel%20XT%20-%20RAW%20%283:2%29.CR2)、[4659.cr3](https://raw.pixls.us/getfile.php/4659/nice/Canon%20-%20EOS%20R6%20-%203:2.CR3)、[5227.nef](https://raw.pixls.us/getfile.php/5227/nice/Nikon%20-%20D2H%20-%2012bit%2012bit%20compressed%20%28Lossy%20%28type%201%29%29%20%283:2%29.NEF)、[1582.arw](https://raw.pixls.us/getfile.php/1582/nice/Sony%20-%20ILCE-7S%20-%2014bit%2014bit%20compressed%20%283:2%29.ARW)、[2726.raf](https://raw.pixls.us/getfile.php/2726/nice/Fujifilm%20-%20FinePix%20S5000%20-%204:3.RAF)、[7317.dng](https://raw.pixls.us/getfile.php/7317/nice/Blackmagic%20-%20Micro%20Cinema%20Camera%20-%2012bit%20%2816:9%29.dng)、[7795.mrw](https://raw.pixls.us/getfile.php/7795/nice/Minolta%20-%20DiMAGE%205%20-%204:3.MRW)、[2680.erf](https://raw.pixls.us/getfile.php/2680/nice/Epson%20-%20R-D1%20-%2012bit%20%283:2%29.ERF)。
-- [1116.x3f](https://raw.pixls.us/getfile.php/1116/nice/Sigma%20-%20DP1%20-%203:2.X3F) 可解包出三通道，预期在复制前拒绝。该反例不代表其他机型或全部 X3F。
-- 默认不加载真实素材。仅在明确选择实拍验证时，将 `ASTROPHOTO_RAW_SAMPLES` 设为上述目录的绝对路径，再运行 `uv run --no-sync python -m pytest tests/integration/services/media/test_fits_conversion.py -k camera_raw_import -q -rs`。结束后清除该环境变量。缺失样本单列跳过。
+- `..\..\.venv\Scripts\python.exe -m tests.support.host.verify_media_imports isolated` 使用空闲的 18188 和 8766、原宿主解释器和独立数据根，创建专属素材并完成导入、回读与删除；同时检查无效 `.x3f` 被 rawpy 拒绝、`.heic` 仍被阻断。
+- `..\..\.venv\Scripts\python.exe -m tests.support.host.verify_media_imports production` 只读核对已运行的 8188 和 8765、实际库身份、导入能力和媒体能力声明，不提交业务写入。需要验证写入、转换和清理时使用 `isolated`。
 
 ## Probe 双向联调
 
 1. 从仓库根按需执行 `pnpm -C src/frontend exec vite build --config vite.mcp.config.mts`。测试产物写入 `.artifact/tests/e2e/frontend-mcp/`，不覆盖 `js/`。
-2. 在独立终端运行 `uv run --no-sync python tests/support/host/verify_lifecycle.py joint`。等本轮 `.artifact/tests/e2e/joint-<id>/ready.json` 生成，核对端口、双身份、初值和资源指纹。不要复用历史运行编号。
+2. 在独立终端运行 `..\..\.venv\Scripts\python.exe tests/support/host/verify_lifecycle.py joint`。等本轮 `.artifact/tests/e2e/joint-<id>/ready.json` 生成，核对端口、双身份、初值和资源指纹。不要复用历史运行编号。
 3. 在另一终端将 `$env:ASTROPHOTO_JOINT_RUN` 设为本轮目录名，运行 `pnpm -C src/frontend exec vitest run --config vitest.host.config.mts`。该用例会修改专用库，重测写入链路使用新窗口。
 4. 核对 MCP 写入后浏览器收到匹配的 WebSocket 事件、自动 GET、页面版本更新且草稿保留。再从页面 PATCH，由 MCP 和 PostgreSQL 回读最终结果。事件帧和写入回执各自不能代替重读。证据保存在本轮目录的 `frontend.json` 和后端操作记录中。
-5. 成功或失败均执行 `uv run --no-sync python tests/support/host/joint.py $env:ASTROPHOTO_JOINT_RUN close`，等待启动器退出并核对 `joint.json`、端口和根锁。最后执行 `Remove-Item Env:ASTROPHOTO_JOINT_RUN`，避免下次误选写入套件。
+5. 成功或失败均执行 `..\..\.venv\Scripts\python.exe tests/support/host/joint.py $env:ASTROPHOTO_JOINT_RUN close`，等待启动器退出并核对 `joint.json`、端口和根锁。最后执行 `Remove-Item Env:ASTROPHOTO_JOINT_RUN`，避免下次误选写入套件。

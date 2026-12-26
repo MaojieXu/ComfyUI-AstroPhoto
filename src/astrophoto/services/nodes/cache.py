@@ -5,7 +5,6 @@ from itertools import count
 from pathlib import Path
 from threading import Lock
 from typing import Annotated
-from urllib.parse import unquote
 
 from pydantic import Field, field_validator
 
@@ -15,6 +14,7 @@ from ...core.errors.exceptions import AstroPhotoError
 from ...core.logging import write_fallback_message
 from ...schemas.schema_models import ProtocolInputModel, ProtocolOutputModel
 from ...storage.nodes.cache import (
+    decode_node_cache_label,
     encode_cache_label,
     ensure_cache_directory,
     inspect_cache_inventory,
@@ -23,27 +23,27 @@ from ...storage.nodes.cache import (
 )
 from .results import NodeResultStore
 
-CANVAS_DISPLAY_NAME_FIELD = Annotated[str, Field(min_length=1)]
+CanvasCacheName = Annotated[str, Field(min_length=1)]
 
 
 class CanvasCacheNodeRecord(ProtocolInputModel):
     """One node declared by the browser for a canvas cache snapshot."""
 
-    cache_node_display_name: CANVAS_DISPLAY_NAME_FIELD = Field(alias="name")
-    cache_node_registered_type: CANVAS_DISPLAY_NAME_FIELD = Field(alias="type")
+    cache_node_display_name: CanvasCacheName = Field(alias="name")
+    cache_node_registered_type: CanvasCacheName = Field(alias="type")
     cache_node_identifier: str = Field(alias="id", pattern=r"^[0-9]+(?:\.[0-9]+)*$")
 
 
 class CanvasDisplayNameRecord(ProtocolInputModel):
     """One canvas display title accepted by the cache control route."""
 
-    canvas_display_name: CANVAS_DISPLAY_NAME_FIELD = Field(alias="canvas")
+    canvas_display_name: CanvasCacheName = Field(alias="canvas")
 
 
 class CanvasCacheSnapshotRecord(CanvasDisplayNameRecord):
     """Current and previous canvas titles with the browser's declared nodes."""
 
-    previous_canvas_display_name: CANVAS_DISPLAY_NAME_FIELD | None = Field(default=None, alias="previous")
+    previous_canvas_display_name: CanvasCacheName | None = Field(default=None, alias="previous")
     # A restored tab may have no graph yet. Only [] means a known empty graph.
     cache_node_records: list[CanvasCacheNodeRecord] | None = Field(alias="nodes")
 
@@ -70,7 +70,7 @@ class CanvasCacheSnapshotRecord(CanvasDisplayNameRecord):
 class CanvasResultCacheInventoryRecord(ProtocolOutputModel):
     """Public inventory of cache directories grouped by canvas label."""
 
-    cached_canvas_entries_by_canvas_label: dict[str, dict[str, str]] = Field(alias="canvases")
+    node_names_by_canvas: dict[str, dict[str, str]] = Field(alias="canvases")
 
 
 class CanvasResultScope(ProtocolOutputModel):
@@ -84,19 +84,19 @@ class CanvasResultCache:
 
     def __init__(
         self,
-        cache_storage_root_path: Path,
+        library_root_path: Path,
         runtime_cache_settings: RuntimeCacheSettings | None = None,
     ) -> None:
         """Bind per-canvas cache management to the selected storage root.
 
         Args:
-            cache_storage_root_path: Library root under which the cache directory lives.
+            library_root_path: Library root under which the cache directory lives.
             runtime_cache_settings: Optional cache limits for the owned result store.
         """
         self.node_result_store = NodeResultStore(runtime_cache_settings if runtime_cache_settings is not None else RuntimeCacheSettings())
-        self._cache_generation_ids = count(1)
-        self._canvas_scopes_by_path: dict[Path, int] = {}
-        self.cache_storage_root = cache_storage_root_path / "cache"
+        self._canvas_scope_ids = count(1)
+        self._canvas_scope_ids_by_path: dict[Path, int] = {}
+        self.cache_storage_root = library_root_path / "cache"
         self._cache_lifecycle_lock = Lock()
         self.is_cache_available = False
         self._registered_node_type_names: frozenset[str] = frozenset()
@@ -126,9 +126,9 @@ class CanvasResultCache:
                 return
             self.is_cache_available = False
             with self.node_result_store.state_condition_lock:
-                for cached_canvas_scope in self._canvas_scopes_by_path.values():
-                    self.node_result_store.update_canvas_nodes(cached_canvas_scope, {}, set())
-                self._canvas_scopes_by_path.clear()
+                for canvas_scope_id in self._canvas_scope_ids_by_path.values():
+                    self.node_result_store.update_canvas_nodes(canvas_scope_id, {}, set())
+                self._canvas_scope_ids_by_path.clear()
             try:
                 remove_cache_tree(self.cache_storage_root, self.cache_storage_root)
             except (OSError, ValueError) as cache_cleanup_error:
@@ -155,9 +155,9 @@ class CanvasResultCache:
         Args:
             canvas_directory_path: Owned canvas directory to remove.
         """
-        cached_canvas_scope = self._canvas_scopes_by_path.pop(canvas_directory_path, None)
-        if cached_canvas_scope is not None:
-            self.node_result_store.update_canvas_nodes(cached_canvas_scope, {}, set())
+        canvas_scope_id = self._canvas_scope_ids_by_path.pop(canvas_directory_path, None)
+        if canvas_scope_id is not None:
+            self.node_result_store.update_canvas_nodes(canvas_scope_id, {}, set())
         remove_cache_tree(self.cache_storage_root, canvas_directory_path)
 
     def remove_canvas_cache(self, canvas_display_name: str) -> None:
@@ -189,19 +189,20 @@ class CanvasResultCache:
             )
             if not previous_canvas_directory_path.is_dir():
                 previous_canvas_directory_path = canvas_directory_path
-            cached_canvas_scope = self._canvas_scopes_by_path.get(previous_canvas_directory_path)
+            canvas_scope_id = self._canvas_scope_ids_by_path.get(previous_canvas_directory_path)
             snapshot_node_records = canvas_cache_snapshot.cache_node_records
             if snapshot_node_records is None:
-                if cached_canvas_scope is None or previous_canvas_directory_path.name == canvas_directory_path.name:
-                    return CanvasResultScope(canvas_id=cached_canvas_scope)
+                if canvas_scope_id is None or previous_canvas_directory_path.name == canvas_directory_path.name:
+                    return CanvasResultScope(canvas_id=canvas_scope_id)
+                cached_node_states = self.node_result_store.node_states_by_identifier
                 snapshot_node_records = [
                     CanvasCacheNodeRecord(
-                        name=unquote(node_cache_state.node_cache_directory_path.name.rsplit(" #", 1)[0]),
-                        id=node_identifier_key[1],
+                        name=decode_node_cache_label(node_cache_state.node_cache_directory_path),
+                        id=canvas_node_identifier,
                         type=node_cache_state.registered_node_type,
                     )
-                    for node_identifier_key, node_cache_state in self.node_result_store.node_states_by_identifier.items()
-                    if node_identifier_key[0] == cached_canvas_scope
+                    for (cached_scope_id, canvas_node_identifier), node_cache_state in cached_node_states.items()
+                    if cached_scope_id == canvas_scope_id
                 ]
             if not any(
                 cache_node_record.cache_node_registered_type in self._registered_node_type_names
@@ -211,8 +212,8 @@ class CanvasResultCache:
                 return CanvasResultScope(canvas_id=None)
             if previous_canvas_directory_path != canvas_directory_path and canvas_directory_path.exists():
                 raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
-            if cached_canvas_scope is None:
-                cached_canvas_scope = next(self._cache_generation_ids)
+            if canvas_scope_id is None:
+                canvas_scope_id = next(self._canvas_scope_ids)
             target_directories_by_node_identifier = {
                 cache_node_record.cache_node_identifier: canvas_directory_path
                 / f"{encode_cache_label(cache_node_record.cache_node_display_name)} #{cache_node_record.cache_node_identifier}"
@@ -222,23 +223,13 @@ class CanvasResultCache:
                 map_node_directories(previous_canvas_directory_path) if previous_canvas_directory_path.is_dir() else {}
             )
             moving_node_identifiers = {
-                node_identifier_key
-                for node_identifier_key, node_directory_path in existing_node_directories.items()
-                if node_identifier_key in target_directories_by_node_identifier
-                and str(node_directory_path) != str(target_directories_by_node_identifier[node_identifier_key])
+                canvas_node_identifier
+                for canvas_node_identifier, node_directory_path in existing_node_directories.items()
+                if canvas_node_identifier in target_directories_by_node_identifier
+                and str(node_directory_path) != str(target_directories_by_node_identifier[canvas_node_identifier])
             }
-            replaced_node_identifiers = {
-                cache_node_record.cache_node_identifier
-                for cache_node_record in snapshot_node_records
-                if (
-                    node_cache_state := self.node_result_store.node_states_by_identifier.get(
-                        (cached_canvas_scope, cache_node_record.cache_node_identifier)
-                    )
-                )
-                and node_cache_state.registered_node_type != cache_node_record.cache_node_registered_type
-            }
-            self.node_result_store.update_canvas_nodes(
-                cached_canvas_scope,
+            replaced_node_identifiers = self.node_result_store.update_canvas_nodes(
+                canvas_scope_id,
                 {
                     cache_node_record.cache_node_identifier: cache_node_record.cache_node_registered_type
                     for cache_node_record in snapshot_node_records
@@ -247,8 +238,8 @@ class CanvasResultCache:
             )
             try:
                 ensure_cache_directory(canvas_directory_path, previous_canvas_directory_path)
-                self._canvas_scopes_by_path.pop(previous_canvas_directory_path, None)
-                self._canvas_scopes_by_path[canvas_directory_path] = cached_canvas_scope
+                self._canvas_scope_ids_by_path.pop(previous_canvas_directory_path, None)
+                self._canvas_scope_ids_by_path[canvas_directory_path] = canvas_scope_id
                 for cache_node_record in snapshot_node_records:
                     target_node_directory_path = target_directories_by_node_identifier[cache_node_record.cache_node_identifier]
                     existing_node_directory_path = existing_node_directories.pop(cache_node_record.cache_node_identifier, None)
@@ -261,7 +252,7 @@ class CanvasResultCache:
                     if current_node_directory_path is None or current_node_directory_path.name != target_node_directory_path.name:
                         ensure_cache_directory(target_node_directory_path, current_node_directory_path)
                     self.node_result_store.attach_node_cache(
-                        cached_canvas_scope,
+                        canvas_scope_id,
                         cache_node_record.cache_node_identifier,
                         target_node_directory_path,
                         cache_node_record.cache_node_registered_type,
@@ -273,4 +264,4 @@ class CanvasResultCache:
                     )
             except FileExistsError as directory_conflict_error:
                 raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT) from directory_conflict_error
-            return CanvasResultScope(canvas_id=cached_canvas_scope)
+            return CanvasResultScope(canvas_id=canvas_scope_id)

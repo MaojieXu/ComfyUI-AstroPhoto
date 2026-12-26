@@ -1,15 +1,23 @@
 """Verify staged media deletion, restoration, and cleanup safeguards."""
 
+from functools import partial
+
 import pytest
 from tests.support.media import create_test_asset_directory
 
-from astrophoto.storage.media import deletions, reading
+from astrophoto.storage.media import ManagedMediaPaths, MediaFileIdentity, deletions, identity, reading
 
 
-def test_preallocated_asset_removal_stage_restores_complete_directory(managed_media_paths):
+@pytest.fixture
+def staged_sequence_removal(managed_media_paths: ManagedMediaPaths) -> tuple[str, dict[str, MediaFileIdentity]]:
+    """Move a two-frame sequence and keep its pre-move manifest for recovery checks.
 
+    Args:
+        managed_media_paths: Paths bound to this test's empty library.
+    """
     asset_directory_path = create_test_asset_directory(managed_media_paths, "sequence", "Ha")
-    (asset_directory_path / "001.fits").write_bytes(b"frame")
+    (asset_directory_path / "001.fits").write_bytes(b"first-frame")
+    (asset_directory_path / "002.fits").write_bytes(b"second-frame")
     expected_file_entry_map = dict(reading.list_asset_entries(managed_media_paths, "sequence", "Ha"))
     removal_stage_key = managed_media_paths.allocate_removal_stage_key(44)
 
@@ -22,6 +30,12 @@ def test_preallocated_asset_removal_stage_restores_complete_directory(managed_me
         requested_stage_key=removal_stage_key,
     )
     assert asset_removal_record.removal_stage_key == removal_stage_key
+    assert dict(asset_removal_record.expected_file_entries) == expected_file_entry_map
+    return removal_stage_key, expected_file_entry_map
+
+
+def test_preallocated_asset_removal_stage_restores_complete_directory(managed_media_paths, staged_sequence_removal):
+    removal_stage_key, expected_file_entry_map = staged_sequence_removal
     assert deletions.has_asset_directory_stage(managed_media_paths, removal_stage_key)
     assert reading.inspect_asset_entries(managed_media_paths, "sequence", "Ha") is None
     assert (
@@ -39,21 +53,8 @@ def test_preallocated_asset_removal_stage_restores_complete_directory(managed_me
     assert dict(reading.list_asset_entries(managed_media_paths, "sequence", "Ha")) == expected_file_entry_map
 
 
-def test_interrupted_asset_cleanup_removes_verified_remaining_subset(managed_media_paths):
-
-    asset_directory_path = create_test_asset_directory(managed_media_paths, "sequence", "Ha")
-    (asset_directory_path / "001.fits").write_bytes(b"first-frame")
-    (asset_directory_path / "002.fits").write_bytes(b"second-frame")
-    expected_file_entry_map = dict(reading.list_asset_entries(managed_media_paths, "sequence", "Ha"))
-    removal_stage_key = managed_media_paths.allocate_removal_stage_key(45)
-    deletions.stage_asset_removal(
-        managed_media_paths,
-        "sequence",
-        "Ha",
-        45,
-        expected_file_entry_map,
-        requested_stage_key=removal_stage_key,
-    )
+def test_interrupted_asset_cleanup_removes_verified_remaining_subset(managed_media_paths, staged_sequence_removal):
+    removal_stage_key, expected_file_entry_map = staged_sequence_removal
     staged_directory_path = managed_media_paths.library_storage_root / removal_stage_key
     (staged_directory_path / "001.fits").unlink()
 
@@ -70,21 +71,8 @@ def test_interrupted_asset_cleanup_removes_verified_remaining_subset(managed_med
     assert reading.inspect_asset_entries(managed_media_paths, "sequence", "Ha") is None
 
 
-def test_interrupted_asset_restore_rejects_partial_stage(managed_media_paths):
-
-    asset_directory_path = create_test_asset_directory(managed_media_paths, "sequence", "Ha")
-    (asset_directory_path / "001.fits").write_bytes(b"first-frame")
-    (asset_directory_path / "002.fits").write_bytes(b"second-frame")
-    expected_file_entry_map = dict(reading.list_asset_entries(managed_media_paths, "sequence", "Ha"))
-    removal_stage_key = managed_media_paths.allocate_removal_stage_key(46)
-    deletions.stage_asset_removal(
-        managed_media_paths,
-        "sequence",
-        "Ha",
-        46,
-        expected_file_entry_map,
-        requested_stage_key=removal_stage_key,
-    )
+def test_interrupted_asset_restore_rejects_partial_stage(managed_media_paths, staged_sequence_removal):
+    removal_stage_key, expected_file_entry_map = staged_sequence_removal
     staged_directory_path = managed_media_paths.library_storage_root / removal_stage_key
     (staged_directory_path / "001.fits").unlink()
 
@@ -101,20 +89,8 @@ def test_interrupted_asset_restore_rejects_partial_stage(managed_media_paths):
     assert reading.inspect_asset_entries(managed_media_paths, "sequence", "Ha") is None
 
 
-def test_interrupted_asset_cleanup_rejects_unknown_entry(managed_media_paths):
-
-    asset_directory_path = create_test_asset_directory(managed_media_paths, "sequence", "Ha")
-    (asset_directory_path / "001.fits").write_bytes(b"frame")
-    expected_file_entry_map = dict(reading.list_asset_entries(managed_media_paths, "sequence", "Ha"))
-    removal_stage_key = managed_media_paths.allocate_removal_stage_key(47)
-    deletions.stage_asset_removal(
-        managed_media_paths,
-        "sequence",
-        "Ha",
-        47,
-        expected_file_entry_map,
-        requested_stage_key=removal_stage_key,
-    )
+def test_interrupted_asset_cleanup_rejects_unknown_entry(managed_media_paths, staged_sequence_removal):
+    removal_stage_key, expected_file_entry_map = staged_sequence_removal
     staged_directory_path = managed_media_paths.library_storage_root / removal_stage_key
     unknown_file_path = staged_directory_path / "unknown.txt"
     unknown_file_path.write_bytes(b"unknown")
@@ -133,20 +109,8 @@ def test_interrupted_asset_cleanup_rejects_unknown_entry(managed_media_paths):
     assert deletions.has_asset_directory_stage(managed_media_paths, removal_stage_key)
 
 
-def test_interrupted_asset_restore_rejects_replaced_staged_file(managed_media_paths):
-
-    asset_directory_path = create_test_asset_directory(managed_media_paths, "sequence", "Ha")
-    (asset_directory_path / "001.fits").write_bytes(b"frame")
-    expected_file_entry_map = dict(reading.list_asset_entries(managed_media_paths, "sequence", "Ha"))
-    removal_stage_key = managed_media_paths.allocate_removal_stage_key(48)
-    deletions.stage_asset_removal(
-        managed_media_paths,
-        "sequence",
-        "Ha",
-        48,
-        expected_file_entry_map,
-        requested_stage_key=removal_stage_key,
-    )
+def test_interrupted_asset_restore_rejects_replaced_staged_file(managed_media_paths, staged_sequence_removal):
+    removal_stage_key, expected_file_entry_map = staged_sequence_removal
     staged_directory_path = managed_media_paths.library_storage_root / removal_stage_key
     staged_file_path = staged_directory_path / "001.fits"
     replacement_file_path = staged_directory_path / "replacement.tmp"
@@ -172,14 +136,13 @@ def test_interrupted_asset_restore_rejects_replaced_staged_file(managed_media_pa
             should_restore_directory=False,
         )
     assert staged_file_path.read_bytes() == b"replacement-payload"
+    assert (staged_directory_path / "002.fits").read_bytes() == b"second-frame"
     assert deletions.has_asset_directory_stage(managed_media_paths, removal_stage_key)
     assert reading.inspect_asset_entries(managed_media_paths, "sequence", "Ha") is None
 
 
 def test_staged_file_deletion_restores_or_removes_same_file(managed_media_paths):
-
-    create_test_asset_directory(managed_media_paths, "image", "M42")
-    original_file_path = managed_media_paths.resolve_asset_directory("image", "M42") / "M42.fits"
+    original_file_path = create_test_asset_directory(managed_media_paths, "image", "M42") / "M42.fits"
     original_file_path.write_bytes(b"same-owned-file")
     media_file_key = managed_media_paths.build_asset_relative_key("image", "M42", "M42.fits")
     original_file_identity = reading.read_managed_file_identity(managed_media_paths, media_file_key)
@@ -223,9 +186,7 @@ def test_staged_file_deletion_restores_or_removes_same_file(managed_media_paths)
 
 
 def test_preallocated_file_deletion_stage_restores_after_interruption(managed_media_paths):
-
-    create_test_asset_directory(managed_media_paths, "sequence", "Ha")
-    original_file_path = managed_media_paths.resolve_asset_directory("sequence", "Ha") / "001.fits"
+    original_file_path = create_test_asset_directory(managed_media_paths, "sequence", "Ha") / "001.fits"
     original_file_path.write_bytes(b"frame")
     media_file_key = managed_media_paths.build_asset_relative_key("sequence", "Ha", "001.fits")
     original_file_identity = reading.read_managed_file_identity(managed_media_paths, media_file_key)
@@ -251,9 +212,7 @@ def test_preallocated_file_deletion_stage_restores_after_interruption(managed_me
 
 
 def test_staged_file_restore_refuses_replacing_new_file(managed_media_paths):
-
-    create_test_asset_directory(managed_media_paths, "image", "M42")
-    original_file_path = managed_media_paths.resolve_asset_directory("image", "M42") / "M42.fits"
+    original_file_path = create_test_asset_directory(managed_media_paths, "image", "M42") / "M42.fits"
     original_file_path.write_bytes(b"original")
     media_file_key = managed_media_paths.build_asset_relative_key("image", "M42", "M42.fits")
     original_file_identity = reading.read_managed_file_identity(managed_media_paths, media_file_key)
@@ -278,8 +237,8 @@ def test_staged_file_restore_refuses_replacing_new_file(managed_media_paths):
     )
 
 
-def test_file_deletion_retry_rejects_replacement_after_sharing_violation(managed_media_paths, monkeypatch):
-
+@pytest.mark.parametrize("should_replace_source", [True, False])
+def test_file_deletion_retry_rechecks_source_after_sharing_violation(managed_media_paths, monkeypatch, should_replace_source):
     asset_directory_path = create_test_asset_directory(managed_media_paths, "sequence", "Ha")
     original_file_path = asset_directory_path / "001.fits"
     original_file_path.write_bytes(b"original")
@@ -292,11 +251,11 @@ def test_file_deletion_retry_rejects_replacement_after_sharing_violation(managed
     )
     original_file_identity = reading.read_managed_file_identity(managed_media_paths, media_file_key)
     deletion_stage_key = managed_media_paths.allocate_operation_stage_key(47, 0)
-    guarded_file_rename = deletions.rename_without_replacement
+    guarded_file_rename = identity.rename_without_replacement
     rename_attempt_count = 0
 
-    def replace_source_once(source_file_path, staged_file_path):
-        """Replace the source before raising one sharing violation.
+    def rename_with_sharing_violation(source_file_path, staged_file_path):
+        """Simulate a sharing violation with or without a competing replacement.
 
         Args:
             source_file_path: Source path requested by the guarded rename.
@@ -305,28 +264,37 @@ def test_file_deletion_retry_rejects_replacement_after_sharing_violation(managed
         nonlocal rename_attempt_count
         rename_attempt_count += 1
         if rename_attempt_count == 1:
-            replacement_file_path.replace(source_file_path)
+            if should_replace_source:
+                replacement_file_path.replace(source_file_path)
             sharing_failure_error = PermissionError("Sharing violation")
             sharing_failure_error.winerror = 32
             raise sharing_failure_error
         guarded_file_rename(source_file_path, staged_file_path)
 
-    monkeypatch.setattr(deletions, "rename_without_replacement", replace_source_once)
+    monkeypatch.setattr(identity, "rename_without_replacement", rename_with_sharing_violation)
+    stage_confirmed_deletion = partial(
+        deletions.stage_file_deletion,
+        managed_media_paths,
+        media_file_key,
+        47,
+        original_file_identity,
+        requested_stage_key=deletion_stage_key,
+    )
+    if not should_replace_source:
+        staged_deletion_record = stage_confirmed_deletion()
+        assert rename_attempt_count == 2
+        assert staged_deletion_record.expected_file_identity == original_file_identity
+        assert (managed_media_paths.library_storage_root / deletion_stage_key).read_bytes() == b"original"
+        assert not original_file_path.exists()
+        return
     with pytest.raises(ValueError, match="identity changed before delete"):
-        deletions.stage_file_deletion(
-            managed_media_paths,
-            media_file_key,
-            47,
-            original_file_identity,
-            requested_stage_key=deletion_stage_key,
-        )
+        stage_confirmed_deletion()
     assert rename_attempt_count == 1
     assert original_file_path.read_bytes() == b"new file"
     assert not (managed_media_paths.library_storage_root / deletion_stage_key).exists()
 
 
 def test_file_deletion_rejects_replacement_during_rename(managed_media_paths, monkeypatch):
-
     asset_directory_path = create_test_asset_directory(managed_media_paths, "sequence", "Ha")
     original_file_path = asset_directory_path / "001.fits"
     original_file_path.write_bytes(b"original")
@@ -339,7 +307,7 @@ def test_file_deletion_rejects_replacement_during_rename(managed_media_paths, mo
     )
     original_file_identity = reading.read_managed_file_identity(managed_media_paths, media_file_key)
     deletion_stage_key = managed_media_paths.allocate_operation_stage_key(48, 0)
-    guarded_file_rename = deletions.rename_without_replacement
+    guarded_file_rename = identity.rename_without_replacement
 
     def replace_before_rename(source_file_path, staged_file_path):
         """Replace the source before forwarding the requested guarded rename.
@@ -351,7 +319,7 @@ def test_file_deletion_rejects_replacement_during_rename(managed_media_paths, mo
         replacement_file_path.replace(source_file_path)
         guarded_file_rename(source_file_path, staged_file_path)
 
-    monkeypatch.setattr(deletions, "rename_without_replacement", replace_before_rename)
+    monkeypatch.setattr(identity, "rename_without_replacement", replace_before_rename)
     with pytest.raises(ValueError, match="Staged file identity changed"):
         deletions.stage_file_deletion(
             managed_media_paths,

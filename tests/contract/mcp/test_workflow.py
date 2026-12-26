@@ -2,6 +2,7 @@
 
 import asyncio
 
+import pytest
 from fastmcp import Client
 from tests.support.application import (
     LOCAL_AUTHENTICATION_HEADERS,
@@ -19,6 +20,7 @@ from astrophoto.schemas.workflow import WorkflowReplyDocument
 from astrophoto.services.workflow import WorkflowClientRouterService
 
 
+@pytest.mark.usefixtures("runtime_without_database")
 def test_live_workflow_contract_roundtrip(tmp_path):
     async def verify_live_workflow_contract():
         """Verify workflow discovery, offline errors and browser reply roundtrips."""
@@ -52,14 +54,8 @@ def test_live_workflow_contract_roundtrip(tmp_path):
                 ) as http_protocol_client,
                 Client(create_mcp_server(build_operation_catalog(isolated_application_context))) as mcp_protocol_client,
             ):
-                workflow_tools_by_name = {
-                    tool_description_record["name"]: tool_description_record
-                    for tool_description_record in await fetch_category_definitions(
-                        mcp_protocol_client,
-                        "workflow",
-                    )
-                }
-                assert len(workflow_tools_by_name) == 21
+                workflow_tool_definitions = await fetch_category_definitions(mcp_protocol_client, "workflow")
+                assert len({tool_description_record["name"] for tool_description_record in workflow_tool_definitions}) == 21
                 list_canvas_request = {"name": "list_canvas", "arguments": {}}
                 offline_tool_response = await mcp_protocol_client.call_tool(
                     "call_tool",
@@ -77,21 +73,21 @@ def test_live_workflow_contract_roundtrip(tmp_path):
                 workflow_tool_task = asyncio.create_task(mcp_protocol_client.call_tool("call_tool", list_canvas_request))
                 (
                     workflow_event_name,
-                    workflow_message_data,
-                    workflow_session_identifier,
+                    list_request_payload,
+                    list_browser_client_id,
                 ) = await asyncio.wait_for(workflow_message_queue.get(), 3)
                 assert (
                     workflow_event_name,
-                    workflow_message_data["operation"],
-                    workflow_session_identifier,
+                    list_request_payload["operation"],
+                    list_browser_client_id,
                 ) == ("astrophoto.workflow", "list_canvas", "page")
                 workflow_reply_result = {
                     "ok": True,
                     "data": {"workflows": [{"canvas_id": 7, "saved": False}]},
                 }
                 workflow_reply_receipt = {
-                    "request_id": workflow_message_data["request_id"],
-                    "client_id": workflow_session_identifier,
+                    "request_id": list_request_payload["request_id"],
+                    "client_id": list_browser_client_id,
                     "result": workflow_reply_result,
                 }
                 await send_http_test_request(
@@ -117,14 +113,15 @@ def test_live_workflow_contract_roundtrip(tmp_path):
                 )
                 (
                     received_event_name,
-                    workflow_message_payload,
-                    received_session_identifier,
+                    graph_request_payload,
+                    graph_browser_client_id,
                 ) = await asyncio.wait_for(workflow_message_queue.get(), 3)
-                assert workflow_message_payload["arguments"] == {"canvas_id": 7}
-                workflow_reply_receipt["request_id"] = workflow_message_payload["request_id"]
+                assert received_event_name == "astrophoto.workflow" and graph_browser_client_id == list_browser_client_id
+                assert graph_request_payload["arguments"] == {"canvas_id": 7}
+                workflow_reply_receipt["request_id"] = graph_request_payload["request_id"]
                 workflow_reply_receipt["result"] = {
                     "ok": True,
-                    "data": {"canvas_id": 7, "workflow": {"id": "native"}},
+                    "data": {"canvas_id": 7, "workflow": {"id": "native", "canvas_id": 7}},
                 }
                 await send_http_test_request(
                     http_protocol_client,
@@ -136,7 +133,7 @@ def test_live_workflow_contract_roundtrip(tmp_path):
                 )
                 assert (await workflow_tool_task).structured_content["data"] == {
                     "canvas_id": selected_canvas_identifier,
-                    "workflow": {"id": "native"},
+                    "workflow": {"id": "native", "canvas_id": 7},
                 }
 
     asyncio.run(verify_live_workflow_contract())
@@ -169,6 +166,7 @@ def test_add_asset_node_resolves_selection_before_dispatch(tmp_path):
                 )
                 library_instance_identifier = library_service_binding.library_instance_identifier
             sent_workflow_commands = []
+            created_node_reply = {"node_id": 0}
 
             def capture_workflow_command(
                 received_event_name,
@@ -190,7 +188,7 @@ def test_add_asset_node_resolves_selection_before_dispatch(tmp_path):
                     )
                 )
                 workflow_reply_data = (
-                    {"workflows": [{"canvas_id": 7}]} if workflow_message_payload["operation"] == "list_canvas" else {"node_id": 0}
+                    {"workflows": [{"canvas_id": 7}]} if workflow_message_payload["operation"] == "list_canvas" else created_node_reply
                 )
                 workflow_router_service.receive_workflow_reply(
                     WorkflowReplyDocument.model_validate(
@@ -271,7 +269,7 @@ def test_add_asset_node_resolves_selection_before_dispatch(tmp_path):
                         position=[4, 5],
                     )
                     (
-                        target_page_identifier,
+                        target_browser_client_id,
                         workflow_operation_name,
                         workflow_command_arguments,
                     ) = sent_workflow_commands[-1]
@@ -285,7 +283,7 @@ def test_add_asset_node_resolves_selection_before_dispatch(tmp_path):
                         "file_id": sequence_file_identifier,
                     }
                     assert (
-                        target_page_identifier,
+                        target_browser_client_id,
                         workflow_operation_name,
                         workflow_command_arguments["canvas_id"],
                         workflow_command_arguments["position"],
@@ -300,7 +298,7 @@ def test_add_asset_node_resolves_selection_before_dispatch(tmp_path):
                     asset_id=image_asset_identifier,
                 )
                 (
-                    target_page_identifier,
+                    target_browser_client_id,
                     workflow_operation_name,
                     workflow_command_arguments,
                 ) = sent_workflow_commands[-1]
@@ -313,7 +311,7 @@ def test_add_asset_node_resolves_selection_before_dispatch(tmp_path):
                     "asset_id": image_asset_identifier,
                 }
                 assert (
-                    target_page_identifier,
+                    target_browser_client_id,
                     workflow_operation_name,
                     workflow_command_arguments["canvas_id"],
                 ) == ("page", "add_node", 7)
@@ -338,5 +336,14 @@ def test_add_asset_node_resolves_selection_before_dispatch(tmp_path):
                     )
                 )["error"] == "CANVAS_NOT_FOUND"
                 assert not sent_workflow_commands
+
+                created_node_reply["node_id"] = True
+                unconfirmed_node_result = await invoke_public_operation(
+                    "add_asset_node",
+                    canvas_id=selected_canvas_identifier,
+                    asset_id=image_asset_identifier,
+                )
+                assert unconfirmed_node_result["error"] == "RESULT_UNCONFIRMED"
+                assert len(sent_workflow_commands) == 1
 
     asyncio.run(verify_add_asset_node_selection())

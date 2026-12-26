@@ -2,12 +2,14 @@
 
 from collections.abc import Callable
 from functools import partial
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from ...schemas import workflow as workflow_schema_module
 from ...schemas.schema_models import ProtocolInputModel
 from ...services.nodes.resources import resolve_asset_node_source
+from ...services.workflow import build_unconfirmed_workflow_result
 from ..discovery import PublicOperationDefinition
+from . import is_live_workflow_available
 
 if TYPE_CHECKING:
     from ...app import AstroPhotoApplication
@@ -32,12 +34,7 @@ def build_domain_operations(
     if workflow_router_service is None:
         return []
 
-    def is_operation_available() -> bool:
-        """Return whether trusted local workflow operations are currently available."""
-        return (
-            application_runtime_owner.application_runtime_context.is_trusted_local_host
-            and not application_runtime_owner.is_stopping_requests
-        )
+    workflow_access_predicate = partial(is_live_workflow_available, application_runtime_owner)
 
     def add_asset_node(
         asset_node_input: workflow_schema_module.AddWorkflowAssetCommand,
@@ -52,10 +49,7 @@ def build_domain_operations(
         """
         with application_runtime_owner.library_storage_manager.acquire_library_service_binding() as library_service_binding:
             resolved_asset_source = resolve_asset_node_source(
-                cast(
-                    "LibraryServiceRegistry",
-                    library_service_binding.active_library_services,
-                ).library_media_runtime,
+                library_service_binding.active_library_services.library_media_runtime,
                 asset_node_input.target_asset_identifier,
                 asset_node_input.target_file_identifier,
             )
@@ -74,10 +68,7 @@ def build_domain_operations(
             return workflow_add_result
         created_node_identifier = workflow_add_result.result_payload_mapping.get("node_id")
         if type(created_node_identifier) is not int:
-            return workflow_schema_module.WorkflowCallResult(
-                is_call_successful=False,
-                failure_message_text="RESULT_UNCONFIRMED",
-            )
+            return build_unconfirmed_workflow_result()
         node_add_result = workflow_schema_module.WorkflowCallResult(
             is_call_successful=True,
             result_payload_mapping={
@@ -120,8 +111,8 @@ def build_domain_operations(
             operation_execution_callback=operation_execution_callback
             or partial(workflow_router_service.dispatch_workflow_request, public_operation_name),
             is_read_only=is_read_only,
-            operation_visibility_predicate=is_operation_available,
-            operation_allowed_predicate=is_operation_available,
+            operation_visibility_predicate=workflow_access_predicate,
+            operation_allowed_predicate=workflow_access_predicate,
         )
 
     return [

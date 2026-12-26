@@ -95,7 +95,7 @@ async def _wait_for_http_import_receipt(
     Returns:
         The terminal HTTP import receipt projection.
     """
-    completion_deadline_time = time.monotonic() + completion_timeout_seconds
+    import_deadline_seconds = time.monotonic() + completion_timeout_seconds
     while True:
         import_receipt_payload = await send_http_test_request(
             http_test_client,
@@ -105,7 +105,7 @@ async def _wait_for_http_import_receipt(
         )
         if import_receipt_payload["status"] in terminal_status_names:
             return import_receipt_payload
-        assert time.monotonic() < completion_deadline_time, "HTTP import did not finish before timeout"
+        assert time.monotonic() < import_deadline_seconds, "HTTP import did not finish before timeout"
         await asyncio.sleep(0.02)
 
 
@@ -126,7 +126,7 @@ async def _wait_for_mcp_import_receipt(
     Returns:
         The terminal MCP import receipt projection.
     """
-    completion_deadline_time = time.monotonic() + completion_timeout_seconds
+    import_deadline_seconds = time.monotonic() + completion_timeout_seconds
     while True:
         import_receipt_payload = await _invoke_mcp_protocol_operation(
             mcp_protocol_client,
@@ -135,7 +135,7 @@ async def _wait_for_mcp_import_receipt(
         )
         if import_receipt_payload["status"] in terminal_status_names:
             return import_receipt_payload
-        assert time.monotonic() < completion_deadline_time, "MCP import did not finish before timeout"
+        assert time.monotonic() < import_deadline_seconds, "MCP import did not finish before timeout"
         await asyncio.sleep(0.02)
 
 
@@ -283,14 +283,14 @@ async def _load_camera_image_members(
     )
     assert {filtered_asset_entry["id"] for filtered_asset_entry in http_camera_filter_page["items"]} == image_asset_identifier_set
 
-    for mcp_tool_name in ("asset_search", "asset_statistics"):
+    for mcp_operation_name in ("asset_search", "asset_statistics"):
         mcp_result_payload = await _invoke_mcp_protocol_operation(
             mcp_protocol_client,
-            mcp_tool_name,
+            mcp_operation_name,
             {"camera": camera_profile_payload["name"]},
         )
         observed_asset_total = (
-            mcp_result_payload["total"] if mcp_tool_name == "asset_search" else mcp_result_payload["totals"]["asset_count"]
+            mcp_result_payload["total"] if mcp_operation_name == "asset_search" else mcp_result_payload["totals"]["asset_count"]
         )
         assert observed_asset_total == 2
     invalid_camera_error = await _verify_mcp_protocol_error(
@@ -320,7 +320,7 @@ async def _create_mcp_sequence_asset(mcp_protocol_client, ordered_member_records
         }
         for ordered_member_record in ordered_member_records
     ]
-    image_import_plan = await _invoke_mcp_protocol_operation(
+    sequence_import_plan = await _invoke_mcp_protocol_operation(
         mcp_protocol_client,
         "asset_import_preview",
         {
@@ -332,12 +332,12 @@ async def _create_mcp_sequence_asset(mcp_protocol_client, ordered_member_records
             "role": "capture",
         },
     )
-    assert image_import_plan["state"] == "ready"
-    assert image_import_plan["planned_asset_count"] == 1
+    assert sequence_import_plan["state"] == "ready"
+    assert sequence_import_plan["planned_asset_count"] == 1
     sequence_commit_payload = await _invoke_mcp_protocol_operation(
         mcp_protocol_client,
         "asset_import_commit",
-        {"preview_id": image_import_plan["preview_id"]},
+        {"preview_id": sequence_import_plan["preview_id"]},
     )
     sequence_operation_identifier = sequence_commit_payload["operation_id"]
     sequence_receipt_payload = await _wait_for_mcp_import_receipt(
@@ -574,7 +574,7 @@ async def _verify_missing_sequence_member(
     """
 
     async def locate_sequence_files(**file_locator_arguments):
-        """Locate managed files for the selected sequence member selection.
+        """Resolve the entire sequence or one selected member through MCP.
 
         Args:
             **file_locator_arguments: Asset identifier and optional selected file identifier.
@@ -603,11 +603,11 @@ async def _verify_missing_sequence_member(
     assert failed_locate_error["details"]["reason"] == "missing"
     assert failed_locate_error["details"]["file_id"] == second_file_entry["file_id"]
     assert str(managed_directory_path) not in str(failed_locate_error)
-    survive_locate_result = await locate_sequence_files(
+    surviving_member_result = await locate_sequence_files(
         asset_id=sequence_asset_identifier,
         file_id=first_file_entry["file_id"],
     )
-    assert survive_locate_result.structured_content["files"] == [first_file_entry]
+    assert surviving_member_result.structured_content["files"] == [first_file_entry]
     wrong_file_result = await locate_sequence_files(
         asset_id=sequence_asset_identifier,
         file_id=source_file_identifiers[0],
@@ -634,7 +634,7 @@ def test_http_camera_images_mcp_sequence_preserves_cross_protocol_contract(tmp_p
     """Import camera files over HTTP and verify their sequence through both protocols."""
 
     async def verify_cross_protocol_sequence():
-        """Observe an explicit HTTP-imported sequence through HTTP and MCP."""
+        """Verify an MCP sequence built from images imported over HTTP."""
         first_source_path = tmp_path / "red.fit"
         second_source_path = tmp_path / "blue.fit"
         fits.writeto(first_source_path, numpy.full((3, 5), 29, dtype=numpy.int16))

@@ -124,6 +124,7 @@ def test_visibility_and_input_safety(tmp_path, caplog, capsys):
                 )
                 runtime_permission_state["write"] = True
                 for invalid_tool_call_request in (
+                    {"name": ["private-value"]},
                     {"name": "probe_set", "arguments": None},
                     {"name": "probe_set", "arguments": {"value": "private-value", "expected_version": True}},
                     {"name": "probe_get", "private-value": 1},
@@ -242,16 +243,16 @@ def test_only_selected_domain_is_disclosed():
     async def verify_selected_domain_disclosure():
         """Verify only the four entrypoints and selected category are disclosed."""
         category_descriptions_by_name = {
-            f"domain_{domain_number_index}": f"Group {domain_number_index}" for domain_number_index in range(10)
+            f"domain_{synthetic_domain_index}": f"Group {synthetic_domain_index}" for synthetic_domain_index in range(10)
         }
         synthetic_operation_definitions = [
             build_sample_operation(
-                f"{domain_group_name}_action_{action_number_index}",
+                f"{domain_group_name}_action_{synthetic_action_index}",
                 domain_group_name,
                 operation_execution_callback=dispatch_synthetic_operation,
             )
             for domain_group_name in category_descriptions_by_name
-            for action_number_index in range(20)
+            for synthetic_action_index in range(20)
         ]
         async with Client(
             server.create_mcp_server(
@@ -308,7 +309,7 @@ def test_only_selected_domain_is_disclosed():
                 )
             ).structured_content
             assert [tool_summary_record["name"] for tool_summary_record in category_details_payload["tools"]] == [
-                f"domain_2_action_{action_number_index}" for action_number_index in range(20)
+                f"domain_2_action_{synthetic_action_index}" for synthetic_action_index in range(20)
             ]
             assert "domain_3_action_" not in str(category_details_payload)
             assert all(
@@ -341,17 +342,17 @@ def test_only_selected_domain_is_disclosed():
                 "list_category_tools",
                 base_category_request | {"names": requested_operation_names},
             )
-            selected_input_schemas = selected_tool_response.structured_content["tools"]
-            assert [selected_tool_description["name"] for selected_tool_description in selected_input_schemas] == requested_operation_names
+            selected_tool_descriptions = selected_tool_response.structured_content["tools"]
+            assert [tool_description_record["name"] for tool_description_record in selected_tool_descriptions] == requested_operation_names
             assert all(
-                "inputSchema" in selected_tool_description and "outputSchema" not in selected_tool_description
-                for selected_tool_description in selected_input_schemas
+                "inputSchema" in tool_description_record and "outputSchema" not in tool_description_record
+                for tool_description_record in selected_tool_descriptions
             )
             single_tool_response = await mcp_protocol_client.call_tool(
                 "list_category_tools",
                 base_category_request | {"names": requested_operation_names[:1]},
             )
-            assert single_tool_response.structured_content["tools"] == selected_input_schemas[:1]
+            assert single_tool_response.structured_content["tools"] == selected_tool_descriptions[:1]
             await verify_tool_failure_response(
                 mcp_protocol_client,
                 "domain_2_action_0",

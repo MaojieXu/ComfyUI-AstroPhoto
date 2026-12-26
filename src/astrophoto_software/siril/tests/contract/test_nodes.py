@@ -16,7 +16,6 @@ def installed_siril_driver():
     siril_executable_path = driver.detect_siril_executable()
     if siril_executable_path is None:
         pytest.skip("Siril CLI unavailable; real node outputs not verified")
-        return
     validation_status_name, reported_version_text = driver.validate_siril_executable(
         siril_executable_path
     )
@@ -51,14 +50,14 @@ def test_registered_node_writes_valid_image_output(
         input_width_pixels, input_height_pixels = (
             node_execution_context.input_sizes_by_port[pixel_binning.SOURCE_IMAGE_INPUT]
         )
-        binning_coefficient_value = node_execution_context[
+        binning_block_side_pixels = node_execution_context[
             pixel_binning.BINNING_COEFFICIENT_PARAMETER
         ]
-        expected_output_shape = (
-            input_width_pixels // binning_coefficient_value,
-            input_height_pixels // binning_coefficient_value,
+        expected_spatial_shape = (
+            input_height_pixels // binning_block_side_pixels,
+            input_width_pixels // binning_block_side_pixels,
         )
-        assert output_image_pixels.shape[-2:] == expected_output_shape[::-1]
+        assert output_image_pixels.shape[-2:] == expected_spatial_shape
 
 
 def test_binned_frame_is_the_next_filters_full_input(

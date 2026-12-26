@@ -15,7 +15,7 @@ from astrophoto.nodes import (
     load_localized_node_catalog,
 )
 
-from ...environment import Float32ImageArray, validate_debayered_header
+from ...environment import Float32ImageArray, load_non_mosaic_image
 
 node_locale_catalog = load_localized_node_catalog(__file__)
 
@@ -79,10 +79,7 @@ def run_contrast_node(node_execution_context: NodeExecutionContext) -> None:
     Raises:
         ValueError: The source header still identifies an undebayered Bayer mosaic.
     """
-    source_image_pixels, source_fits_header = node_execution_context.software_environment_context.load_working_image(
-        node_execution_context[SOURCE_IMAGE_INPUT]
-    )
-    validate_debayered_header(source_fits_header)
+    source_image_pixels, source_fits_header = load_non_mosaic_image(node_execution_context, SOURCE_IMAGE_INPUT)
     contrast_adjusted_image = change_image_contrast(
         source_image_pixels,
         node_execution_context[CONTRAST_FACTOR_PARAMETER],

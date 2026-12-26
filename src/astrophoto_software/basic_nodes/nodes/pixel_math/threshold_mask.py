@@ -64,12 +64,11 @@ def create_threshold_mask(
             "Threshold Mask requires a monochrome image, "
             f"received {float32_image_pixels.shape}"
         )
-    is_sample_missing = numpy.isnan(float32_image_pixels)
-    is_sample_selected = float32_image_pixels > threshold_sample_level
+    selected_sample_mask = float32_image_pixels > threshold_sample_level
     if should_invert_mask:
-        is_sample_selected = ~is_sample_selected & ~is_sample_missing
-    mask_image_pixels = is_sample_selected.astype(numpy.float32)
-    mask_image_pixels[is_sample_missing] = numpy.nan
+        numpy.logical_not(selected_sample_mask, out=selected_sample_mask)
+    mask_image_pixels = selected_sample_mask.astype(numpy.float32)
+    mask_image_pixels[numpy.isnan(float32_image_pixels)] = numpy.nan
     return mask_image_pixels
 
 

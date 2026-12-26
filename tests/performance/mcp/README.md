@@ -7,7 +7,7 @@
 从仓库根运行独立的[本地渲染微基准](node_preview.py)。该入口在独立 `AstroPhotoApplication` 中通过 `app.canvas_result_cache` 发布一张 FITS，再调用公开 `render_published_preview` 渲染；它不经过 MCP 工具入口，也不代表端到端调用。
 
 ```powershell
-uv run --no-sync python -m tests.performance.mcp.node_preview
+..\..\.venv\Scripts\python.exe -m tests.performance.mcp.node_preview
 ```
 
 | 口径 | 样本与操作 | 指标 |
@@ -19,7 +19,7 @@ uv run --no-sync python -m tests.performance.mcp.node_preview
 
 ## Token 基准
 
-运行 `uv run --no-sync python -m tests.performance tokens --runs 3 --encoding o200k_base`。使用已安装的 tiktoken，若位于同版 Python 的其他环境，可加 `--tokenizer-site <site-packages 路径>`。首次使用编码可能需要下载公开词表。结果写入新目录下的 tokens.json，可用 `--output-dir` 指定空目录。
+运行 `..\..\.venv\Scripts\python.exe -m tests.performance tokens --runs 3 --encoding o200k_base`。使用已安装的 tiktoken，若位于同版 Python 的其他环境，可加 `--tokenizer-site <site-packages 路径>`。首次使用编码可能需要下载公开词表。结果写入新目录下的 tokens.json，可用 `--output-dir` 指定空目录。
 
 每轮启动独立 Streamable HTTP 监听器和临时库。先测指南、分类、四类摘要及实际业务所需的三批输入定义，再测模拟浏览器的画布创建和节点增改、设备创建与翻页、确认删除、单张 FITS 预检提交和回读。核账先用原预检查询，再切换到独立握手会话验证引用拒绝、查询列表并用已知操作号读回。模拟的是调用者未采用受理编号，传输实际成功。
 

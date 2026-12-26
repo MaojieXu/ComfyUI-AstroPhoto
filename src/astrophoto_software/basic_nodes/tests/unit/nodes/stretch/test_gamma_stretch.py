@@ -3,16 +3,8 @@
 import numpy
 import pytest
 
-from astrophoto.nodes import (
-    BatchExecutionPolicy,
-    NodePreviewComponent,
-    SliderControlComponent,
-)
 from astrophoto_software.basic_nodes.nodes.stretch.gamma_stretch import (
-    GAMMA_SOURCE_IMAGE_INPUT,
     GAMMA_STRETCH_FACTOR_PARAMETER,
-    GAMMA_STRETCH_NODE_DEFINITION,
-    GAMMA_STRETCHED_IMAGE_OUTPUT,
     stretch_gamma_image,
 )
 
@@ -64,37 +56,3 @@ def test_rejects_negative_pixels_for_noninteger_exponent_and_invalid_gamma():
                 numpy.array([0.5], dtype=numpy.float32),
                 invalid_gamma_value,
             )
-
-
-def test_declaration_uses_gamma_and_linear_display():
-    """Declare one gamma slider, linear preview, and normalized output range."""
-    assert (
-        GAMMA_STRETCH_NODE_DEFINITION.node_type_identifier
-        == "AstroPhotoGammaStretchV2"
-    )
-    assert (
-        GAMMA_STRETCH_NODE_DEFINITION.category_label_text.english_text_value,
-        GAMMA_STRETCH_NODE_DEFINITION.category_label_text.chinese_text_value,
-    ) == ("Stretch", "拉伸")
-    assert GAMMA_STRETCH_NODE_DEFINITION.batch_execution_policy == BatchExecutionPolicy(
-        GAMMA_SOURCE_IMAGE_INPUT
-    )
-    assert tuple(
-        node_parameter_definition.declared_parameter_identifier
-        for node_parameter_definition in GAMMA_STRETCH_NODE_DEFINITION.declared_parameter_descriptors
-    ) == ("gamma",)
-    assert GAMMA_STRETCH_FACTOR_PARAMETER.default_parameter_value == 1.0
-    assert (
-        GAMMA_STRETCH_NODE_DEFINITION.declared_component_descriptors[0].bound_parameter_descriptor
-        == GAMMA_STRETCH_FACTOR_PARAMETER
-    )
-    assert isinstance(
-        GAMMA_STRETCH_NODE_DEFINITION.declared_component_descriptors[0],
-        SliderControlComponent,
-    )
-    gamma_preview_component = GAMMA_STRETCH_NODE_DEFINITION.declared_component_descriptors[1]
-    assert (
-        isinstance(gamma_preview_component, NodePreviewComponent)
-        and gamma_preview_component.is_linear_display_enabled is True
-    )
-    assert GAMMA_STRETCHED_IMAGE_OUTPUT.declared_display_range == (0.0, 1.0)

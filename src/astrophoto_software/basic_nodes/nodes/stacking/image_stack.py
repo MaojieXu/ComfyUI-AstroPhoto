@@ -49,7 +49,7 @@ IMAGE_STACK_NODE_PREVIEW_COMPONENT = NodePreviewComponent(
     STACKED_IMAGE_OUTPUT,
     default_preview_port=STACKED_IMAGE_OUTPUT,
 )
-_SIGMA_CLIPPING_ITERATION_COUNT = 5
+_MAX_SIGMA_CLIPPING_ITERATIONS = 5
 
 
 def calculate_stack_combination(
@@ -65,7 +65,7 @@ def calculate_stack_combination(
         sigma_clipping_threshold: Positive standard-deviation clipping threshold.
 
     Returns:
-        Float32 combined image samples with invalid pixels preserved as NaN.
+        Float32 samples with NaN where no valid frame contributes.
 
     Raises:
         ValueError: The method is unsupported or the sigma threshold is invalid.
@@ -74,25 +74,25 @@ def calculate_stack_combination(
         raise ValueError(
             f"Unsupported Image Stack method: {stacking_method_name}"
         )
-    is_sample_finite = numpy.isfinite(source_block_pixels)
+    finite_sample_mask = numpy.isfinite(source_block_pixels)
 
     if stacking_method_name == "mean":
-        valid_sample_count = is_sample_finite.sum(axis=0)
+        valid_frame_counts = finite_sample_mask.sum(axis=0)
         finite_sample_sum = numpy.where(
-            is_sample_finite, source_block_pixels, 0.0
+            finite_sample_mask, source_block_pixels, 0.0
         ).sum(axis=0, dtype=numpy.float64)
         combined_image_pixels = numpy.full(
             finite_sample_sum.shape, numpy.nan, dtype=numpy.float64
         )
         numpy.divide(
             finite_sample_sum,
-            valid_sample_count,
+            valid_frame_counts,
             out=combined_image_pixels,
-            where=valid_sample_count > 0,
+            where=valid_frame_counts > 0,
         )
     elif stacking_method_name == "median":
         combined_image_pixels = numpy.ma.median(
-            numpy.ma.masked_invalid(source_block_pixels), axis=0
+            numpy.ma.MaskedArray(source_block_pixels, mask=~finite_sample_mask, copy=False), axis=0
         ).filled(numpy.nan)
     else:
         if (
@@ -104,7 +104,7 @@ def calculate_stack_combination(
 
         sigma_clip_estimator = SigmaClip(
             sigma=sigma_clipping_threshold,
-            maxiters=_SIGMA_CLIPPING_ITERATION_COUNT,
+            maxiters=_MAX_SIGMA_CLIPPING_ITERATIONS,
             cenfunc="median",
             stdfunc="mad_std",
         )
@@ -112,8 +112,8 @@ def calculate_stack_combination(
             numpy.ma.MaskedArray,
             sigma_clip_estimator(
                 numpy.ma.array(
-                    numpy.where(is_sample_finite, source_block_pixels, 0.0),
-                    mask=~is_sample_finite,
+                    numpy.where(finite_sample_mask, source_block_pixels, 0.0),
+                    mask=~finite_sample_mask,
                 ),
                 axis=0,
             ),

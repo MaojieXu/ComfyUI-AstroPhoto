@@ -3,12 +3,14 @@
 from dataclasses import dataclass
 from math import isfinite
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Literal, TypedDict, cast
 
 from .locales import LocalizedTextValue
 from .ports import NodeInputPort
 
-type NodeResourceControlKind = Literal["matrix-source", "file-source", "folder-source", "member", "members", "image-catalog", "folder-catalog"]
+type NodeResourceControlKind = Literal[
+    "matrix-source", "file-source", "folder-source", "member", "members", "image-catalog", "folder-catalog"
+]
 type RectangleGeometryValue = tuple[int, int, int, int]
 type SamplingPointValues = tuple[tuple[int, int], ...]
 
@@ -65,27 +67,12 @@ class NodeParameterDescriptor[T]:
             parameter_description_text: Direct bilingual description for declarations without resources.
             localized_help_record: Software-owned localized parameter help.
         """
-        (
-            resolved_parameter_label,
-            resolved_parameter_summary,
-            resolved_parameter_description,
-            resolved_parameter_tips,
-            _,
-        ) = _resolve_localized_help(
-            localized_help_record,
-            parameter_display_label,
-            parameter_description_text,
-            (),
-        )
         return NodeParameterDescriptor(
             declared_parameter_identifier,
-            resolved_parameter_label,
-            None,
-            parameter_description_text=resolved_parameter_description,
+            default_parameter_value=None,
             geometry_selection_kind="rect",
             relative_input_port=relative_input_port,
-            parameter_summary_text=resolved_parameter_summary,
-            parameter_tip_texts=resolved_parameter_tips,
+            **_resolve_localized_help(localized_help_record, parameter_display_label, parameter_description_text),
         )
 
     @staticmethod
@@ -106,27 +93,12 @@ class NodeParameterDescriptor[T]:
             parameter_description_text: Direct bilingual description for declarations without resources.
             localized_help_record: Software-owned localized parameter help.
         """
-        (
-            resolved_parameter_label,
-            resolved_parameter_summary,
-            resolved_parameter_description,
-            resolved_parameter_tips,
-            _,
-        ) = _resolve_localized_help(
-            localized_help_record,
-            parameter_display_label,
-            parameter_description_text,
-            (),
-        )
         return NodeParameterDescriptor(
             declared_parameter_identifier,
-            resolved_parameter_label,
-            None,
-            parameter_description_text=resolved_parameter_description,
+            default_parameter_value=None,
             geometry_selection_kind="points",
             relative_input_port=relative_input_port,
-            parameter_summary_text=resolved_parameter_summary,
-            parameter_tip_texts=resolved_parameter_tips,
+            **_resolve_localized_help(localized_help_record, parameter_display_label, parameter_description_text),
         )
 
     @staticmethod
@@ -147,27 +119,12 @@ class NodeParameterDescriptor[T]:
             parameter_description_text: Direct bilingual description for declarations without resources.
             localized_help_record: Software-owned localized parameter help.
         """
-        (
-            resolved_parameter_label,
-            resolved_parameter_summary,
-            resolved_parameter_description,
-            resolved_parameter_tips,
-            _,
-        ) = _resolve_localized_help(
-            localized_help_record,
-            parameter_display_label,
-            parameter_description_text,
-            (),
-        )
         return NodeParameterDescriptor(
             declared_parameter_identifier,
-            resolved_parameter_label,
-            None,
-            parameter_description_text=resolved_parameter_description,
+            default_parameter_value=None,
             geometry_selection_kind="regions",
             relative_input_port=relative_input_port,
-            parameter_summary_text=resolved_parameter_summary,
-            parameter_tip_texts=resolved_parameter_tips,
+            **_resolve_localized_help(localized_help_record, parameter_display_label, parameter_description_text),
         )
 
     @staticmethod
@@ -196,28 +153,13 @@ class NodeParameterDescriptor[T]:
         """
         if type(default_parameter_value) is not int:
             raise ValueError(declared_parameter_identifier)
-        (
-            resolved_parameter_label,
-            resolved_parameter_summary,
-            resolved_parameter_description,
-            resolved_parameter_tips,
-            _,
-        ) = _resolve_localized_help(
-            localized_help_record,
-            parameter_display_label,
-            parameter_description_text,
-            (),
-        )
         return NodeParameterDescriptor(
             declared_parameter_identifier,
-            resolved_parameter_label,
-            default_parameter_value,
-            minimum_allowed_value,
-            maximum_allowed_value,
-            parameter_step_increment,
-            parameter_description_text=resolved_parameter_description,
-            parameter_summary_text=resolved_parameter_summary,
-            parameter_tip_texts=resolved_parameter_tips,
+            default_parameter_value=default_parameter_value,
+            minimum_allowed_value=minimum_allowed_value,
+            maximum_allowed_value=maximum_allowed_value,
+            parameter_step_increment=parameter_step_increment,
+            **_resolve_localized_help(localized_help_record, parameter_display_label, parameter_description_text),
         )
 
     @staticmethod
@@ -240,25 +182,10 @@ class NodeParameterDescriptor[T]:
         """
         if type(is_default_parameter_value) is not bool:
             raise ValueError(declared_parameter_identifier)
-        (
-            resolved_parameter_label,
-            resolved_parameter_summary,
-            resolved_parameter_description,
-            resolved_parameter_tips,
-            _,
-        ) = _resolve_localized_help(
-            localized_help_record,
-            parameter_display_label,
-            parameter_description_text,
-            (),
-        )
         return NodeParameterDescriptor(
             declared_parameter_identifier,
-            resolved_parameter_label,
-            is_default_parameter_value,
-            parameter_description_text=resolved_parameter_description,
-            parameter_summary_text=resolved_parameter_summary,
-            parameter_tip_texts=resolved_parameter_tips,
+            default_parameter_value=is_default_parameter_value,
+            **_resolve_localized_help(localized_help_record, parameter_display_label, parameter_description_text),
         )
 
     @staticmethod
@@ -281,27 +208,11 @@ class NodeParameterDescriptor[T]:
             parameter_description_text: Direct bilingual description used without resources.
             localized_help_record: Software-owned localized parameter help.
         """
-        (
-            resolved_parameter_label,
-            resolved_parameter_summary,
-            resolved_parameter_description,
-            resolved_parameter_tips,
-            resolved_parameter_option_labels,
-        ) = _resolve_localized_help(
-            localized_help_record,
-            parameter_display_label,
-            parameter_description_text,
-            choice_option_values,
-        )
         return NodeParameterDescriptor(
             declared_parameter_identifier,
-            resolved_parameter_label,
-            default_parameter_value,
+            default_parameter_value=default_parameter_value,
             choice_option_values=choice_option_values,
-            parameter_description_text=resolved_parameter_description,
-            parameter_summary_text=resolved_parameter_summary,
-            parameter_tip_texts=resolved_parameter_tips,
-            option_display_labels=resolved_parameter_option_labels,
+            **_resolve_localized_help(localized_help_record, parameter_display_label, parameter_description_text, choice_option_values),
         )
 
     @staticmethod
@@ -330,28 +241,14 @@ class NodeParameterDescriptor[T]:
         """
         if type(default_parameter_value) not in (int, float):
             raise ValueError(declared_parameter_identifier)
-        (
-            resolved_parameter_label,
-            resolved_parameter_summary,
-            resolved_parameter_description,
-            resolved_parameter_tips,
-            _,
-        ) = _resolve_localized_help(
-            localized_help_record,
-            parameter_display_label,
-            parameter_description_text,
-            (),
-        )
+        localized_parameter_fields = _resolve_localized_help(localized_help_record, parameter_display_label, parameter_description_text)
         return NodeParameterDescriptor(
             declared_parameter_identifier,
-            resolved_parameter_label,
-            float(default_parameter_value),
-            minimum_allowed_value,
-            maximum_allowed_value,
-            parameter_step_increment,
-            parameter_description_text=resolved_parameter_description,
-            parameter_summary_text=resolved_parameter_summary,
-            parameter_tip_texts=resolved_parameter_tips,
+            default_parameter_value=float(default_parameter_value),
+            minimum_allowed_value=minimum_allowed_value,
+            maximum_allowed_value=maximum_allowed_value,
+            parameter_step_increment=parameter_step_increment,
+            **localized_parameter_fields,
         )
 
     def __post_init__(self) -> None:
@@ -369,9 +266,8 @@ class NodeParameterDescriptor[T]:
         elif self.relative_input_port is not None:
             raise ValueError(f"Unexpected geometry reference for {self.declared_parameter_identifier}")
         elif isinstance(self.default_parameter_value, str):
-            if (
-                self.default_parameter_value not in self.choice_option_values
-                or len(set(self.choice_option_values)) != len(self.choice_option_values)
+            if self.default_parameter_value not in self.choice_option_values or len(set(self.choice_option_values)) != len(
+                self.choice_option_values
             ):
                 raise ValueError(self.declared_parameter_identifier)
         elif type(self.default_parameter_value) in (int, float):
@@ -390,7 +286,11 @@ class NodeParameterDescriptor[T]:
             declared_numeric_value,
         )
         if (
-            not all(isfinite(x) for x in numeric_parameter_values if x is not None)
+            not all(
+                isfinite(numeric_constraint_value)
+                for numeric_constraint_value in numeric_parameter_values
+                if numeric_constraint_value is not None
+            )
             or (self.minimum_allowed_value is not None and self.minimum_allowed_value > declared_numeric_value)
             or (self.maximum_allowed_value is not None and self.maximum_allowed_value < declared_numeric_value)
             or (self.parameter_step_increment is not None and self.parameter_step_increment <= 0)
@@ -398,13 +298,23 @@ class NodeParameterDescriptor[T]:
             raise ValueError(self.declared_parameter_identifier)
 
 
+class _ParameterHelpFields(TypedDict):
+    """Map bilingual help directly to parameter descriptor constructor fields."""
+
+    parameter_display_label: LocalizedTextValue
+    parameter_summary_text: LocalizedTextValue | None
+    parameter_description_text: LocalizedTextValue | None
+    parameter_tip_texts: tuple[LocalizedTextValue, ...]
+    option_display_labels: tuple[LocalizedTextValue, ...]
+
+
 def _resolve_localized_help(
     localized_help_record: Any | None,
     declared_parameter_label: LocalizedTextValue | None,
     declared_parameter_description: LocalizedTextValue | None,
-    declared_parameter_options: tuple[str, ...],
-) -> tuple[LocalizedTextValue, LocalizedTextValue | None, LocalizedTextValue | None, tuple[LocalizedTextValue, ...], tuple[LocalizedTextValue, ...]]:
-    """Resolve optional localized help while retaining direct Text declarations.
+    declared_parameter_options: tuple[str, ...] = (),
+) -> _ParameterHelpFields:
+    """Resolve optional localized help while retaining direct bilingual declarations.
 
     Args:
         localized_help_record: Software-owned localized parameter help.
@@ -418,7 +328,13 @@ def _resolve_localized_help(
     if localized_help_record is None:
         if declared_parameter_label is None:
             raise ValueError("Parameter requires a label or localized help record")
-        return declared_parameter_label, None, declared_parameter_description, (), ()
+        return _ParameterHelpFields(
+            parameter_display_label=declared_parameter_label,
+            parameter_summary_text=None,
+            parameter_description_text=declared_parameter_description,
+            parameter_tip_texts=(),
+            option_display_labels=(),
+        )
     localized_parameter_label = _read_optional_localized_field(localized_help_record, "label")
     if localized_parameter_label is None:
         raise ValueError("Localized parameter help requires a label")
@@ -429,12 +345,12 @@ def _resolve_localized_help(
         localized_help_record,
         declared_parameter_options,
     )
-    return (
-        declared_parameter_label or localized_parameter_label,
-        localized_parameter_summary,
-        declared_parameter_description or localized_parameter_description,
-        localized_parameter_tips,
-        localized_parameter_option_labels,
+    return _ParameterHelpFields(
+        parameter_display_label=declared_parameter_label or localized_parameter_label,
+        parameter_summary_text=localized_parameter_summary,
+        parameter_description_text=declared_parameter_description or localized_parameter_description,
+        parameter_tip_texts=localized_parameter_tips,
+        option_display_labels=localized_parameter_option_labels,
     )
 
 

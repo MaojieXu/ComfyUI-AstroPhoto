@@ -33,8 +33,8 @@ def test_invalid_json_payload_reports_safe_reason(encoded_json_payload, expected
     }
 
 
-def test_empty_body_is_distinct_from_an_explicit_object():
-    """Treat optional empty bodies separately from explicit empty objects."""
+def test_optional_empty_body_and_explicit_empty_object_decode_to_empty_mapping():
+    """Decode both forms to an empty mapping and reject a blank required body."""
     assert decode_json_body(b"", is_body_required=False) == decode_json_body(b"{}", is_body_required=True) == {}
     with pytest.raises(AstroPhotoError):
         decode_json_body(b" ", is_body_required=True)
@@ -42,9 +42,9 @@ def test_empty_body_is_distinct_from_an_explicit_object():
 
 def test_path_and_query_conversion_do_not_relax_json_types():
     """Keep strict JSON types after converting path and query text to integers."""
-    identifying_number_text = "12"
+    path_resource_id_text = "12"
     raw_http_request_data = HttpRequestData(
-        {"id": identifying_number_text},
+        {"id": path_resource_id_text},
         (("query_page_count", "3"),),
         b'{"sample_integer_value":2}',
     )

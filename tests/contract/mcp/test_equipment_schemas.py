@@ -18,7 +18,7 @@ def validate_encoded_projection(output_model_type, expected_output_payload):
         output_model_type: Public output model type being projected.
         expected_output_payload: Complete expected serialized payload.
     """
-    validated_output_payload = output_model_type.model_validate(
+    validated_output_model = output_model_type.model_validate(
         {
             **expected_output_payload,
             "name_key": "internal",
@@ -26,7 +26,7 @@ def validate_encoded_projection(output_model_type, expected_output_payload):
         }
     )
     assert (
-        validated_output_payload.model_dump(
+        validated_output_model.model_dump(
             mode="json",
             by_alias=True,
             warnings="error",
@@ -34,7 +34,7 @@ def validate_encoded_projection(output_model_type, expected_output_payload):
         == expected_output_payload
     )
     response_status_code, encoded_response_body = encode_json_result(
-        validated_output_payload,
+        validated_output_model,
         TypeAdapter(output_model_type),
         200,
         "request",
@@ -47,7 +47,7 @@ def validate_encoded_projection(output_model_type, expected_output_payload):
 
 
 def test_required_nulls_and_empty_specifications_survive_both_encoders():
-    captured_timestamp_utc = "2026-12-18T09:00:00.000000Z"
+    equipment_record_timestamp_utc = "2026-12-18T09:00:00.000000Z"
     validate_encoded_projection(
         EquipmentProfileDetailRecord,
         {
@@ -58,8 +58,8 @@ def test_required_nulls_and_empty_specifications_survive_both_encoders():
             "notes": None,
             "status": "active",
             "row_version": 1,
-            "created_at_utc": captured_timestamp_utc,
-            "updated_at_utc": captured_timestamp_utc,
+            "created_at_utc": equipment_record_timestamp_utc,
+            "updated_at_utc": equipment_record_timestamp_utc,
             "specifications": {},
             "type_change_allowed": True,
             "has_capture_references": False,

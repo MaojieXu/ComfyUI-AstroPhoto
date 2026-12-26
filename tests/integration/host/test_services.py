@@ -210,7 +210,7 @@ def test_failed_service_construction_releases_root(host_application_factory):
     async def run_failed_service_scenario():
         """Verify that failed assembly leaves the root available to a later owner."""
 
-        def report_service_construction_failure(
+        def raise_service_construction_error(
             database_transaction_manager,
             library_storage_layout,
         ):
@@ -224,7 +224,7 @@ def test_failed_service_construction_releases_root(host_application_factory):
             assert library_storage_layout is host_application_instance.library_storage_manager.library_storage_layout
             raise ValueError("invalid service")
 
-        host_application_instance = host_application_factory(library_services_factory=report_service_construction_failure)
+        host_application_instance = host_application_factory(library_services_factory=raise_service_construction_error)
         await host_application_instance.start_application_lifecycle()
         try:
             assert host_application_instance.library_storage_manager.read_library_storage_snapshot() == (
@@ -263,7 +263,7 @@ def test_startup_continues_after_one_expired_upload_cannot_be_removed(
                     is first_application_instance.library_storage_manager.library_storage_layout
                 )
                 skipped_upload_path, expired_upload_path = (
-                    media_upload_module.resolve_upload_path(
+                    media_upload_module.prepare_upload_path(
                         media_library_runtime.managed_media_paths,
                         str(uuid4()),
                     )
@@ -360,13 +360,13 @@ def test_startup_continues_after_one_expired_upload_cannot_be_removed(
     asyncio.run(run_upload_cleanup_scenario())
 
 
-@pytest.mark.parametrize("failing_stage_operation", ["db", "log", "lock"])
+@pytest.mark.parametrize("failing_release_stage_name", ["db", "log", "lock"])
 def test_cleanup_failure_retains_lock_and_retries_remaining_steps(
     host_application_factory,
     tmp_path,
     monkeypatch,
     capsys,
-    failing_stage_operation,
+    failing_release_stage_name,
 ):
     async def run_staged_cleanup_scenario():
         """Verify a cleanup stage failure retains the root lock for retry."""
@@ -411,7 +411,7 @@ def test_cleanup_failure_retains_lock_and_retries_remaining_steps(
                         **release_keyword_arguments,
                     )
                 recorded_release_events.append(release_stage_name)
-                if release_stage_name == failing_stage_operation and recorded_release_events.count(release_stage_name) == 1:
+                if release_stage_name == failing_release_stage_name and recorded_release_events.count(release_stage_name) == 1:
                     raise OSError("busy")
                 return original_release_method(
                     managed_resource_instance,
@@ -439,7 +439,7 @@ def test_cleanup_failure_retains_lock_and_retries_remaining_steps(
             "db": "close_database",
             "log": "close_session",
             "lock": "release_root",
-        }[failing_stage_operation] in fallback_diagnostic_text
+        }[failing_release_stage_name] in fallback_diagnostic_text
         assert host_application_instance.application_runtime_context.application_runtime_identifier in fallback_diagnostic_text and str(tmp_path) not in fallback_diagnostic_text
         assert host_application_instance.library_storage_manager.library_lifecycle_status == "closing"
         with pytest.raises(Timeout):
@@ -452,8 +452,8 @@ def test_cleanup_failure_retains_lock_and_retries_remaining_steps(
         expected_release_stage_names = ["db", "log", "lock"]
         assert (
             recorded_release_events
-            == expected_release_stage_names[: expected_release_stage_names.index(failing_stage_operation) + 1]
-            + expected_release_stage_names[expected_release_stage_names.index(failing_stage_operation) :]
+            == expected_release_stage_names[: expected_release_stage_names.index(failing_release_stage_name) + 1]
+            + expected_release_stage_names[expected_release_stage_names.index(failing_release_stage_name) :]
         )
         with FileLock(
             host_application_instance.library_storage_manager.library_storage_layout.library_lock_path,
@@ -477,7 +477,7 @@ def test_log_stream_error_only_delays_unlock_if_handle_remains_open(
         session_log_stream = host_application_instance._runtime_log_handler._session_log_stream
         original_stream_close_method = session_log_stream.close
 
-        def report_stream_close_error():
+        def raise_stream_close_error():
             """Close the log stream when configured, then raise a stream error."""
             if is_stream_closed_before_error:
                 original_stream_close_method()
@@ -486,7 +486,7 @@ def test_log_stream_error_only_delays_unlock_if_handle_remains_open(
         with patch.object(
             session_log_stream,
             "close",
-            side_effect=report_stream_close_error,
+            side_effect=raise_stream_close_error,
         ):
             if is_stream_closed_before_error:
                 await host_application_instance.close_application_lifecycle()

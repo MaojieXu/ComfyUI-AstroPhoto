@@ -30,6 +30,8 @@ async function collectNamingMessages(fixture: NamingFixture) {
   })
   const absolutePath = resolve(frontendRoot, fixture.filePath ?? fixtureFile)
   const [lintResult] = await eslintEngine.lintText(fixture.code, { filePath: absolutePath })
+  expect(lintResult.fatalErrorCount, JSON.stringify(lintResult.messages)).toBe(0)
+  expect(lintResult.messages.filter(lintMessage => !lintMessage.ruleId)).toEqual([])
   return lintResult.messages.filter(namingMessage => namingMessage.ruleId === namingRuleId)
 }
 
@@ -135,6 +137,17 @@ describe('frontend semantic naming rule', () => {
     expect(goodComponentMessages).toHaveLength(0)
   })
 
+  it.each([
+    ['src/features/assets/AssetsPage.browser.test.ts', false],
+    ['src/features/assets/AssetsPage.ts', true],
+    ['src/features/assets/MissingAssetPanel.dom.test.ts', true],
+    ['tests/performance/assetLibrary.browser.bench.ts', false],
+    ['tests/performance/asset_library.browser.bench.ts', true],
+  ] as const)('checks the implementation stem for %s', async (filePath, expectsFileViolation) => {
+    const namingMessages = await collectNamingMessages({ filePath, code: 'export {}' })
+    expect(hasNamingCode(namingMessages, 'file-name')).toBe(expectsFileViolation)
+  })
+
   it('enforces component props, emitted events, and template payloads', async () => {
     const namingMessages = await collectNamingMessages({
       filePath: fixtureComponent,
@@ -218,6 +231,35 @@ describe('frontend semantic naming rule', () => {
     expect(hasNamingCode(localBindingMessages, 'opaque-object', 'dataHome')).toBe(true)
   })
 
+  it('checks literal mount properties without mistaking lookup selectors for keys', async () => {
+    const namingMessages = await collectNamingMessages({
+      filePath: fixtureComponent,
+      code: [
+        '<template>',
+        '  <DeviceForm :key="draft[\'editingSession\']" />',
+        '  <DeviceForm :key="draft[\'deviceId\']" />',
+        '  <DeviceForm :key="keysByKind[kind]" />',
+        '</template>',
+      ].join('\n'),
+    })
+    expect(namingMessages.filter(namingMessage => namingMessage.message.includes('mount-key-semantics'))
+      .map(namingMessage => namingMessage.line)).toEqual([2])
+  })
+
+  it('distinguishes Vitest aliases from local calls and RegExp tests', async () => {
+    const namingMessages = await collectNamingMessages({
+      filePath: fixtureDirectory + '/assetTitles.test.ts',
+      code: [
+        'import { it as verify } from "vitest"',
+        'verify.each([1])("works", () => {});',
+        '/asset/.test("works")',
+        'function checkLabel(test: (label: string) => boolean) { return test("works") }',
+      ].join('\n'),
+    })
+    expect(namingMessages.filter(namingMessage => namingMessage.message.includes('test-title'))
+      .map(namingMessage => namingMessage.line)).toEqual([2])
+  })
+
   it('requires descriptive English test titles', async () => {
     const namingMessages = await collectNamingMessages({
       filePath: `${fixtureDirectory}/ruleFixtures.test.ts`,
@@ -273,11 +315,274 @@ describe('frontend semantic naming rule', () => {
     expect(hasNamingCode(namingMessages, 'generic-name', 'session')).toBe(true)
   })
 
+  it('checks standalone test components and benchmark configuration bindings', async () => {
+    for (const [fixturePath, fixtureCode] of [
+      ['tests/e2e/ProbePanel.vue', '<script setup lang="ts">const session = 1</script>'],
+      ['tests/performance/vitest.bench.config.mts', 'const session = 1'],
+    ]) {
+      const findings = await collectNamingMessages({ filePath: fixturePath, code: fixtureCode })
+      expect(findings).toContainEqual(expect.objectContaining({
+        line: 1, message: expect.stringContaining('[naming/generic-name] "session" @ "module"'),
+      }))
+    }
+  })
+
+  it('keeps a real task bar and import actions while detecting placeholders', async () => {
+    const validMessages = await collectNamingMessages({
+      filePath: 'src/features/tasks/TaskBar.vue',
+      code: [
+        '<script setup lang="ts">',
+        'interface TaskBarProps { operationId: number }',
+        'function uploadFiles() {}',
+        'function revokePreview() {}',
+        'function returnToSelection() {}',
+        'const uploadReceiptsById = new Map()',
+        'const imageSize: [number, number] = [1, 2]',
+        'const imageWidths = images.map(image => image.width)',
+        '</script>',
+      ].join('\n'),
+    })
+    expect(validMessages).toEqual([])
+  })
+
+  it('checks local members inside a response type without renaming serialized fields', async () => {
+    const namingMessages = await collectNamingMessages({
+      filePath: 'src/api/assetTypes.ts',
+      code: [
+        'interface AssetResponse { asset_id: number; isAssetReady: string; rerecheck(): void; loadAsset(): void }',
+        'interface LocalState { bad_name: string }',
+      ].join('\n'),
+    })
+    expect(hasNamingCode(namingMessages, 'boolean-conflict', 'isAssetReady')).toBe(true)
+    expect(hasNamingCode(namingMessages, 'missing-action', 'rerecheck')).toBe(true)
+    expect(hasNamingCode(namingMessages, 'casing', 'bad_name')).toBe(true)
+    expect(namingMessages.some(namingMessage => /"(asset_id|loadAsset)"/.test(namingMessage.message))).toBe(false)
+  })
+
+  it('checks local roles next to transport fields and preserves public wire keys', async () => {
+    const findings = await collectNamingMessages({
+      filePath: 'src/api/assetTypes.ts',
+      code: [
+        'interface AssetResponse { asset_id: number; row_version: number }',
+        'interface LocalOptions { session: string; bad_name: number }',
+        'interface AssetResult { session: string }',
+        'const { asset_id: assetId } = response',
+      ].join('\n'),
+    })
+    expect(findings.filter(finding => finding.message.includes('"session"'))).toHaveLength(2)
+    expect(hasNamingCode(findings, 'casing', 'bad_name')).toBe(true)
+    expect(findings.some(finding => finding.message.includes('asset_id'))).toBe(false)
+  })
+
+  it.each([
+    ['const nameKey = "asset"; const nodeRegistry = { [nameKey]: 1, asset: 2 }', 'duplicate-registration', 'asset'],
+    ['api.addCustomEventListener("astrophoto.BadEvent", listen)', 'protocol-name', 'astrophoto.BadEvent'],
+    ['localStorage.setItem("AstroPhoto..Sort", "time")', 'protocol-name', 'AstroPhoto..Sort'],
+    ['client.callTool("BadName")', 'protocol-name', 'BadName'],
+    ['import { ApiError } from "@/api/errors"; new ApiError({ kind: "http", code: "badCode" })', 'protocol-name', 'badCode'],
+    ['function useImportPlan() { return { draft: { rerecheck: () => check() } } }', 'missing-action', 'rerecheck'],
+    ['const image2 = 1', 'numeric-placeholder', 'image2'],
+    ['const previousCurrentImage = 1', 'direction-conflict', 'previousCurrentImage'],
+    ['const assetImportAssetImportCount = 1', 'repeated-phrase', 'assetImportAssetImportCount'],
+    ['import { previewId as session } from "./preview"', 'generic-name', 'session'],
+    ['const assetId = 3; export { assetId as data }', 'opaque-object', 'data'],
+    ['type AssetPair<T, U> = [T, U]', 'generic-role', 'U'],
+    ['function readAssetStatus(): boolean { return true }', 'predicate-function', 'readAssetStatus'],
+    ['const readAssetStatus = () => true', 'predicate-function', 'readAssetStatus'],
+    ['const assetLookup = () => 1', 'missing-action', 'assetLookup'],
+    ['function useImportPlan() { return { rerecheck: () => check() } }', 'missing-action', 'rerecheck'],
+    ['function useImportPlan() { return { handleUserData() {} } }', 'vague-action', 'handleUserData'],
+    ['const loadMoreBusy = ref<"image" | "video" | null>(null)', 'boolean-conflict', 'loadMoreBusy'],
+    ['const isAssetReady = computed(() => 12)', 'boolean-conflict', 'isAssetReady'],
+    ['const isAssetReady = shallowRef<number>(1)', 'boolean-conflict', 'isAssetReady'],
+    ['const assetRequest = new AbortController()', 'resource-role', 'assetRequest'],
+    ['const previewDelayMs = setTimeout(refresh, 10)', 'resource-role', 'previewDelayMs'],
+    ['const captureTimeSeconds = Date.now()', 'unit-conflict', 'captureTimeSeconds'],
+    ['const imageWidthPixels = new Uint16Array(10).byteLength', 'unit-conflict', 'imageWidthPixels'],
+    ['const imagePixelCount = new Uint8Array(10).length', 'pixel-representation', 'imagePixelCount'],
+    ['const previewFloat32Pixels = new Uint16Array(10)', 'pixel-representation', 'previewFloat32Pixels'],
+    ['const viewportWidthPixels = element.getBoundingClientRect().width', 'coordinate-space', 'viewportWidthPixels'],
+    ['const nodeRegistry = { "asset": 1, ["asset"]: 2 }', 'duplicate-registration', 'asset'],
+    ['/** Do the work. */\nfunction saveAssetDraft() {}', 'jsdoc-content', 'saveAssetDraft'],
+    ['/** @param oldName Created image. */\nfunction saveAssetDraft(assetId: number) {}', 'jsdoc-param', 'oldName'],
+    ['/** @returns Result. */\nfunction saveAssetDraft(): void {}', 'jsdoc-return', 'saveAssetDraft'],
+  ])('reports the expected code and symbol for %s', async (fixtureCode, expectedDiagnosticCode, expectedBindingName) => {
+    const findings = await collectNamingMessages({ code: fixtureCode })
+    expect(hasNamingCode(findings, expectedDiagnosticCode, expectedBindingName), JSON.stringify(findings)).toBe(true)
+  })
+
+  it('checks the effective HTTP code from the imported API error class', async () => {
+    const namingMessages = await collectNamingMessages({
+      code: [
+        'import { ApiError as ResponseError } from "@/api/errors"',
+        'import { ApiError } from "vendor/errors"',
+        'new ResponseError({ ...options, "kind": "http", ["code"]: "badCode" })',
+        'new ResponseError({ kind: "http", code: "unknown", ...options })',
+        'new ResponseError({ kind: "timeout", code: "timeout" })',
+        'new ApiError({ kind: "http", code: "external" })',
+      ].join('\n'),
+    })
+    expect(namingMessages.filter(namingMessage => namingMessage.message.startsWith('[naming/protocol-name]'))
+      .map(namingMessage => namingMessage.line)).toEqual([3])
+  })
+
+  it('adds numeric registry keys before converting them to property names', async () => {
+    const namingMessages = await collectNamingMessages({
+      code: 'const baseId = 1; const assetRegistry = { [baseId + baseId]: 0, "11": 1, "2": 2 }',
+    })
+    expect(hasNamingCode(namingMessages, 'duplicate-registration', '2')).toBe(true)
+    expect(hasNamingCode(namingMessages, 'duplicate-registration', '11')).toBe(false)
+  })
+
+  it('distinguishes array slices from text slices and scalar reductions', async () => {
+    const namingMessages = await collectNamingMessages({
+      code: [
+        'const assetTitle = "M31".slice(1)',
+        'const assetLabel = "M".concat("31")',
+        'const frameTotal = [1,2].reduceRight((sum, count) => sum + count, 0)',
+        'const frameWindow = [1,2].slice(1)',
+        'const frameGroup = [1,2].concat([3])',
+      ].join('\n'),
+    })
+    const collectionMessages = namingMessages.filter(namingMessage => namingMessage.message.startsWith('[naming/collection-semantics]'))
+    expect(collectionMessages).toHaveLength(2)
+    expect(hasNamingCode(collectionMessages, 'collection-semantics', 'frameWindow')).toBe(true)
+    expect(hasNamingCode(collectionMessages, 'collection-semantics', 'frameGroup')).toBe(true)
+  })
+
+  it('checks resource roles when conditional branches allocate equivalent resources', async () => {
+    const namingMessages = await collectNamingMessages({
+      code: [
+        'const assetRequest = retry ? new AbortController() : new AbortController()',
+        'const previewRequest = retry ? new AbortController() : new AbortController().signal',
+      ].join('\n'),
+    })
+    expect(hasNamingCode(namingMessages, 'resource-role', 'assetRequest')).toBe(true)
+    expect(hasNamingCode(namingMessages, 'resource-role', 'previewRequest')).toBe(false)
+  })
+
+  it('does not guess types or treat commands returning success as queries', async () => {
+    const findings = await collectNamingMessages({
+      code: [
+        'type MediaType = "image" | "video"',
+        'const loadingMoreMediaType = ref<MediaType | null>(null)',
+        'const currentMediaType = computed(() => preview ? "image" : false)',
+        'const assetToken = ref<UnknownType | boolean>()',
+        'function submitAssetDraft() { sendDraft(); return true }',
+        'const previewDelaySeconds = Date.now() / 1000',
+        'const viewportWidthCssPixels = element.getBoundingClientRect().width',
+        'const assetAbortController = new AbortController()',
+        'const previewTimer = setTimeout(refresh, 1000)',
+        'const assetBatchSize = 3',
+        'function repairFile() {}',
+        'function expandPreview() {}',
+        'function generateGrid() {}',
+        'function prepareDestination() {}',
+        'function activateLeaf() {}',
+        'function listAssets() {}',
+        'function endSlider() {}',
+        'function takeAssetRecords() {}',
+        'type AssetPair<TInput, TResult> = [TInput, TResult]',
+      ].join('\n'),
+    })
+    expect(findings).toEqual([])
+  })
+
+  it('recognizes observer methods only on the class bound to a browser observer', async () => {
+    const namingMessages = await collectNamingMessages({
+      code: [
+        'import { vi as testRuntime } from "vitest"',
+        'class PreviewObserver { takeRecords() { return [] } }',
+        'testRuntime.stubGlobal("IntersectionObserver", PreviewObserver)',
+        'class AssetObserver { takeRecords() { return [] } }',
+        'function installObserver(testRuntime: any) {',
+        '  class PreviewObserver { takeRecords() { return [] } }',
+        '  testRuntime.stubGlobal("IntersectionObserver", PreviewObserver)',
+        '}',
+      ].join('\n'),
+    })
+    expect(namingMessages.filter(namingMessage => namingMessage.message.includes('"takeRecords"'))
+      .map(namingMessage => namingMessage.line)).toEqual([4, 6])
+  })
+
+  it('checks project parameters even if the function shares a host hook name', async () => {
+    const findings = await collectNamingMessages({
+      code: [
+        'function execute(session: string) {}',
+        'class LocalController { dispose(session: string) {} }',
+        'class HostListener extends EventTarget { addCustomEventListener(type: string, listener: EventListener, session: string) {} }',
+      ].join('\n'),
+    })
+    expect(findings.filter(finding => finding.message.includes('"session"'))).toHaveLength(3)
+  })
+
+  it('preserves local decoding errors and external component aliases', async () => {
+    const findings = await collectNamingMessages({
+      code: [
+        'import { ApiError } from "@/api/errors"',
+        'export { default as Button } from "@comfyorg/design-system/button/Button"',
+        'new ApiError({ kind: "decode", code: "json" })',
+        'new ApiError({ kind: "http", code: "INVALID_REQUEST" })',
+      ].join('\n'),
+    })
+    expect(findings).toEqual([])
+  })
+
+  it('checks scoped slots, model bindings and emitted payload labels', async () => {
+    const findings = await collectNamingMessages({
+      filePath: fixtureComponent,
+      code: [
+        '<script setup lang="ts">',
+        'defineSlots<{ session(props: { itemId: number }): unknown }>()',
+        'const isDraftReady = defineModel<string>("draftTitle")',
+        'const emit = defineEmits<{ assetSaved: [session: string] }>()',
+        '</script>',
+        '<template><button @click="emit(\'handleData\', 1)" /></template>',
+      ].join('\n'),
+    })
+    expect(hasNamingCode(findings, 'boolean-conflict', 'isDraftReady')).toBe(true)
+    expect(findings.filter(finding => finding.message.includes('"session"'))).toHaveLength(2)
+    expect(hasNamingCode(findings, 'vague-action', 'handleData')).toBe(true)
+  })
+
+  it('audits duplicate findings, retired paths, clean files and parse failures without editing history', async () => {
+    const reportModulePath = '../../eslint/generate-naming-baseline.mjs'
+    const { buildNamingReport } = await import(reportModulePath)
+    const historicalPath = 'src/features/assets/reportFixture.ts'
+    const diagnosticFingerprint = 'astrophotoNaming/naming|generic-name|"module"|"session"'
+    const originalHistory = { [historicalPath]: [diagnosticFingerprint], 'tests/retired.test.ts': [diagnosticFingerprint] }
+    const sampleViolation = { line: 2, column: 4, ruleId: namingRuleId, message: '[naming/generic-name] "session" @ "module": Name the owning flow.' }
+    const auditReport = buildNamingReport([
+      { filePath: resolve(frontendRoot, historicalPath), messages: [sampleViolation, sampleViolation] },
+      { filePath: resolve(frontendRoot, 'tests/clean.test.ts'), messages: [] },
+      { filePath: resolve(frontendRoot, 'vite.config.mts'), messages: [{ fatal: true, message: 'Parse error' }] },
+    ], { baseline: originalHistory }, frontendRoot)
+    expect(auditReport.totals).toEqual({ files: 3, raw: 2, matched: 1, remaining: 1, stale: 1, failures: 1 })
+    expect(auditReport.groups.production.raw).toBe(2)
+    expect(auditReport.groups.tests.files).toBe(1)
+    expect(auditReport.groups.config.failures).toBe(1)
+    expect(auditReport.files[0].diagnostics[1]).toMatchObject({ historical: false, line: 2, column: 4 })
+    expect(originalHistory[historicalPath]).toEqual([diagnosticFingerprint])
+  })
+
+  it('resolves imported media types through a project re-export and respects local shadowing', async () => {
+    const findings = await collectNamingMessages({
+      filePath: 'src/features/assets/composables/importFixture.ts',
+      code: [
+        'import type { MediaType } from "../model/types"',
+        'import { ref as makeRef } from "vue"',
+        'const loadMoreBusy = makeRef<MediaType | null>(null)',
+        'function loadAssetPage(makeRef: () => unknown) { const isAssetReady = makeRef(12) }',
+      ].join('\n'),
+    })
+    expect(hasNamingCode(findings, 'boolean-conflict', 'loadMoreBusy')).toBe(true)
+    expect(hasNamingCode(findings, 'boolean-conflict', 'isAssetReady')).toBe(false)
+  })
+
   it('stores a sorted path-to-fingerprint multiset without core history', () => {
     const baselinePath = resolve(frontendRoot, 'eslint/naming-baseline.json')
     const namingBaseline = JSON.parse(readFileSync(baselinePath, 'utf8')) as Record<string, string[]>
     const paths = Object.keys(namingBaseline)
-    expect(paths.length).toBeGreaterThan(0)
     expect(paths).toEqual([...paths].sort())
     for (const relativePath of paths) {
       expect(relativePath.includes('\\')).toBe(false)

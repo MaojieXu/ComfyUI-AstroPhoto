@@ -4,6 +4,7 @@ import errno
 
 from aiohttp import web
 
+from ..core.constants import WINDOWS_DISK_FULL_ERROR_CODE
 from ..core.errors.catalog import ApplicationErrorCategory, ApplicationErrorCode
 from ..core.errors.details import build_public_error
 from ..core.errors.exceptions import AstroPhotoError, OperationFailureEvidence
@@ -25,7 +26,6 @@ HTTP_STATUS_BY_ERROR_CODE = {
     ApplicationErrorCode.DATABASE_IDENTITY_MISMATCH: 503,
     ApplicationErrorCode.DATABASE_TARGET_EXISTS: 409,
 }
-WINDOWS_DISK_FULL_ERROR_CODE = 112
 
 
 def map_error_to_http_status(application_error_code: ApplicationErrorCode) -> int:
@@ -56,8 +56,7 @@ def classify_request_failure(operation_failure_error: Exception) -> AstroPhotoEr
     if isinstance(operation_failure_error, AstroPhotoError):
         return operation_failure_error
     if isinstance(operation_failure_error, OSError) and (
-        operation_failure_error.errno == errno.ENOSPC
-        or getattr(operation_failure_error, "winerror", None) == WINDOWS_DISK_FULL_ERROR_CODE
+        operation_failure_error.errno == errno.ENOSPC or getattr(operation_failure_error, "winerror", None) == WINDOWS_DISK_FULL_ERROR_CODE
     ):
         return AstroPhotoError(
             ApplicationErrorCode.INSUFFICIENT_DISK_SPACE,
@@ -95,8 +94,8 @@ def build_error_response(
     error_response_headers = {"Cache-Control": "no-store", "X-Request-ID": request_correlation_id}
     if is_native_route:
         error_response_headers["X-AstroPhoto-Error-Code"] = operation_failure_error.application_error_code.value
-        for header_key_name, header_suffix_text in (("stage", "Stage"), ("reason_code", "Reason")):
-            public_header_value = public_error_payload.get(header_key_name)
+        for public_error_field, header_suffix_text in (("stage", "Stage"), ("reason_code", "Reason")):
+            public_header_value = public_error_payload.get(public_error_field)
             if isinstance(public_header_value, str):
                 error_response_headers[f"X-AstroPhoto-Failure-{header_suffix_text}"] = public_header_value
     return web.json_response(

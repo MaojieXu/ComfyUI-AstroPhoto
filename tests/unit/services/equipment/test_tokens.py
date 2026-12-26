@@ -25,16 +25,16 @@ SAMPLE_DELETION_SCOPE = EquipmentDeletionScope(
     "equipment_setups",
     PRIMARY_RESOURCE_ID,
     3,
-    setup_member_ids=(OTHER_RESOURCE_ID,),
+    setup_member_ids=(PRIMARY_RESOURCE_ID, OTHER_RESOURCE_ID),
 )
-UNICODE_SEARCH_TEXT = hypothesis_text_strategies.text(
+UNICODE_SEARCH_TEXT_STRATEGY = hypothesis_text_strategies.text(
     alphabet=hypothesis_text_strategies.characters(blacklist_categories=("Cs", "Cc")),
     min_size=1,
     max_size=24,
-).filter(lambda sampled_search_text_candidate: bool(sampled_search_text_candidate.strip()))
-NON_ASCII_TOKEN_TEXT = hypothesis_text_strategies.text(
+).filter(lambda sampled_search_text: bool(sampled_search_text.strip()))
+NON_ASCII_TOKEN_TEXT_STRATEGY = hypothesis_text_strategies.text(
     alphabet=hypothesis_text_strategies.characters(blacklist_categories=("Cs", "Cc")).filter(
-        lambda sampled_token_character_value: not sampled_token_character_value.isascii()
+        lambda sampled_token_character: not sampled_token_character.isascii()
     ),
     min_size=1,
     max_size=24,
@@ -42,7 +42,7 @@ NON_ASCII_TOKEN_TEXT = hypothesis_text_strategies.text(
 
 
 @pytest.fixture(scope="module")
-def equipment_token_codec():
+def equipment_token_codec() -> EquipmentTokenCodec:
     """Create one codec bound to a fixed runtime and library instance."""
     return EquipmentTokenCodec("runtime", "instance")
 
@@ -77,17 +77,18 @@ def test_normalized_filter_and_position_are_bound_but_page_size_can_change(
         assert raised_equipment_error.value.public_error_details == {"fields": {"after": "invalid_cursor"}}
 
 
-def test_usage_cursor_binds_target_and_relation(equipment_token_codec):
+@pytest.mark.parametrize("last_usage_position", [OTHER_RESOURCE_ID, ("asset", OTHER_RESOURCE_ID)])
+def test_usage_cursor_binds_target_and_relation(equipment_token_codec, last_usage_position):
     """Bind usage cursors to their target and normalized relation scope."""
     equipment_usage_query = EquipmentUsageInput()
     assert equipment_token_codec.decode_usage_cursor(PRIMARY_RESOURCE_ID, equipment_usage_query) is None
-    usage_cursor_token = equipment_token_codec.encode_usage_cursor(PRIMARY_RESOURCE_ID, equipment_usage_query, OTHER_RESOURCE_ID)
+    usage_cursor_token = equipment_token_codec.encode_usage_cursor(PRIMARY_RESOURCE_ID, equipment_usage_query, last_usage_position)
     assert (
         equipment_token_codec.decode_usage_cursor(
             PRIMARY_RESOURCE_ID,
             EquipmentUsageInput(after=usage_cursor_token),
         )
-        == OTHER_RESOURCE_ID
+        == last_usage_position
     )
     with pytest.raises(AstroPhotoError):
         equipment_token_codec.decode_usage_cursor(OTHER_RESOURCE_ID, EquipmentUsageInput(after=usage_cursor_token))
@@ -140,6 +141,7 @@ def test_confirmation_requires_same_deletion_facts(equipment_token_codec):
         SAMPLE_DELETION_SCOPE._replace(deletion_resource_id=OTHER_RESOURCE_ID),
         SAMPLE_DELETION_SCOPE._replace(profile_row_version=4),
         SAMPLE_DELETION_SCOPE._replace(setup_member_ids=()),
+        SAMPLE_DELETION_SCOPE._replace(setup_member_ids=(OTHER_RESOURCE_ID, PRIMARY_RESOURCE_ID)),
     ):
         with pytest.raises(AstroPhotoError) as raised_equipment_error:
             equipment_token_codec.verify_deletion_confirmation(changed_deletion_scope, deletion_confirmation_token)
@@ -150,7 +152,7 @@ def test_confirmation_requires_same_deletion_facts(equipment_token_codec):
 def test_expiry_boundary_uses_monotonic_nanoseconds():
     """Keep a confirmation valid one tick before expiry and reject expiry."""
     monotonic_now_ns = 100
-    expiring_token_codec = EquipmentTokenCodec("runtime", "instance", monotonic_clock_callback=lambda: monotonic_now_ns)
+    expiring_token_codec = EquipmentTokenCodec("runtime", "instance", monotonic_ns_callback=lambda: monotonic_now_ns)
     deletion_confirmation_token = expiring_token_codec.create_deletion_confirmation(SAMPLE_DELETION_SCOPE)
     monotonic_now_ns += DELETE_CONFIRMATION_TTL_SECONDS * 1_000_000_000 - 1
     expiring_token_codec.verify_deletion_confirmation(SAMPLE_DELETION_SCOPE, deletion_confirmation_token)
@@ -170,6 +172,25 @@ def test_signed_position_rejects_malformed_target_identifier(
     assert raised_equipment_error.value.public_error_details == {"fields": {"after": "invalid_cursor"}}
 
 
+def _assert_token_rejected_without_echo(equipment_token_codec: EquipmentTokenCodec, invalid_token_text: str) -> None:
+    """Check both public error contracts without exposing the submitted token.
+
+    Args:
+        equipment_token_codec: Codec bound to the library receiving both requests.
+        invalid_token_text: Malformed or modified input tested in both roles.
+    """
+    with pytest.raises(AstroPhotoError) as rejected_cursor_error:
+        equipment_token_codec.decode_list_cursor(EquipmentListInput(after=invalid_token_text))
+    assert rejected_cursor_error.value.application_error_code is ApplicationErrorCode.EQUIPMENT_VALIDATION_FAILED
+    assert rejected_cursor_error.value.public_error_details == {"fields": {"after": "invalid_cursor"}}
+    assert invalid_token_text not in str(rejected_cursor_error.value)
+    with pytest.raises(AstroPhotoError) as rejected_confirmation_error:
+        equipment_token_codec.verify_deletion_confirmation(SAMPLE_DELETION_SCOPE, invalid_token_text)
+    assert rejected_confirmation_error.value.application_error_code is ApplicationErrorCode.EQUIPMENT_CONFLICT
+    assert rejected_confirmation_error.value.public_error_details == {"reason": "confirmation_invalid"}
+    assert invalid_token_text not in str(rejected_confirmation_error.value)
+
+
 def test_malformed_or_modified_tokens_do_not_echo_input(
     equipment_token_codec,
 ):
@@ -183,17 +204,11 @@ def test_malformed_or_modified_tokens_do_not_echo_input(
         list_cursor_token + "a",
         "0" + deletion_confirmation_token,
     ):
-        with pytest.raises(AstroPhotoError) as rejected_cursor_error:
-            equipment_token_codec.decode_list_cursor(EquipmentListInput(after=malformed_token_text))
-        assert rejected_cursor_error.value.public_error_details == {"fields": {"after": "invalid_cursor"}}
-        with pytest.raises(AstroPhotoError) as rejected_confirmation_error:
-            equipment_token_codec.verify_deletion_confirmation(SAMPLE_DELETION_SCOPE, malformed_token_text)
-        assert rejected_confirmation_error.value.public_error_details == {"reason": "confirmation_invalid"}
-        assert malformed_token_text not in str(rejected_confirmation_error.value)
+        _assert_token_rejected_without_echo(equipment_token_codec, malformed_token_text)
 
 
 @settings(max_examples=24, derandomize=True, deadline=None)
-@given(unicode_search_text=UNICODE_SEARCH_TEXT)
+@given(unicode_search_text=UNICODE_SEARCH_TEXT_STRATEGY)
 @example(unicode_search_text="Straße")
 @example(unicode_search_text="  Ωmega  ")
 @example(unicode_search_text="北落师门")
@@ -215,13 +230,7 @@ def test_unicode_list_filters_bind_normalized_cursor_scope(equipment_token_codec
 
 
 @settings(max_examples=24, derandomize=True, deadline=None)
-@given(non_ascii_token_text=NON_ASCII_TOKEN_TEXT)
+@given(non_ascii_token_text=NON_ASCII_TOKEN_TEXT_STRATEGY)
 def test_non_ascii_tokens_never_become_valid_or_echoed(equipment_token_codec, non_ascii_token_text):
     """Reject arbitrary non-ASCII token text without echoing caller input."""
-    with pytest.raises(AstroPhotoError) as rejected_cursor_error:
-        equipment_token_codec.decode_list_cursor(EquipmentListInput(after=non_ascii_token_text))
-    assert rejected_cursor_error.value.public_error_details == {"fields": {"after": "invalid_cursor"}}
-    with pytest.raises(AstroPhotoError) as rejected_confirmation_error:
-        equipment_token_codec.verify_deletion_confirmation(SAMPLE_DELETION_SCOPE, non_ascii_token_text)
-    assert rejected_confirmation_error.value.public_error_details == {"reason": "confirmation_invalid"}
-    assert non_ascii_token_text not in str(rejected_confirmation_error.value)
+    _assert_token_rejected_without_echo(equipment_token_codec, non_ascii_token_text)

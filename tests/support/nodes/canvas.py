@@ -68,12 +68,12 @@ def bind_resource_canvas_nodes(
     node_registrations_by_identifier,
     extra_registration_records=(),
 ):
-    """Bind fixture IDs to stable canvas positions and optional downstream nodes.
+    """Assign canvas node IDs to fixture node types and optional downstream nodes.
 
     Args:
         isolated_host_application: Isolated application whose canvas cache receives the fixture.
         managed_media_bundle: Media library binding used by resource execution.
-        node_registrations_by_identifier: Mapping from fixture node identifiers to registrations.
+        node_registrations_by_identifier: Mapping from node type identifiers to registrations.
         extra_registration_records: Additional downstream registrations placed after fixture nodes.
     """
     ordered_fixture_entries = tuple(
@@ -86,9 +86,9 @@ def bind_resource_canvas_nodes(
         ),
         *extra_registration_records,
     )
-    fixture_node_locations = [
-        str(fixture_location_index)
-        for fixture_location_index in range(1, len(all_fixture_entries) + 1)
+    fixture_canvas_node_ids = [
+        str(canvas_node_number)
+        for canvas_node_number in range(1, len(all_fixture_entries) + 1)
     ]
     node_cache_service = isolated_host_application.canvas_result_cache
     canvas_scope_identifier = node_cache_service.sync_canvas_cache(
@@ -96,12 +96,12 @@ def bind_resource_canvas_nodes(
             canvas="Resource Fixture",
             nodes=[
                 CanvasCacheNodeRecord(
-                    id=fixture_node_location,
+                    id=canvas_node_identifier,
                     name=resolved_registration_record.declared_node_definition.display_title_text.english_text_value,
                     type=resolved_registration_record.declared_node_definition.node_type_identifier,
                 )
-                for fixture_node_location, resolved_registration_record in zip(
-                    fixture_node_locations,
+                for canvas_node_identifier, resolved_registration_record in zip(
+                    fixture_canvas_node_ids,
                     all_fixture_entries,
                     strict=True,
                 )
@@ -109,14 +109,14 @@ def bind_resource_canvas_nodes(
         )
     ).scope_canvas_identifier
     assert canvas_scope_identifier is not None
-    canvas_positions_by_node_identifier = {
-        fixture_node_identifier: fixture_node_locations[entry_position_index]
+    canvas_node_ids_by_node_type = {
+        node_type_identifier: fixture_canvas_node_ids[entry_position_index]
         for entry_position_index, (
-            fixture_node_identifier,
+            node_type_identifier,
             _,
         ) in enumerate(ordered_fixture_entries)
     }
-    extra_node_locations = fixture_node_locations[
+    downstream_canvas_node_ids = fixture_canvas_node_ids[
         len(ordered_fixture_entries) :
     ]
 
@@ -132,7 +132,7 @@ def bind_resource_canvas_nodes(
             node_cache_service.node_result_store,
             managed_media_bundle,
             canvas_scope_identifier,
-            canvas_positions_by_node_identifier[registered_node_identifier],
+            canvas_node_ids_by_node_type[registered_node_identifier],
             resource_parameter_values,
             is_trial_execution,
             lambda: None,
@@ -143,6 +143,6 @@ def bind_resource_canvas_nodes(
         run_registered_resource,
         node_cache_service.node_result_store,
         canvas_scope_identifier,
-        canvas_positions_by_node_identifier,
-        extra_node_locations,
+        canvas_node_ids_by_node_type,
+        downstream_canvas_node_ids,
     )

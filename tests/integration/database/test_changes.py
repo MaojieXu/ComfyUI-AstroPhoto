@@ -148,12 +148,12 @@ def test_callback_failure_is_isolated_even_if_diagnostics_fail(
                 ),
             )
 
-    def report_logging_failure(logging_event_name, **logging_event_fields):
+    def raise_logging_failure(logging_event_name, **logging_event_fields):
         """Fail log emission to exercise the stderr fallback path."""
         raise OSError("logging failed")
 
     if is_logging_broken:
-        monkeypatch.setattr(database_transaction_module._database_transaction_logger, "error", report_logging_failure)
+        monkeypatch.setattr(database_transaction_module._database_transaction_logger, "error", raise_logging_failure)
     with DatabaseTransactionManager(
         application_database_endpoint,
         library_instance_id="first",

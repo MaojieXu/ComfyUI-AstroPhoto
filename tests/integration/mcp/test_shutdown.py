@@ -111,7 +111,7 @@ def test_startup_system_exit_does_not_escape(
     monkeypatch,
     mcp_listener_port,
 ):
-    async def dispatch_system_exit(
+    async def raise_startup_system_exit(
         embedded_server_instance,
         **listener_keyword_options,
     ):
@@ -128,7 +128,7 @@ def test_startup_system_exit_does_not_escape(
         monkeypatch.setattr(
             server.EmbeddedMcpServer,
             "startup",
-            dispatch_system_exit,
+            raise_startup_system_exit,
         )
         await asyncio.wait_for(
             listener_controller_fixture.retry_listener_startup(),
@@ -379,28 +379,28 @@ def test_registered_tool_cancellation_waits_for_lease_and_late_failure(tmp_path,
     async def verify_registered_tool_cancellation():
         """Verify cancellation waits for an in-flight worker and its storage lease."""
         runtime_application_settings = RuntimeAppSettings(library_root_path=tmp_path)
-        isolated_application_context = AstroPhotoApplication(
+        isolated_application_instance = AstroPhotoApplication(
             runtime_application_settings,
             is_trusted_local_host=True,
             library_services_factory=IsolatedProbeService,
         )
-        await isolated_application_context.start_application_lifecycle()
-        library_instance_identifier = isolated_application_context.library_storage_manager.library_instance_identifier
-        registered_call_tool = await server.create_mcp_server(build_probe_operation_catalog(isolated_application_context)).get_tool("call_tool")
+        await isolated_application_instance.start_application_lifecycle()
+        library_instance_identifier = isolated_application_instance.library_storage_manager.library_instance_identifier
+        registered_call_tool = await server.create_mcp_server(build_probe_operation_catalog(isolated_application_instance)).get_tool("call_tool")
         tool_execution_task = asyncio.create_task(registered_call_tool.run({"name": "probe_get"}))
         try:
             assert await asyncio.to_thread(probe_entered_event.wait, 3)
             tool_execution_task.cancel()
-            close_application_task = asyncio.create_task(isolated_application_context.close_application_lifecycle())
+            close_application_task = asyncio.create_task(isolated_application_instance.close_application_lifecycle())
             async with asyncio.timeout(3):
-                while isolated_application_context.library_storage_manager.library_instance_identifier is not None:
+                while isolated_application_instance.library_storage_manager.library_instance_identifier is not None:
                     await asyncio.sleep(0)
             assert not tool_execution_task.done()
             assert not close_application_task.done()
             assert not probe_finished_event.is_set()
             with pytest.raises(Timeout):
                 FileLock(
-                    isolated_application_context.library_storage_manager.library_storage_layout.library_lock_path,
+                    isolated_application_instance.library_storage_manager.library_storage_layout.library_lock_path,
                     timeout=0,
                 ).acquire()
         finally:
@@ -412,14 +412,14 @@ def test_registered_tool_cancellation_waits_for_lease_and_late_failure(tmp_path,
         mcp_worker_logger.error.assert_called_once()
         assert mcp_worker_logger.error.call_args.args == ("mcp.worker_failed",)
         assert str(mcp_worker_logger.error.call_args.kwargs["error"]) == "late failure"
-        reopened_application_context = AstroPhotoApplication(
+        reopened_application_instance = AstroPhotoApplication(
             runtime_application_settings,
             is_trusted_local_host=True,
         )
-        await reopened_application_context.start_application_lifecycle()
+        await reopened_application_instance.start_application_lifecycle()
         try:
-            assert reopened_application_context.library_storage_manager.library_instance_identifier == library_instance_identifier
+            assert reopened_application_instance.library_storage_manager.library_instance_identifier == library_instance_identifier
         finally:
-            await reopened_application_context.close_application_lifecycle()
+            await reopened_application_instance.close_application_lifecycle()
 
     asyncio.run(verify_registered_tool_cancellation())

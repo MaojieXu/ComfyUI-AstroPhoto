@@ -40,7 +40,7 @@ def construct_equipment_member(
     equipment_setup_identifier: int,
     equipment_record_identifier: int,
     member_role_name: str,
-    member_position_value: int = 0,
+    member_position_index: int = 0,
 ) -> EquipmentSetupLinkRecord:
     """Build one setup membership row with an explicit role and position.
 
@@ -48,13 +48,13 @@ def construct_equipment_member(
         equipment_setup_identifier: Owning setup identifier.
         equipment_record_identifier: Referenced equipment identifier.
         member_role_name: Role played by the equipment in the setup.
-        member_position_value: Zero-based position within an ordered role.
+        member_position_index: Zero-based position within an ordered role.
     """
     return EquipmentSetupLinkRecord(
         equipment_setup_id=equipment_setup_identifier,
         equipment_profile_id=equipment_record_identifier,
         equipment_setup_link_role=member_role_name,
-        equipment_setup_link_position=member_position_value,
+        equipment_setup_link_position=member_position_index,
     )
 
 
@@ -193,7 +193,7 @@ def test_invalid_profiles_are_rejected(
 
 
 @pytest.mark.parametrize(
-    ("member_role_name", "member_position_value", "should_reuse_equipment"),
+    ("member_role_name", "member_position_index", "should_reuse_equipment"),
     [
         ("camera", 1, False),
         ("primary_optics", 1, False),
@@ -206,7 +206,7 @@ def test_invalid_profiles_are_rejected(
 def test_bad_member_rolls_back_the_whole_setup(
     isolated_transaction_manager,
     member_role_name,
-    member_position_value,
+    member_position_index,
     should_reuse_equipment,
 ):
     equipment_setup_record = construct_equipment_setup("Night")
@@ -228,7 +228,7 @@ def test_bad_member_rolls_back_the_whole_setup(
                 equipment_setup_record.equipment_profile_id,
                 first_filter_record.equipment_profile_id if should_reuse_equipment else second_filter_record.equipment_profile_id,
                 member_role_name,
-                member_position_value,
+                member_position_index,
             )
         )
     with isolated_transaction_manager.open_read_session() as equipment_database_session:

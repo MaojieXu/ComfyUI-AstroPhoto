@@ -1,7 +1,5 @@
 """Database-backed Asset HTTP operations."""
 
-from functools import partial
-
 from pydantic import Field, field_validator
 
 from ...schemas.assets import (
@@ -15,24 +13,15 @@ from ...schemas.assets import (
     FrameExclusionChangeRecord,
     ManagedFilePageResponse,
 )
-from ...schemas.schema_models import IdentifierPathInput, ProtocolInputModel, ResourceIdentifierValue
-from ..dependencies import RequestStorageScope, resolve_library_services
-from ..middleware.security import BrowserTargetKind, RequestAccessPolicy
-from ..router import JsonHttpRouteDefinition
+from ...schemas.schema_models import IdentifierPathInput, ProtocolInputModel, ResourceIdentifierValue, parse_positive_decimal
+from ..dependencies import resolve_library_services
+from ..router import JsonHttpRouteDefinition, library_media_route_factory
 from .asset_queries import (
     AssetFilesQueryModel,
     AssetListQueryModel,
     AssetRelationQueryModel,
     AssetSourceQueryModel,
     StatisticsQueryModel,
-    parse_decimal_query_value,
-)
-
-assets_route_factory = partial(
-    JsonHttpRouteDefinition,
-    request_access_policy=RequestAccessPolicy.LIBRARY,
-    browser_target_kind=BrowserTargetKind.STORAGE,
-    storage_request_scope=RequestStorageScope.STORAGE,
 )
 
 
@@ -46,13 +35,13 @@ class AssetFilePathInput(ProtocolInputModel):
     @classmethod
     def parse_path_identifier(cls, encoded_path_identifier: object) -> int:
         """Parse one canonical decimal path identifier."""
-        return parse_decimal_query_value(encoded_path_identifier, "path ID")
+        return parse_positive_decimal(encoded_path_identifier, "a decimal path ID")
 
 
 def build_statistics_routes() -> list[JsonHttpRouteDefinition]:
     """Build the HTTP route serving Asset library statistics."""
     return [
-        assets_route_factory(
+        library_media_route_factory(
             http_method_name="GET",
             route_path_template="/assets/statistics",
             maximum_body_byte_count=0,
@@ -70,7 +59,7 @@ def build_query_routes() -> list[JsonHttpRouteDefinition]:
     assets_collection_path = "/assets"
     asset_item_path = assets_collection_path + "/{id}"
     return [
-        assets_route_factory(
+        library_media_route_factory(
             http_method_name="GET",
             route_path_template=assets_collection_path,
             maximum_body_byte_count=0,
@@ -80,7 +69,7 @@ def build_query_routes() -> list[JsonHttpRouteDefinition]:
                 http_request_context
             ).asset_record_service.list_asset_summaries(validated_http_input.validated_query_input),
         ),
-        assets_route_factory(
+        library_media_route_factory(
             http_method_name="GET",
             route_path_template=asset_item_path,
             maximum_body_byte_count=0,
@@ -90,7 +79,7 @@ def build_query_routes() -> list[JsonHttpRouteDefinition]:
                 http_request_context
             ).asset_record_service.read_asset_detail(validated_http_input.validated_path_input.path_resource_identifier),
         ),
-        assets_route_factory(
+        library_media_route_factory(
             http_method_name="GET",
             route_path_template=asset_item_path + "/files",
             maximum_body_byte_count=0,
@@ -110,7 +99,7 @@ def build_query_routes() -> list[JsonHttpRouteDefinition]:
 def build_frame_exclusion_routes() -> list[JsonHttpRouteDefinition]:
     """Build the HTTP route updating one frame-exclusion flag."""
     return [
-        assets_route_factory(
+        library_media_route_factory(
             http_method_name="PATCH",
             route_path_template="/assets/{id}/files/{file_id}",
             path_input_model=AssetFilePathInput,
@@ -131,7 +120,7 @@ def build_frame_exclusion_routes() -> list[JsonHttpRouteDefinition]:
 def build_edit_routes() -> list[JsonHttpRouteDefinition]:
     """Build the HTTP route updating editable Asset metadata."""
     return [
-        assets_route_factory(
+        library_media_route_factory(
             http_method_name="PATCH",
             route_path_template="/assets/{id}",
             path_input_model=IdentifierPathInput,
@@ -152,7 +141,7 @@ def build_relation_routes() -> list[JsonHttpRouteDefinition]:
     """Build HTTP routes for Asset reference and provenance pages."""
     asset_item_path = "/assets/{id}"
     return [
-        assets_route_factory(
+        library_media_route_factory(
             http_method_name="GET",
             route_path_template=asset_item_path + "/references",
             maximum_body_byte_count=0,
@@ -166,7 +155,7 @@ def build_relation_routes() -> list[JsonHttpRouteDefinition]:
                 validated_http_input.validated_query_input,
             ),
         ),
-        assets_route_factory(
+        library_media_route_factory(
             http_method_name="GET",
             route_path_template=asset_item_path + "/provenance",
             maximum_body_byte_count=0,

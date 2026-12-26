@@ -1,20 +1,23 @@
 """Measure registration errors independently of FITS serialization."""
 
+from unittest.mock import Mock
+
 import numpy
 import pytest
 from astropy.io import fits
 from scipy.ndimage import maximum_filter, rotate
 from scipy.spatial import cKDTree
+from skimage.transform import SimilarityTransform
 
 from astrophoto.nodes import NodeExecutionContext, NodePreviewComponent
 from astrophoto_software.basic_nodes.environment import BasicNodesEnvironment
-from astrophoto_software.basic_nodes.nodes.registration import star_alignment
 from astrophoto_software.basic_nodes.nodes.registration.star_alignment import (
     ALIGNED_IMAGE_OUTPUT,
     REFERENCE_IMAGE_INPUT,
     SOURCE_IMAGE_INPUT,
     STAR_ALIGNMENT_NODE_DEFINITION,
     register_image_to_reference,
+    run_star_alignment_node,
 )
 
 
@@ -24,6 +27,19 @@ def _locate_star_centers(star_field_plane):
         (maximum_filter(star_field_plane, 9) == star_field_plane)
         & (star_field_plane > 0.15)
     )
+
+
+def _assert_star_positions(aligned_star_pixels, expected_star_centers):
+    """Compare the nearest aligned peaks with the reference field in pixel units.
+
+    Args:
+        aligned_star_pixels: One aligned plane normalized to the reference gain.
+        expected_star_centers: Independent peak coordinates measured on the reference.
+    """
+    measured_star_centers = _locate_star_centers(aligned_star_pixels)
+    star_distances_pixels, _ = cKDTree(measured_star_centers).query(expected_star_centers)
+    assert numpy.median(star_distances_pixels) <= 0.5
+    assert numpy.max(star_distances_pixels) <= 1.5
 
 
 @pytest.mark.parametrize("rotation_angle_degrees", [0, 2])
@@ -37,17 +53,16 @@ def test_rgb_transform_aligns_all_channels(synthetic_star_field, rotation_angle_
     )
     moving_rgb_pixels = numpy.stack(
         [moving_star_field, moving_star_field * 2, moving_star_field * 3]
-    ).astype(numpy.float32)
-    reference_rgb_pixels = numpy.stack([synthetic_star_field] * 3).astype(
-        numpy.float32
     )
+    reference_rgb_pixels = numpy.stack([synthetic_star_field] * 3)
     aligned_rgb_pixels = register_image_to_reference(
         moving_rgb_pixels, reference_rgb_pixels
     )
 
     uncovered_pixel_mask = numpy.isnan(aligned_rgb_pixels)
-    assert uncovered_pixel_mask.all(axis=0).any()
-    assert (~uncovered_pixel_mask.all(axis=0)).any()
+    uncovered_region_mask = uncovered_pixel_mask.all(axis=0)
+    assert uncovered_region_mask.any()
+    assert not uncovered_region_mask.all()
     numpy.testing.assert_array_equal(
         uncovered_pixel_mask[0], uncovered_pixel_mask[1]
     )
@@ -58,29 +73,20 @@ def test_rgb_transform_aligns_all_channels(synthetic_star_field, rotation_angle_
     expected_star_centers = _locate_star_centers(synthetic_star_field)
     assert len(expected_star_centers) >= 20
     for channel_gain_factor, aligned_channel_plane in enumerate(aligned_rgb_pixels, 1):
-        measured_star_centers = _locate_star_centers(
-            aligned_channel_plane / channel_gain_factor
-        )
-        star_center_distances, _ = cKDTree(measured_star_centers).query(
-            expected_star_centers
-        )
-        assert numpy.median(star_center_distances) <= 0.5
-        assert numpy.max(star_center_distances) <= 1.5
+        _assert_star_positions(aligned_channel_plane / channel_gain_factor, expected_star_centers)
 
 
 def test_uncovered_and_invalid_source_pixels_become_nan(synthetic_star_field):
     """Turn uncovered borders and invalid source pixels into NaN samples."""
-    moving_star_field = numpy.roll(synthetic_star_field, 4, axis=1).astype(
-        numpy.float32
-    )
+    moving_star_field = numpy.roll(synthetic_star_field, 4, axis=1)
     moving_rgb_pixels = numpy.stack(
         [moving_star_field, moving_star_field * 2, moving_star_field * 3]
-    ).astype(numpy.float32)
+    )
     moving_rgb_pixels[:, 10:20, 10:20] = numpy.nan
 
     aligned_rgb_pixels = register_image_to_reference(
         moving_rgb_pixels,
-        numpy.stack([synthetic_star_field] * 3).astype(numpy.float32),
+        numpy.stack([synthetic_star_field] * 3),
     )
 
     assert numpy.isnan(aligned_rgb_pixels[:, :, -4:]).all()
@@ -120,6 +126,58 @@ def test_rejects_images_that_are_not_grayscale_or_rgb():
     invalid_image_pixels = numpy.zeros((4, 8, 8), dtype=numpy.float32)
     with pytest.raises(ValueError, match="grayscale or RGB"):
         register_image_to_reference(invalid_image_pixels, invalid_image_pixels)
+    with pytest.raises(ValueError, match="grayscale or RGB"):
+        register_image_to_reference(invalid_image_pixels[0], invalid_image_pixels[:3])
+
+
+def test_star_alignment_preserves_matching_failure_cause():
+    """A blank field must surface the matching failure without producing a result."""
+    blank_image_pixels = numpy.zeros((64, 64), dtype=numpy.float32)
+    with pytest.raises(ValueError, match="failed matching stars") as star_matching_failure:
+        register_image_to_reference(blank_image_pixels, blank_image_pixels)
+    assert isinstance(star_matching_failure.value.__cause__, ValueError)
+
+
+def test_rgb_star_mask_excludes_any_invalid_channel_but_warps_each_independently(monkeypatch):
+    """One bad color must exclude the star but leave the other channel samples usable."""
+    import astroalign
+
+    moving_rgb_pixels = numpy.ones((3, 3, 4), dtype=numpy.float32)
+    moving_rgb_pixels[1, 1, 2] = numpy.inf
+    reference_rgb_pixels = numpy.ones_like(moving_rgb_pixels)
+
+    def find_identity_transform(moving_luminance_pixels, fixed_luminance_pixels):
+        """Check the star masks and use an identity warp for independent channel checks.
+
+        Args:
+            moving_luminance_pixels: Source brightness with one invalid green pixel.
+            fixed_luminance_pixels: Fully finite reference brightness.
+        """
+        assert moving_luminance_pixels.mask.sum() == 1
+        assert moving_luminance_pixels.mask[1, 2]
+        assert not fixed_luminance_pixels.mask.any()
+        return SimilarityTransform(), None
+
+    monkeypatch.setattr(astroalign, "find_transform", find_identity_transform)
+    aligned_rgb_pixels = register_image_to_reference(moving_rgb_pixels, reference_rgb_pixels)
+    assert numpy.isnan(aligned_rgb_pixels[1, 1, 2])
+    numpy.testing.assert_array_equal(aligned_rgb_pixels[[0, 2]], moving_rgb_pixels[[0, 2]])
+    assert numpy.isinf(moving_rgb_pixels[1, 1, 2])
+
+
+def test_monochrome_alignment_reuses_the_masked_plane_for_warp(monkeypatch):
+    """Finding stars and interpolating a monochrome image use the same masked samples."""
+    import astroalign
+
+    source_image_pixels = numpy.ones((4, 5), dtype=numpy.float32)
+    source_image_pixels[1, 2] = numpy.nan
+    find_transform_mock = Mock(return_value=(SimilarityTransform(), None))
+    apply_transform_mock = Mock(wraps=astroalign.apply_transform)
+    monkeypatch.setattr(astroalign, "find_transform", find_transform_mock)
+    monkeypatch.setattr(astroalign, "apply_transform", apply_transform_mock)
+    aligned_image_pixels = register_image_to_reference(source_image_pixels, numpy.ones_like(source_image_pixels))
+    numpy.testing.assert_array_equal(aligned_image_pixels, source_image_pixels)
+    assert find_transform_mock.call_args.args[0] is apply_transform_mock.call_args.args[1]
 
 
 @pytest.mark.parametrize("bayer_header_target", ["image", "reference"])
@@ -138,21 +196,21 @@ def test_execute_rejects_raw_cfa(tmp_path, bayer_header_target):
     fits.writeto(reference_file_path, synthetic_image_pixels, reference_fits_header)
     node_execution_context = NodeExecutionContext(
         {
-            star_alignment.SOURCE_IMAGE_INPUT: image_file_path,
-            star_alignment.REFERENCE_IMAGE_INPUT: reference_file_path,
+            SOURCE_IMAGE_INPUT: image_file_path,
+            REFERENCE_IMAGE_INPUT: reference_file_path,
         },
-        {star_alignment.ALIGNED_IMAGE_OUTPUT: (tmp_path / "result.fits",)},
+        {ALIGNED_IMAGE_OUTPUT: (tmp_path / "result.fits",)},
         BasicNodesEnvironment(),
         lambda: None,
     )
 
     with pytest.raises(ValueError, match="Debayer"):
-        star_alignment.run_star_alignment_node(node_execution_context)
+        run_star_alignment_node(node_execution_context)
 
 
 def test_alignment_uses_reference_dimensions(synthetic_star_field):
     """Return an aligned image whose dimensions and grid match the reference."""
-    reference_star_pixels = synthetic_star_field.astype(numpy.float32)
+    reference_star_pixels = synthetic_star_field
     padded_moving_pixels = numpy.pad(reference_star_pixels, ((2, 3), (5, 7)))
     aligned_star_pixels = register_image_to_reference(
         padded_moving_pixels, reference_star_pixels
@@ -162,8 +220,4 @@ def test_alignment_uses_reference_dimensions(synthetic_star_field):
     # Registration interpolates intensities. Check the positions on the reference grid.
     expected_star_centers = _locate_star_centers(reference_star_pixels)
     assert len(expected_star_centers) >= 20
-    star_center_distances, _ = cKDTree(
-        _locate_star_centers(aligned_star_pixels)
-    ).query(expected_star_centers)
-    assert numpy.median(star_center_distances) <= 0.5
-    assert numpy.max(star_center_distances) <= 1.5
+    _assert_star_positions(aligned_star_pixels, expected_star_centers)

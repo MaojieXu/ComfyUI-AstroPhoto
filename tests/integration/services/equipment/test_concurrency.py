@@ -134,7 +134,7 @@ def run_ordered_concurrent_operations(
 
     def record_lock_statement_callback(
         database_driver_connection,
-        continuation_cursor_token,
+        database_driver_cursor,
         executed_sql_statement,
         bound_query_parameters,
         execution_context_record,
@@ -144,7 +144,7 @@ def run_ordered_concurrent_operations(
 
         Args:
             database_driver_connection: Database connection executing the statement.
-            continuation_cursor_token: Driver cursor used for the execution.
+            database_driver_cursor: Driver cursor used for the execution.
             executed_sql_statement: SQL text sent to the isolated database.
             bound_query_parameters: Parameters bound to the executed statement.
             execution_context_record: Driver execution context for this statement.
@@ -219,7 +219,7 @@ def test_concurrent_folded_name_has_one_owner(
                 )
             )
 
-    saved_operation_state, rejected_operation_error = run_concurrent_pair(
+    committed_write_receipt, rejected_operation_error = run_concurrent_pair(
         lambda: create_competing_profile("Straße"), lambda: create_competing_profile(" STRASSE ")
     )
     assert (
@@ -234,10 +234,10 @@ def test_concurrent_folded_name_has_one_owner(
     assert (
         returned_page_result.total_item_count == 1
         and returned_page_result.page_item_records[0].equipment_profile_identifier
-        == saved_operation_state.confirmed_write_result.equipment_profile_identifier
+        == committed_write_receipt.confirmed_write_result.equipment_profile_identifier
     )
     assert (
-        saved_operation_state.confirmed_write_result.profile_row_version == 1
+        committed_write_receipt.confirmed_write_result.profile_row_version == 1
         and committed_change_scopes == [DatabaseChangeScope.EQUIPMENT]
     )
 
@@ -257,7 +257,7 @@ def test_device_same_revision_has_one_effective_write(equipment_profile_service,
             EquipmentProfilePatchInput(expected_version=1, name=profile_display_name),
         )
 
-    saved_operation_state, rejected_operation_error = run_concurrent_pair(
+    committed_write_receipt, rejected_operation_error = run_concurrent_pair(
         lambda: rename_device_profile("Local"), lambda: rename_device_profile("Remote")
     )
     assert rejected_operation_error.application_error_code is ApplicationErrorCode.REVISION_CONFLICT
@@ -265,10 +265,10 @@ def test_device_same_revision_has_one_effective_write(equipment_profile_service,
         equipment_profile_service.get_equipment_profile(
             primary_camera_profile.equipment_profile_identifier
         )
-        == saved_operation_state.confirmed_write_result
+        == committed_write_receipt.confirmed_write_result
     )
     assert (
-        saved_operation_state.confirmed_write_result.profile_row_version == 2
+        committed_write_receipt.confirmed_write_result.profile_row_version == 2
         and committed_change_scopes == [DatabaseChangeScope.EQUIPMENT]
     )
 
@@ -276,7 +276,7 @@ def test_device_same_revision_has_one_effective_write(equipment_profile_service,
 def test_setup_member_and_parent_edits_share_one_revision(equipment_setup_service, setup_creation_input, committed_change_scopes):
     affected_profile_record = equipment_setup_service.create_setup_profile(setup_creation_input).confirmed_write_result
     committed_change_scopes.clear()
-    saved_operation_state, rejected_operation_error = run_concurrent_pair(
+    committed_write_receipt, rejected_operation_error = run_concurrent_pair(
         lambda: equipment_setup_service.update_setup_profile(
             affected_profile_record.equipment_profile_identifier,
             EquipmentSetupPatchInput(expected_version=1, notes="Site"),
@@ -294,7 +294,7 @@ def test_setup_member_and_parent_edits_share_one_revision(equipment_setup_servic
         affected_profile_record.equipment_profile_identifier
     )
     assert (
-        current_profile_detail == saved_operation_state.confirmed_write_result
+        current_profile_detail == committed_write_receipt.confirmed_write_result
         and current_profile_detail.profile_row_version == 2
     )
     assert (
@@ -304,15 +304,15 @@ def test_setup_member_and_parent_edits_share_one_revision(equipment_setup_servic
     assert committed_change_scopes == [DatabaseChangeScope.EQUIPMENT]
 
 
-@pytest.mark.parametrize("first_operation_callable", ["setup", "device"])
+@pytest.mark.parametrize("operation_order_case", ["setup", "device"])
 @pytest.mark.parametrize("requested_change_kind", ["correct", "retire", "delete"])
-def test_membership_vs_device_write(
+def test_setup_creation_serializes_with_device_changes(
     isolated_transaction_manager,
     equipment_profile_service,
     equipment_setup_service,
     primary_camera_profile,
     committed_change_scopes,
-    first_operation_callable,
+    operation_order_case,
     requested_change_kind,
 ):
     """Serialize setup creation against type changes, retirement, and deletion."""
@@ -355,14 +355,14 @@ def test_membership_vs_device_write(
             primary_camera_profile.equipment_profile_identifier, validated_patch_input
         )
 
-    if first_operation_callable == "setup":
-        saved_operation_state, later_operation_outcome = run_ordered_concurrent_operations(
+    if operation_order_case == "setup":
+        committed_write_receipt, later_operation_outcome = run_ordered_concurrent_operations(
             isolated_transaction_manager,
             create_setup_proposal,
             apply_device_profile_change,
         )
         created_setup_profile = equipment_setup_service.get_setup_profile(
-            saved_operation_state.confirmed_write_result.equipment_profile_identifier
+            committed_write_receipt.confirmed_write_result.equipment_profile_identifier
         )
         assert (
             created_setup_profile.profile_row_version == 1
@@ -444,7 +444,7 @@ def test_one_confirmation_can_delete_only_once(equipment_profile_service, primar
             primary_camera_profile.equipment_profile_identifier
         ).deletion_confirmation_token,
     )
-    saved_operation_state, rejected_operation_error = run_concurrent_pair(
+    committed_write_receipt, rejected_operation_error = run_concurrent_pair(
         lambda: equipment_profile_service.delete_equipment_profile(
             primary_camera_profile.equipment_profile_identifier, operation_input_payload
         ),
@@ -453,7 +453,7 @@ def test_one_confirmation_can_delete_only_once(equipment_profile_service, primar
         ),
     )
     assert (
-        saved_operation_state.confirmed_write_result.deleted_resource_identifier
+        committed_write_receipt.confirmed_write_result.deleted_resource_identifier
         == primary_camera_profile.equipment_profile_identifier
         and rejected_operation_error.application_error_code is ApplicationErrorCode.RESOURCE_NOT_FOUND
     )
@@ -500,7 +500,7 @@ def test_member_retirement_does_not_expand_setup_deletion(
 
 
 @pytest.mark.parametrize(
-    "first_operation_callable",
+    "operation_order_case",
     ["history", "edit", "history_before_delete"],
 )
 def test_first_use_marker_is_checked_under_write_lock(
@@ -509,7 +509,7 @@ def test_first_use_marker_is_checked_under_write_lock(
     setup_creation_input,
     mark_profile_used,
     committed_change_scopes,
-    first_operation_callable,
+    operation_order_case,
 ):
     """Serialize first-use history with setup edits and deletion."""
     created_setup_profile = equipment_setup_service.create_setup_profile(setup_creation_input).confirmed_write_result
@@ -530,7 +530,7 @@ def test_first_use_marker_is_checked_under_write_lock(
 
     def apply_selected_change():
         """Apply the edit or delete selected by this parametrized case."""
-        if first_operation_callable == "history_before_delete":
+        if operation_order_case == "history_before_delete":
             return equipment_setup_service.delete_setup_profile(
                 created_setup_profile.equipment_profile_identifier, operation_input_payload
             )
@@ -542,13 +542,13 @@ def test_first_use_marker_is_checked_under_write_lock(
             ),
         )
 
-    if first_operation_callable == "edit":
-        saved_operation_state, mark_operation_outcome = run_ordered_concurrent_operations(
+    if operation_order_case == "edit":
+        committed_write_receipt, mark_operation_outcome = run_ordered_concurrent_operations(
             isolated_transaction_manager, apply_selected_change, record_usage_history
         )
         assert (
             mark_operation_outcome is None
-            and saved_operation_state.confirmed_write_result.profile_row_version == 2
+            and committed_write_receipt.confirmed_write_result.profile_row_version == 2
         )
         current_profile_detail = equipment_setup_service.get_setup_profile(
             created_setup_profile.equipment_profile_identifier
@@ -564,7 +564,7 @@ def test_first_use_marker_is_checked_under_write_lock(
             )
         )
         assert committed_change_scopes == [DatabaseChangeScope.EQUIPMENT]
-    elif first_operation_callable == "history_before_delete":
+    elif operation_order_case == "history_before_delete":
         mark_operation_outcome, deleted_setup_receipt = run_ordered_concurrent_operations(
             isolated_transaction_manager, record_usage_history, apply_selected_change
         )
@@ -604,25 +604,25 @@ def test_setup_list_keeps_parent_and_member_snapshot(equipment_setup_service, se
     parents_loaded_event, resume_member_read_event = Event(), Event()
     load_members_function = setup_service_module.load_setup_members
 
-    def wait_member_lookup_reader(database_read_session, requested_name_keys):
+    def load_members_after_update(database_query_session, requested_setup_ids):
         """Pause the setup member lookup until the competing update commits.
 
         Args:
-            database_read_session: Database session loading setup member profiles.
-            requested_name_keys: Name keys requested by the setup list projection.
+            database_query_session: Session loading setup member records.
+            requested_setup_ids: Setup identifiers requested by the list projection.
 
         Returns:
-            Loaded setup member profiles from the original service query.
+            Ordered member records grouped by setup identifier.
         """
         if not parents_loaded_event.is_set():
             parents_loaded_event.set()
             assert resume_member_read_event.wait(5)
-        return load_members_function(database_read_session, requested_name_keys)
+        return load_members_function(database_query_session, requested_setup_ids)
 
     monkeypatch.setattr(
         setup_service_module,
         "load_setup_members",
-        wait_member_lookup_reader,
+        load_members_after_update,
     )
     with ThreadPoolExecutor(1) as thread_executor_pool:
         reader_future_handle = thread_executor_pool.submit(equipment_setup_service.list_setup_profiles, EquipmentSetupListInput())

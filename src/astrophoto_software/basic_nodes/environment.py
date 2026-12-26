@@ -1,32 +1,29 @@
 """Read managed FITS images and write generated float32 results."""
 
-from collections.abc import Callable
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any
 
 import numpy
 from astropy.io import fits
-from astropy.io.fits.hdu.hdulist import fitsopen
 from astropy.io.fits.header import Header
 from numpy.typing import NDArray
 
-from astrophoto.nodes import RectangleGeometryValue
+from astrophoto.nodes import NodeExecutionContext, NodeInputPort, RectangleGeometryValue
 
 type Float32ImageArray = NDArray[numpy.float32]
-open_fits_image_function: Callable[..., Any] = fitsopen
-write_fits_image_function: Callable[..., None] = fits.writeto
+type FitsImageHduAlias = fits.PrimaryHDU | fits.ImageHDU | fits.CompImageHDU
 
 
-def select_primary_image_hdu(fits_hdu_sequence: Any) -> Any:
+def select_supported_image_hdu(opened_fits_hdus: Iterable[object]) -> FitsImageHduAlias:
     """Select the first supported non-empty FITS image HDU.
 
     Args:
-        fits_hdu_sequence: Opened FITS HDU sequence to inspect.
+        opened_fits_hdus: Opened FITS HDU sequence to inspect.
 
     Returns:
         First mono or RGB image HDU.
     """
-    for opened_image_hdu in fits_hdu_sequence:
+    for opened_image_hdu in opened_fits_hdus:
         if isinstance(opened_image_hdu, (fits.PrimaryHDU, fits.ImageHDU, fits.CompImageHDU)):
             opened_image_shape = opened_image_hdu.shape
             if (len(opened_image_shape) == 2 or len(opened_image_shape) == 3 and opened_image_shape[0] == 3) and min(
@@ -67,6 +64,11 @@ def translate_display_rectangle(
     )
 
 
+def has_rgb_planes(source_image_pixels: Float32ImageArray) -> bool:
+    """Return whether a working image has exactly three channel-first planes."""
+    return source_image_pixels.ndim == 3 and source_image_pixels.shape[0] == 3
+
+
 def validate_finite_pixels(pixel_sample_values: Float32ImageArray) -> None:
     """Reject image samples that contain non-finite values.
 
@@ -93,11 +95,41 @@ def validate_debayered_header(fits_header_values: Header) -> None:
         raise ValueError("Process the Bayer mosaic with Debayer first.")
 
 
+def load_non_mosaic_image(
+    node_execution_context: NodeExecutionContext, source_image_port: NodeInputPort[Path]
+) -> tuple[Float32ImageArray, Header]:
+    """Load a working image for a node that rejects unprocessed Bayer mosaics.
+
+    Args:
+        node_execution_context: Execution with the active Basic Nodes environment.
+        source_image_port: Required image input to read.
+    """
+    source_image_pixels, source_fits_header = node_execution_context.software_environment_context.load_working_image(
+        node_execution_context[source_image_port]
+    )
+    validate_debayered_header(source_fits_header)
+    return source_image_pixels, source_fits_header
+
+
+def load_spatial_filter_input(
+    node_execution_context: NodeExecutionContext, source_image_port: NodeInputPort[Path]
+) -> tuple[Float32ImageArray, Header]:
+    """Reject mosaics and non-finite samples before a filter mixes nearby pixels.
+
+    Args:
+        node_execution_context: Execution with the active Basic Nodes environment.
+        source_image_port: Required working image for the spatial filter.
+    """
+    source_image_pixels, source_fits_header = load_non_mosaic_image(node_execution_context, source_image_port)
+    validate_finite_pixels(source_image_pixels)
+    return source_image_pixels, source_fits_header
+
+
 class BasicNodesEnvironment:
     """Load working FITS images and publish generated float32 results."""
 
     def load_working_image(self, source_image_path: Path) -> tuple[Float32ImageArray, Header]:
-        """Load the first supported image HDU as unscaled float32 samples.
+        """Load the first supported image as float32, with FITS scaling applied by Astropy.
 
         Args:
             source_image_path: Working FITS image path to read.
@@ -105,8 +137,8 @@ class BasicNodesEnvironment:
         Returns:
             Float32 image samples and an independent copy of their FITS header.
         """
-        with open_fits_image_function(source_image_path, memmap=False) as opened_fits_hdus:
-            selected_image_hdu = select_primary_image_hdu(opened_fits_hdus)
+        with fits.open(source_image_path, memmap=False) as opened_fits_hdus:
+            selected_image_hdu = select_supported_image_hdu(opened_fits_hdus)
             return (
                 numpy.asarray(selected_image_hdu.data, dtype=numpy.float32),
                 selected_image_hdu.header.copy(),
@@ -146,12 +178,12 @@ class BasicNodesEnvironment:
 
         Args:
             result_image_pixels: Float32 samples produced by the node algorithm.
-            fits_header_values: Header to sanitize and attach to the result.
+            fits_header_values: Header sanitized in place before writing the result.
             destination_file_path: Destination FITS path for the generated result.
         """
         for header_keyword_name in ("CHECKSUM", "DATASUM", "BSCALE", "BZERO", "BLANK"):
             fits_header_values.remove(header_keyword_name, ignore_missing=True)
-        write_fits_image_function(
+        fits.writeto(
             destination_file_path,
             numpy.asarray(result_image_pixels, dtype=numpy.float32),
             header=fits_header_values,

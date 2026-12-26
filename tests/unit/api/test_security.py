@@ -4,11 +4,13 @@ import pytest
 from aiohttp.test_utils import make_mocked_request
 
 from astrophoto.api.middleware.security import (
+    BrowserTargetKind,
     RequestAccessPolicy,
     check_http_request_access,
     is_loopback_address,
     is_trusted_local_deployment,
 )
+from astrophoto.core.errors.catalog import ApplicationErrorCode
 from astrophoto.core.errors.exceptions import AstroPhotoError
 
 
@@ -98,3 +100,38 @@ def test_agent_requires_both_peer_and_deployment_trust(remote_address_text, is_t
             is_trusted_local_host=is_trusted_local_host,
             application_runtime_id="runtime",
         )
+
+
+@pytest.mark.parametrize(
+    "request_header_values",
+    [
+        {"Origin": "http://localhost", "X-AstroPhoto-Agent": "1"},
+        {"Sec-Fetch-Site": "same-origin"},
+    ],
+)
+def test_canvas_socket_requires_browser_origin_without_agent_marker(request_header_values):
+    """Require a matching Origin even when the browser reports a same-origin fetch."""
+    incoming_http_request = make_mocked_request("GET", "/", headers={"Host": "localhost", **request_header_values}).clone(
+        remote="127.0.0.1"
+    )
+    with pytest.raises(AstroPhotoError) as denied_request_error:
+        check_http_request_access(
+            incoming_http_request, RequestAccessPolicy.CANVAS_SOCKET, is_trusted_local_host=True, application_runtime_id="runtime"
+        )
+    assert denied_request_error.value.application_error_code == ApplicationErrorCode.UNAUTHORIZED_CANVAS_OPERATION
+
+
+def test_browser_target_rejects_even_an_inactive_agent_header():
+    """Reject any agent header when targeting a browser-only route."""
+    incoming_http_request = make_mocked_request(
+        "GET", "/", headers={"Host": "localhost", "X-AstroPhoto-Local": "1", "X-AstroPhoto-Agent": "0"}
+    ).clone(remote="127.0.0.1")
+    with pytest.raises(AstroPhotoError) as denied_request_error:
+        check_http_request_access(
+            incoming_http_request,
+            RequestAccessPolicy.LOCAL,
+            is_trusted_local_host=True,
+            application_runtime_id="runtime",
+            target_kind_requirement=BrowserTargetKind.DISCOVERY,
+        )
+    assert denied_request_error.value.application_error_code == ApplicationErrorCode.UNAUTHORIZED_STORAGE_OPERATION

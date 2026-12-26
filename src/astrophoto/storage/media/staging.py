@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
-from ...core.filesystem.paths import resolve_checked_path
+from ...core.filesystem.paths import parse_storage_key, resolve_checked_path
 from .identity import (
     MEDIA_COPY_CHUNK_BYTES,
     MediaDirectoryIdentity,
@@ -23,7 +23,7 @@ from .identity import (
     verify_source_after_read,
     verify_written_file,
 )
-from .paths import ManagedMediaPaths, parse_storage_key, validate_asset_stage_parts
+from .paths import ManagedMediaPaths, validate_asset_stage_parts
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,8 +31,7 @@ class StagedMediaFile:
     """Describe an unpublished file with its final physical identity."""
 
     storage_relative_key: str
-    media_size_bytes: int
-    staged_file_fingerprint: dict[str, int]
+    staged_file_identity: MediaFileIdentity
 
 
 def write_image_payload(
@@ -97,25 +96,25 @@ def write_staged_file(
         stage_file_path, needs_stage_parent = managed_media_paths.resolve_stage_destination(operation_stage_key)
         if needs_stage_parent:
             managed_media_paths.ensure_media_directory(stage_file_path.parent)
-    opened_file_stat = None
+    opened_stage_stat = None
     try:
-        with stage_file_path.open("xb", buffering=0) as media_file_stream:
-            opened_file_stat = os.fstat(media_file_stream.fileno())
-            with _StageBudgetWriter(media_file_stream, stage_budget_bytes) as bounded_stage_stream:
+        with stage_file_path.open("xb", buffering=0) as raw_stage_stream:
+            opened_stage_stat = os.fstat(raw_stage_stream.fileno())
+            with _StageBudgetWriter(raw_stage_stream, stage_budget_bytes) as bounded_stage_stream:
                 stage_write_callback(bounded_stage_stream)
                 bounded_stage_stream.flush()
                 os.fsync(bounded_stage_stream.fileno())
                 if os.fstat(bounded_stage_stream.fileno()).st_size != bounded_stage_stream.stage_length_bytes:
                     raise OSError("Stage length differs from bytes written")
     except BaseException as operation_failure_error:
-        if opened_file_stat is not None:
+        if opened_stage_stat is not None:
             try:
-                remove_partial_file(stage_file_path, opened_file_stat)
+                remove_partial_file(stage_file_path, opened_stage_stat)
             except (OSError, ValueError) as partial_cleanup_error:
                 operation_failure_error.add_note(f"Stage cleanup failed: {type(partial_cleanup_error).__name__}")
         raise
-    media_file_identity = verify_written_file(stage_file_path, opened_file_stat, bounded_stage_stream.stage_length_bytes)
-    return StagedMediaFile(operation_stage_key, media_file_identity.media_size_bytes, media_file_identity.encode_file_identity())
+    staged_file_identity = verify_written_file(stage_file_path, opened_stage_stat, bounded_stage_stream.stage_length_bytes)
+    return StagedMediaFile(operation_stage_key, staged_file_identity)
 
 
 def stage_source_copy(
@@ -131,17 +130,15 @@ def stage_source_copy(
 
     Args:
         managed_media_paths: Checked paths for the active library.
-        source_stream_or_path: Authorized input to read or move.
+        source_stream_or_path: Authorized source path or a stream closed when the copy callback exits.
         operation_stage_key: Reserved library key for this output.
         stage_budget_bytes: Maximum permitted output length in bytes.
         expected_source_identity: Source identity captured at preview time, if available.
         stage_directory_identity: Expected identity of an already created asset stage.
     """
-    media_file_path = resolve_checked_path(source_stream_or_path) if isinstance(source_stream_or_path, Path) else None
-    initial_file_stat = read_regular_file_stat(media_file_path) if media_file_path is not None else None
-    if expected_source_identity is not None and (
-        initial_file_stat is None or build_file_identity(initial_file_stat) != expected_source_identity
-    ):
+    source_file_path = resolve_checked_path(source_stream_or_path) if isinstance(source_stream_or_path, Path) else None
+    initial_source_identity = build_file_identity(read_regular_file_stat(source_file_path)) if source_file_path is not None else None
+    if expected_source_identity is not None and initial_source_identity != expected_source_identity:
         raise ValueError("Source changed after preview")
 
     def copy_source_payload(stage_output_stream: BinaryIO) -> None:
@@ -150,15 +147,15 @@ def stage_source_copy(
         Args:
             stage_output_stream: Writable handle for the staged copy.
         """
-        with media_file_path.open("rb") if media_file_path is not None else source_stream_or_path as media_file_stream:
-            if initial_file_stat is not None:
-                verify_open_identity(initial_file_stat, os.fstat(media_file_stream.fileno()))
-            while source_chunk_bytes := media_file_stream.read(MEDIA_COPY_CHUNK_BYTES):
+        with source_file_path.open("rb") if source_file_path is not None else source_stream_or_path as source_input_stream:
+            if initial_source_identity is not None:
+                verify_open_identity(initial_source_identity, os.fstat(source_input_stream.fileno()))
+            while source_chunk_bytes := source_input_stream.read(MEDIA_COPY_CHUNK_BYTES):
                 stage_output_stream.write(source_chunk_bytes)
-            if media_file_path is not None and initial_file_stat is not None:
-                verify_open_identity(initial_file_stat, os.fstat(media_file_stream.fileno()))
-                verify_source_after_read(media_file_path, build_file_identity(initial_file_stat))
-                if stage_output_stream.tell() != initial_file_stat.st_size:
+            if source_file_path is not None and initial_source_identity is not None:
+                verify_open_identity(initial_source_identity, os.fstat(source_input_stream.fileno()))
+                verify_source_after_read(source_file_path, initial_source_identity)
+                if stage_output_stream.tell() != initial_source_identity.media_size_bytes:
                     raise OSError("Incomplete source copy")
 
     return write_staged_file(
@@ -178,7 +175,7 @@ def remove_staged_file(managed_media_paths: ManagedMediaPaths, staged_media_file
         staged_media_file: Receipt for the file being discarded.
     """
     media_file_path, is_operation_file = managed_media_paths.resolve_stage_destination(staged_media_file.storage_relative_key)
-    delete_owned_file(media_file_path, MediaFileIdentity.decode_file_identity(staged_media_file.staged_file_fingerprint))
+    delete_owned_file(media_file_path, staged_media_file.staged_file_identity)
     if is_operation_file:
         managed_media_paths.remove_empty_parent_directories(media_file_path.parent, is_operation_stage=True)
 
@@ -197,7 +194,7 @@ class _StageBudgetWriter(io.BufferedWriter):
         self._stage_budget_bytes = stage_budget_bytes
         self.stage_length_bytes = 0
 
-    def write(self, output_chunk_bytes: bytes | memoryview) -> int:
+    def write(self, output_chunk_bytes: bytes | bytearray | memoryview) -> int:
         """Reject short writes and any write exceeding the stage byte budget.
 
         Args:
@@ -207,13 +204,13 @@ class _StageBudgetWriter(io.BufferedWriter):
         projected_end_bytes = self.tell() + chunk_size_bytes
         if projected_end_bytes > self._stage_budget_bytes:
             raise ValueError("Stage exceeds byte budget")
-        written_chunk_bytes = super().write(output_chunk_bytes)
-        if written_chunk_bytes != chunk_size_bytes:
+        written_byte_count = super().write(output_chunk_bytes)
+        if written_byte_count != chunk_size_bytes:
             raise OSError("Incomplete stage write")
         self.stage_length_bytes = max(self.stage_length_bytes, projected_end_bytes)
-        return written_chunk_bytes
+        return written_byte_count
 
-    def seek(self, seek_offset_bytes: int, seek_reference_point: int = 0) -> int:
+    def seek(self, seek_offset_bytes: int, seek_reference_point: int = os.SEEK_SET) -> int:
         """Permit header rewrites without seeking outside the byte budget.
 
         Args:

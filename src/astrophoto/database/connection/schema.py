@@ -8,6 +8,7 @@ from ..models import DatabaseMappingBase, LibraryIdentityRecord
 from .engine import PostgresConnectionSettings, create_database_engine
 from .errors import translate_database_errors
 
+DATABASE_CATALOG_REVISION = 3
 DATABASE_CATALOG_SNAPSHOT_QUERY = """
 SELECT c.relname, a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull::text,
        pg_get_expr(d.adbin,d.adrelid)
@@ -36,7 +37,7 @@ def _read_catalog_snapshot(database_schema_connection: Connection) -> dict:
         The versioned snapshot stored with the library identity.
     """
     return {
-        "revision": 2,
+        "revision": DATABASE_CATALOG_REVISION,
         "definitions": [
             list(catalog_definition_row)
             for catalog_definition_row in database_schema_connection.exec_driver_sql(DATABASE_CATALOG_SNAPSHOT_QUERY)

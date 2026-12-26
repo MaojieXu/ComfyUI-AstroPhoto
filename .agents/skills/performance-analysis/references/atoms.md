@@ -80,8 +80,8 @@
 
 ```powershell
 $report = '.agents/skills/performance-analysis/scripts/atom_report.py'
-uv run --no-sync python $report .artifact/performance/epoch-001/import
-uv run --no-sync python $report .artifact/performance/epoch-002/import --previous .artifact/performance/epoch-001/import
+..\..\.venv\Scripts\python.exe $report .artifact/performance/epoch-001/import
+..\..\.venv\Scripts\python.exe $report .artifact/performance/epoch-002/import --previous .artifact/performance/epoch-001/import
 ```
 
 1. `timeline.csv` 保留全部事件，按起点升序，同起点外层在先。total_ms 含子调用，self_ms 扣除同流直接子区间并集。

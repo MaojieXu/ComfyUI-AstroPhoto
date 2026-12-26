@@ -8,13 +8,32 @@ from pydantic import ValidationError
 from astrophoto.core.errors.catalog import ApplicationErrorCode
 from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.mcp.discovery import PublicOperationCatalog, PublicOperationDefinition
-from astrophoto.mcp.operations.media import OperationGetInput, PlanReadInput
+from astrophoto.mcp.operations.media import AssetOperationLookupInput, OperationGetInput, PlanReadInput
 from astrophoto.schemas.media import MediaPageInput, OperationListInput
 from astrophoto.schemas.schema_models import EmptyInputModel, ProtocolInputModel, ProtocolQueryModel
 
 
+@pytest.mark.parametrize("has_preview_identifier", [False, True])
+@pytest.mark.parametrize("has_operation_kind", [False, True])
+@pytest.mark.parametrize("has_idempotency_key", [False, True])
+def test_operation_lookup_accepts_only_one_complete_selector(has_preview_identifier, has_operation_kind, has_idempotency_key):
+    operation_lookup_arguments = {}
+    if has_preview_identifier:
+        operation_lookup_arguments["preview_id"] = "a" * 32
+    if has_operation_kind:
+        operation_lookup_arguments["kind"] = "import"
+    if has_idempotency_key:
+        operation_lookup_arguments["idempotency_key"] = "import-1"
+    if set(operation_lookup_arguments) in ({"preview_id"}, {"kind", "idempotency_key"}):
+        validated_lookup_input = AssetOperationLookupInput.model_validate(operation_lookup_arguments)
+        assert validated_lookup_input.model_dump(by_alias=True, exclude_unset=True) == operation_lookup_arguments
+    else:
+        with pytest.raises(ValidationError, match="Provide preview_id or kind and idempotency_key"):
+            AssetOperationLookupInput.model_validate(operation_lookup_arguments)
+
+
 @pytest.mark.parametrize("invalid_limit_value", ["10", "010", True, 10.0, 0, 201])
-def test_media_page_input_rejects_non_integer_limits(invalid_limit_value):
+def test_media_page_input_rejects_non_integer_and_out_of_range_limits(invalid_limit_value):
     with pytest.raises(ValidationError):
         MediaPageInput.model_validate({"limit": invalid_limit_value})
     with pytest.raises(ValidationError):
@@ -51,7 +70,7 @@ def test_media_page_input_is_strict_input_model():
         OperationGetInput.model_validate({"operation_id": 1, "limit": True})
 
 
-def test_operation_list_catalog_rejects_text_limits():
+def test_operation_list_catalog_rejects_text_and_boolean_limits():
     listed_operation_definition = PublicOperationDefinition(
         public_operation_name="asset_operation_list",
         operation_category_name="assets",

@@ -163,7 +163,7 @@ def test_equal_update_skips_commit_and_rejects_stale_retry(equipment_profile_ser
         == primary_camera_profile
         and not committed_change_scopes
     )
-    saved_operation_state = equipment_profile_service.update_equipment_profile(
+    saved_profile_detail = equipment_profile_service.update_equipment_profile(
         primary_camera_profile.equipment_profile_identifier,
         EquipmentProfilePatchInput(expected_version=1, notes="Site"),
     ).confirmed_write_result
@@ -177,7 +177,7 @@ def test_equal_update_skips_commit_and_rejects_stale_retry(equipment_profile_ser
         equipment_profile_service.get_equipment_profile(
             primary_camera_profile.equipment_profile_identifier
         )
-        == saved_operation_state
+        == saved_profile_detail
     )
     assert committed_change_scopes == [DatabaseChangeScope.EQUIPMENT]
 
@@ -304,10 +304,10 @@ def test_correction_is_locked_but_same_type_can_be_edited(
             primary_camera_profile.equipment_profile_identifier,
             requested_profile_status=history_protection_case,
         )
-    before_operation_state = equipment_profile_service.get_equipment_profile(
+    previous_profile_detail = equipment_profile_service.get_equipment_profile(
         primary_camera_profile.equipment_profile_identifier
     )
-    assert not before_operation_state.is_equipment_type_change_allowed
+    assert not previous_profile_detail.is_equipment_type_change_allowed
     with pytest.raises(AstroPhotoError) as raised_equipment_error:
         equipment_profile_service.update_equipment_profile(
             primary_camera_profile.equipment_profile_identifier,
@@ -321,20 +321,20 @@ def test_correction_is_locked_but_same_type_can_be_edited(
         equipment_profile_service.get_equipment_profile(
             primary_camera_profile.equipment_profile_identifier
         )
-        == before_operation_state
+        == previous_profile_detail
         and not committed_change_scopes
     )
-    saved_operation_state = equipment_profile_service.update_equipment_profile(
+    committed_write_receipt = equipment_profile_service.update_equipment_profile(
         primary_camera_profile.equipment_profile_identifier,
         EquipmentProfilePatchInput(expected_version=1, equipment_type="camera", name="Edited"),
     )
     assert (
-        saved_operation_state.confirmed_write_result.profile_display_name == "Edited"
-        and not saved_operation_state.confirmed_write_result.is_equipment_type_change_allowed
+        committed_write_receipt.confirmed_write_result.profile_display_name == "Edited"
+        and not committed_write_receipt.confirmed_write_result.is_equipment_type_change_allowed
     )
     assert (
-        saved_operation_state.confirmed_write_result.equipment_usage_references
-        == before_operation_state.equipment_usage_references
+        committed_write_receipt.confirmed_write_result.equipment_usage_references
+        == previous_profile_detail.equipment_usage_references
     )
 
 
@@ -345,7 +345,7 @@ def test_status_changes_keep_inactive_setup_and_membership(
     attached_setup_id = create_attached_setup(
         primary_camera_profile.equipment_profile_identifier, requested_profile_status="inactive"
     )
-    before_operation_state = equipment_setup_service.get_setup_profile(attached_setup_id)
+    previous_setup_detail = equipment_setup_service.get_setup_profile(attached_setup_id)
     for expected_row_version, requested_profile_status in enumerate(("inactive", "active"), 1):
         changed_profile_detail = equipment_profile_service.update_equipment_profile(
             primary_camera_profile.equipment_profile_identifier,
@@ -365,7 +365,7 @@ def test_status_changes_keep_inactive_setup_and_membership(
         assert (
             created_setup_profile.profile_status_kind,
             created_setup_profile.profile_row_version,
-        ) == ("inactive", before_operation_state.profile_row_version)
+    ) == ("inactive", previous_setup_detail.profile_row_version)
         assert (
             created_setup_profile.ordered_setup_components[0]
             .equipment_profile_summary.profile_status_kind

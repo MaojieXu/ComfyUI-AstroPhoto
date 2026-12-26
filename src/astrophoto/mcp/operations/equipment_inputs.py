@@ -3,7 +3,6 @@
 from typing import Self
 
 from pydantic import MISSING, Field, model_validator
-from pydantic_core import PydanticCustomError
 
 from ...schemas.equipment import EquipmentProfilePatchInput
 from ...schemas.equipment_common import (
@@ -13,6 +12,7 @@ from ...schemas.equipment_common import (
 )
 from ...schemas.equipment_setup import EquipmentSetupPatchSelectionInput, EquipmentSetupUsageInput
 from ...schemas.schema_models import ProtocolInputModel, ResourceIdentifierValue
+from . import validate_read_selector
 
 
 class EquipmentWriteTarget(ProtocolInputModel):
@@ -33,13 +33,7 @@ class EquipmentReadTarget(
     @model_validator(mode="after")
     def validate_read_target(self) -> Self:
         """Require exactly one of id or name."""
-        if (self.target_resource_identifier is MISSING) == (self.target_resource_name is MISSING):
-            validation_reason_code = "target_required" if self.target_resource_identifier is MISSING else "target_exclusive"
-            raise PydanticCustomError(
-                validation_reason_code,
-                "Provide exactly one of id or name",
-                {"related_fields": ("id", "name")},
-            )
+        validate_read_selector(self.target_resource_identifier, self.target_resource_name, identifier_field_name="id")
         return self
 
     @property
@@ -54,28 +48,18 @@ class EquipmentReadTarget(
 class EquipmentUpdateInput(EquipmentProfilePatchInput, EquipmentWriteTarget):
     """Apply a declared equipment patch to one integer identifier."""
 
-    pass
-
 
 class SetupUpdateInput(EquipmentSetupPatchSelectionInput, EquipmentWriteTarget):
     """Apply a declared setup patch to one integer identifier."""
-
-    pass
 
 
 class EquipmentUsageQueryInput(EquipmentUsageInput, EquipmentReadTarget):
     """Request equipment usage for one read target."""
 
-    pass
-
 
 class SetupUsageQueryInput(EquipmentSetupUsageInput, EquipmentReadTarget):
     """Request setup usage for one read target."""
 
-    pass
-
 
 class ResourceDeleteInput(EquipmentDeletionInput, EquipmentWriteTarget):
     """Delete one explicitly confirmed equipment or setup record."""
-
-    pass

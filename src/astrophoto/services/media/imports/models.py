@@ -1,4 +1,4 @@
-"""Imports models for managed media."""
+"""Preserve admitted sources and item mappings across preview, commit and retry."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from .. import decoding
 
 @dataclass(frozen=True, slots=True)
 class _ImportSourceSnapshot:
-    """Describe one admitted import source and its verified physical identity."""
+    """Describe a resolved source, optionally carrying a previously verified identity and probe."""
 
     source_file_path: Path
     source_file_name: str
@@ -51,6 +51,25 @@ class _ImportEntrySnapshot:
     source_row_version: int | None = None
     library_source_summary: dict[str, object] | None = None
 
+    @property
+    def publication_file_name(self) -> str:
+        """Use the same filename for staging, publication, registration and rollback."""
+        return self.stored_file_name or self.source_file_name
+
+
+@dataclass(frozen=True, slots=True)
+class _AppendTargetSnapshot:
+    """Keep the existing sequence layout, configuration and verified files together during preview."""
+
+    sequence_asset_id: int
+    sequence_asset_name: str
+    asset_row_version: int
+    frame_image_layouts: set[tuple[int | None, int | None, int | None]]
+    is_asset_calibrated: bool | None
+    sequence_configuration_key: tuple[object, ...]
+    file_identities_by_name: dict[str, MediaFileIdentity]
+    existing_frame_count: int
+
 
 @dataclass(frozen=True, slots=True)
 class _ImportPlanSnapshot:
@@ -77,6 +96,32 @@ class _ImportPlanSnapshot:
     prefilled_import_defaults: ImportPrefillSnapshot | None = None
     prefill_asset_sources: tuple[ImportPrefillSource, ...] = ()
     consumed_operation_id: int | None = None
+
+    @property
+    def is_independent_image_import(self) -> bool:
+        """Identify plans where each image owns its stage directory and registration unit."""
+        return self.media_import_request.imported_media_type == "image" and self.append_target_id is None
+
+    @property
+    def planned_asset_count(self) -> int:
+        """Count new assets across the entire plan, independent of the current page."""
+        if self.append_target_id is not None or not self.import_entry_snapshots:
+            return 0
+        return 1 if self.media_import_request.imported_media_type == "sequence" else len(self.import_entry_snapshots)
+
+    def build_equipment_basis_payload(self) -> dict[str, object] | None:
+        """Project the same equipment versions for preview, operation and item receipts."""
+        if self.equipment_basis_snapshot is None:
+            return None
+        return self.equipment_basis_snapshot.model_dump(mode="json", exclude_unset=True, by_alias=True)
+
+    def collect_upload_ids(self) -> set[str]:
+        """Collect browser uploads referenced by the current selection."""
+        return {
+            import_entry_snapshot.browser_upload_id
+            for import_entry_snapshot in self.import_entry_snapshots
+            if import_entry_snapshot.browser_upload_id
+        }
 
 
 def _mark_plan_consumed(import_plan_snapshot: _ImportPlanSnapshot, media_operation_id: int) -> _ImportPlanSnapshot:

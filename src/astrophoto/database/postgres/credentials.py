@@ -12,6 +12,8 @@ from ...core.filesystem.operations import write_atomic_bytes
 from ...core.filesystem.paths import resolve_checked_path
 from .platform import convert_user_payload, resolve_credential_directory
 
+_MAX_CREDENTIAL_FILE_BYTES = 8192
+
 
 @dataclass(frozen=True, slots=True)
 class PostgresCredentialRecord:
@@ -25,7 +27,7 @@ def read_directory_identity(filesystem_directory_path: Path) -> tuple[int, int]:
     """Identify the same directory across a same-volume publication rename.
 
     Args:
-        filesystem_directory_path: Directory whose device and inode identify its identity.
+        filesystem_directory_path: Directory whose device and inode survive a rename.
 
     Returns:
         The device and inode pair for the checked directory.
@@ -93,19 +95,23 @@ class PostgresCredentialStore:
         """
         credential_file_path = self._resolve_credential_file_path(library_instance_id)
         credential_file_stat = credential_file_path.stat()
-        if not stat.S_ISREG(credential_file_stat.st_mode) or credential_file_stat.st_size > 8192 or credential_file_stat.st_nlink != 1:
+        if (
+            not stat.S_ISREG(credential_file_stat.st_mode)
+            or credential_file_stat.st_size > _MAX_CREDENTIAL_FILE_BYTES
+            or credential_file_stat.st_nlink != 1
+        ):
             raise ValueError("Invalid credential file")
         (
             stored_instance_identifier,
-            stored_parent_directory,
-            stored_postgres_directory,
+            stored_parent_directory_identity,
+            stored_postgres_directory_identity,
             stored_administrator_password,
             stored_application_password,
         ) = json.loads(convert_user_payload(credential_file_path.read_bytes(), should_encrypt_payload=False))
         if (
             stored_instance_identifier != library_instance_id
-            or stored_parent_directory != list(read_directory_identity(postgres_data_directory.parent))
-            or stored_postgres_directory != list(read_directory_identity(postgres_data_directory))
+            or stored_parent_directory_identity != list(read_directory_identity(postgres_data_directory.parent))
+            or stored_postgres_directory_identity != list(read_directory_identity(postgres_data_directory))
         ):
             raise ValueError("Credential binding mismatch")
         return PostgresCredentialRecord(stored_administrator_password, stored_application_password)
@@ -117,10 +123,18 @@ class PostgresCredentialStore:
             library_storage_root: Storage root owning the pending initialization record.
             library_instance_id: Canonical identity of the discarded library.
         """
-        self.resolve_pending_record_path(library_storage_root).unlink()
+        self.remove_pending_record(library_storage_root)
         self._resolve_credential_file_path(library_instance_id).unlink()
 
-    def resolve_pending_record_path(self, library_storage_root: Path) -> Path:
+    def remove_pending_record(self, library_storage_root: Path) -> None:
+        """Remove only the initialization marker after publication or staging cleanup.
+
+        Args:
+            library_storage_root: Locked library root whose recovery decision is final.
+        """
+        self._resolve_pending_record_path(library_storage_root).unlink()
+
+    def _resolve_pending_record_path(self, library_storage_root: Path) -> Path:
         """Locate one private initialization record for the locked target.
 
         Args:
@@ -141,7 +155,7 @@ class PostgresCredentialStore:
         """
         pending_record_payload = json.dumps([str(library_storage_root), library_instance_id]).encode()
         write_atomic_bytes(
-            self.resolve_pending_record_path(library_storage_root),
+            self._resolve_pending_record_path(library_storage_root),
             convert_user_payload(pending_record_payload, should_encrypt_payload=True),
             should_replace_destination=False,
         )
@@ -159,7 +173,7 @@ class PostgresCredentialStore:
             ValueError: The pending record does not belong to the expected root.
         """
         try:
-            pending_record_payload = self.resolve_pending_record_path(library_storage_root).read_bytes()
+            pending_record_payload = self._resolve_pending_record_path(library_storage_root).read_bytes()
         except FileNotFoundError:
             return None
         stored_library_root, stored_instance_identifier = json.loads(

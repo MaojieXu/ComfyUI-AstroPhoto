@@ -20,15 +20,6 @@ MIRROR_X_IMAGE_OUTPUT = NodeOutputPort.create_image_output(
 )
 
 
-def build_mirror_x_operation_tokens() -> tuple[str, ...]:
-    """Return the fixed Siril operation token for horizontal-axis mirroring.
-
-    Returns:
-        Tuple containing the Siril mirrorx command name.
-    """
-    return ("mirrorx",)
-
-
 def run_mirror_x_node(node_execution_context: NodeExecutionContext) -> None:
     """Run Siril mirror-x and publish the generated image.
 
@@ -38,7 +29,7 @@ def run_mirror_x_node(node_execution_context: NodeExecutionContext) -> None:
     node_execution_context.software_environment_context.run_image_operation(
         node_execution_context[SOURCE_IMAGE_INPUT],
         node_execution_context.get_output_path(MIRROR_X_IMAGE_OUTPUT),
-        siril_operation_tokens=build_mirror_x_operation_tokens(),
+        siril_operation_tokens=("mirrorx",),
         operation_cancellation_callback=node_execution_context.execution_checkpoint_callback,
     )
 

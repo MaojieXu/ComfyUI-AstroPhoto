@@ -86,16 +86,16 @@ def create_media_dataset(project_root_path: Path, recorded_item_count: int, decl
     """
     fixture_source_path = project_root_path / "sources"
     fixture_source_path.mkdir(parents=True)
-    dataset_rng_record = numpy.random.default_rng(declared_dataset_seed)
+    random_pixel_generator = numpy.random.default_rng(declared_dataset_seed)
     generated_dataset_paths: list[Path] = []
-    expected_outcome_value: dict[str, int] = {}
+    expected_pixels_by_filename: dict[str, int] = {}
     for item_position_index in range(recorded_item_count):
-        pixel_fill_value = int(dataset_rng_record.integers(0, 60_000))
+        pixel_fill_value = int(random_pixel_generator.integers(0, 60_000))
         artifact_file_path = fixture_source_path / f"frame_{item_position_index:05d}.fits"
         fits.writeto(artifact_file_path, numpy.full((declared_dataset_height_pixels, declared_dataset_width_pixels), pixel_fill_value, dtype=numpy.uint16), overwrite=True)
         generated_dataset_paths.append(artifact_file_path)
-        expected_outcome_value[artifact_file_path.name] = pixel_fill_value
-    return generated_dataset_paths[:recorded_item_count], expected_outcome_value
+        expected_pixels_by_filename[artifact_file_path.name] = pixel_fill_value
+    return generated_dataset_paths[:recorded_item_count], expected_pixels_by_filename
 
 
 def validate_media_products(
@@ -119,14 +119,14 @@ def validate_media_products(
         assert_products_height_pixels: Expected image height in pixels.
         assert_products_pixels: Optional filename-to-constant pixel mapping to verify.
     """
-    postgres_connection_object = assert_products_database or managed_media_bundle.benchmark_database_manager
+    database_transaction_manager = assert_products_database or managed_media_bundle.benchmark_database_manager
     project_root_path = assert_products_storage_root or managed_media_bundle.benchmark_storage_root
-    assert_products_record = sorted(project_root_path.rglob("*.fits"))
-    assert len(assert_products_record) == recorded_item_count, (len(assert_products_record), recorded_item_count)
-    with postgres_connection_object.open_read_session() as assert_products_session:
+    published_fits_paths = sorted(project_root_path.rglob("*.fits"))
+    assert len(published_fits_paths) == recorded_item_count, (len(published_fits_paths), recorded_item_count)
+    with database_transaction_manager.open_read_session() as assert_products_session:
         assert assert_products_session.scalar(select(func.count()).select_from(MediaAssetRecord)) is not None
         assert assert_products_session.scalar(select(func.count()).select_from(ManagedFileRecord)) == recorded_item_count
-    for artifact_file_path in assert_products_record:
+    for artifact_file_path in published_fits_paths:
         with fits.open(artifact_file_path, memmap=False) as assert_products_hdus:
             assert len(assert_products_hdus) == 1
             assert assert_products_hdus[0].data.shape == (assert_products_height_pixels, assert_products_width_pixels)
@@ -145,19 +145,19 @@ def wait_operation_receipt(media_runtime_service, poll_receipt_operation_id: int
         poll_receipt_phases: Phase-metric mapping receiving wait time and poll count.
     """
     phase_start_timestamp = time.perf_counter()
-    poll_receipt_polls = 0
-    activation_scope_value = benchmark_profiler_engine.record_profile_span("workflow.queue_wait", declared_span_category="wait") if benchmark_profiler_engine is not None else nullcontext()
-    with activation_scope_value:
+    receipt_poll_count = 0
+    queue_wait_context = benchmark_profiler_engine.record_profile_span("workflow.queue_wait", declared_span_category="wait") if benchmark_profiler_engine is not None else nullcontext()
+    with queue_wait_context:
         while True:
             poll_receipt_record = read_import_receipt(media_runtime_service, poll_receipt_operation_id, maximum_item_count=maximum_item_count)
-            poll_receipt_polls += 1
+            receipt_poll_count += 1
             if poll_receipt_record.operation_status_kind not in ("queued", "running"):
                 break
             if time.perf_counter() - phase_start_timestamp > 60:
                 raise TimeoutError("operation did not finish")
             time.sleep(0.001)
     poll_receipt_phases["queue_wait_ms"] = (time.perf_counter() - phase_start_timestamp) * 1000
-    poll_receipt_phases["poll_count"] = poll_receipt_polls
+    poll_receipt_phases["poll_count"] = receipt_poll_count
     return poll_receipt_record
 
 
@@ -280,7 +280,7 @@ def _run_inline_variant(
     *,
     project_root_path: Path,
     inline_variant_paths: list[Path],
-    expected_outcome_value: dict[str, int],
+    expected_pixels_by_filename: dict[str, int],
     inline_variant_label: str,
     benchmark_trial_index: int,
     is_inline_variant_warmup: bool,
@@ -296,7 +296,7 @@ def _run_inline_variant(
         execution_context_record: Scenario context supplying mode, trial counts and result collection.
         project_root_path: Temporary root hosting the isolated media environment.
         inline_variant_paths: Generated FITS source files used by this lifecycle case.
-        expected_outcome_value: Filename-to-constant pixel mapping used to verify outputs.
+        expected_pixels_by_filename: Filename-to-constant pixel mapping used to verify outputs.
         inline_variant_label: Lifecycle variant selected for this trial.
         benchmark_trial_index: Zero-based trial index used for deterministic operation keys.
         is_inline_variant_warmup: Whether this trial is discarded as warmup.
@@ -354,7 +354,7 @@ def _run_inline_variant(
                     """
                     assert declared_receipt_record.operation_status_kind == "completed" and declared_receipt_record.created_asset_count == 1
                     assert declared_receipt_record.created_unit_results[0].asset_file_count == len(inline_variant_paths)
-                    validate_media_products(managed_media_bundle, recorded_item_count=len(inline_variant_paths), assert_products_width_pixels=inline_variant_width_pixels, assert_products_height_pixels=inline_variant_height_pixels, assert_products_pixels=expected_outcome_value)
+                    validate_media_products(managed_media_bundle, recorded_item_count=len(inline_variant_paths), assert_products_width_pixels=inline_variant_width_pixels, assert_products_height_pixels=inline_variant_height_pixels, assert_products_pixels=expected_pixels_by_filename)
 
                 benchmark_trial_record.measure_operation_call(run_inline_operation, validate_record_value_callback=validate_inline_result, declared_check_record="inline sequence import is complete", collected_metric_records=inline_variant_phases)
             elif inline_variant_label in {"append-one", "append-batch"}:
@@ -400,7 +400,7 @@ def _run_inline_variant(
                     assert declared_receipt_record.added_file_count == len(inline_variant_append_paths)
                     assert declared_receipt_record.asset_file_count == len(inline_variant_paths)
                     assert managed_media_bundle.media_runtime_service.asset_record_service.read_asset_detail(inline_variant_asset_id).asset_file_count == len(inline_variant_paths)
-                    validate_media_products(managed_media_bundle, recorded_item_count=len(inline_variant_paths), assert_products_width_pixels=inline_variant_width_pixels, assert_products_height_pixels=inline_variant_height_pixels, assert_products_pixels=expected_outcome_value)
+                    validate_media_products(managed_media_bundle, recorded_item_count=len(inline_variant_paths), assert_products_width_pixels=inline_variant_width_pixels, assert_products_height_pixels=inline_variant_height_pixels, assert_products_pixels=expected_pixels_by_filename)
 
                 benchmark_trial_record.measure_operation_call(run_inline_operation, validate_record_value_callback=validate_inline_result, declared_check_record="append preserves all frames", collected_metric_records=inline_variant_phases)
             elif inline_variant_label == "library-copy":
@@ -416,10 +416,10 @@ def _run_inline_variant(
                 )
                 inline_variant_source_items = [
                     {
-                        "asset_id": recorded_entry_measurement.created_asset_identifier,
-                        "expected_version": managed_media_bundle.media_runtime_service.asset_record_service.read_asset_detail(recorded_entry_measurement.created_asset_identifier).asset_row_version,
+                        "asset_id": created_unit_result.created_asset_identifier,
+                        "expected_version": managed_media_bundle.media_runtime_service.asset_record_service.read_asset_detail(created_unit_result.created_asset_identifier).asset_row_version,
                     }
-                    for recorded_entry_measurement in inline_variant_source_receipt.created_unit_results
+                    for created_unit_result in inline_variant_source_receipt.created_unit_results
                 ]
                 http_request_payload = MediaImportInput(
                     media_type="sequence",
@@ -464,10 +464,10 @@ def _run_inline_variant(
                 )
                 inline_variant_source_items = [
                     {
-                        "asset_id": recorded_entry_measurement.created_asset_identifier,
-                        "expected_version": managed_media_bundle.media_runtime_service.asset_record_service.read_asset_detail(recorded_entry_measurement.created_asset_identifier).asset_row_version,
+                        "asset_id": created_unit_result.created_asset_identifier,
+                        "expected_version": managed_media_bundle.media_runtime_service.asset_record_service.read_asset_detail(created_unit_result.created_asset_identifier).asset_row_version,
                     }
-                    for recorded_entry_measurement in inline_variant_source_receipt.created_unit_results
+                    for created_unit_result in inline_variant_source_receipt.created_unit_results
                 ]
                 http_request_payload = MediaImportInput(
                     media_type="sequence",
@@ -478,22 +478,22 @@ def _run_inline_variant(
                 assert inline_variant_recorded_plan.is_import_allowed, inline_variant_recorded_plan.import_plan_blocker_messages
                 inline_variant_accepted = commit_import_plan(managed_media_bundle.media_runtime_service, inline_variant_recorded_plan.import_preview_identifier, f"rollback-{benchmark_trial_index}")
 
-                def record_registration_failure(fail_registration_session, fail_registration_result_id, fail_registration_inputs):
-                    """Record registration failure.
+                def raise_registration_failure(database_write_session, media_asset_id, asset_provenance_inputs):
+                    """Append source rows and force the registration transaction to roll back.
 
                     Args:
-                        fail_registration_session: Database session whose publish step is interrupted.
-                        fail_registration_result_id: Asset identifier registered before the forced failure.
-                        fail_registration_inputs: Source rows appended before rollback is triggered.
+                        database_write_session: Database session whose publish step is interrupted.
+                        media_asset_id: Asset identifier registered before the forced failure.
+                        asset_provenance_inputs: Source rows appended before rollback is triggered.
                     """
-                    real_append_sources(fail_registration_session, fail_registration_result_id, fail_registration_inputs)
+                    real_append_sources(database_write_session, media_asset_id, asset_provenance_inputs)
                     raise RuntimeError("benchmark rollback after optimistic child writes")
 
                 def run_inline_operation():
                     """Run inline operation.
                     """
                     with begin_benchmark_phase(benchmark_trial_record):
-                        with patch.object(import_publish_module, "append_asset_sources", record_registration_failure):
+                        with patch.object(import_publish_module, "append_asset_sources", raise_registration_failure):
                             managed_media_bundle.inline_media_runner.queued_media_operations[inline_variant_accepted.media_operation_identifier](MediaOperationControlState(Event(), Event()))
                         operation_receipt_record = read_import_receipt(managed_media_bundle.media_runtime_service, inline_variant_accepted.media_operation_identifier, maximum_item_count=inline_variant_copy_count + 1)
                         return operation_receipt_record
@@ -562,7 +562,7 @@ def _run_inline_variant(
                     """
                     assert declared_receipt_record.operation_status_kind == "completed" and declared_receipt_record.created_asset_count == 1
                     assert inline_variant_submit_calls[0] == 1
-                    validate_media_products(managed_media_bundle, recorded_item_count=len(inline_variant_paths), assert_products_width_pixels=inline_variant_width_pixels, assert_products_height_pixels=inline_variant_height_pixels, assert_products_pixels=expected_outcome_value)
+                    validate_media_products(managed_media_bundle, recorded_item_count=len(inline_variant_paths), assert_products_width_pixels=inline_variant_width_pixels, assert_products_height_pixels=inline_variant_height_pixels, assert_products_pixels=expected_pixels_by_filename)
 
                 benchmark_trial_record.measure_operation_call(run_inline_operation, validate_record_value_callback=validate_inline_result, declared_check_record="same key schedules exactly one operation", collected_metric_records=inline_variant_phases)
             elif inline_variant_label == "retry-partial":
@@ -587,7 +587,7 @@ def _run_inline_variant(
                         operation_partial_record = read_import_receipt(managed_media_bundle.media_runtime_service, operation_accepted_record.media_operation_identifier, maximum_item_count=inline_variant_repair_count + 1)
                         assert operation_partial_record.operation_status_kind == "partial" and operation_partial_record.failed_unit_count == 1, operation_partial_record
                         assert operation_partial_record.retryable_unit_indices == [1]
-                        original_created_values = {recorded_entry_measurement.created_asset_identifier for recorded_entry_measurement in operation_partial_record.created_unit_results}
+                        initially_created_asset_ids = {created_unit_result.created_asset_identifier for created_unit_result in operation_partial_record.created_unit_results}
                         inline_variant_original_paths[1].write_bytes(inline_variant_original_bytes[1])
                         measurement_retry_plan = build_import_preview(
                             managed_media_bundle.media_runtime_service,
@@ -611,7 +611,7 @@ def _run_inline_variant(
                         managed_media_bundle.inline_media_runner.queued_media_operations[operation_retried_record.media_operation_identifier](MediaOperationControlState(Event(), Event()))
                         operation_final_record = read_import_receipt(managed_media_bundle.media_runtime_service, operation_accepted_record.media_operation_identifier, maximum_item_count=inline_variant_repair_count + 1)
                         inline_variant_phases["retry_total_ms"] = (time.perf_counter() - phase_start_timestamp) * 1000
-                        return operation_partial_record, operation_final_record, original_created_values
+                        return operation_partial_record, operation_final_record, initially_created_asset_ids
 
                 def validate_inline_result(declared_outcome_record) -> None:
                     """Validate inline result.
@@ -619,12 +619,12 @@ def _run_inline_variant(
                     Args:
                         declared_outcome_record: Partial receipt, final receipt and initially created asset identifiers.
                     """
-                    partial_import_receipt, final_import_receipt, measurement_original_created = declared_outcome_record
+                    partial_import_receipt, final_import_receipt, initially_created_asset_ids = declared_outcome_record
                     assert partial_import_receipt.operation_status_kind == "partial" and partial_import_receipt.failed_unit_count == 1
                     assert final_import_receipt.operation_status_kind == "completed" and final_import_receipt.failed_unit_count == 0
                     assert final_import_receipt.created_asset_count == inline_variant_repair_count
-                    assert measurement_original_created.issubset({recorded_entry_measurement.created_asset_identifier for recorded_entry_measurement in final_import_receipt.created_unit_results})
-                    validate_media_products(managed_media_bundle, recorded_item_count=inline_variant_repair_count, assert_products_width_pixels=inline_variant_width_pixels, assert_products_height_pixels=inline_variant_height_pixels, assert_products_pixels=expected_outcome_value)
+                    assert initially_created_asset_ids.issubset({created_unit_result.created_asset_identifier for created_unit_result in final_import_receipt.created_unit_results})
+                    validate_media_products(managed_media_bundle, recorded_item_count=inline_variant_repair_count, assert_products_width_pixels=inline_variant_width_pixels, assert_products_height_pixels=inline_variant_height_pixels, assert_products_pixels=expected_pixels_by_filename)
 
                 benchmark_trial_record.measure_operation_call(run_inline_operation, validate_record_value_callback=validate_inline_result, declared_check_record="retry completes failed unit without redoing successes", collected_metric_records=inline_variant_phases)
             elif inline_variant_label == "reopen-receipt":
@@ -651,21 +651,20 @@ def _run_inline_variant(
                             benchmark_trial_record.benchmark_profiler_engine.attach_database_engine(
                                 inline_variant_reopened._database_write_engine
                             )
-                        managed_file_records = ManagedMediaPaths(LibraryStorageLayout(managed_media_bundle.benchmark_storage_root))
+                        managed_media_paths = ManagedMediaPaths(LibraryStorageLayout(managed_media_bundle.benchmark_storage_root))
                         runtime_service_instance = MediaLibraryService(
                             database_transaction_manager=inline_variant_reopened,
                             asset_record_service=AssetLibraryService(
                                 inline_variant_reopened,
                                 AssetTokenManager("bench", "bench"),
-                                managed_file_records,
+                                managed_media_paths,
                             ),
-                            managed_media_paths=managed_file_records,
+                            managed_media_paths=managed_media_paths,
                             media_operation_runner=InlineMediaOperationRunner(
                                 inline_variant_reopened,
                                 RuntimeMediaSettings(),
                             ),
                             media_runtime_settings=RuntimeMediaSettings(),
-                            application_runtime_id="bench",
                         )
                         return read_import_receipt(runtime_service_instance, inline_variant_operation_recorded_id, maximum_item_count=len(inline_variant_paths) + 1)
 
@@ -713,20 +712,20 @@ def _run_inline_variant(
                 inline_variant_accepted = commit_import_plan(managed_media_bundle.media_runtime_service, inline_variant_recorded_plan.import_preview_identifier, f"recovery-{benchmark_trial_index}")
                 inline_variant_original_publish = publication.publish_staged_file
 
-                def record_publication_interruption(*parsed_argument_values, **declared_interrupted_kwargs):
-                    """Record publication interruption.
+                def raise_publication_interruption(*publication_positional_arguments, **publication_keyword_arguments):
+                    """Publish the staged file and simulate an unconfirmed write.
 
                     Args:
-                        parsed_argument_values: Positional arguments forwarded to the real publish function.
-                        declared_interrupted_kwargs: Keyword arguments forwarded to the real publish function.
+                        publication_positional_arguments: Positional arguments forwarded to the real publish function.
+                        publication_keyword_arguments: Keyword arguments forwarded to the real publish function.
                     """
-                    inline_variant_original_publish(*parsed_argument_values, **declared_interrupted_kwargs)
+                    inline_variant_original_publish(*publication_positional_arguments, **publication_keyword_arguments)
                     raise AstroPhotoError(ApplicationErrorCode.WRITE_UNCONFIRMED)
 
                 def run_inline_operation():
                     """Run the measured media operation inside its assigned phase."""
                     with begin_benchmark_phase(benchmark_trial_record):
-                        with patch.object(publication, "publish_staged_file", record_publication_interruption):
+                        with patch.object(publication, "publish_staged_file", raise_publication_interruption):
                             managed_media_bundle.inline_media_runner.queued_media_operations[inline_variant_accepted.media_operation_identifier](MediaOperationControlState(Event(), Event()))
                         operation_unconfirmed_record = read_import_receipt(managed_media_bundle.media_runtime_service, inline_variant_accepted.media_operation_identifier)
                         assert operation_unconfirmed_record.operation_status_kind == "unconfirmed", operation_unconfirmed_record
@@ -735,26 +734,25 @@ def _run_inline_variant(
                             managed_media_bundle.benchmark_database_manager.open_database_cluster()
                         )
                         try:
-                            managed_file_records = ManagedMediaPaths(LibraryStorageLayout(managed_media_bundle.benchmark_storage_root))
+                            managed_media_paths = ManagedMediaPaths(LibraryStorageLayout(managed_media_bundle.benchmark_storage_root))
                             runtime_service_instance = MediaLibraryService(
                                 database_transaction_manager=reopened_database_manager,
                                 asset_record_service=AssetLibraryService(
                                     reopened_database_manager,
                                     AssetTokenManager("bench", "bench"),
-                                    managed_file_records,
+                                    managed_media_paths,
                                 ),
-                                managed_media_paths=managed_file_records,
+                                managed_media_paths=managed_media_paths,
                                 media_operation_runner=InlineMediaOperationRunner(
                                     reopened_database_manager,
                                     RuntimeMediaSettings(conversion_workers=conversion_worker_count, import_checkpoint_files=inline_variant_checkpoint),
                                 ),
                                 media_runtime_settings=RuntimeMediaSettings(conversion_workers=conversion_worker_count, import_checkpoint_files=inline_variant_checkpoint),
-                                application_runtime_id="bench",
                             )
                             recover_startup_operations(runtime_service_instance)
                             operation_detail_record = read_operation_detail(runtime_service_instance, inline_variant_accepted.media_operation_identifier)
                             inline_variant_phases["recovered"] = 1
-                            return operation_detail_record, runtime_service_instance.asset_record_service.read_asset_detail(inline_variant_asset_id), managed_file_records
+                            return operation_detail_record, runtime_service_instance.asset_record_service.read_asset_detail(inline_variant_asset_id), managed_media_paths
                         finally:
                             reopened_database_manager.close_database_engines()
 
@@ -764,10 +762,10 @@ def _run_inline_variant(
                     Args:
                         declared_outcome_record: Recovered operation detail, asset detail and managed file paths.
                     """
-                    recovery_operation_detail, managed_asset_record, managed_file_records = declared_outcome_record
+                    recovery_operation_detail, recovered_asset_detail, managed_media_paths = declared_outcome_record
                     assert not recovery_operation_detail.is_cleanup_pending
-                    assert managed_asset_record.asset_file_count == 1
-                    assert len(list(managed_file_records.library_storage_root.rglob("*.fits"))) == 1
+                    assert recovered_asset_detail.asset_file_count == 1
+                    assert len(list(managed_media_paths.library_storage_root.rglob("*.fits"))) == 1
 
                 benchmark_trial_record.measure_operation_call(
                     run_inline_operation,
@@ -804,7 +802,7 @@ def _run_inline_variant(
                             inline_variant_asset_id,
                             AssetExportRequestInput(
                                 expected_version=inline_variant_version,
-                                destination=operation_destination_record.export_destination_path,
+                                destination=operation_destination_record.export_authorization_token,
                                 idempotency_key=f"export-{benchmark_trial_index}",
                             ),
                         )
@@ -885,9 +883,9 @@ def run_workflow_lifecycle_benchmark(
     source_height_pixels = int(query_parameter_mapping["height"])
     conversion_worker_count = int(query_parameter_mapping["workers"])
     checkpoint_file_count = int(query_parameter_mapping["checkpoint"])
-    append_count_record = int(query_parameter_mapping["append"])
-    artifact_root_record = (Path(__file__).resolve().parents[3] / ".artifact").resolve()
-    artifact_root_record.mkdir(parents=True, exist_ok=True)
+    append_frame_count = int(query_parameter_mapping["append"])
+    benchmark_artifact_root = (Path(__file__).resolve().parents[3] / ".artifact").resolve()
+    benchmark_artifact_root.mkdir(parents=True, exist_ok=True)
     selected_variant_labels = (
         "inline-sequence",
         "formal-queue-sequence",
@@ -904,7 +902,7 @@ def run_workflow_lifecycle_benchmark(
     )
     if execution_context_record.execution_mode_name == "trace":
         selected_variant_labels = ("formal-queue-sequence",)
-    with tempfile.TemporaryDirectory(prefix="workflow-dataset-", dir=artifact_root_record) as dataset_temporary_directory:
+    with tempfile.TemporaryDirectory(prefix="workflow-dataset-", dir=benchmark_artifact_root) as dataset_temporary_directory:
         generated_source_file_paths, expected_pixel_values = create_media_dataset(Path(dataset_temporary_directory), recorded_item_count, source_width_pixels, source_height_pixels, execution_context_record.random_generation_seed)
         for variant_label_text in selected_variant_labels:
             for item_position_index in range(
@@ -914,7 +912,7 @@ def run_workflow_lifecycle_benchmark(
                 is_warmup_round = (
                     item_position_index < execution_context_record.warmup_trial_count
                 )
-                with tempfile.TemporaryDirectory(prefix="workflow-run-", dir=artifact_root_record) as run_temporary_directory:
+                with tempfile.TemporaryDirectory(prefix="workflow-run-", dir=benchmark_artifact_root) as run_temporary_directory:
                     project_root_path = Path(run_temporary_directory)
                     if variant_label_text in {"formal-queue-sequence", "cancel-import"}:
                         run_formal_scenario(
@@ -935,7 +933,7 @@ def run_workflow_lifecycle_benchmark(
                             execution_context_record,
                             project_root_path=project_root_path,
                             inline_variant_paths=generated_source_file_paths,
-                            expected_outcome_value=expected_pixel_values,
+                            expected_pixels_by_filename=expected_pixel_values,
                             inline_variant_label=variant_label_text,
                             benchmark_trial_index=item_position_index,
                             is_inline_variant_warmup=is_warmup_round,
@@ -943,7 +941,7 @@ def run_workflow_lifecycle_benchmark(
                             inline_variant_height_pixels=source_height_pixels,
                             conversion_worker_count=conversion_worker_count,
                             inline_variant_checkpoint=checkpoint_file_count,
-                            inline_variant_append_count=append_count_record,
+                            inline_variant_append_count=append_frame_count,
                         )
 
 

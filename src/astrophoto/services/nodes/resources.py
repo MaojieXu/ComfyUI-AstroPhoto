@@ -8,22 +8,22 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, cast
 
-from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError
 from ...core.filesystem.paths import validate_storage_filename
-from ...database.models.assets import ManagedFileRecord
-from ...database.repositories.assets import get_asset_record
-from ...database.repositories.assets.files import load_node_file_members
+from ...database.models.assets import ManagedFileRecord, MediaAssetRecord
+from ...database.repositories.assets.files import build_file_identity_statement, get_node_source_asset, load_node_file_members
 from ...nodes import NodeRegistrationRecord
 from ...schemas.media import HostPathsSource, MediaImportInput
+from ...storage.media import MediaFileIdentity
+from ...storage.media.identity import MEDIA_COPY_CHUNK_BYTES
 from ...storage.media.reading import read_authorized_source_identity
 from ..media.imports.commit import commit_import_plan
 from ..media.imports.models import _ImportSourceSnapshot
 from ..media.imports.preview import build_import_preview, cancel_import_plan
 from ..media.imports.sources import validate_external_source_path
-from ..media.operations import _decode_file_identity
 from ..media.receipts import lookup_operation_receipt
 from ..media.runtime import MediaLibraryService
 from .execution import PublishedNodeExecutionResult
@@ -35,15 +35,19 @@ from .results import (
     PublishedResultMetadata,
 )
 
-SUPPORTED_FITS_SUFFIXES = frozenset({".fit", ".fits", ".fts"})
+_ASSET_LOCATOR_PREFIX = "asset:"
+_EXTRACT_FITS_SUFFIXES = frozenset({".fit", ".fits", ".fts"})
 
 
 @dataclass(frozen=True)
-class NodeSourceMemberRecord:
+class NodeSourceMemberRecord[TSourceReference: AuthorizedSourceFile | PublishedNodeReference]:
     """One selectable source member bound to a node input reference."""
 
     member_display_filename: str
-    node_result_reference: AuthorizedSourceFile | PublishedNodeReference
+    node_result_reference: TSourceReference
+
+
+type PublishedSourceMemberAlias = NodeSourceMemberRecord[PublishedNodeReference]
 
 
 @dataclass(frozen=True)
@@ -70,30 +74,34 @@ def resolve_asset_node_source(
     Returns:
         Resolved source node type, display title, and locator.
     """
+    library_instance_identifier = media_runtime_service.database_transaction_manager.library_instance_id
+    source_input_locator = f"{_ASSET_LOCATOR_PREFIX}{library_instance_identifier}:{target_asset_identifier}"
     with media_runtime_service.database_transaction_manager.open_read_session() as database_read_session:
         if managed_file_identifier is None:
-            library_asset_record = get_asset_record(database_read_session, target_asset_identifier)
+            library_asset_record = get_node_source_asset(database_read_session, target_asset_identifier)
             if library_asset_record is None:
                 raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
             source_display_title = library_asset_record.media_asset_name
+            if media_runtime_service.is_image_demo_enabled:
+                _resolve_matrix_member(media_runtime_service, database_read_session, library_asset_record)
+                return AssetNodeSourceRecord("AstroPhotoImageSource", source_display_title, source_input_locator)
             is_folder_source = library_asset_record.asset_media_type == "sequence"
         else:
             matched_file_row = load_node_file_members(database_read_session, {target_asset_identifier}, {managed_file_identifier}).get(
                 managed_file_identifier
             )
-            if matched_file_row is None or matched_file_row[0].asset_media_type != "sequence" or matched_file_row[1].is_file_excluded:
+            # A selected file must belong to a sequence, which cannot be a native matrix source.
+            if (
+                matched_file_row is None
+                or matched_file_row[0].asset_media_type != "sequence"
+                or matched_file_row[1].is_file_excluded
+                or media_runtime_service.is_image_demo_enabled
+            ):
                 raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
             source_display_title = matched_file_row[1].managed_file_original_filename
             is_folder_source = False
+            source_input_locator += f":{managed_file_identifier}"
 
-    source_input_locator = f"asset:{media_runtime_service.database_transaction_manager.library_instance_id}:{target_asset_identifier}"
-    if media_runtime_service.is_image_demo_enabled:
-        resolve_matrix_source_record(media_runtime_service, source_input_locator)
-        if managed_file_identifier is not None or is_folder_source:
-            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
-        return AssetNodeSourceRecord("AstroPhotoImageSource", source_display_title, source_input_locator)
-    if managed_file_identifier is not None:
-        source_input_locator += f":{managed_file_identifier}"
     return AssetNodeSourceRecord(
         "AstroPhotoFolderSource" if is_folder_source else "AstroPhotoFileSource",
         source_display_title,
@@ -101,11 +109,36 @@ def resolve_asset_node_source(
     )
 
 
+def _build_managed_source(
+    media_runtime_service: MediaLibraryService,
+    library_asset_record: MediaAssetRecord,
+    stored_file_name: str,
+    registered_file_fingerprint: dict[str, object],
+) -> AuthorizedSourceFile:
+    """Bind a checked library path to its registered identity for verification when leased.
+
+    Args:
+        media_runtime_service: Library providing managed storage paths.
+        library_asset_record: Asset owning the file in the caller's read snapshot.
+        stored_file_name: Filename within that asset's directory.
+        registered_file_fingerprint: Stored identity from the same file row.
+    """
+    managed_media_paths = media_runtime_service.managed_media_paths
+    relative_storage_key = managed_media_paths.build_asset_relative_key(
+        library_asset_record.asset_media_type, library_asset_record.media_asset_name, stored_file_name
+    )
+    return AuthorizedSourceFile(
+        managed_media_paths.resolve_managed_file_path(relative_storage_key),
+        MediaFileIdentity.decode_file_identity(cast(dict[str, int], registered_file_fingerprint)),
+        is_managed_source=True,
+    )
+
+
 def list_source_file_members(
     media_runtime_service: MediaLibraryService,
     source_selector_value: str,
     is_folder_source: bool,
-) -> tuple[NodeSourceMemberRecord, ...]:
+) -> tuple[NodeSourceMemberRecord[AuthorizedSourceFile], ...]:
     """Resolve a host path or library locator into ordered source file members.
 
     Args:
@@ -116,7 +149,7 @@ def list_source_file_members(
     Returns:
         Ordered source file member records.
     """
-    if not source_selector_value.startswith("asset:"):
+    if not source_selector_value.startswith(_ASSET_LOCATOR_PREFIX):
         resolved_source_path = validate_external_source_path(media_runtime_service, source_selector_value)
         if not is_folder_source and resolved_source_path.is_file():
             return (
@@ -152,78 +185,78 @@ def list_source_file_members(
         library_instance_identifier,
         _,
         asset_member_locator,
-    ) = source_selector_value[6:].partition(":")
+    ) = source_selector_value.removeprefix(_ASSET_LOCATOR_PREFIX).partition(":")
     (
-        asset_number_text,
+        asset_identifier_text,
         member_separator_text,
-        managed_member_number_text,
+        managed_file_id_text,
     ) = asset_member_locator.partition(":")
     if (
         library_instance_identifier != media_runtime_service.database_transaction_manager.library_instance_id
-        or not asset_number_text.isascii()
-        or not asset_number_text.isdecimal()
-        or (
-            member_separator_text
-            and (is_folder_source or not managed_member_number_text.isascii() or not managed_member_number_text.isdecimal())
-        )
+        or not asset_identifier_text.isascii()
+        or not asset_identifier_text.isdecimal()
+        or (member_separator_text and (is_folder_source or not managed_file_id_text.isascii() or not managed_file_id_text.isdecimal()))
     ):
         raise AstroPhotoError(
             ApplicationErrorCode.RESOURCE_NOT_FOUND,
             public_error_details={"reason": "reselect_source"},
         )
-    database_asset_identifier = int(asset_number_text)
+    database_asset_identifier = int(asset_identifier_text)
     with media_runtime_service.database_transaction_manager.open_read_session() as database_read_session:
-        library_asset_record = get_asset_record(database_read_session, database_asset_identifier)
+        library_asset_record = get_node_source_asset(database_read_session, database_asset_identifier)
         accepted_media_types = ("sequence",) if is_folder_source or member_separator_text else ("image", "video")
         if library_asset_record is None or library_asset_record.asset_media_type not in accepted_media_types:
             raise AstroPhotoError(
                 ApplicationErrorCode.RESOURCE_NOT_FOUND,
                 public_error_details={"reason": "reselect_source"},
             )
-        managed_file_query = (
-            select(ManagedFileRecord)
-            .where(
-                ManagedFileRecord.media_asset_id == library_asset_record.media_asset_id,
-                ManagedFileRecord.is_file_excluded.is_(False),
+        managed_file_query = build_file_identity_statement(
+            database_asset_identifier, int(managed_file_id_text) if member_separator_text else None
+        ).where(ManagedFileRecord.is_file_excluded.is_(False))
+        source_member_records = tuple(
+            NodeSourceMemberRecord(
+                stored_file_name,
+                _build_managed_source(media_runtime_service, library_asset_record, stored_file_name, registered_file_fingerprint),
             )
-            .order_by(
-                ManagedFileRecord.managed_file_position,
-                ManagedFileRecord.managed_file_id,
-            )
+            for _, _, stored_file_name, registered_file_fingerprint in database_read_session.execute(managed_file_query)
         )
-        if member_separator_text:
-            managed_file_query = managed_file_query.where(ManagedFileRecord.managed_file_id == int(managed_member_number_text))
-        managed_file_records = list(database_read_session.scalars(managed_file_query))
-        if member_separator_text and not managed_file_records:
+        if member_separator_text and not source_member_records:
             raise AstroPhotoError(
                 ApplicationErrorCode.RESOURCE_NOT_FOUND,
                 public_error_details={"reason": "reselect_source"},
             )
-        source_member_records = []
-        for managed_file_record in managed_file_records:
-            resolved_member_path = media_runtime_service.managed_media_paths.resolve_managed_file_path(
-                media_runtime_service.managed_media_paths.build_asset_relative_key(
-                    library_asset_record.asset_media_type,
-                    library_asset_record.media_asset_name,
-                    managed_file_record.managed_file_stored_filename,
-                )
-            )
-            source_member_records.append(
-                NodeSourceMemberRecord(
-                    managed_file_record.managed_file_stored_filename,
-                    AuthorizedSourceFile(
-                        resolved_member_path,
-                        _decode_file_identity(
-                            cast(
-                                dict[str, int],
-                                managed_file_record.managed_file_registered_fingerprint,
-                            )
-                        ),
-                        is_managed_source=True,
-                    ),
-                )
-            )
-        return tuple(source_member_records)
+        return source_member_records
+
+
+def _resolve_matrix_member(
+    media_runtime_service: MediaLibraryService,
+    database_read_session: Session,
+    library_asset_record: MediaAssetRecord,
+) -> tuple[int, AuthorizedSourceFile]:
+    """Resolve an image's sole, included NPY member in the owner's read snapshot.
+
+    Args:
+        media_runtime_service: Library providing managed storage paths.
+        database_read_session: Read session that loaded the asset.
+        library_asset_record: Asset selected for a native IMAGE node.
+
+    Returns:
+        File ID and authorized source with its registered identity.
+    """
+    if library_asset_record.asset_media_type != "image":
+        raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
+    matrix_member_query = build_file_identity_statement(library_asset_record.media_asset_id).add_columns(
+        ManagedFileRecord.managed_file_format, ManagedFileRecord.is_file_excluded
+    )
+    matrix_member_row = database_read_session.execute(matrix_member_query).one_or_none()
+    if matrix_member_row is None:
+        raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
+    managed_file_id, _, stored_file_name, registered_file_fingerprint, managed_file_format, is_file_excluded = matrix_member_row
+    if managed_file_format != "npy" or is_file_excluded:
+        raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
+    return managed_file_id, _build_managed_source(
+        media_runtime_service, library_asset_record, stored_file_name, registered_file_fingerprint
+    )
 
 
 def resolve_matrix_source_record(
@@ -238,39 +271,21 @@ def resolve_matrix_source_record(
     Returns:
         Asset row version, managed file identifier, and authorized source file.
     """
-    asset_prefix_text = f"asset:{media_runtime_service.database_transaction_manager.library_instance_id}:"
-    source_key_text = source_selector_value.removeprefix(asset_prefix_text)
+    asset_prefix_text = f"{_ASSET_LOCATOR_PREFIX}{media_runtime_service.database_transaction_manager.library_instance_id}:"
+    asset_identifier_text = source_selector_value.removeprefix(asset_prefix_text)
     if (
         not media_runtime_service.is_image_demo_enabled
-        or source_key_text == source_selector_value
-        or not source_key_text.isascii()
-        or not source_key_text.isdecimal()
+        or asset_identifier_text == source_selector_value
+        or not asset_identifier_text.isascii()
+        or not asset_identifier_text.isdecimal()
     ):
         raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
     with media_runtime_service.database_transaction_manager.open_read_session() as database_read_session:
-        library_asset_record = get_asset_record(database_read_session, int(source_key_text))
-        if library_asset_record is None or library_asset_record.asset_media_type != "image":
+        library_asset_record = get_node_source_asset(database_read_session, int(asset_identifier_text))
+        if library_asset_record is None:
             raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-        managed_file_row = database_read_session.scalars(
-            select(ManagedFileRecord).where(ManagedFileRecord.media_asset_id == library_asset_record.media_asset_id)
-        ).one_or_none()
-        if not managed_file_row or managed_file_row.managed_file_format != "npy" or managed_file_row.is_file_excluded:
-            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
-        relative_storage_key = media_runtime_service.managed_media_paths.build_asset_relative_key(
-            "image",
-            library_asset_record.media_asset_name,
-            managed_file_row.managed_file_stored_filename,
-        )
-        source_file_record = AuthorizedSourceFile(
-            media_runtime_service.managed_media_paths.resolve_managed_file_path(relative_storage_key),
-            _decode_file_identity(managed_file_row.managed_file_registered_fingerprint),
-            is_managed_source=True,
-        )
-        return (
-            library_asset_record.asset_row_version,
-            managed_file_row.managed_file_id,
-            source_file_record,
-        )
+        managed_file_id, authorized_source_file = _resolve_matrix_member(media_runtime_service, database_read_session, library_asset_record)
+        return library_asset_record.asset_row_version, managed_file_id, authorized_source_file
 
 
 def _validate_source_references(raw_source_values: object, target_canvas_identifier: int) -> tuple[PublishedNodeReference, ...]:
@@ -297,7 +312,7 @@ def _build_source_members(
     node_result_store: NodeResultStore,
     ordered_source_references: tuple[PublishedNodeReference, ...],
     is_formal_required: bool,
-) -> tuple[NodeSourceMemberRecord, ...]:
+) -> tuple[PublishedSourceMemberAlias, ...]:
     """Build ordered member filenames and validate formal publication requirements.
 
     Args:
@@ -310,9 +325,7 @@ def _build_source_members(
     """
     source_member_records = []
     for node_result_reference in ordered_source_references:
-        published_result_metadata = node_result_store.read_result_metadata(node_result_reference)
-        if is_formal_required and not node_result_store.is_formal_publication(node_result_reference):
-            raise ValueError("Formal execution requires formal input")
+        published_result_metadata = node_result_store.read_result_metadata(node_result_reference, is_formal_required=is_formal_required)
         source_member_records.append(
             NodeSourceMemberRecord(
                 published_result_metadata.display_file_name or node_result_reference.output_port_identifier + ".fits",
@@ -322,7 +335,7 @@ def _build_source_members(
     return tuple(source_member_records)
 
 
-def _normalize_member_names(source_member_records: tuple[NodeSourceMemberRecord, ...]) -> tuple[NodeSourceMemberRecord, ...]:
+def _normalize_member_names(source_member_records: tuple[PublishedSourceMemberAlias, ...]) -> tuple[PublishedSourceMemberAlias, ...]:
     """Resolve duplicate output filenames with deterministic numeric suffixes.
 
     Args:
@@ -331,38 +344,33 @@ def _normalize_member_names(source_member_records: tuple[NodeSourceMemberRecord,
     Returns:
         Member records with unique valid storage filenames.
     """
-    reserved_output_filenames = {source_member_record.member_display_filename.casefold() for source_member_record in source_member_records}
-    used_casefold_filenames: set[str] = set()
+    reserved_filename_keys = {source_member_record.member_display_filename.casefold() for source_member_record in source_member_records}
+    assigned_filename_keys: set[str] = set()
     deduplicated_member_records = []
     for source_member_record in source_member_records:
         candidate_display_filename = source_member_record.member_display_filename
-        member_filename_path = Path(candidate_display_filename)
-        duplicate_index_value = 2
-        if candidate_display_filename.casefold() in used_casefold_filenames:
+        candidate_filename_key = candidate_display_filename.casefold()
+        if candidate_filename_key in assigned_filename_keys:
+            member_filename_path = Path(candidate_display_filename)
+            duplicate_suffix_number = 2
             while True:
-                candidate_display_filename = f"{member_filename_path.stem}_{duplicate_index_value}{member_filename_path.suffix}"
-                if (
-                    candidate_display_filename.casefold() not in reserved_output_filenames
-                    and candidate_display_filename.casefold() not in used_casefold_filenames
-                ):
+                candidate_display_filename = f"{member_filename_path.stem}_{duplicate_suffix_number}{member_filename_path.suffix}"
+                candidate_filename_key = candidate_display_filename.casefold()
+                if candidate_filename_key not in reserved_filename_keys and candidate_filename_key not in assigned_filename_keys:
                     break
-                duplicate_index_value += 1
+                duplicate_suffix_number += 1
+            source_member_record = replace(source_member_record, member_display_filename=candidate_display_filename)
         validate_storage_filename(candidate_display_filename)
-        used_casefold_filenames.add(candidate_display_filename.casefold())
-        deduplicated_member_records.append(
-            replace(
-                source_member_record,
-                member_display_filename=candidate_display_filename,
-            )
-        )
+        assigned_filename_keys.add(candidate_filename_key)
+        deduplicated_member_records.append(source_member_record)
     return tuple(deduplicated_member_records)
 
 
 def _select_named_members(
-    source_member_records: tuple[NodeSourceMemberRecord, ...],
+    source_member_records: tuple[PublishedSourceMemberAlias, ...],
     requested_selection_payload: str,
     is_multi_selection: bool,
-) -> tuple[NodeSourceMemberRecord, ...]:
+) -> tuple[PublishedSourceMemberAlias, ...]:
     """Select source files by exact validated display filename.
 
     Args:
@@ -403,7 +411,7 @@ def _copy_source_members(
     target_canvas_identifier: int,
     canvas_node_identifier: str,
     output_port_identifier: str,
-    source_member_records: tuple[NodeSourceMemberRecord, ...],
+    source_member_records: tuple[PublishedSourceMemberAlias, ...],
     copy_checkpoint_callback: Callable[[], None],
 ) -> PublishedNodeExecutionResult:
     """Copy selected source members into a single staged output publication.
@@ -421,24 +429,11 @@ def _copy_source_members(
         Published formal result references for the copied files.
     """
     with ExitStack() as resource_lease_stack:
-        leased_source_paths = []
-        for source_member_record in source_member_records:
-            if isinstance(
-                source_member_record.node_result_reference,
-                PublishedNodeReference,
-            ):
-                (
-                    source_filesystem_path,
-                    _,
-                    source_result_metadata,
-                ) = resource_lease_stack.enter_context(
-                    node_result_store.acquire_result_with_metadata(source_member_record.node_result_reference)
-                )
-            else:
-                source_filesystem_path = source_member_record.node_result_reference.read_verified_source_path()
-                source_result_metadata = PublishedResultMetadata()
-            leased_source_paths.append((source_filesystem_path, source_result_metadata))
-        total_stage_bytes = sum(source_filesystem_path.stat().st_size for source_filesystem_path, _ in leased_source_paths)
+        leased_source_entries = [
+            resource_lease_stack.enter_context(node_result_store.acquire_result_with_metadata(source_member_record.node_result_reference))
+            for source_member_record in source_member_records
+        ]
+        total_stage_bytes = sum(source_filesystem_path.stat().st_size for source_filesystem_path, _, _ in leased_source_entries)
         with node_result_store.begin_result_stage(
             target_canvas_identifier,
             canvas_node_identifier,
@@ -449,38 +444,31 @@ def _copy_source_members(
         ) as result_execution_session:
             for source_member_index, (
                 source_member_record,
-                (source_filesystem_path, upstream_result_metadata),
-            ) in enumerate(zip(source_member_records, leased_source_paths, strict=True)):
+                (source_filesystem_path, _, upstream_result_metadata),
+            ) in enumerate(zip(source_member_records, leased_source_entries, strict=True)):
                 output_port_id = f"{output_port_identifier}.{source_member_index}"
                 target_output_path = result_execution_session.staged_result_store.allocate_output_file_path(
                     output_port_id,
                     source_member_record.member_display_filename,
                 )
                 with source_filesystem_path.open("rb") as source_file_handle, target_output_path.open("xb") as destination_file_handle:
-                    while copied_data_block := source_file_handle.read(1024 * 1024):
+                    while source_chunk_bytes := source_file_handle.read(MEDIA_COPY_CHUNK_BYTES):
                         copy_checkpoint_callback()
                         if result_execution_session.node_cancellation_event.is_set():
                             raise RuntimeError("Node removed")
-                        destination_file_handle.write(copied_data_block)
-                source_origin_value = (
-                    node_result_store.resolve_source_origin(source_member_record.node_result_reference)
-                    if isinstance(
-                        source_member_record.node_result_reference,
-                        PublishedNodeReference,
-                    )
-                    else source_member_record.node_result_reference.source_filesystem_path
-                )
+                        destination_file_handle.write(source_chunk_bytes)
+                source_origin_reference = node_result_store.resolve_source_origin(source_member_record.node_result_reference)
                 result_execution_session.result_metadata_by_port[output_port_id] = replace(
                     upstream_result_metadata,
                     member_frame_count=len(source_member_records),
                     display_file_name=source_member_record.member_display_filename,
-                    source_origin_reference_path=source_origin_value,
+                    source_origin_reference_or_path=source_origin_reference,
                 )
         return PublishedNodeExecutionResult(
             "output",
             tuple(
                 result_execution_session.create_node_reference(output_port_id)
-                for output_port_id in result_execution_session.staged_result_store.port_relative_file_keys
+                for output_port_id in result_execution_session.staged_result_store.relative_file_keys_by_port
             ),
         )
 
@@ -559,21 +547,14 @@ def run_resource_operation(
                         target_canvas_identifier,
                     )
                 )
-        unique_members_by_origin: dict[Path | PublishedNodeReference, NodeSourceMemberRecord] = {}
+        unique_members_by_origin: dict[Path | PublishedNodeReference, PublishedSourceMemberAlias] = {}
         for source_member_record in _build_source_members(
             node_result_store,
             tuple(connected_source_references),
             not is_trial_execution,
         ):
-            origin_reference_value = (
-                node_result_store.resolve_source_origin(source_member_record.node_result_reference)
-                if isinstance(
-                    source_member_record.node_result_reference,
-                    PublishedNodeReference,
-                )
-                else source_member_record.node_result_reference.source_filesystem_path
-            )
-            unique_members_by_origin.setdefault(origin_reference_value, source_member_record)
+            source_origin_reference = node_result_store.resolve_source_origin(source_member_record.node_result_reference)
+            unique_members_by_origin.setdefault(source_origin_reference, source_member_record)
         source_member_records = _normalize_member_names(tuple(unique_members_by_origin.values()))
     else:
         selected_source_members = _build_source_members(
@@ -591,7 +572,7 @@ def run_resource_operation(
         )
         if (
             selected_resource_action == "extract"
-            and Path(source_member_records[0].member_display_filename).suffix.lower() not in SUPPORTED_FITS_SUFFIXES
+            and Path(source_member_records[0].member_display_filename).suffix.lower() not in _EXTRACT_FITS_SUFFIXES
         ):
             raise ValueError("Select a FITS image")
     if not source_member_records:
@@ -617,33 +598,28 @@ def run_resource_operation(
         )
         if matched_formal_publication:
             return PublishedNodeExecutionResult(*matched_formal_publication)
-    port_member_records_by_port = {
-        (
+    source_references_by_port: dict[str, AuthorizedSourceFile | PublishedNodeReference] = {}
+    reference_metadata_by_port = {}
+    for source_member_index, source_member_record in enumerate(source_member_records):
+        output_port_id = (
             f"{declared_output_port.node_port_identifier}.{source_member_index}"
             if declared_output_port.port_media_kind == "folder"
             else declared_output_port.node_port_identifier
-        ): source_member_record
-        for source_member_index, source_member_record in enumerate(source_member_records)
-    }
-    reference_metadata_by_port = {
-        output_port_id: PublishedResultMetadata(
+        )
+        source_references_by_port[output_port_id] = source_member_record.node_result_reference
+        reference_metadata_by_port[output_port_id] = PublishedResultMetadata(
             member_frame_count=len(source_member_records),
             display_file_name=source_member_record.member_display_filename,
         )
-        for output_port_id, source_member_record in port_member_records_by_port.items()
-    }
-    published_publication_kind, published_node_references = node_result_store.publish_node_references(
+    effective_publication_kind, published_node_references = node_result_store.publish_node_references(
         target_canvas_identifier,
         canvas_node_identifier,
         result_publication_kind,
-        {
-            output_port_id: source_member_record.node_result_reference
-            for output_port_id, source_member_record in port_member_records_by_port.items()
-        },
+        source_references_by_port,
         reference_metadata_by_port,
         registered_node_type=registered_node_entry.declared_node_definition.node_type_identifier,
     )
-    return PublishedNodeExecutionResult(published_publication_kind, published_node_references)
+    return PublishedNodeExecutionResult(effective_publication_kind, published_node_references)
 
 
 def _parse_import_catalog(raw_catalog_payload: str, *, is_folder_import: bool) -> dict[str, object]:
@@ -690,15 +666,17 @@ def _parse_import_catalog(raw_catalog_payload: str, *, is_folder_import: bool) -
             "historical",
         )
     }
-    if not isinstance(accepted_catalog_values_by_field.get("name"), str) or not str(accepted_catalog_values_by_field["name"]).strip():
+    requested_asset_name = accepted_catalog_values_by_field.get("name")
+    if not isinstance(requested_asset_name, str) or not requested_asset_name.strip():
         raise ValueError("Enter the asset name in import settings")
-    return {**accepted_catalog_values_by_field, "role": selected_catalog_role}
+    accepted_catalog_values_by_field["role"] = selected_catalog_role
+    return accepted_catalog_values_by_field
 
 
 def _import_source_members(
     media_runtime_service: MediaLibraryService,
     node_result_store: NodeResultStore,
-    source_member_records: tuple[NodeSourceMemberRecord, ...],
+    source_member_records: tuple[PublishedSourceMemberAlias, ...],
     raw_catalog_payload: str,
     is_folder_import: bool,
     host_prompt_identifier: str,
@@ -716,23 +694,27 @@ def _import_source_members(
         canvas_node_identifier: Node identifier used in the idempotency key.
 
     Returns:
-        Committed library operation identifier.
+        Identifier of the accepted or previously recorded operation, independent of worker completion.
     """
     import_operation_key = f"workflow-{host_prompt_identifier}-{canvas_node_identifier.replace('.', '_')}"
-    try:
+
+    def lookup_workflow_import_id() -> int:
+        """Read the durable operation for this prompt and node without submitting again."""
         return lookup_operation_receipt(
             media_runtime_service,
             "import",
             import_operation_key,
             operation_caller_scope="workbench",
         ).media_operation_identifier
+
+    try:
+        return lookup_workflow_import_id()
     except AstroPhotoError as operation_lookup_error:
         if operation_lookup_error.application_error_code != ApplicationErrorCode.RESOURCE_NOT_FOUND:
             raise
     validated_catalog_fields = _parse_import_catalog(raw_catalog_payload, is_folder_import=is_folder_import)
     lease_context_stack = ExitStack()
-    is_operation_committed = False
-    preview_plan_identifier: str | None = None
+    unsubmitted_preview_id: str | None = None
 
     def retain_import_leases(scheduled_import_job: Future[None]) -> None:
         """Keep publication leases alive until the scheduled import job finishes.
@@ -752,10 +734,6 @@ def _import_source_members(
                 is_path_admitted=True,
             )
             for source_member_record in source_member_records
-            if isinstance(
-                source_member_record.node_result_reference,
-                PublishedNodeReference,
-            )
         ]
         validated_import_input = MediaImportInput.model_validate(
             {
@@ -771,30 +749,25 @@ def _import_source_members(
         preview_import_plan = build_import_preview(
             media_runtime_service, validated_import_input, workflow_import_sources=import_workflow_sources
         )
-        preview_plan_identifier = preview_import_plan.import_preview_identifier
+        unsubmitted_preview_id = preview_import_plan.import_preview_identifier
         accepted_import_result = commit_import_plan(
             media_runtime_service,
-            preview_plan_identifier,
+            unsubmitted_preview_id,
             import_operation_key,
             operation_scheduled_callback=retain_import_leases,
         )
-        is_operation_committed = True
+        unsubmitted_preview_id = None
         return accepted_import_result.media_operation_identifier
     except AstroPhotoError as import_operation_error:
         if import_operation_error.application_error_code == ApplicationErrorCode.WRITE_UNCONFIRMED:
-            is_operation_committed = True
-            return lookup_operation_receipt(
-                media_runtime_service,
-                "import",
-                import_operation_key,
-                operation_caller_scope="workbench",
-            ).media_operation_identifier
+            unsubmitted_preview_id = None
+            return lookup_workflow_import_id()
         raise
     finally:
         lease_context_stack.close()
-        if preview_plan_identifier and not is_operation_committed:
+        if unsubmitted_preview_id:
             cancel_import_plan(
                 media_runtime_service,
-                preview_plan_identifier,
+                unsubmitted_preview_id,
                 operation_caller_scope="workbench",
             )

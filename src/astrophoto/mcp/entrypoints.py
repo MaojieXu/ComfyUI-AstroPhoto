@@ -155,16 +155,19 @@ class PublicToolEntry(Tool):
                 )
             return ToolResult(structured_content=tool_execution_result)
         except AstroPhotoError as application_failure_error:
-            requested_tool_name = arguments.get("name") if self.name == PublicToolKind.CALL else None
-            declared_public_fields = (
-                self.parameter_field_provider(requested_tool_name) if isinstance(requested_tool_name, str) else frozenset()
-            )
+            raw_operation_name = arguments.get("name") if self.name == PublicToolKind.CALL else None
+            if isinstance(raw_operation_name, str):
+                requested_operation_name = raw_operation_name
+                declared_public_fields = self.parameter_field_provider(requested_operation_name)
+            else:
+                requested_operation_name = ""
+                declared_public_fields = frozenset()
             if application_failure_error.application_error_code == ApplicationErrorCode.INVALID_REQUEST:
                 declared_public_fields = declared_public_fields.union(self.parameters["properties"])
             return await format_tool_failure_result(
                 application_failure_error,
                 declared_public_fields,
-                requested_tool_name if isinstance(requested_tool_name, str) else "",
+                requested_operation_name,
             )
         except Exception:
             return await format_tool_failure_result(

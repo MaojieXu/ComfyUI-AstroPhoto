@@ -12,7 +12,7 @@ from tests.support.application import (
     RUNTIME_IDENTIFIER_HEADER,
     open_test_application,
 )
-from tests.support.http import create_route_test_client
+from tests.support.http import create_route_test_client, open_validation_http_client
 
 from astrophoto.api.registry import build_http_routes
 from astrophoto.api.router import HTTP_API_BASE_PATH
@@ -66,19 +66,15 @@ async def _open_upload_http_client(temporary_home_path, maximum_upload_byte_coun
             )
 
 
-def test_asset_upload_invalid_path_uuid_returns_validation_error(tmp_path):
+def test_asset_upload_invalid_path_uuid_returns_validation_error():
     """Reject a non-UUID path segment as a public path validation failure."""
 
     async def verify_invalid_upload_path():
         """Send one invalid upload path through the registered HTTP route."""
-        async with _open_upload_http_client(tmp_path) as (
-            _,
-            http_test_client,
-            authorized_upload_headers,
-        ):
+        async with open_validation_http_client() as (http_test_client, authorized_upload_headers):
             upload_http_response = await http_test_client.put(
                 f"{HTTP_API_BASE_PATH}/asset-uploads/not-a-uuid",
-                headers=authorized_upload_headers,
+                headers={**authorized_upload_headers, "Content-Type": "application/octet-stream"},
                 data=b"pixel",
             )
             error_response_payload = await upload_http_response.json()

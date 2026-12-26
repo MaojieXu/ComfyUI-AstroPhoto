@@ -33,8 +33,8 @@ def test_unconfirmed_import_reference_lifetime(tmp_path, monkeypatch, reference_
                         "paths": [str(source_image_path)],
                     },
                 }
-                import_plan_payload = (await mcp_protocol_client.call_tool("call_tool", preview_tool_request)).structured_content
-                commit_operation_arguments = {"preview_id": import_plan_payload["preview_id"]}
+                import_preview_payload = (await mcp_protocol_client.call_tool("call_tool", preview_tool_request)).structured_content
+                commit_operation_arguments = {"preview_id": import_preview_payload["preview_id"]}
                 # The caller lost the acceptance response. Do not replay the commit.
                 await mcp_protocol_client.call_tool(
                     "call_tool",
@@ -49,14 +49,14 @@ def test_unconfirmed_import_reference_lifetime(tmp_path, monkeypatch, reference_
                 }
 
                 async def verify_rejected_reference(
-                    recovered_client_connection: Client[FastMCPTransport],
+                    lookup_protocol_client: Client[FastMCPTransport],
                 ) -> None:
                     """Verify an unavailable reference produces the public input error.
 
                     Args:
-                        recovered_client_connection: Connected client using the active session.
+                        lookup_protocol_client: Client checking an evicted or session-bound reference.
                     """
-                    rejected_tool_result = await recovered_client_connection.call_tool(
+                    rejected_tool_result = await lookup_protocol_client.call_tool(
                         "call_tool",
                         lookup_tool_request,
                         raise_on_error=False,
@@ -79,7 +79,7 @@ def test_unconfirmed_import_reference_lifetime(tmp_path, monkeypatch, reference_
                 mode="legacy",
             ) as fresh_protocol_client:
                 await verify_rejected_reference(fresh_protocol_client)
-                operation_listing_payload = await fresh_protocol_client.call_tool(
+                operation_listing_result = await fresh_protocol_client.call_tool(
                     "call_tool",
                     {
                         "name": "asset_operation_list",
@@ -88,7 +88,7 @@ def test_unconfirmed_import_reference_lifetime(tmp_path, monkeypatch, reference_
                 )
                 assert [
                     listed_operation_summary["operation_id"]
-                    for listed_operation_summary in operation_listing_payload.structured_content["items"]
+                    for listed_operation_summary in operation_listing_result.structured_content["items"]
                 ] == [media_operation_identifier]
                 operation_get_request = {
                     "name": "asset_operation_get",

@@ -251,23 +251,29 @@ class RuntimeSettingsManager:
         self.preference_document_path = runtime_app_settings.library_root_path / RUNTIME_PREFERENCES_FILENAME
         self._preference_state_lock = threading.Lock()
         self.http_listener_port = http_listener_port
-        self.default_preference_values = RuntimePreferenceSettings.model_validate(
-            {"data_home": str(self.preference_document_path.parent)}
-        )
+        self.default_preference_values = RuntimePreferenceSettings.model_validate({"data_home": str(self.preference_document_path.parent)})
         self.software_bundle_preferences_by_identifier: dict[str, RuntimeSoftwarePreferences] = {}
         self.external_process_overrides = MappingProxyType(_resolve_process_overrides(runtime_app_settings.library_root_path))
-        startup_preference_updates = {}
-        for preference_wire_name, process_override_value in self.external_process_overrides.items():
-            preference_field_name = resolve_preference_field_name(preference_wire_name)
-            if preference_field_name is None:
-                raise ValueError(f"Unknown process preference: {preference_wire_name}")
-            startup_preference_updates[preference_field_name] = process_override_value
-        self.startup_preference_values = runtime_app_settings.runtime_preference_document.saved_preference_values.model_copy(
-            update=startup_preference_updates
+        self.startup_preference_values = self.apply_process_overrides(
+            runtime_app_settings.runtime_preference_document.saved_preference_values
         )
         self._current_settings_state = runtime_app_settings.model_copy(
             update={"library_root_path": Path(self.startup_preference_values.library_root_path)}
         )
+
+    def apply_process_overrides(self, saved_preference_values: RuntimePreferenceSettings) -> RuntimePreferenceSettings:
+        """Overlay process values without changing the persisted preferences.
+
+        Args:
+            saved_preference_values: Flat preferences at the requested revision.
+        """
+        process_overrides_by_field_name = {}
+        for preference_wire_name, process_override_value in self.external_process_overrides.items():
+            preference_field_name = resolve_preference_field_name(preference_wire_name)
+            if preference_field_name is None:
+                raise ValueError(f"Unknown process preference: {preference_wire_name}")
+            process_overrides_by_field_name[preference_field_name] = process_override_value
+        return saved_preference_values.model_copy(update=process_overrides_by_field_name)
 
     def get_runtime_settings(self) -> RuntimeAppSettings:
         """Return the active library and latest saved preferences, including pending restart changes."""
@@ -335,9 +341,7 @@ class RuntimeSettingsManager:
             if preference_field_name is None or preference_wire_name in self.external_process_overrides:
                 raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
             preference_changes_by_name[preference_field_name] = (
-                getattr(self.default_preference_values, preference_field_name)
-                if requested_field_value is None
-                else requested_field_value
+                getattr(self.default_preference_values, preference_field_name) if requested_field_value is None else requested_field_value
             )
         if not preference_changes_by_name:
             raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
@@ -427,9 +431,7 @@ class RuntimeSettingsManager:
         """
         with self._preference_state_lock:
             self._validate_preference_revision(expected_saved_revision)
-            software_bundle_preferences = self.current_saved_environment.software_preferences_by_identifier.get(
-                software_bundle_identifier
-            )
+            software_bundle_preferences = self.current_saved_environment.software_preferences_by_identifier.get(software_bundle_identifier)
             current_executable_path = software_bundle_preferences.executable_file_path if software_bundle_preferences else None
             if (current_executable_path or None) != software_executable_path:
                 self._update_software_preferences(software_bundle_identifier, executable_file_path=software_executable_path or "")
@@ -450,9 +452,7 @@ class RuntimeSettingsManager:
             updated_software_values["enabled"] = software_field_changes["is_software_enabled"]
         if "executable_file_path" in software_field_changes:
             updated_software_values["path"] = software_field_changes["executable_file_path"]
-        updated_software_preferences[software_bundle_identifier] = RuntimeSoftwarePreferences.model_validate(
-            updated_software_values
-        )
+        updated_software_preferences[software_bundle_identifier] = RuntimeSoftwarePreferences.model_validate(updated_software_values)
         self._commit_preference_snapshot(
             current_preference_document.model_copy(
                 update={"software_preferences_by_identifier": MappingProxyType(updated_software_preferences)}

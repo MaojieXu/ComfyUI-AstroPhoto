@@ -20,6 +20,7 @@ from astrophoto.mcp import entrypoints, server
 from astrophoto.mcp.discovery import PublicOperationCatalog
 
 
+@pytest.mark.usefixtures("runtime_without_database")
 @pytest.mark.parametrize(
     "public_tool_name, public_tool_parameters, expected_error_code",
     [("unknown", {}, "UNKNOWN_TOOL"), ("call_tool", {}, "INVALID_REQUEST")],
@@ -53,16 +54,16 @@ def test_blocked_failure_log_does_not_stall_http(
 
     async def verify_nonblocking_failure_logging():
         """Verify a blocked logging worker does not stall HTTP status routing."""
-        isolated_application_context = AstroPhotoApplication(
+        isolated_application_instance = AstroPhotoApplication(
             RuntimeAppSettings(library_root_path=tmp_path),
             is_trusted_local_host=True,
         )
-        await isolated_application_context.start_application_lifecycle()
+        await isolated_application_instance.start_application_lifecycle()
         try:
             async with (
                 create_route_test_client(
-                    *build_http_routes(isolated_application_context),
-                    application_runtime_context=isolated_application_context.application_runtime_context,
+                    *build_http_routes(isolated_application_instance),
+                    application_runtime_context=isolated_application_instance.application_runtime_context,
                 ) as http_protocol_client,
                 Client(server.create_mcp_server()) as mcp_protocol_client,
             ):
@@ -76,11 +77,11 @@ def test_blocked_failure_log_does_not_stall_http(
                 try:
                     assert await asyncio.to_thread(logger_entered_event.wait, 3)
                     async with asyncio.timeout(3):
-                        status_response_payload = await http_protocol_client.get(
+                        status_http_response = await http_protocol_client.get(
                             HTTP_API_BASE_PATH + "/status",
                             headers={"X-AstroPhoto-Local": "1"},
                         )
-                        assert status_response_payload.status == 200
+                        assert status_http_response.status == 200
                         assert not tool_call_task.done()
                 finally:
                     logger_release_event.set()
@@ -95,13 +96,13 @@ def test_blocked_failure_log_does_not_stall_http(
                     )
                 ]
         finally:
-            await isolated_application_context.close_application_lifecycle()
+            await isolated_application_instance.close_application_lifecycle()
 
     asyncio.run(verify_nonblocking_failure_logging())
 
 
 def test_logging_exception_preserves_write_receipt(monkeypatch, capsys):
-    def dispatch_logging_failure(
+    def raise_warning_log_error(
         *logging_call_arguments,
         **logging_keyword_arguments,
     ):
@@ -111,11 +112,11 @@ def test_logging_exception_preserves_write_receipt(monkeypatch, capsys):
     monkeypatch.setattr(
         entrypoints,
         "get_module_logger",
-        lambda _: SimpleNamespace(warning=dispatch_logging_failure),
+        lambda _: SimpleNamespace(warning=raise_warning_log_error),
     )
     request_id_attempt_records = []
 
-    def dispatch_unconfirmed_write(validated_write_input):
+    def raise_unconfirmed_write_error(validated_write_input):
         """Record the active request ID and raise an unconfirmed write error.
 
         Args:
@@ -131,7 +132,7 @@ def test_logging_exception_preserves_write_receipt(monkeypatch, capsys):
             [
                 build_sample_operation(
                     "write",
-                    operation_execution_callback=dispatch_unconfirmed_write,
+                    operation_execution_callback=raise_unconfirmed_write_error,
                     is_read_only=False,
                 )
             ],

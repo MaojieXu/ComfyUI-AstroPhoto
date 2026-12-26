@@ -263,20 +263,20 @@ def test_multi_role_patch_round_trip_and_usage_release(
             other_ids=setup_creation_input.other_profile_identifiers[::-1],
         ),
     )
-    saved_operation_state = committed_write_receipt.confirmed_write_result
+    updated_setup_detail = committed_write_receipt.confirmed_write_result
     assert committed_write_receipt.write_lookup_reference == {
         "resource_id": original_profile_detail.equipment_profile_identifier
     }
-    assert saved_operation_state == equipment_setup_service.get_setup_profile(
+    assert updated_setup_detail == equipment_setup_service.get_setup_profile(
         original_profile_detail.equipment_profile_identifier
     )
-    assert saved_operation_state.profile_row_version == 2
-    assert saved_operation_state.profile_display_name == "New"
-    assert saved_operation_state.profile_notes_text == "Site"
-    assert saved_operation_state.member_name_summary.primary_optics_profile_name is None
-    assert saved_operation_state.member_name_summary.filter_profile_names == []
-    assert saved_operation_state.member_name_summary.optical_accessory_profile_names == ["B", "A"]
-    assert saved_operation_state.member_name_summary.other_profile_names == ["Wheel", "Focus"]
+    assert updated_setup_detail.profile_row_version == 2
+    assert updated_setup_detail.profile_display_name == "New"
+    assert updated_setup_detail.profile_notes_text == "Site"
+    assert updated_setup_detail.member_name_summary.primary_optics_profile_name is None
+    assert updated_setup_detail.member_name_summary.filter_profile_names == []
+    assert updated_setup_detail.member_name_summary.optical_accessory_profile_names == ["B", "A"]
+    assert updated_setup_detail.member_name_summary.other_profile_names == ["Wheel", "Focus"]
     for target_resource_identifier in (
         setup_creation_input.primary_optics_profile_identifier,
         *setup_creation_input.filter_profile_identifiers,
@@ -316,11 +316,11 @@ def test_only_ordered_roles_change_version_and_stale_equal_write_fails(
         expected_version=1,
         optical_accessory_ids=setup_creation_input.optical_accessory_profile_identifiers[::-1],
     )
-    saved_operation_state = equipment_setup_service.update_setup_profile(
+    reordered_setup_detail = equipment_setup_service.update_setup_profile(
         original_profile_detail.equipment_profile_identifier, accessory_reorder_patch
     ).confirmed_write_result
-    assert saved_operation_state.profile_row_version == 2
-    assert saved_operation_state.member_name_summary.optical_accessory_profile_names == ["B", "A"]
+    assert reordered_setup_detail.profile_row_version == 2
+    assert reordered_setup_detail.member_name_summary.optical_accessory_profile_names == ["B", "A"]
     with pytest.raises(AstroPhotoError) as raised_equipment_error:
         equipment_setup_service.update_setup_profile(
             original_profile_detail.equipment_profile_identifier, accessory_reorder_patch
@@ -328,7 +328,7 @@ def test_only_ordered_roles_change_version_and_stale_equal_write_fails(
     assert raised_equipment_error.value.application_error_code is ApplicationErrorCode.REVISION_CONFLICT
     assert (
         equipment_setup_service.get_setup_profile(original_profile_detail.equipment_profile_identifier)
-        == saved_operation_state
+        == reordered_setup_detail
     )
     assert committed_change_scopes == [DatabaseChangeScope.EQUIPMENT]
 
@@ -420,7 +420,7 @@ def test_history_allows_metadata_status_and_optional_roles(
         target_resource_identifier,
         profile_model_type=EquipmentSetupRecord,
     )
-    completed_operation_result = equipment_setup_service.update_setup_profile(
+    updated_setup_detail = equipment_setup_service.update_setup_profile(
         target_resource_identifier,
         EquipmentSetupPatchInput(
             expected_version=1,
@@ -431,16 +431,16 @@ def test_history_allows_metadata_status_and_optional_roles(
             other_ids=[],
         ),
     ).confirmed_write_result
-    assert completed_operation_result.profile_row_version == 2
-    assert completed_operation_result.has_capture_references
+    assert updated_setup_detail.profile_row_version == 2
+    assert updated_setup_detail.has_capture_references
     assert (
-        completed_operation_result.member_name_summary.filter_profile_names
-        == completed_operation_result.member_name_summary.other_profile_names
+        updated_setup_detail.member_name_summary.filter_profile_names
+        == updated_setup_detail.member_name_summary.other_profile_names
         == []
     )
-    assert completed_operation_result.profile_notes_text == "Site"
-    assert completed_operation_result.profile_display_name == "Edited"
-    assert completed_operation_result.profile_status_kind == "inactive"
+    assert updated_setup_detail.profile_notes_text == "Site"
+    assert updated_setup_detail.profile_display_name == "Edited"
+    assert updated_setup_detail.profile_status_kind == "inactive"
 
 
 def test_inactive_members_may_remain_but_cannot_be_added_or_copied(
@@ -477,7 +477,7 @@ def test_inactive_members_may_remain_but_cannot_be_added_or_copied(
                 )
             )
         assert raised_equipment_error.value.public_error_details == {"reason": "inactive_member"}
-    removed_setup_profile = equipment_setup_service.update_setup_profile(
+    setup_after_filter_removal = equipment_setup_service.update_setup_profile(
         first_setup_profile.equipment_profile_identifier,
         EquipmentSetupPatchInput(
             expected_version=2,
@@ -495,7 +495,7 @@ def test_inactive_members_may_remain_but_cannot_be_added_or_copied(
     assert raised_equipment_error.value.public_error_details == {"reason": "inactive_member"}
     assert (
         equipment_setup_service.get_setup_profile(first_setup_profile.equipment_profile_identifier)
-        == removed_setup_profile
+        == setup_after_filter_removal
     )
 
 
@@ -566,24 +566,15 @@ def test_current_availability_and_parent_status_are_independent(
 
 
 def test_member_write_failure_rolls_back_already_flushed_parent_and_links(
-    empty_database_endpoint,
-    isolated_postgres_server,
+    admin_database_engine,
     equipment_setup_service,
     setup_creation_input,
     committed_change_scopes,
 ):
     """Fail the second replacement insert without invalidating the original rows."""
     before_operation_state = (equipment_setup_service.create_setup_profile(setup_creation_input)).confirmed_write_result
-    (
-        postgres_database_server,
-        database_administrator_credentials,
-    ) = isolated_postgres_server
-    with postgres_database_server.connect_postgres_database(
-        database_administrator_credentials.database_administrator_password,
-        is_administrator_login=True,
-        target_database_name=empty_database_endpoint.target_database_name,
-    ) as database_administrator_connection:
-        database_administrator_connection.execute(
+    with admin_database_engine.begin() as database_administrator_connection:
+        database_administrator_connection.exec_driver_sql(
             "ALTER TABLE equipment_setup_members ADD CONSTRAINT fail_second_accessory "
             "CHECK (equipment_setup_link_role <> 'optical_accessory' OR equipment_setup_link_position <> 1) NOT VALID"
         )

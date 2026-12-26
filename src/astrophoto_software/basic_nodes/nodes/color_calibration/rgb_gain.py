@@ -14,40 +14,43 @@ from astrophoto.nodes import (
     load_localized_node_catalog,
 )
 
-from ...environment import Float32ImageArray, validate_debayered_header
+from ...environment import Float32ImageArray, has_rgb_planes, load_non_mosaic_image
 
 node_locale_catalog = load_localized_node_catalog(__file__)
 
 SOURCE_IMAGE_INPUT = NodeInputPort.create_image_input(
     "image", port_display_label=node_locale_catalog.inputs.image
 )
-RGB_GAIN_ADJUSTED_IMAGE_OUTPUT = NodeOutputPort.create_image_output(
-    "result", port_display_label=node_locale_catalog.outputs.result
-)
+RGB_GAIN_ADJUSTED_IMAGE_OUTPUT = NodeOutputPort.create_image_output("result", port_display_label=node_locale_catalog.outputs.result)
+
+_DEFAULT_CHANNEL_GAIN = 1.0
+_MINIMUM_CHANNEL_GAIN = 0.0
+_MAXIMUM_CHANNEL_GAIN = 4.0
+_CHANNEL_GAIN_STEP = 0.01
 
 RED_GAIN_FACTOR_PARAMETER = NodeParameterDescriptor.create_float_parameter(
     "red_gain",
     localized_help_record=node_locale_catalog.parameters.red_gain,
-    default_parameter_value=1.0,
-    minimum_allowed_value=0.0,
-    maximum_allowed_value=4.0,
-    parameter_step_increment=0.01,
+    default_parameter_value=_DEFAULT_CHANNEL_GAIN,
+    minimum_allowed_value=_MINIMUM_CHANNEL_GAIN,
+    maximum_allowed_value=_MAXIMUM_CHANNEL_GAIN,
+    parameter_step_increment=_CHANNEL_GAIN_STEP,
 )
 GREEN_GAIN_FACTOR_PARAMETER = NodeParameterDescriptor.create_float_parameter(
     "green_gain",
     localized_help_record=node_locale_catalog.parameters.green_gain,
-    default_parameter_value=1.0,
-    minimum_allowed_value=0.0,
-    maximum_allowed_value=4.0,
-    parameter_step_increment=0.01,
+    default_parameter_value=_DEFAULT_CHANNEL_GAIN,
+    minimum_allowed_value=_MINIMUM_CHANNEL_GAIN,
+    maximum_allowed_value=_MAXIMUM_CHANNEL_GAIN,
+    parameter_step_increment=_CHANNEL_GAIN_STEP,
 )
 BLUE_GAIN_FACTOR_PARAMETER = NodeParameterDescriptor.create_float_parameter(
     "blue_gain",
     localized_help_record=node_locale_catalog.parameters.blue_gain,
-    default_parameter_value=1.0,
-    minimum_allowed_value=0.0,
-    maximum_allowed_value=4.0,
-    parameter_step_increment=0.01,
+    default_parameter_value=_DEFAULT_CHANNEL_GAIN,
+    minimum_allowed_value=_MINIMUM_CHANNEL_GAIN,
+    maximum_allowed_value=_MAXIMUM_CHANNEL_GAIN,
+    parameter_step_increment=_CHANNEL_GAIN_STEP,
 )
 RGB_GAIN_NODE_PREVIEW_COMPONENT = NodePreviewComponent(
     SOURCE_IMAGE_INPUT,
@@ -58,9 +61,9 @@ RGB_GAIN_NODE_PREVIEW_COMPONENT = NodePreviewComponent(
 
 def apply_rgb_channel_gains(
     source_image_pixels: Float32ImageArray,
-    red_gain_factor: float = 1.0,
-    green_gain_factor: float = 1.0,
-    blue_gain_factor: float = 1.0,
+    red_gain_factor: float = _DEFAULT_CHANNEL_GAIN,
+    green_gain_factor: float = _DEFAULT_CHANNEL_GAIN,
+    blue_gain_factor: float = _DEFAULT_CHANNEL_GAIN,
 ) -> Float32ImageArray:
     """Multiply red, green, and blue samples by independent channel gains.
 
@@ -76,7 +79,7 @@ def apply_rgb_channel_gains(
     Raises:
         ValueError: The input is not a three-channel RGB image.
     """
-    if source_image_pixels.ndim != 3 or source_image_pixels.shape[0] != 3:
+    if not has_rgb_planes(source_image_pixels):
         raise ValueError(f"RGB Gain requires an RGB image, received {source_image_pixels.shape}")
     channel_gain_factors = numpy.asarray(
         (red_gain_factor, green_gain_factor, blue_gain_factor), dtype=numpy.float32
@@ -90,10 +93,7 @@ def run_rgb_gain_node(node_execution_context: NodeExecutionContext) -> None:
     Args:
         node_execution_context: Active node execution context with resolved inputs and outputs.
     """
-    source_image_pixels, source_fits_header = node_execution_context.software_environment_context.load_working_image(
-        node_execution_context[SOURCE_IMAGE_INPUT]
-    )
-    validate_debayered_header(source_fits_header)
+    source_image_pixels, source_fits_header = load_non_mosaic_image(node_execution_context, SOURCE_IMAGE_INPUT)
     gained_image_pixels = apply_rgb_channel_gains(
         source_image_pixels,
         node_execution_context[RED_GAIN_FACTOR_PARAMETER],

@@ -1,6 +1,5 @@
 """Calibrate FITS light and flat frames with optional master references."""
 
-from pathlib import Path
 from typing import cast
 
 import numpy
@@ -37,6 +36,7 @@ MASTER_FLAT_INPUT = NodeInputPort.create_optional_image_input(
 MASTER_DARK_FLAT_INPUT = NodeInputPort.create_optional_image_input(
     "master_dark_flat", port_display_label=node_locale_catalog.inputs.master_dark_flat
 )
+MASTER_INPUT_PORTS = (MASTER_BIAS_INPUT, MASTER_DARK_INPUT, MASTER_FLAT_INPUT, MASTER_DARK_FLAT_INPUT)
 
 CALIBRATED_IMAGE_OUTPUT = NodeOutputPort.create_image_output(
     "result", port_display_label=node_locale_catalog.outputs.result
@@ -45,7 +45,7 @@ CALIBRATED_IMAGE_OUTPUT = NodeOutputPort.create_image_output(
 LIGHT_CALIBRATION_MODE = "light"
 FLAT_CALIBRATION_MODE = "flat"
 CALIBRATION_MODE_OPTIONS = (LIGHT_CALIBRATION_MODE, FLAT_CALIBRATION_MODE)
-HAS_DEFAULT_MASTER_DARK_BIAS = True
+IS_BIAS_IN_MASTER_DARK_BY_DEFAULT = True
 CALIBRATION_TYPE_PARAMETER = NodeParameterDescriptor.create_choice_parameter(
     "calibration_type",
     localized_help_record=node_locale_catalog.parameters.calibration_type,
@@ -55,79 +55,65 @@ CALIBRATION_TYPE_PARAMETER = NodeParameterDescriptor.create_choice_parameter(
 DARK_CONTAINS_BIAS_PARAMETER = NodeParameterDescriptor.create_boolean_parameter(
     "dark_contains_bias",
     localized_help_record=node_locale_catalog.parameters.dark_contains_bias,
-    is_default_parameter_value=HAS_DEFAULT_MASTER_DARK_BIAS,
+    is_default_parameter_value=IS_BIAS_IN_MASTER_DARK_BY_DEFAULT,
 )
 
 NODE_PREVIEW_COMPONENT = NodePreviewComponent(
     SOURCE_IMAGE_INPUT,
-    MASTER_BIAS_INPUT,
-    MASTER_DARK_INPUT,
-    MASTER_FLAT_INPUT,
-    MASTER_DARK_FLAT_INPUT,
+    *MASTER_INPUT_PORTS,
     CALIBRATED_IMAGE_OUTPUT,
     default_preview_port=CALIBRATED_IMAGE_OUTPUT,
 )
 
 
-def _validate_calibration_mode(calibration_processing_mode: str) -> None:
-    """Reject calibration modes outside the declared light and flat choices.
-
-    Args:
-        calibration_processing_mode: Requested light or flat calibration mode.
-
-    Raises:
-        ValueError: The requested mode is not supported.
-    """
-    if calibration_processing_mode not in CALIBRATION_MODE_OPTIONS:
-        raise ValueError(f"Unknown Image Calibration type: {calibration_processing_mode}")
-
-
 def _validate_calibration_connections(
     calibration_processing_mode: str,
     *,
-    has_master_dark_bias: bool,
-    master_bias_image: object | None,
-    master_dark_image: object | None,
-    master_flat_image: object | None,
-    master_dark_flat_image: object | None,
+    is_bias_in_master_dark: bool,
+    master_bias_pixels: Float32ImageArray | None,
+    master_dark_pixels: Float32ImageArray | None,
+    master_flat_pixels: Float32ImageArray | None,
+    master_dark_flat_pixels: Float32ImageArray | None,
 ) -> None:
     """Validate which master reference connections are permitted by the selected mode.
 
     Args:
         calibration_processing_mode: Requested light or flat calibration mode.
-        has_master_dark_bias: Whether the master dark already includes bias.
-        master_bias_image: Connected master bias reference, or None.
-        master_dark_image: Connected master dark reference, or None.
-        master_flat_image: Connected master flat reference, or None.
-        master_dark_flat_image: Connected combined dark-flat reference, or None.
+        is_bias_in_master_dark: Whether the master dark already includes bias.
+        master_bias_pixels: Connected master bias samples, or None.
+        master_dark_pixels: Connected master dark samples, or None.
+        master_flat_pixels: Connected master flat samples, or None.
+        master_dark_flat_pixels: Connected master dark-flat samples, or None.
 
     Raises:
-        ValueError: The reference combination is invalid for the selected mode.
+        ValueError: The mode is unknown or does not support the reference combination.
     """
+    if calibration_processing_mode not in CALIBRATION_MODE_OPTIONS:
+        raise ValueError(f"Unknown Image Calibration type: {calibration_processing_mode}")
     if calibration_processing_mode == LIGHT_CALIBRATION_MODE:
-        if master_dark_flat_image is not None:
+        if master_dark_flat_pixels is not None:
             raise ValueError("Image Calibration light mode does not accept master_dark_flat")
-        if has_master_dark_bias and master_bias_image is not None and master_dark_image is not None:
+        if is_bias_in_master_dark and master_bias_pixels is not None and master_dark_pixels is not None:
             raise ValueError("Image Calibration dark_contains_bias rejects master_bias with master_dark")
-        if master_bias_image is None and master_dark_image is None and master_flat_image is None:
+        if master_bias_pixels is None and master_dark_pixels is None and master_flat_pixels is None:
             raise ValueError("Image Calibration light requires at least one calibration master")
         return
 
     incompatible_master_inputs = [
-        master_connection_name
-        for master_connection_name, master_image_value in (
-            ("master_dark", master_dark_image),
-            ("master_flat", master_flat_image),
+        master_input_port.node_port_identifier
+        for master_input_port, connected_master_pixels in (
+            (MASTER_DARK_INPUT, master_dark_pixels),
+            (MASTER_FLAT_INPUT, master_flat_pixels),
         )
-        if master_image_value is not None
+        if connected_master_pixels is not None
     ]
     if incompatible_master_inputs:
         raise ValueError(
             f"Image Calibration flat mode does not accept {', '.join(incompatible_master_inputs)}"
         )
-    if master_bias_image is not None and master_dark_flat_image is not None:
+    if master_bias_pixels is not None and master_dark_flat_pixels is not None:
         raise ValueError("Image Calibration flat mode accepts either master_bias or master_dark_flat, not both")
-    if master_bias_image is None and master_dark_flat_image is None:
+    if master_bias_pixels is None and master_dark_flat_pixels is None:
         raise ValueError("Image Calibration flat requires master_bias or master_dark_flat")
 
 
@@ -190,7 +176,6 @@ def _normalize_image_by_flat(
     flat_median_level = _calculate_flat_median_level(master_flat_pixels)
     with numpy.errstate(invalid="ignore", divide="ignore", over="ignore"):
         normalized_master_flat = numpy.divide(master_flat_pixels, flat_median_level)
-    normalized_master_flat[~numpy.isfinite(normalized_master_flat)] = numpy.nan
     valid_flat_mask = numpy.isfinite(normalized_master_flat) & (normalized_master_flat > 0.0)
     flat_corrected_pixels = numpy.full(
         bias_dark_corrected_pixels.shape,
@@ -216,7 +201,7 @@ def apply_image_calibration(
     master_dark_pixels: Float32ImageArray | None = None,
     master_flat_pixels: Float32ImageArray | None = None,
     master_dark_flat_pixels: Float32ImageArray | None = None,
-    has_master_dark_bias: bool = HAS_DEFAULT_MASTER_DARK_BIAS,
+    is_bias_in_master_dark: bool = IS_BIAS_IN_MASTER_DARK_BY_DEFAULT,
 ) -> Float32ImageArray:
     """Apply light or flat calibration without clipping signed pixel values.
 
@@ -227,7 +212,7 @@ def apply_image_calibration(
         master_dark_pixels: Optional master dark samples.
         master_flat_pixels: Optional master flat samples.
         master_dark_flat_pixels: Optional combined master dark-flat samples.
-        has_master_dark_bias: Whether master dark samples already include the bias level.
+        is_bias_in_master_dark: Whether master dark samples already include the bias level.
 
     Returns:
         Calibrated float32 image samples.
@@ -235,59 +220,43 @@ def apply_image_calibration(
     Raises:
         ValueError: The mode, reference combination, or master shape is invalid, or the master flat has no positive samples.
     """
-    _validate_calibration_mode(calibration_processing_mode)
     _validate_calibration_connections(
         calibration_processing_mode,
-        has_master_dark_bias=has_master_dark_bias,
-        master_bias_image=master_bias_pixels,
-        master_dark_image=master_dark_pixels,
-        master_flat_image=master_flat_pixels,
-        master_dark_flat_image=master_dark_flat_pixels,
+        is_bias_in_master_dark=is_bias_in_master_dark,
+        master_bias_pixels=master_bias_pixels,
+        master_dark_pixels=master_dark_pixels,
+        master_flat_pixels=master_flat_pixels,
+        master_dark_flat_pixels=master_dark_flat_pixels,
     )
-    source_image_array = source_image_pixels
-    master_bias_image = master_bias_pixels
-    master_dark_image = master_dark_pixels
-    master_flat_image = master_flat_pixels
-    master_dark_flat_image = master_dark_flat_pixels
-    for calibration_master_name, connected_master_image in (
-        ("master_bias", master_bias_image),
-        ("master_dark", master_dark_image),
-        ("master_flat", master_flat_image),
-        ("master_dark_flat", master_dark_flat_image),
+    for master_input_port, connected_master_pixels in (
+        (MASTER_BIAS_INPUT, master_bias_pixels),
+        (MASTER_DARK_INPUT, master_dark_pixels),
+        (MASTER_FLAT_INPUT, master_flat_pixels),
+        (MASTER_DARK_FLAT_INPUT, master_dark_flat_pixels),
     ):
-        if connected_master_image is not None:
-            _validate_reference_shape(
-                connected_master_image,
-                calibration_master_name,
-                source_image_array.shape,
-            )
+        if connected_master_pixels is not None:
+            _validate_reference_shape(connected_master_pixels, master_input_port.node_port_identifier, source_image_pixels.shape)
 
     if calibration_processing_mode == FLAT_CALIBRATION_MODE:
-        calibration_reference_image = cast(
+        flat_reference_pixels = cast(
             Float32ImageArray,
-            master_dark_flat_image if master_dark_flat_image is not None else master_bias_image,
+            master_dark_flat_pixels if master_dark_flat_pixels is not None else master_bias_pixels,
         )
-        return numpy.subtract(source_image_array, calibration_reference_image)
+        return numpy.subtract(source_image_pixels, flat_reference_pixels)
 
-    if master_dark_image is not None:
-        bias_dark_corrected_image = numpy.subtract(source_image_array, master_dark_image)
-        if not has_master_dark_bias and master_bias_image is not None:
-            numpy.subtract(
-                bias_dark_corrected_image,
-                master_bias_image,
-                out=bias_dark_corrected_image,
-            )
-    elif master_bias_image is not None:
-        bias_dark_corrected_image = numpy.subtract(source_image_array, master_bias_image)
+    if master_dark_pixels is not None:
+        bias_dark_corrected_pixels = numpy.subtract(source_image_pixels, master_dark_pixels)
+        # Connection validation permits both masters only when the dark excludes bias.
+        if master_bias_pixels is not None:
+            numpy.subtract(bias_dark_corrected_pixels, master_bias_pixels, out=bias_dark_corrected_pixels)
+    elif master_bias_pixels is not None:
+        bias_dark_corrected_pixels = numpy.subtract(source_image_pixels, master_bias_pixels)
     else:
-        bias_dark_corrected_image = source_image_array
+        bias_dark_corrected_pixels = source_image_pixels
 
-    if master_flat_image is not None:
-        bias_dark_corrected_image = _normalize_image_by_flat(
-            bias_dark_corrected_image,
-            master_flat_image,
-        )
-    return bias_dark_corrected_image
+    if master_flat_pixels is not None:
+        return _normalize_image_by_flat(bias_dark_corrected_pixels, master_flat_pixels)
+    return bias_dark_corrected_pixels
 
 
 def run_image_calibration_node(node_execution_context: NodeExecutionContext) -> None:
@@ -297,25 +266,15 @@ def run_image_calibration_node(node_execution_context: NodeExecutionContext) -> 
         node_execution_context: Active node execution context with resolved inputs and outputs.
 
     Raises:
-        ValueError: A connected master image dimensions differ from the source image.
+        ValueError: A master has incompatible dimensions or the calibration inputs are invalid.
     """
     calibration_processing_mode: str = node_execution_context[CALIBRATION_TYPE_PARAMETER]
-    has_master_dark_bias: bool = node_execution_context[DARK_CONTAINS_BIAS_PARAMETER]
-    master_bias_path: Path | None = node_execution_context[MASTER_BIAS_INPUT]
-    master_dark_path: Path | None = node_execution_context[MASTER_DARK_INPUT]
-    master_flat_path: Path | None = node_execution_context[MASTER_FLAT_INPUT]
-    master_dark_flat_path: Path | None = node_execution_context[MASTER_DARK_FLAT_INPUT]
+    is_bias_in_master_dark = node_execution_context[DARK_CONTAINS_BIAS_PARAMETER]
+    master_paths_by_port = {master_input_port: node_execution_context[master_input_port] for master_input_port in MASTER_INPUT_PORTS}
     source_image_dimensions = node_execution_context.input_sizes_by_port[SOURCE_IMAGE_INPUT]
-    for connected_master_input, connected_master_path in (
-        (MASTER_BIAS_INPUT, master_bias_path),
-        (MASTER_DARK_INPUT, master_dark_path),
-        (MASTER_FLAT_INPUT, master_flat_path),
-        (MASTER_DARK_FLAT_INPUT, master_dark_flat_path),
-    ):
+    for connected_master_input, connected_master_path in master_paths_by_port.items():
         if connected_master_path is not None:
-            connected_master_dimensions = node_execution_context.input_sizes_by_port[
-                connected_master_input
-            ]
+            connected_master_dimensions = node_execution_context.input_sizes_by_port[connected_master_input]
             if connected_master_dimensions != source_image_dimensions:
                 raise ValueError(
                     f"Image Calibration {connected_master_input.node_port_identifier} dimensions {connected_master_dimensions} "
@@ -325,28 +284,22 @@ def run_image_calibration_node(node_execution_context: NodeExecutionContext) -> 
     source_image_pixels, source_fits_header = node_execution_context.software_environment_context.load_working_image(
         node_execution_context[SOURCE_IMAGE_INPUT]
     )
-    master_bias_pixels = (
-        None if master_bias_path is None else node_execution_context.software_environment_context.load_working_image(master_bias_path)[0]
-    )
-    master_dark_pixels = (
-        None if master_dark_path is None else node_execution_context.software_environment_context.load_working_image(master_dark_path)[0]
-    )
-    master_flat_pixels = (
-        None if master_flat_path is None else node_execution_context.software_environment_context.load_working_image(master_flat_path)[0]
-    )
-    master_dark_flat_pixels = (
-        None
-        if master_dark_flat_path is None
-        else node_execution_context.software_environment_context.load_working_image(master_dark_flat_path)[0]
-    )
+    master_pixels_by_port = {
+        master_input_port: (
+            None
+            if master_image_path is None
+            else node_execution_context.software_environment_context.load_working_image(master_image_path)[0]
+        )
+        for master_input_port, master_image_path in master_paths_by_port.items()
+    }
     calibrated_image_pixels = apply_image_calibration(
         source_image_pixels,
         calibration_processing_mode=calibration_processing_mode,
-        master_bias_pixels=master_bias_pixels,
-        master_dark_pixels=master_dark_pixels,
-        master_flat_pixels=master_flat_pixels,
-        master_dark_flat_pixels=master_dark_flat_pixels,
-        has_master_dark_bias=has_master_dark_bias,
+        master_bias_pixels=master_pixels_by_port[MASTER_BIAS_INPUT],
+        master_dark_pixels=master_pixels_by_port[MASTER_DARK_INPUT],
+        master_flat_pixels=master_pixels_by_port[MASTER_FLAT_INPUT],
+        master_dark_flat_pixels=master_pixels_by_port[MASTER_DARK_FLAT_INPUT],
+        is_bias_in_master_dark=is_bias_in_master_dark,
     )
     node_execution_context.execution_checkpoint_callback()
     node_execution_context.software_environment_context.save_float32_result(
@@ -361,13 +314,7 @@ IMAGE_CALIBRATION_NODE_DEFINITION = HostNodeDefinition(
     display_title_text=node_locale_catalog.title,
     category_label_text=node_locale_catalog.category,
     display_description_text=node_locale_catalog.description,
-    declared_input_ports=(
-        SOURCE_IMAGE_INPUT,
-        MASTER_BIAS_INPUT,
-        MASTER_DARK_INPUT,
-        MASTER_FLAT_INPUT,
-        MASTER_DARK_FLAT_INPUT,
-    ),
+    declared_input_ports=(SOURCE_IMAGE_INPUT, *MASTER_INPUT_PORTS),
     declared_output_ports=(CALIBRATED_IMAGE_OUTPUT,),
     declared_parameter_descriptors=(CALIBRATION_TYPE_PARAMETER, DARK_CONTAINS_BIAS_PARAMETER),
     declared_component_descriptors=(

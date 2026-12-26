@@ -273,7 +273,7 @@ def _write_media_format_samples(
     append_format_sample("ser-uint16", "video", sample_source_path, None, "ser")
 
     sample_source_path = sample_root_path / "mono-timestamps.ser"
-    frame_timestamp_ns_values = numpy.array(
+    ser_frame_timestamp_ticks = numpy.array(
         [10_000_000 + frame_timestamp_index * 10_000_000 for frame_timestamp_index in range(sample_frame_count)],
         dtype="<u8",
     )
@@ -290,7 +290,7 @@ def _write_media_format_samples(
                 sample_frame_count,
                 b"",
                 0,
-                int(frame_timestamp_ns_values[0]),
+                int(ser_frame_timestamp_ticks[0]),
             )
         )
         for sample_frame_index in range(sample_frame_count):
@@ -300,7 +300,7 @@ def _write_media_format_samples(
             ].copy()
             source_ser_frame[0, 0] = sample_frame_index
             ser_output_stream.write(source_ser_frame.tobytes())
-        ser_output_stream.write(frame_timestamp_ns_values.tobytes())
+        ser_output_stream.write(ser_frame_timestamp_ticks.tobytes())
     append_format_sample("ser-timestamped", "video", sample_source_path, None, "ser")
 
     sample_source_path = sample_root_path / "rgb.mp4"

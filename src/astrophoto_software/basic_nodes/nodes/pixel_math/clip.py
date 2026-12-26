@@ -38,7 +38,7 @@ MAXIMUM_CLIP_VALUE_PARAMETER = NodeParameterDescriptor.create_float_parameter(
 )
 
 
-def change_image_sample_range(
+def apply_sample_clipping(
     source_image_pixels: Float32ImageArray,
     minimum_sample_value: float = 0.0,
     maximum_sample_value: float = 1.0,
@@ -75,7 +75,7 @@ def run_clip_node(node_execution_context: NodeExecutionContext) -> None:
     source_image_pixels, source_fits_header = node_execution_context.software_environment_context.load_working_image(
         node_execution_context[SOURCE_IMAGE_INPUT]
     )
-    clipped_image_pixels = change_image_sample_range(
+    clipped_image_pixels = apply_sample_clipping(
         source_image_pixels,
         node_execution_context[MINIMUM_CLIP_VALUE_PARAMETER],
         node_execution_context[MAXIMUM_CLIP_VALUE_PARAMETER],

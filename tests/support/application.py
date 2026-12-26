@@ -9,6 +9,23 @@ LOCAL_AUTHENTICATION_HEADERS = {"X-AstroPhoto-Local": "1"}
 
 
 @asynccontextmanager
+async def run_test_application(isolated_application_instance):
+    """Run a configured test application and release it after the last assertion.
+
+    Args:
+        isolated_application_instance: Application with any required registrations already installed.
+
+    Yields:
+        The same application after its startup sequence.
+    """
+    await isolated_application_instance.start_application_lifecycle()
+    try:
+        yield isolated_application_instance
+    finally:
+        await isolated_application_instance.close_application_lifecycle()
+
+
+@asynccontextmanager
 async def open_test_application(application_data_root_path):
     """Create the application with isolated storage and release it after use.
 
@@ -22,8 +39,5 @@ async def open_test_application(application_data_root_path):
         RuntimeAppSettings(library_root_path=application_data_root_path),
         is_trusted_local_host=True,
     )
-    await isolated_application_instance.start_application_lifecycle()
-    try:
+    async with run_test_application(isolated_application_instance):
         yield isolated_application_instance
-    finally:
-        await isolated_application_instance.close_application_lifecycle()

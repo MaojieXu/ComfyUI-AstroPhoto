@@ -1,6 +1,6 @@
 """Equipment setup requests and public membership projections."""
 
-from typing import Literal, Self
+from typing import Literal, NamedTuple, Self
 
 from pydantic import MISSING, Field, NonNegativeInt, model_validator
 from pydantic_core import PydanticCustomError
@@ -65,39 +65,38 @@ class EquipmentSetupPatchInput(EquipmentSetupMemberIdentifiersInput):
     def validate_setup_change(self) -> Self:
         """Reject patches that contain no declared setup change."""
         business_field_names = EquipmentSetupPatchInput.model_fields.keys() | EquipmentSetupMemberSelectionInput.model_fields.keys()
-        declared_business_change_fields = self.model_fields_set.intersection(business_field_names) - {
-            "expected_profile_version"
-        }
+        declared_business_change_fields = self.model_fields_set.intersection(business_field_names) - {"expected_profile_version"}
         if not declared_business_change_fields:
             raise PydanticCustomError("empty_patch", "Provide a setup change")
         return self
 
 
-MEMBER_NAME_FIELDS_BY_IDENTIFIER = {
-    "camera_id": "camera",
-    "primary_optics_id": "primary_optics",
-    "optical_accessory_ids": "optical_accessories",
-    "filter_ids": "filters",
-    "other_ids": "others",
-}
+class SetupMemberSelectorRecord(NamedTuple):
+    """Pair model attributes with the public ID and name selectors for one role."""
 
-_MEMBER_SELECTOR_FIELD_PAIRS = (
-    ("camera_profile_identifier", "camera_profile_name", "camera_id", "camera"),
-    (
+    identifier_attribute_name: str
+    profile_name_attribute: str
+    public_identifier_field: str
+    public_name_field: str
+
+
+SETUP_MEMBER_SELECTORS_BY_ROLE: dict[EquipmentTypeKind, SetupMemberSelectorRecord] = {
+    "camera": SetupMemberSelectorRecord("camera_profile_identifier", "camera_profile_name", "camera_id", "camera"),
+    "primary_optics": SetupMemberSelectorRecord(
         "primary_optics_profile_identifier",
         "primary_optics_profile_name",
         "primary_optics_id",
         "primary_optics",
     ),
-    (
+    "optical_accessory": SetupMemberSelectorRecord(
         "optical_accessory_profile_identifiers",
         "optical_accessory_profile_names",
         "optical_accessory_ids",
         "optical_accessories",
     ),
-    ("filter_profile_identifiers", "filter_profile_names", "filter_ids", "filters"),
-    ("other_profile_identifiers", "other_profile_names", "other_ids", "others"),
-)
+    "filter": SetupMemberSelectorRecord("filter_profile_identifiers", "filter_profile_names", "filter_ids", "filters"),
+    "other": SetupMemberSelectorRecord("other_profile_identifiers", "other_profile_names", "other_ids", "others"),
+}
 
 
 class EquipmentSetupMemberSelectionInput(EquipmentSetupMemberIdentifiersInput):
@@ -118,39 +117,24 @@ class EquipmentSetupMemberSelectionInput(EquipmentSetupMemberIdentifiersInput):
     @model_validator(mode="after")
     def validate_member_selectors(self) -> Self:
         """Reject simultaneous identifier and name selection for one role."""
-        for (
-            member_identifier_field,
-            member_profile_name_field,
-            member_identifier_public_name,
-            member_profile_name_public_name,
-        ) in _MEMBER_SELECTOR_FIELD_PAIRS:
+        for member_selector_fields in SETUP_MEMBER_SELECTORS_BY_ROLE.values():
             if (
-                member_identifier_field in self.model_fields_set
-                and member_profile_name_field in self.model_fields_set
+                member_selector_fields.identifier_attribute_name in self.model_fields_set
+                and member_selector_fields.profile_name_attribute in self.model_fields_set
             ):
+                public_identifier_field = member_selector_fields.public_identifier_field
+                public_name_field = member_selector_fields.public_name_field
                 raise PydanticCustomError(
                     "selector_exclusive",
-                    f"Choose either {member_identifier_public_name} or {member_profile_name_public_name}",
-                    {
-                        "related_fields": (
-                            member_identifier_public_name,
-                            member_profile_name_public_name,
-                        )
-                    },
+                    f"Choose either {public_identifier_field} or {public_name_field}",
+                    {"related_fields": (public_identifier_field, public_name_field)},
                 )
         return self
 
 
 _EXCLUSIVE_MEMBER_SELECTOR_RULES = [
-    {
-        "not": {
-            "required": [
-                member_identifier_field,
-                member_profile_name_field,
-            ]
-        }
-    }
-    for member_identifier_field, member_profile_name_field in MEMBER_NAME_FIELDS_BY_IDENTIFIER.items()
+    {"not": {"required": [member_selector_fields.public_identifier_field, member_selector_fields.public_name_field]}}
+    for member_selector_fields in SETUP_MEMBER_SELECTORS_BY_ROLE.values()
 ]
 
 

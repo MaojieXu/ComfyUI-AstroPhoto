@@ -36,13 +36,13 @@ def build_application_status[T](
     """
     (
         storage_lifecycle_state,
-        library_instance_identity,
+        library_instance_identifier,
         storage_unavailable_reason,
     ) = bound_application_instance.library_storage_manager.read_library_storage_snapshot()
-    storage_status_payload = LibraryStorageStatus.model_validate(
+    library_storage_status = LibraryStorageStatus.model_validate(
         {
             "status": storage_lifecycle_state,
-            "instance_id": (library_instance_identity if storage_lifecycle_state == "ready" else None),
+            "instance_id": library_instance_identifier if storage_lifecycle_state == "ready" else None,
             **(
                 {"reason_code": storage_unavailable_reason}
                 if storage_lifecycle_state == "unavailable" and storage_unavailable_reason == "storage_in_use"
@@ -50,53 +50,48 @@ def build_application_status[T](
             ),
         }
     )
-    application_status_state: ApplicationLifecycleState
+    application_lifecycle_state: ApplicationLifecycleState
     if bound_application_instance.is_stopping_requests:
-        application_status_state = "stopping"
+        application_lifecycle_state = "stopping"
     elif storage_lifecycle_state == "opening":
-        application_status_state = "starting"
+        application_lifecycle_state = "starting"
     elif storage_lifecycle_state != "ready" or mcp_detail_status.listener_lifecycle_status == "failed":
-        application_status_state = "degraded"
+        application_lifecycle_state = "degraded"
     else:
-        application_status_state = "ready"
-    is_capability_base_available = (
-        storage_lifecycle_state == "ready"
-        and not bound_application_instance.is_stopping_requests
-    )
+        application_lifecycle_state = "ready"
+    is_storage_available = storage_lifecycle_state == "ready" and not bound_application_instance.is_stopping_requests
     unavailable_reason_code = "storage_in_use" if storage_unavailable_reason == "storage_in_use" else "storage_unavailable"
     capability_status_map = {
         capability_group_name: RuntimeCapabilityStatus(is_capability_available=True)
-        if is_capability_base_available
+        if is_storage_available
         else RuntimeCapabilityStatus(
             is_capability_available=False,
             capability_reason_code=unavailable_reason_code,
         )
         for capability_group_name in capability_group_names
     }
-    if (
-        is_capability_base_available
-        and "canvas_cache" in capability_status_map
-        and not bound_application_instance.is_cache_available
-    ):
+    if is_storage_available and "canvas_cache" in capability_status_map and not bound_application_instance.is_cache_available:
         capability_status_map["canvas_cache"] = RuntimeCapabilityStatus(
             is_capability_available=False,
             capability_reason_code="cache_unavailable",
         )
     preview_preferences_snapshot = None
-    if bound_application_instance.environment_settings_service:
-        current_saved_preferences = bound_application_instance.environment_settings_service.runtime_settings_manager.current_saved_environment
+    environment_settings_service = bound_application_instance.environment_settings_service
+    if environment_settings_service:
+        current_saved_preferences = environment_settings_service.runtime_settings_manager.current_saved_environment
+        saved_preview_preferences = current_saved_preferences.runtime_preview_preferences
         preview_preferences_snapshot = RuntimePreviewDisplayPreferences(
             preference_document_revision=current_saved_preferences.preference_document_revision,
-            is_hover_preview_enabled=current_saved_preferences.runtime_preview_preferences.is_hover_preview_enabled,
-            is_node_auto_preview_enabled=current_saved_preferences.runtime_preview_preferences.is_node_auto_preview_enabled,
-            hover_delay_ms=current_saved_preferences.runtime_preview_preferences.hover_delay_ms,
-            preview_edge_limit_pixels=current_saved_preferences.runtime_preview_preferences.preview_edge_limit_pixels,
+            is_hover_preview_enabled=saved_preview_preferences.is_hover_preview_enabled,
+            is_node_auto_preview_enabled=saved_preview_preferences.is_node_auto_preview_enabled,
+            hover_delay_ms=saved_preview_preferences.hover_delay_ms,
+            preview_edge_limit_pixels=saved_preview_preferences.preview_edge_limit_pixels,
         )
     return RuntimeStatusResponse(
         preview_display_preferences=preview_preferences_snapshot,
-        application_lifecycle_state=application_status_state,
+        application_lifecycle_state=application_lifecycle_state,
         application_runtime_identifier=bound_application_instance.application_runtime_context.application_runtime_identifier,
-        library_storage_status=storage_status_payload,
+        library_storage_status=library_storage_status,
         mcp_listener_status=mcp_detail_status,
         runtime_capabilities_by_name=capability_status_map,
     )

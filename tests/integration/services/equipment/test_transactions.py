@@ -28,14 +28,14 @@ def commit_fault_context(
     application_transaction_manager,
     pytest_patch_controller,
     *,
-    is_commit_confirmed,
+    is_receipt_lost_after_commit,
 ):
     """Inject one selected commit outcome for the isolated writer dialect.
 
     Args:
         application_transaction_manager: Manager whose writer dialect is patched.
         pytest_patch_controller: Scoped patch controller restoring the dialect.
-        is_commit_confirmed: Whether the simulated commit reaches the database.
+        is_receipt_lost_after_commit: Commit and lose the receipt when true, otherwise roll back.
 
     Yields:
         Control while the selected commit fault is installed.
@@ -49,7 +49,7 @@ def commit_fault_context(
             database_driver_connection: Database connection whose commit is simulated.
         """
         recorded_commit_attempts.append("commit")
-        if is_commit_confirmed:
+        if is_receipt_lost_after_commit:
             database_driver_connection.commit()
             raise psycopg.OperationalError("lost receipt")
         database_driver_connection.rollback()
@@ -96,7 +96,7 @@ def test_unchanged_update_preserves_lookup_key_on_lost_receipt(
         commit_fault_context(
             isolated_transaction_manager,
             monkeypatch,
-            is_commit_confirmed=True,
+            is_receipt_lost_after_commit=True,
         ),
         pytest.raises(WriteUnconfirmedError) as raised_equipment_error,
     ):
@@ -140,7 +140,7 @@ def test_lost_receipt_allows_lookup_without_replay(
         commit_fault_context(
             isolated_transaction_manager,
             monkeypatch,
-            is_commit_confirmed=True,
+            is_receipt_lost_after_commit=True,
         ),
         pytest.raises(WriteUnconfirmedError) as raised_equipment_error,
     ):
@@ -211,7 +211,7 @@ def test_rejected_commit_rolls_back_parent_and_members_then_releases_writer(
         commit_fault_context(
             isolated_transaction_manager,
             monkeypatch,
-            is_commit_confirmed=False,
+            is_receipt_lost_after_commit=False,
         ),
         pytest.raises(AstroPhotoError) as raised_equipment_error,
     ):
@@ -241,21 +241,21 @@ def test_projection_failure_before_commit_rolls_back_all_changes(
     before_operation_state = (equipment_setup_service.create_setup_profile(setup_creation_input)).confirmed_write_result
     committed_change_scopes.clear()
 
-    def assert_projection_failure(affected_profile_record, loaded_profile_records):
+    def verify_setup_then_fail_projection(setup_profile_record, setup_member_rows):
         """Verify flushed state before failing the projection boundary.
 
         Args:
-            affected_profile_record: Parent setup record changed by the update.
-            loaded_profile_records: Documents and members loaded for projection.
+            setup_profile_record: Parent setup record changed by the update.
+            setup_member_rows: Equipment links retained after the update.
         """
-        assert affected_profile_record.profile_row_version == 2
-        assert not any(member_or_profile_record.member_equipment_role == "filter" for member_or_profile_record in loaded_profile_records)
+        assert setup_profile_record.profile_row_version == 2
+        assert not any(setup_member_row.member_equipment_role == "filter" for setup_member_row in setup_member_rows)
         raise ValueError("invalid projection")
 
     with monkeypatch.context() as pytest_patch_context:
         pytest_patch_context.setattr(
             "astrophoto.services.equipment.setups.project_setup_detail",
-            assert_projection_failure,
+            verify_setup_then_fail_projection,
         )
         with pytest.raises(ValueError, match="invalid projection"):
             equipment_setup_service.update_setup_profile(
@@ -285,7 +285,7 @@ def test_failed_delivery_keeps_real_setup_receipt_and_visible_commit(
     before_operation_state = (equipment_setup_service.create_setup_profile(setup_creation_input)).confirmed_write_result
     observed_notification_calls = []
 
-    def record_delivery_failure(database_change_scope):
+    def record_notification_then_fail(database_change_scope):
         """Capture visible state before simulating a listener failure.
 
         Args:
@@ -302,7 +302,7 @@ def test_failed_delivery_keeps_real_setup_receipt_and_visible_commit(
     application_transaction_manager = DatabaseTransactionManager(
         application_database_endpoint,
         library_instance_id="first",
-        database_change_listener=record_delivery_failure,
+        database_change_listener=record_notification_then_fail,
     )
     try:
         setup_profile_service = EquipmentSetupService(
@@ -312,22 +312,22 @@ def test_failed_delivery_keeps_real_setup_receipt_and_visible_commit(
                 application_transaction_manager.library_instance_id,
             ),
         )
-        completed_operation_result = setup_profile_service.update_setup_profile(
+        setup_update_receipt = setup_profile_service.update_setup_profile(
             before_operation_state.equipment_profile_identifier,
             EquipmentSetupPatchInput(expected_version=1, filter_ids=[]),
         )
-        assert isinstance(completed_operation_result, CommittedWriteReceipt)
-        assert completed_operation_result.write_lookup_reference == {
+        assert isinstance(setup_update_receipt, CommittedWriteReceipt)
+        assert setup_update_receipt.write_lookup_reference == {
             "resource_id": before_operation_state.equipment_profile_identifier
         }
         assert observed_notification_calls == [
             (
                 DatabaseChangeScope.EQUIPMENT,
-                completed_operation_result.confirmed_write_result,
+                setup_update_receipt.confirmed_write_result,
             )
         ]
-        assert completed_operation_result.confirmed_write_result.profile_row_version == 2
-        assert completed_operation_result.confirmed_write_result.member_name_summary.filter_profile_names == []
+        assert setup_update_receipt.confirmed_write_result.profile_row_version == 2
+        assert setup_update_receipt.confirmed_write_result.member_name_summary.filter_profile_names == []
         assert equipment_setup_service.list_setup_profiles(EquipmentSetupListInput()).total_item_count == 1
     finally:
         application_transaction_manager.close_database_engines()

@@ -12,10 +12,7 @@ from astrophoto.nodes import (
     load_localized_node_catalog,
 )
 
-from ...environment import (
-    Float32ImageArray,
-    validate_debayered_header,
-)
+from ...environment import load_non_mosaic_image
 from .hsv import change_hsv_color_samples
 
 node_locale_catalog = load_localized_node_catalog(__file__)
@@ -37,37 +34,16 @@ HUE_ROTATION_DEGREES_PARAMETER = NodeParameterDescriptor.create_float_parameter(
 )
 
 
-def rotate_hsv_hue(
-    source_image_pixels: Float32ImageArray,
-    hue_rotation_degrees: float = 0.0,
-) -> Float32ImageArray:
-    """Rotate RGB hue by the requested number of degrees.
-
-    Args:
-        source_image_pixels: Float32 RGB image samples with normalized channels.
-        hue_rotation_degrees: Hue rotation in degrees applied to every valid pixel.
-
-    Returns:
-        Float32 RGB image samples with rotated hue.
-    """
-    return change_hsv_color_samples(
-        source_image_pixels, hue_rotation_degrees=hue_rotation_degrees
-    )
-
-
 def run_hue_node(node_execution_context: NodeExecutionContext) -> None:
     """Run hue rotation and publish the generated image.
 
     Args:
         node_execution_context: Active node execution context with resolved inputs and outputs.
     """
-    source_image_pixels, source_fits_header = node_execution_context.software_environment_context.load_working_image(
-        node_execution_context[SOURCE_IMAGE_INPUT]
-    )
-    validate_debayered_header(source_fits_header)
-    hue_adjusted_image = rotate_hsv_hue(
+    source_image_pixels, source_fits_header = load_non_mosaic_image(node_execution_context, SOURCE_IMAGE_INPUT)
+    hue_adjusted_image = change_hsv_color_samples(
         source_image_pixels,
-        node_execution_context[HUE_ROTATION_DEGREES_PARAMETER],
+        hue_rotation_degrees=node_execution_context[HUE_ROTATION_DEGREES_PARAMETER],
     )
     node_execution_context.software_environment_context.save_float32_result(
         hue_adjusted_image,

@@ -1,4 +1,4 @@
-"""Imports append for managed media."""
+"""Append verified frames to a sequence and checkpoint each publication batch."""
 
 from __future__ import annotations
 
@@ -9,20 +9,24 @@ from sqlalchemy import func, select
 from ....core.errors.catalog import ApplicationErrorCode
 from ....core.errors.exceptions import AstroPhotoError
 from ....database.connection.transactions import DatabaseChangeScope
-from ....database.models.assets import ManagedFileRecord
-from ....database.repositories.assets import AssetSourceInput, append_asset_sources, get_asset_file, get_asset_record
+from ....database.models.assets import ManagedFileRecord, MediaAssetRecord
+from ....database.repositories.assets import append_asset_sources, get_asset_record
 from ....database.repositories.media_operations import get_media_operation, update_media_operation, update_media_operation_item
 from ....storage.media import MediaFileIdentity, PublishedMediaFile, StagedMediaFile
 from ....storage.media import publication as media_publication_service
 from ....storage.media import reading as media_reading_service
 from ..decoding import MediaProbeFactsRecord
-from ..imports.models import _ImportEntrySnapshot, _ImportPlanSnapshot
-from ..imports.sources import _load_library_checks, _verify_library_source
-from ..operations import _mark_cleanup_pending, _OperationCancelledError, _set_operation_item, _update_operation_state
+from ..operations import _mark_cleanup_pending, _mark_commit_unconfirmed, _OperationCancelledError, _set_operation_item
 from ..recovery.imports import delete_append_stage_file
 from ..runner import MediaOperationControlState
 from ..runtime import MediaLibraryService
+from .models import _ImportEntrySnapshot, _ImportPlanSnapshot
 from .prepare import ConversionRequestCallback, prepare_import_file
+from .registration import build_imported_file_record, load_import_source_inputs
+from .sources import _load_library_checks, _verify_library_source
+
+type _StagedFrameRecord = tuple[_ImportEntrySnapshot, StagedMediaFile, MediaProbeFactsRecord, dict[str, object]]
+type _PublishedFrameRecord = tuple[_ImportEntrySnapshot, PublishedMediaFile, MediaProbeFactsRecord, dict[str, object]]
 
 
 def _append_sequence_unit(
@@ -30,9 +34,10 @@ def _append_sequence_unit(
     media_operation_id: int,
     import_plan_snapshot: _ImportPlanSnapshot,
     import_entry_snapshots: list[_ImportEntrySnapshot],
+    target_sequence_name: str,
     operation_control_state: MediaOperationControlState,
     take_conversion_callback: ConversionRequestCallback,
-) -> dict[str, object]:
+) -> None:
     """Stage, verify, and publish every frame appended to an existing sequence.
 
     Args:
@@ -40,6 +45,7 @@ def _append_sequence_unit(
         media_operation_id: Identifier of the durable media operation.
         import_plan_snapshot: Immutable import plan snapshot used by the operation.
         import_entry_snapshots: Planned entries handled by this unit or checkpoint.
+        target_sequence_name: Name verified by the caller before dispatching the sequence.
         operation_control_state: Shared cancellation and stop state for worker execution.
         take_conversion_callback: Callback returning a prefetched converted payload.
     """
@@ -50,13 +56,11 @@ def _append_sequence_unit(
     ):
         raise ValueError("Append plan has no target snapshot")
     first_import_item = import_entry_snapshots[0]
-    if first_import_item.target_asset_name is None:
-        raise ValueError("Append plan has no target name")
-    checkpoint_file_count = media_runtime_service.media_runtime_settings.import_checkpoint_files
-    staged_file_rows: list[tuple[_ImportEntrySnapshot, StagedMediaFile, MediaProbeFactsRecord, dict[str, object]]] = []
-    published_file_rows: list[tuple[_ImportEntrySnapshot, PublishedMediaFile, MediaProbeFactsRecord, dict[str, object]]] = []
+    files_per_checkpoint = media_runtime_service.media_runtime_settings.import_checkpoint_files
+    staged_append_frames: list[_StagedFrameRecord] = []
+    published_append_frames: list[_PublishedFrameRecord] = []
     try:
-        for import_entry_batch in batched(import_entry_snapshots, checkpoint_file_count):
+        for import_entry_batch in batched(import_entry_snapshots, files_per_checkpoint):
             if operation_control_state.is_stop_requested:
                 raise _OperationCancelledError
             library_source_checks_by_item = _load_library_checks(media_runtime_service, import_entry_batch)
@@ -91,15 +95,15 @@ def _append_sequence_unit(
                     take_conversion_callback,
                     operation_control_state,
                 )
-                staged_file_rows.append((import_entry_snapshot, staged_media_file, managed_media_facts, conversion_metadata_record))
+                staged_append_frames.append((import_entry_snapshot, staged_media_file, managed_media_facts, conversion_metadata_record))
 
             # A rename can finish before the next checkpoint. Persist both names and the identity first.
             with media_runtime_service.database_transaction_manager.open_write_transaction() as database_write_transaction:
-                for import_entry_snapshot, staged_media_file, _, _ in staged_file_rows[-len(import_entry_batch) :]:
-                    target_asset_path = media_runtime_service.managed_media_paths.build_asset_relative_key(
+                for import_entry_snapshot, staged_media_file, _, _ in staged_append_frames[-len(import_entry_batch) :]:
+                    target_relative_key = media_runtime_service.managed_media_paths.build_asset_relative_key(
                         "sequence",
-                        first_import_item.target_asset_name,
-                        import_entry_snapshot.stored_file_name or import_entry_snapshot.source_file_name,
+                        target_sequence_name,
+                        import_entry_snapshot.publication_file_name,
                     )
                     _set_operation_item(
                         database_write_transaction.database_write_session,
@@ -107,8 +111,8 @@ def _append_sequence_unit(
                         import_entry_snapshot.plan_item_index,
                         operation_item_stage="staged",
                         operation_result_payload={
-                            "relative_key": target_asset_path,
-                            "fingerprint": staged_media_file.staged_file_fingerprint,
+                            "relative_key": target_relative_key,
+                            "fingerprint": staged_media_file.staged_file_identity.encode_file_identity(),
                         },
                     )
                 if import_entry_batch[-1] is import_entry_snapshots[-1]:
@@ -116,8 +120,20 @@ def _append_sequence_unit(
 
         if operation_control_state.is_stop_requested:
             raise _OperationCancelledError
-        _verify_append_target(media_runtime_service, import_plan_snapshot)
-        for staged_file_batch in batched(staged_file_rows, checkpoint_file_count):
+        frame_count_statement = (
+            select(func.count())
+            .select_from(ManagedFileRecord)
+            .where(ManagedFileRecord.media_asset_id == import_plan_snapshot.append_target_id)
+        )
+        with media_runtime_service.database_transaction_manager.open_read_session() as database_read_session:
+            _validate_append_target(
+                get_asset_record(database_read_session, import_plan_snapshot.append_target_id),
+                database_read_session.execute(frame_count_statement).scalar_one(),
+                import_plan_snapshot,
+            )
+        expected_identities_by_name = dict(import_plan_snapshot.target_append_manifest)
+        _verify_append_directory(media_runtime_service, import_plan_snapshot, expected_identities_by_name)
+        for staged_file_batch in batched(staged_append_frames, files_per_checkpoint):
             for import_entry_snapshot, staged_media_file, managed_media_facts, conversion_metadata_record in staged_file_batch:
                 if operation_control_state.is_stop_requested:
                     raise _OperationCancelledError
@@ -125,12 +141,14 @@ def _append_sequence_unit(
                     media_runtime_service.managed_media_paths,
                     staged_media_file,
                     asset_media_type="sequence",
-                    media_asset_name=first_import_item.target_asset_name,
-                    stored_media_filename=import_entry_snapshot.stored_file_name or import_entry_snapshot.source_file_name,
+                    media_asset_name=target_sequence_name,
+                    stored_media_filename=import_entry_snapshot.publication_file_name,
                 )
-                published_file_rows.append((import_entry_snapshot, published_media_file, managed_media_facts, conversion_metadata_record))
+                published_append_frames.append(
+                    (import_entry_snapshot, published_media_file, managed_media_facts, conversion_metadata_record)
+                )
             with media_runtime_service.database_transaction_manager.open_write_transaction() as database_write_transaction:
-                for import_entry_snapshot, published_media_file, _, _ in published_file_rows[-len(staged_file_batch) :]:
+                for import_entry_snapshot, published_media_file, _, _ in published_append_frames[-len(staged_file_batch) :]:
                     _set_operation_item(
                         database_write_transaction.database_write_session,
                         media_operation_id,
@@ -138,127 +156,73 @@ def _append_sequence_unit(
                         operation_item_stage="published",
                         operation_result_payload={"relative_key": published_media_file.published_relative_key},
                     )
-                if len(published_file_rows) == len(import_entry_snapshots):
+                if len(published_append_frames) == len(import_entry_snapshots):
                     update_media_operation(database_write_transaction.database_write_session, media_operation_id, {"phase": "committing"})
 
-        _verify_append_directory(media_runtime_service, import_plan_snapshot, published_file_rows)
+        for _, published_media_file, _, _ in published_append_frames:
+            expected_identities_by_name[published_media_file.stored_media_filename] = published_media_file.published_file_identity
+        _verify_append_directory(media_runtime_service, import_plan_snapshot, expected_identities_by_name)
         if operation_control_state.is_stop_requested:
             raise _OperationCancelledError
         with media_runtime_service.database_transaction_manager.open_write_transaction() as database_write_transaction:
-            media_asset_record = get_asset_record(database_write_transaction.database_write_session, import_plan_snapshot.append_target_id)
-            current_file_count = (
-                database_write_transaction.database_write_session.scalar(
-                    select(func.count())
-                    .select_from(ManagedFileRecord)
-                    .where(ManagedFileRecord.media_asset_id == import_plan_snapshot.append_target_id)
-                )
-                or 0
-            )
-            if (
-                media_asset_record is None
-                or media_asset_record.asset_media_type != "sequence"
-                or media_asset_record.asset_row_version != import_plan_snapshot.append_target_version
-                or current_file_count != import_plan_snapshot.append_before_count
-            ):
-                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
-            asset_provenance_inputs: list[AssetSourceInput] = []
-            for published_file_row in published_file_rows:
-                import_entry_snapshot = published_file_row[0]
-                if (
-                    import_entry_snapshot.source_asset_id is None
-                    or import_entry_snapshot.source_file_id is None
-                    or import_entry_snapshot.source_row_version is None
-                ):
-                    continue
-                source_asset_record = get_asset_record(
-                    database_write_transaction.database_write_session, import_entry_snapshot.source_asset_id
-                )
-                source_file_record = get_asset_file(
-                    database_write_transaction.database_write_session,
-                    import_entry_snapshot.source_asset_id,
-                    import_entry_snapshot.source_file_id,
-                )
-                if (
-                    source_asset_record is None
-                    or source_file_record is None
-                    or source_asset_record.asset_row_version != import_entry_snapshot.source_row_version
-                ):
-                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
-                asset_provenance_inputs.append(
-                    AssetSourceInput(
-                        source_asset_id=source_asset_record.media_asset_id,
-                        source_file_id=source_file_record.managed_file_id,
-                        source_summary_payload=import_entry_snapshot.library_source_summary or {},
-                    )
-                )
+            database_write_session = database_write_transaction.database_write_session
+            append_target_record = get_asset_record(database_write_session, import_plan_snapshot.append_target_id)
+            # Frame positions remain sparse after deletion. Read both facts under the writer lock.
+            current_file_count, last_file_position = database_write_session.execute(
+                frame_count_statement.add_columns(func.max(ManagedFileRecord.managed_file_position))
+            ).one()
+            media_asset_record = _validate_append_target(append_target_record, current_file_count, import_plan_snapshot)
+            asset_provenance_inputs = load_import_source_inputs(database_write_session, import_entry_snapshots)
             media_asset_record.asset_row_version += 1
-            last_file_position = database_write_transaction.database_write_session.scalar(
-                select(func.max(ManagedFileRecord.managed_file_position)).where(
-                    ManagedFileRecord.media_asset_id == media_asset_record.media_asset_id
-                )
-            )
-            for item_position_index, (
+            for sequence_frame_position, (
                 import_entry_snapshot,
                 published_media_file,
                 managed_media_facts,
                 conversion_metadata_record,
-            ) in enumerate(published_file_rows, start=last_file_position + 1):
-                database_write_transaction.database_write_session.add(
-                    ManagedFileRecord(
+            ) in enumerate(published_append_frames, start=last_file_position + 1):
+                database_write_session.add(
+                    build_imported_file_record(
                         media_asset_id=media_asset_record.media_asset_id,
-                        managed_file_position=item_position_index,
-                        managed_file_original_filename=import_entry_snapshot.source_file_name,
-                        managed_file_stored_filename=published_media_file.stored_media_filename,
-                        stored_name_key=published_media_file.stored_media_filename.casefold(),
-                        managed_file_format=managed_media_facts.media_file_format,
-                        managed_file_size_bytes=published_media_file.published_size_bytes,
-                        image_width_pixels=managed_media_facts.image_width_pixels,
-                        image_height_pixels=managed_media_facts.image_height_pixels,
-                        image_channel_count=managed_media_facts.image_channel_count,
-                        managed_file_pixel_representation=managed_media_facts.pixel_value_representation,
-                        managed_file_bit_depth=managed_media_facts.sample_bit_depth,
-                        managed_file_sample_type=managed_media_facts.sample_data_type,
-                        managed_file_registered_fingerprint=published_media_file.published_file_fingerprint,
-                        managed_file_media_properties=managed_media_facts.media_format_properties,
-                        managed_file_conversion=conversion_metadata_record,
+                        managed_file_position=sequence_frame_position,
+                        source_file_name=import_entry_snapshot.source_file_name,
+                        stored_file_name=published_media_file.stored_media_filename,
+                        published_file_identity=published_media_file.published_file_identity,
+                        managed_media_facts=managed_media_facts,
+                        conversion_metadata_record=conversion_metadata_record,
                     )
                 )
-            database_write_transaction.database_write_session.flush()
-            append_asset_sources(
-                database_write_transaction.database_write_session, media_asset_record.media_asset_id, asset_provenance_inputs
-            )
-            media_operation_record = get_media_operation(database_write_transaction.database_write_session, media_operation_id)
+            database_write_session.flush()
+            append_asset_sources(database_write_session, media_asset_record.media_asset_id, asset_provenance_inputs)
+            media_operation_record = get_media_operation(database_write_session, media_operation_id)
             if media_operation_record is None:
                 raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
             media_operation_receipt = dict(media_operation_record.media_operation_receipt or {})
-            append_receipt_result = {
+            append_receipt_fields = {
                 "asset_id": media_asset_record.media_asset_id,
-                "added_count": len(published_file_rows),
-                "file_count": import_plan_snapshot.append_before_count + len(published_file_rows),
+                "added_count": len(published_append_frames),
+                "file_count": import_plan_snapshot.append_before_count + len(published_append_frames),
                 "row_version": media_asset_record.asset_row_version,
             }
-            media_operation_receipt.update({"append": True, "append_result": append_receipt_result})
-            for item_position_index, published_file_row in enumerate(published_file_rows):
-                import_entry_snapshot = published_file_row[0]
-                published_media_file = published_file_row[1]
+            media_operation_receipt.update({"append": True, "append_result": append_receipt_fields})
+            for appended_frame_index, (import_entry_snapshot, published_media_file, _, _) in enumerate(published_append_frames):
                 update_media_operation_item(
-                    database_write_transaction.database_write_session,
+                    database_write_session,
                     media_operation_id,
                     import_entry_snapshot.plan_item_index,
                     {
                         "asset_id": media_asset_record.media_asset_id,
                         "stage": "committed",
                         "error": None,
-                        "result": {**append_receipt_result, "relative_key": published_media_file.published_relative_key}
-                        if item_position_index == 0
+                        "result": {**append_receipt_fields, "relative_key": published_media_file.published_relative_key}
+                        if appended_frame_index == 0
                         else {"relative_key": published_media_file.published_relative_key},
                     },
                 )
             update_media_operation(
-                database_write_transaction.database_write_session,
+                database_write_session,
                 media_operation_id,
                 {
-                    "processed": media_operation_record.processed_item_count + len(published_file_rows),
+                    "processed": media_operation_record.processed_item_count + len(published_append_frames),
                     "receipt": media_operation_receipt,
                     "target_asset_id": media_asset_record.media_asset_id,
                 },
@@ -268,28 +232,22 @@ def _append_sequence_unit(
                 "operation_id": media_operation_id,
             }
             database_write_transaction.register_change_scope(DatabaseChangeScope.LIBRARY)
-        return append_receipt_result
     except BaseException as raised_operation_error:
         if (
             isinstance(raised_operation_error, AstroPhotoError)
             and raised_operation_error.application_error_code == ApplicationErrorCode.WRITE_UNCONFIRMED
         ):
-            _update_operation_state(
-                media_runtime_service,
-                media_operation_id,
-                media_operation_status="unconfirmed",
-                media_operation_phase="committing",
-            )
+            _mark_commit_unconfirmed(media_runtime_service, media_operation_id)
             raise
         is_cleanup_pending = False
-        for import_entry_snapshot, staged_media_file, _, _ in reversed(staged_file_rows):
+        for import_entry_snapshot, staged_media_file, _, _ in reversed(staged_append_frames):
             try:
-                target_asset_path = media_runtime_service.managed_media_paths.build_asset_relative_key(
+                target_relative_key = media_runtime_service.managed_media_paths.build_asset_relative_key(
                     "sequence",
-                    first_import_item.target_asset_name,
-                    import_entry_snapshot.stored_file_name or import_entry_snapshot.source_file_name,
+                    target_sequence_name,
+                    import_entry_snapshot.publication_file_name,
                 )
-                delete_append_stage_file(media_runtime_service, media_operation_id, staged_media_file, target_asset_path)
+                delete_append_stage_file(media_runtime_service, media_operation_id, staged_media_file, target_relative_key)
             except Exception:
                 is_cleanup_pending = True
         if is_cleanup_pending:
@@ -297,70 +255,41 @@ def _append_sequence_unit(
         raise
 
 
-def _verify_append_target(media_runtime_service: MediaLibraryService, import_plan_snapshot: _ImportPlanSnapshot) -> None:
-    """Confirm the target sequence revision and physical manifest still match the preview.
+def _validate_append_target(
+    media_asset_record: MediaAssetRecord | None, current_file_count: int, import_plan_snapshot: _ImportPlanSnapshot
+) -> MediaAssetRecord:
+    """Require the previewed sequence and file count in the caller's current snapshot.
 
     Args:
-        media_runtime_service: Runtime service exposing media storage, settings, and database transactions.
-        import_plan_snapshot: Immutable import plan snapshot used by the operation.
+        media_asset_record: Target loaded before publication or under the registration lock.
+        current_file_count: Number of files in that same database snapshot.
+        import_plan_snapshot: Previewed target revision and frame count.
+
+    Returns:
+        The verified sequence in the caller's session.
     """
     if (
-        import_plan_snapshot.append_target_id is None
-        or import_plan_snapshot.append_target_version is None
-        or import_plan_snapshot.append_before_count is None
+        media_asset_record is None
+        or media_asset_record.asset_media_type != "sequence"
+        or media_asset_record.asset_row_version != import_plan_snapshot.append_target_version
+        or current_file_count != import_plan_snapshot.append_before_count
     ):
-        raise ValueError("Append target snapshot is incomplete")
-    with media_runtime_service.database_transaction_manager.open_read_session() as database_read_session:
-        media_asset_record = get_asset_record(database_read_session, import_plan_snapshot.append_target_id)
-        item_record_count = (
-            database_read_session.scalar(
-                select(func.count())
-                .select_from(ManagedFileRecord)
-                .where(ManagedFileRecord.media_asset_id == import_plan_snapshot.append_target_id)
-            )
-            or 0
-        )
-        if (
-            media_asset_record is None
-            or media_asset_record.asset_media_type != "sequence"
-            or media_asset_record.asset_row_version != import_plan_snapshot.append_target_version
-            or item_record_count != import_plan_snapshot.append_before_count
-        ):
-            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
-    actual_managed_manifest = dict(
-        media_reading_service.list_asset_entries(
-            media_runtime_service.managed_media_paths,
-            "sequence",
-            import_plan_snapshot.import_entry_snapshots[0].target_asset_name or "",
-        )
-    )
-    if actual_managed_manifest != dict(import_plan_snapshot.target_append_manifest):
-        raise AstroPhotoError(
-            ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "managed_files_changed"}
-        )
+        raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
+    return media_asset_record
 
 
 def _verify_append_directory(
     media_runtime_service: MediaLibraryService,
     import_plan_snapshot: _ImportPlanSnapshot,
-    published_file_rows: list[tuple[_ImportEntrySnapshot, PublishedMediaFile, MediaProbeFactsRecord, dict[str, object]]],
+    expected_identities_by_name: dict[str, MediaFileIdentity],
 ) -> None:
-    """Confirm the published sequence directory matches the expected verified manifest.
+    """Compare the live sequence directory with the expected files at this publication stage.
 
     Args:
         media_runtime_service: Runtime service exposing media storage, settings, and database transactions.
         import_plan_snapshot: Immutable import plan snapshot used by the operation.
-        published_file_rows: Published file records paired with their entry and conversion data.
+        expected_identities_by_name: Previewed files plus any frames published by this operation.
     """
-    expected_file_identity = dict(import_plan_snapshot.target_append_manifest)
-    expected_file_identity.update(
-        {
-            published_media_file.stored_media_filename: MediaFileIdentity.decode_file_identity(
-                published_media_file.published_file_fingerprint
-            )
-            for published_entry_snapshot, published_media_file, _managed_media_facts, _managed_conversion_metadata in published_file_rows
-        }
-    )
     actual_managed_manifest = dict(
         media_reading_service.list_asset_entries(
             media_runtime_service.managed_media_paths,
@@ -368,7 +297,5 @@ def _verify_append_directory(
             import_plan_snapshot.import_entry_snapshots[0].target_asset_name or "",
         )
     )
-    if actual_managed_manifest != expected_file_identity:
-        raise AstroPhotoError(
-            ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "managed_files_changed"}
-        )
+    if actual_managed_manifest != expected_identities_by_name:
+        raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "managed_files_changed"})

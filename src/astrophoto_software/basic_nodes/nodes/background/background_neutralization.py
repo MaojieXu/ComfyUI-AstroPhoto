@@ -1,7 +1,6 @@
 """Neutralize RGB sky levels to the median of their channel medians."""
 
 import numpy
-from photutils.background import MedianBackground
 
 from astrophoto.nodes import (
     BatchExecutionPolicy,
@@ -11,11 +10,13 @@ from astrophoto.nodes import (
     NodeOutputPort,
     NodeParameterDescriptor,
     NodePreviewComponent,
+    RectangleGeometryValue,
     RectangleSelectorControl,
     load_localized_node_catalog,
 )
 
-from ...environment import Float32ImageArray, translate_display_rectangle, validate_debayered_header
+from ...environment import Float32ImageArray, has_rgb_planes, load_non_mosaic_image, translate_display_rectangle
+from ..color_calibration.regions import measure_rgb_region_medians
 
 node_locale_catalog = load_localized_node_catalog(__file__)
 
@@ -39,13 +40,13 @@ NODE_PREVIEW_COMPONENT = NodePreviewComponent(
 
 def normalize_rgb_background_levels(
     source_image_pixels: Float32ImageArray,
-    sky_region_rectangle: tuple[int, int, int, int] | None,
+    storage_sky_rectangle: RectangleGeometryValue | None,
 ) -> Float32ImageArray:
     """Move the median of RGB channel sky levels to their middle channel value.
 
     Args:
         source_image_pixels: Float32 RGB image samples.
-        sky_region_rectangle: Sky selection in display pixel coordinates as left, top, width, and height.
+        storage_sky_rectangle: Sky selection in stored pixels as left, top, width, and height.
 
     Returns:
         Neutralized RGB image samples as a float32 array.
@@ -53,40 +54,12 @@ def normalize_rgb_background_levels(
     Raises:
         ValueError: The image is not RGB, the sky selection is missing or outside the image, or a channel median is non-finite.
     """
-    if source_image_pixels.ndim != 3 or source_image_pixels.shape[0] != 3:
+    if not has_rgb_planes(source_image_pixels):
         raise ValueError(f"Background Neutralization requires an RGB image, received {source_image_pixels.shape}")
-    if sky_region_rectangle is None:
+    if storage_sky_rectangle is None:
         raise ValueError("Background Neutralization requires a sky region")
-    (
-        region_left_pixels,
-        region_top_pixels,
-        region_width_pixels,
-        region_height_pixels,
-    ) = sky_region_rectangle
-    image_height_pixels, image_width_pixels = source_image_pixels.shape[-2:]
-    if (
-        region_left_pixels < 0
-        or region_top_pixels < 0
-        or region_width_pixels <= 0
-        or region_height_pixels <= 0
-        or region_left_pixels + region_width_pixels > image_width_pixels
-        or region_top_pixels + region_height_pixels > image_height_pixels
-    ):
-        raise ValueError(f"Background Neutralization sky region {sky_region_rectangle} is outside the image")
-    median_background_estimator = MedianBackground()
-    channel_median_levels = numpy.asarray(
-        [
-            median_background_estimator(
-                numpy.ma.masked_invalid(
-                    source_channel_plane[
-                        region_top_pixels : region_top_pixels + region_height_pixels,
-                        region_left_pixels : region_left_pixels + region_width_pixels,
-                    ]
-                )
-            )
-            for source_channel_plane in source_image_pixels
-        ],
-        dtype=numpy.float64,
+    channel_median_levels = measure_rgb_region_medians(
+        source_image_pixels, storage_sky_rectangle, region_error_label="Background Neutralization sky region"
     )
     if not numpy.isfinite(channel_median_levels).all():
         raise ValueError("Background Neutralization requires a finite median in every channel")
@@ -104,18 +77,13 @@ def run_background_neutralization_node(node_execution_context: NodeExecutionCont
     Args:
         node_execution_context: Active node execution context with resolved inputs and outputs.
     """
-    source_image_pixels, source_fits_header = node_execution_context.software_environment_context.load_working_image(
-        node_execution_context[SOURCE_IMAGE_INPUT]
-    )
-    validate_debayered_header(source_fits_header)
-    display_sky_region = translate_display_rectangle(
+    source_image_pixels, source_fits_header = load_non_mosaic_image(node_execution_context, SOURCE_IMAGE_INPUT)
+    storage_sky_rectangle = translate_display_rectangle(
         node_execution_context[SKY_REGION_PARAMETER],
         source_image_pixels.shape[-2],
         source_fits_header,
     )
-    neutralized_result_image = normalize_rgb_background_levels(
-        source_image_pixels, display_sky_region
-    )
+    neutralized_result_image = normalize_rgb_background_levels(source_image_pixels, storage_sky_rectangle)
     node_execution_context.execution_checkpoint_callback()
     node_execution_context.software_environment_context.save_float32_result(
         neutralized_result_image,

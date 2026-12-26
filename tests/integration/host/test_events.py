@@ -5,6 +5,7 @@ from functools import partial
 from threading import Event
 
 import pytest
+from tests.support.application import run_test_application
 from tests.support.probe import IsolatedProbeService, ProbeRecordOutput
 
 from astrophoto.app import AstroPhotoApplication
@@ -25,13 +26,14 @@ def test_image_import_keeps_library_scope():
 
 
 def test_rollback_and_commits_during_drain_do_not_dispatch(tmp_path):
-    published_event_payloads = []
+    published_host_events = []
     host_event_sender = partial(
         publish_resource_change,
-        lambda event_name_text, event_payload_record: published_event_payloads.append((event_name_text, event_payload_record)),
+        lambda event_name_text, event_payload_record: published_host_events.append((event_name_text, event_payload_record)),
     )
     runtime_application_settings = RuntimeAppSettings(library_root_path=tmp_path)
-    host_application_instance = AstroPhotoApplication(
+    create_event_application = partial(
+        AstroPhotoApplication,
         runtime_application_settings,
         is_trusted_local_host=True,
         library_services_factory=IsolatedProbeService,
@@ -44,19 +46,6 @@ def test_rollback_and_commits_during_drain_do_not_dispatch(tmp_path):
 
     async def run_drain_scenario():
         """Exercise rollback, active drain, and post-commit event delivery."""
-        await host_application_instance.start_application_lifecycle()
-        with host_application_instance.library_storage_manager.acquire_library_service_binding() as library_service_binding:
-            with pytest.raises(RuntimeError, match="rollback"):
-                library_service_binding.active_library_services.update_probe_record(
-                    "aborted",
-                    1,
-                    before_commit_callback=request_write_rollback,
-                )
-            assert library_service_binding.active_library_services.read_probe_record() == ProbeRecordOutput(
-                value="before",
-                row_version=1,
-            )
-        assert not published_event_payloads
         write_entered_event, write_release_event = Event(), Event()
 
         def wait_before_commit():
@@ -73,24 +62,29 @@ def test_rollback_and_commits_during_drain_do_not_dispatch(tmp_path):
                     before_commit_callback=wait_before_commit,
                 )
 
-        background_write_task = asyncio.create_task(asyncio.to_thread(commit_probe_update))
-        try:
-            assert await asyncio.to_thread(write_entered_event.wait, 3)
-            assert not published_event_payloads
-            host_application_instance.stop_accepting_application_requests()
-        finally:
-            write_release_event.set()
-        committed_probe_record = await background_write_task
-        await host_application_instance.close_application_lifecycle()
-        assert not published_event_payloads
-        reopened_application_instance = AstroPhotoApplication(
-            runtime_application_settings,
-            is_trusted_local_host=True,
-            library_services_factory=IsolatedProbeService,
-            change_publication_callback=host_event_sender,
-        )
-        await reopened_application_instance.start_application_lifecycle()
-        try:
+        async with run_test_application(create_event_application()) as host_application_instance:
+            with host_application_instance.library_storage_manager.acquire_library_service_binding() as library_service_binding:
+                with pytest.raises(RuntimeError, match="rollback"):
+                    library_service_binding.active_library_services.update_probe_record(
+                        "aborted",
+                        1,
+                        before_commit_callback=request_write_rollback,
+                    )
+                assert library_service_binding.active_library_services.read_probe_record() == ProbeRecordOutput(
+                    value="before",
+                    row_version=1,
+                )
+            assert not published_host_events
+            background_write_task = asyncio.create_task(asyncio.to_thread(commit_probe_update))
+            try:
+                assert await asyncio.to_thread(write_entered_event.wait, 3)
+                assert not published_host_events
+                host_application_instance.stop_accepting_application_requests()
+            finally:
+                write_release_event.set()
+            committed_probe_record = await background_write_task
+        assert not published_host_events
+        async with run_test_application(create_event_application()) as reopened_application_instance:
             with reopened_application_instance.library_storage_manager.acquire_library_service_binding() as current_library_binding:
                 assert (
                     current_library_binding.active_library_services.read_probe_record()
@@ -101,7 +95,7 @@ def test_rollback_and_commits_during_drain_do_not_dispatch(tmp_path):
                     )
                 )
                 current_library_binding.active_library_services.update_probe_record("fresh", 2)
-                assert published_event_payloads == [
+                assert published_host_events == [
                     (
                         "astrophoto.resources.changed",
                         {
@@ -111,7 +105,5 @@ def test_rollback_and_commits_during_drain_do_not_dispatch(tmp_path):
                         },
                     )
                 ]
-        finally:
-            await reopened_application_instance.close_application_lifecycle()
 
     asyncio.run(run_drain_scenario())

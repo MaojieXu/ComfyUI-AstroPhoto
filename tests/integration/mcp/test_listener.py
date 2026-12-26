@@ -78,7 +78,7 @@ def test_two_listeners_protocol_and_boundaries(monkeypatch):
                 assert legacy_protocol_client.initialize_result
                 assert await legacy_protocol_client.ping()
             async with httpx.AsyncClient(trust_env=False) as http_protocol_client:
-                for request_header_mapping in (
+                for boundary_request_headers in (
                     {"Host": f"localhost:{first_reserved_port}"},
                     {"Host": f"127.0.0.1:{second_listener_port}"},
                     {"Origin": "null"},
@@ -95,7 +95,7 @@ def test_two_listeners_protocol_and_boundaries(monkeypatch):
                 ):
                     boundary_probe_response = await http_protocol_client.post(
                         first_listener_controller.read_listener_details().listener_service_url,
-                        headers=request_header_mapping,
+                        headers=boundary_request_headers,
                         json={},
                     )
                     assert boundary_probe_response.status_code == 403
@@ -140,25 +140,25 @@ def test_http_collision_retry_same_port_and_database_cleanup(tmp_path, monkeypat
             first_reserved_port,
         )
         monkeypatch.setenv("ASTROPHOTO_MCP_PORT", str(second_listener_port))
-        isolated_application_context = AstroPhotoApplication(
+        isolated_application_instance = AstroPhotoApplication(
             RuntimeAppSettings(library_root_path=tmp_path),
             is_trusted_local_host=True,
             mcp_listener_instance=mcp_listener_controller,
         )
         runtime_request_headers = {
             "X-AstroPhoto-Local": "1",
-            RUNTIME_IDENTIFIER_HEADER: isolated_application_context.application_runtime_context.application_runtime_identifier,
+            RUNTIME_IDENTIFIER_HEADER: isolated_application_instance.application_runtime_context.application_runtime_identifier,
             "Sec-Fetch-Site": "same-origin",
         }
         async with create_route_test_client(
-            *build_http_routes(isolated_application_context),
-            application_runtime_context=isolated_application_context.application_runtime_context,
+            *build_http_routes(isolated_application_instance),
+            application_runtime_context=isolated_application_instance.application_runtime_context,
         ) as http_protocol_client:
             http_trace_identifier = "a" * 32
 
             async def retry_mcp_listener():
                 """POST one MCP retry request with a stable trace parent."""
-                retry_response_payload = await http_protocol_client.post(
+                retry_http_response = await http_protocol_client.post(
                     HTTP_API_BASE_PATH + "/mcp/retry",
                     json={},
                     headers={
@@ -166,12 +166,12 @@ def test_http_collision_retry_same_port_and_database_cleanup(tmp_path, monkeypat
                         "traceparent": (f"00-{http_trace_identifier}-1234567890abcdef-01"),
                     },
                 )
-                assert retry_response_payload.status == 200
-                return await retry_response_payload.json()
+                assert retry_http_response.status == 200
+                return await retry_http_response.json()
 
             try:
                 with bind_exclusive_loopback_port(first_reserved_port):
-                    await isolated_application_context.start_application_lifecycle()
+                    await isolated_application_instance.start_application_lifecycle()
                     failed_status_snapshot = await retry_mcp_listener()
                     assert failed_status_snapshot["storage"]["status"] == "ready"
                     assert failed_status_snapshot["mcp"] == {
@@ -216,7 +216,7 @@ def test_http_collision_retry_same_port_and_database_cleanup(tmp_path, monkeypat
                     assert denied_tool_result.is_error
                     tool_failure_request_identifier = json.loads(denied_tool_result.content[0].text)["request_id"]
             finally:
-                await isolated_application_context.close_application_lifecycle()
+                await isolated_application_instance.close_application_lifecycle()
         logged_event_records = [
             json.loads(log_line_bytes) for log_line_bytes in next((tmp_path / "logs").glob("*.jsonl")).read_bytes().splitlines()
         ]
@@ -232,7 +232,7 @@ def test_http_collision_retry_same_port_and_database_cleanup(tmp_path, monkeypat
         ]
         assert tool_failure_attributes["request_id"] == tool_failure_request_identifier
         assert tool_failure_attributes.get("trace_id") != http_trace_identifier
-        assert isolated_application_context.library_storage_manager.library_lifecycle_status == "closed"
+        assert isolated_application_instance.library_storage_manager.library_lifecycle_status == "closed"
         with bind_exclusive_loopback_port(first_reserved_port):
             pass
 
@@ -267,40 +267,40 @@ def test_invalid_listener_config_exposes_only_field_names_over_http(
     async def verify_invalid_config_fields():
         """Verify invalid listener configuration exposes only field names."""
         mcp_listener_controller = McpListenerController(is_trusted_local=True)
-        isolated_application_context = AstroPhotoApplication(
+        isolated_application_instance = AstroPhotoApplication(
             RuntimeAppSettings(library_root_path=tmp_path),
             is_trusted_local_host=True,
             mcp_listener_instance=mcp_listener_controller,
         )
         runtime_request_headers = {
             "X-AstroPhoto-Local": "1",
-            RUNTIME_IDENTIFIER_HEADER: isolated_application_context.application_runtime_context.application_runtime_identifier,
+            RUNTIME_IDENTIFIER_HEADER: isolated_application_instance.application_runtime_context.application_runtime_identifier,
         }
         async with create_route_test_client(
-            *build_http_routes(isolated_application_context),
-            application_runtime_context=isolated_application_context.application_runtime_context,
+            *build_http_routes(isolated_application_instance),
+            application_runtime_context=isolated_application_instance.application_runtime_context,
         ) as http_protocol_client:
             try:
-                await isolated_application_context.start_application_lifecycle()
+                await isolated_application_instance.start_application_lifecycle()
                 await mcp_listener_controller.retry_listener_startup()
-                status_response_payload = await http_protocol_client.get(
+                status_http_response = await http_protocol_client.get(
                     HTTP_API_BASE_PATH + "/status",
                     headers=runtime_request_headers,
                 )
-                assert status_response_payload.status == 200
-                runtime_status_snapshot = await status_response_payload.json()
+                assert status_http_response.status == 200
+                runtime_status_snapshot = await status_http_response.json()
                 assert runtime_status_snapshot["status"] == "degraded"
                 assert runtime_status_snapshot["storage"]["status"] == "ready"
                 assert runtime_status_snapshot["mcp"] == {
                     "status": "failed",
                     "reason_code": "invalid_config",
                 }
-                detail_response_payload = await http_protocol_client.get(
+                detail_http_response = await http_protocol_client.get(
                     HTTP_API_BASE_PATH + "/mcp",
                     headers=runtime_request_headers,
                 )
-                assert detail_response_payload.status == 200
-                listener_detail_payload = await detail_response_payload.json()
+                assert detail_http_response.status == 200
+                listener_detail_payload = await detail_http_response.json()
                 assert listener_detail_payload["error"] == {
                     "code": "INVALID_CONFIG",
                     "fields": expected_field_names,
@@ -308,7 +308,7 @@ def test_invalid_listener_config_exposes_only_field_names_over_http(
                 assert listener_detail_payload["url"] is None
                 assert "private-" not in json.dumps([runtime_status_snapshot, listener_detail_payload])
             finally:
-                await isolated_application_context.close_application_lifecycle()
+                await isolated_application_instance.close_application_lifecycle()
 
     asyncio.run(verify_invalid_config_fields())
 
@@ -321,13 +321,13 @@ def test_no_public_config_fields_omits_list(
     monkeypatch,
     declared_configuration_fields,
 ):
-    def load_invalid_configuration():
+    def raise_startup_configuration_error():
         """Raise a startup configuration failure with the parametrized fields."""
         raise StartupConfigurationError(public_error_details={"fields": declared_configuration_fields})
 
     monkeypatch.setattr(
         "astrophoto.mcp.lifecycle.load_mcp_settings",
-        load_invalid_configuration,
+        raise_startup_configuration_error,
     )
 
     async def verify_configuration_error_projection():
@@ -391,29 +391,29 @@ def test_catalog_failure_is_local_to_mcp_and_retry_reassembles(tmp_path, monkeyp
             is_trusted_local=True,
             operation_catalog_factory=build_failing_catalog,
         )
-        isolated_application_context = AstroPhotoApplication(
+        isolated_application_instance = AstroPhotoApplication(
             RuntimeAppSettings(library_root_path=tmp_path),
             is_trusted_local_host=True,
             mcp_listener_instance=mcp_listener_controller,
         )
         async with create_route_test_client(
-            *build_http_routes(isolated_application_context),
-            application_runtime_context=isolated_application_context.application_runtime_context,
+            *build_http_routes(isolated_application_instance),
+            application_runtime_context=isolated_application_instance.application_runtime_context,
         ) as http_protocol_client:
             try:
-                await isolated_application_context.start_application_lifecycle()
+                await isolated_application_instance.start_application_lifecycle()
                 async with asyncio.timeout(5):
                     while (
                         mcp_listener_controller.read_listener_summary().listener_lifecycle_status
                         == "starting"
                     ):
                         await asyncio.sleep(0.01)
-                status_response_payload = await http_protocol_client.get(
+                status_http_response = await http_protocol_client.get(
                     HTTP_API_BASE_PATH + "/status",
                     headers={"X-AstroPhoto-Local": "1"},
                 )
-                runtime_status_snapshot = await status_response_payload.json()
-                assert status_response_payload.status == 200
+                runtime_status_snapshot = await status_http_response.json()
+                assert status_http_response.status == 200
                 assert runtime_status_snapshot["storage"]["status"] == "ready"
                 assert runtime_status_snapshot["mcp"] == {
                     "status": "failed",
@@ -432,6 +432,6 @@ def test_catalog_failure_is_local_to_mcp_and_retry_reassembles(tmp_path, monkeyp
                     == "running"
                 )
             finally:
-                await isolated_application_context.close_application_lifecycle()
+                await isolated_application_instance.close_application_lifecycle()
 
     asyncio.run(verify_catalog_startup_failure())

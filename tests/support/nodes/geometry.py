@@ -26,8 +26,8 @@ from astrophoto.nodes import (
 type PixelMatrixArray = NDArray[numpy.number[Any]]
 
 
-_read_fixture_fits_reader: Callable[[Path], tuple[PixelMatrixArray, Header]] = partial(fits.getdata, header=True)
-_write_fixture_fits_writer: Callable[[Path, PixelMatrixArray, Header], None] = fits.writeto
+_fixture_fits_reader: Callable[[Path], tuple[PixelMatrixArray, Header]] = partial(fits.getdata, header=True)
+_fixture_fits_writer: Callable[[Path, PixelMatrixArray, Header], None] = fits.writeto
 
 _FIXTURE_IMAGE_INPUT = NodeInputPort.create_image_input(
     "image", port_display_label=LocalizedTextValue("Image", "图像")
@@ -63,7 +63,7 @@ def _crop_selected_region(node_execution_context: NodeExecutionContext) -> None:
     Args:
         node_execution_context: Execution context carrying inputs and parameters.
     """
-    source_pixel_values, source_fits_header = _read_fixture_fits_reader(
+    source_pixel_values, source_fits_header = _fixture_fits_reader(
         node_execution_context[_FIXTURE_IMAGE_INPUT]
     )
     selected_crop_area = node_execution_context[_FIXTURE_AREA_PARAMETER]
@@ -96,7 +96,7 @@ def _crop_selected_region(node_execution_context: NodeExecutionContext) -> None:
                     float(source_fits_header[header_keyword_name])
                     - coordinate_offset_value
                 )
-    _write_fixture_fits_writer(
+    _fixture_fits_writer(
         node_execution_context.get_output_path(_FIXTURE_RESULT_OUTPUT),
         source_pixel_values,
         source_fits_header,
@@ -111,7 +111,7 @@ def _apply_sample_point_subtraction(
     Args:
         node_execution_context: Execution context carrying inputs and parameters.
     """
-    source_pixel_values, source_fits_header = _read_fixture_fits_reader(
+    source_pixel_values, source_fits_header = _fixture_fits_reader(
         node_execution_context[_FIXTURE_IMAGE_INPUT]
     )
     sampled_coordinate_pairs = node_execution_context[
@@ -137,7 +137,7 @@ def _apply_sample_point_subtraction(
             None,
             None,
         ]
-    _write_fixture_fits_writer(
+    _fixture_fits_writer(
         node_execution_context.get_output_path(_FIXTURE_RESULT_OUTPUT),
         source_pixel_values,
         source_fits_header,

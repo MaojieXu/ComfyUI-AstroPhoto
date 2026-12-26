@@ -36,10 +36,10 @@ def test_complete_documents_preserve_values_comments_and_revision(tmp_path, monk
         for document_text_line in settings_document_path.read_text(encoding="utf8").splitlines():
             if "=" in document_text_line:
                 assert "#" in document_text_line and document_text_line.split("#")[-1].isascii()
-    original_document_text = system_settings_path.read_text(encoding="utf8")
-    assert "# local settings" in original_document_text
-    assert "# custom limit" in original_document_text
-    loaded_system_settings_values = tomllib.loads(original_document_text)
+    upgraded_system_settings_text = system_settings_path.read_text(encoding="utf8")
+    assert "# local settings" in upgraded_system_settings_text
+    assert "# custom limit" in upgraded_system_settings_text
+    loaded_system_settings_values = tomllib.loads(upgraded_system_settings_text)
     assert (
         loaded_system_settings_values
         == runtime_environment_service.runtime_settings_manager.get_runtime_settings().runtime_system_settings.model_dump(
@@ -84,7 +84,7 @@ def test_complete_documents_preserve_values_comments_and_revision(tmp_path, monk
     assert "# keep me" in saved_preference_text
     assert tomllib.loads(saved_preference_text)["preview"]["hover_enabled"] is True
     assert tomllib.loads(saved_preference_text)["revision"] == 8
-    assert system_settings_path.read_text(encoding="utf8") == original_document_text
+    assert system_settings_path.read_text(encoding="utf8") == upgraded_system_settings_text
     restored_environment_service = EnvironmentSettingsService(8188, tmp_path)
     assert (
         restored_environment_service.build_environment_snapshot().preference_sources_by_field_name[

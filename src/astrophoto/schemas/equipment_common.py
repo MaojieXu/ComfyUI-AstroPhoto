@@ -7,29 +7,17 @@ from pydantic_core import PydanticCustomError
 
 from ..core.constants import DEFAULT_PAGE_ITEM_COUNT, MAX_PAGE_ITEM_COUNT
 from ..domain.equipment import EquipmentSortField, ProfileStatusKind
-from .schema_models import ProtocolInputModel, ProtocolOutputModel, ResourceIdentifierValue, SortDirectionValue
-
-
-def _validate_single_line_text(declared_text_value: str) -> str:
-    """Require one line of text without embedded line breaks.
-
-    Args:
-        declared_text_value: Text value supplied to the schema field.
-    """
-    if len(declared_text_value.splitlines()) != 1:
-        raise ValueError("Expected a single line")
-    return declared_text_value
-
+from .schema_models import ProtocolInputModel, ProtocolOutputModel, ResourceIdentifierValue, SortDirectionValue, validate_single_line_text
 
 type EquipmentProfileNameValue = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=128),
-    AfterValidator(_validate_single_line_text),
+    AfterValidator(validate_single_line_text),
 ]
 type EquipmentProductNameValue = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=256),
-    AfterValidator(_validate_single_line_text),
+    AfterValidator(validate_single_line_text),
 ]
 type EquipmentNotesValue = Annotated[
     Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] | None,

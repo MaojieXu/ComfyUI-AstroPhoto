@@ -3,7 +3,6 @@
 import asyncio
 import json
 from io import BytesIO
-from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
@@ -13,7 +12,7 @@ from tests.support.application import (
     RUNTIME_IDENTIFIER_HEADER,
     open_test_application,
 )
-from tests.support.http import create_route_test_client, send_http_test_request
+from tests.support.http import build_route_test_application, create_route_test_client, open_validation_http_client, send_http_test_request
 
 from astrophoto.api.registry import ROUTE_GROUP_FACTORIES, build_http_routes
 from astrophoto.api.routes.asset_queries import (
@@ -77,38 +76,28 @@ def test_asset_http_query_rejects_invalid_or_duplicate_wire_values(
         AssetListQueryModel.model_validate(wire_query_mapping)
 
 
-def test_invalid_queries_fail_before_resource_lookup(tmp_path):
+def test_invalid_queries_fail_before_resource_lookup():
     """Reject invalid HTTP query strings before querying any resource."""
 
     async def verify_invalid_queries_fail_early():
         """Send invalid Asset query forms and check their public location."""
-        async with open_test_application(tmp_path) as bound_application_instance:
-            authorized_request_headers = {
-                **LOCAL_AUTHENTICATION_HEADERS,
-                "Sec-Fetch-Site": "same-origin",
-                RUNTIME_IDENTIFIER_HEADER: bound_application_instance.application_runtime_context.application_runtime_identifier,
-                INSTANCE_IDENTIFIER_HEADER: bound_application_instance.library_storage_manager.library_instance_identifier,
-            }
-            async with create_route_test_client(
-                *build_http_routes(bound_application_instance),
-                application_runtime_context=bound_application_instance.application_runtime_context,
-            ) as http_test_client:
-                for invalid_request_path in (
-                    "/assets/1/files?expected_version=2&after=cursor&start_position=4",
-                    "/assets/1/references?relation=unknown",
-                    "/assets/1/provenance?after=",
-                    "/assets?unassigned=1",
-                    "/assets/statistics?filter_id=1,1",
-                    "/assets?limit=01",
-                ):
-                    validation_error_payload = await send_http_test_request(
-                        http_test_client,
-                        authorized_request_headers,
-                        "GET",
-                        invalid_request_path,
-                        expected_http_status_code=422,
-                    )
-                    assert validation_error_payload["details"]["location"] == "query"
+        async with open_validation_http_client() as (http_test_client, authorized_request_headers):
+            for invalid_request_path in (
+                "/assets/1/files?expected_version=2&after=cursor&start_position=4",
+                "/assets/1/references?relation=unknown",
+                "/assets/1/provenance?after=",
+                "/assets?unassigned=1",
+                "/assets/statistics?filter_id=1,1",
+                "/assets?limit=01",
+            ):
+                validation_error_payload = await send_http_test_request(
+                    http_test_client,
+                    authorized_request_headers,
+                    "GET",
+                    invalid_request_path,
+                    expected_http_status_code=422,
+                )
+                assert validation_error_payload["details"]["location"] == "query"
 
     asyncio.run(verify_invalid_queries_fail_early())
 
@@ -220,21 +209,8 @@ def test_copy_and_append_require_all_shared_routes(
     missing_route_group_name,
 ):
     """Advertise copy and append only when every shared route group is installed."""
-    stub_application_instance = SimpleNamespace(
-        is_production_services_enabled=True,
-        environment_settings_service=None,
-        workflow_router_service=None,
-        mcp_listener_controller=None,
-        is_stopping_requests=False,
-        library_storage_manager=SimpleNamespace(
-            read_library_storage_snapshot=lambda: ("ready", "db", None)
-        ),
-        application_runtime_context=SimpleNamespace(
-            application_runtime_identifier="runtime"
-        ),
-    )
     http_route_definitions = build_http_routes(
-        stub_application_instance,
+        build_route_test_application(),
         selected_group_names=[
             route_group_name for route_group_name in ("assets", "tasks", "asset_import") if route_group_name != missing_route_group_name
         ],
@@ -247,8 +223,8 @@ def test_copy_and_append_require_all_shared_routes(
         ) == (missing_route_group_name is None)
 
 
-def test_first_frame_is_zero_based_but_ids_versions_and_page_sizes_are_positive():
-    """Allow zero only for frame position while keeping IDs and versions positive."""
+def test_file_start_position_accepts_zero_but_version_and_page_size_require_positive_values():
+    """Allow a zero file offset while rejecting zero versions and page sizes."""
     parsed_files_query = AssetFilesQueryModel.model_validate({"expected_version": "1", "start_position": "0"})
     assert parsed_files_query.start_file_position == 0
     for (
@@ -569,7 +545,7 @@ def test_http_retry_lookup_keeps_original_operation_and_rejects_foreign_paths(tm
                     },
                 )
 
-                def report_publication_failure(
+                def raise_publication_failure(
                     *publication_call_arguments,
                     **publication_keyword_arguments,
                 ):
@@ -585,7 +561,7 @@ def test_http_retry_lookup_keeps_original_operation_and_rejects_foreign_paths(tm
                     local_monkeypatch_context.setattr(
                         publication,
                         "publish_asset_stage",
-                        report_publication_failure,
+                        raise_publication_failure,
                     )
                     first_import_response = await send_http_test_request(
                         http_test_client,

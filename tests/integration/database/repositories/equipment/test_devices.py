@@ -22,12 +22,12 @@ from astrophoto.domain.equipment import normalize_search_name_key
     ],
 )
 def test_active_type_filter(
-    isolated_transaction_manager,
-    equipment_catalog_records,
+    equipment_query_catalog,
     equipment_type_value,
     expected_device_names,
 ):
-    with isolated_transaction_manager.open_read_session() as database_read_session:
+    equipment_query_manager, _ = equipment_query_catalog
+    with equipment_query_manager.open_read_session() as database_read_session:
         device_profile_page = list_device_profile_page(database_read_session, device_equipment_type=equipment_type_value)
         assert [
             device_profile_record.equipment_profile_name for device_profile_record in device_profile_page.page_item_records
@@ -35,8 +35,9 @@ def test_active_type_filter(
         assert device_profile_page.matched_record_count == len(expected_device_names)
 
 
-def test_same_model_has_independent_ids_and_status(isolated_transaction_manager, equipment_catalog_records):
-    with isolated_transaction_manager.open_read_session() as database_read_session:
+def test_same_model_has_independent_ids_and_status(equipment_query_catalog):
+    equipment_query_manager, equipment_catalog_records = equipment_query_catalog
+    with equipment_query_manager.open_read_session() as database_read_session:
         matching_device_page = list_device_profile_page(
             database_read_session,
             search_keyword_text="asi2600",
@@ -58,30 +59,30 @@ def test_same_model_has_independent_ids_and_status(isolated_transaction_manager,
 
 
 def test_batch_lookup_preserves_inactive_and_missing_distinction(
-    isolated_transaction_manager,
-    equipment_catalog_records,
-    business_read_observations,
+    equipment_query_catalog,
+    select_statement_recorder,
 ):
-    with isolated_transaction_manager.open_read_session() as database_read_session:
-        observed_statement_list = business_read_observations(database_read_session)
+    equipment_query_manager, equipment_catalog_records = equipment_query_catalog
+    with equipment_query_manager.open_read_session() as database_read_session:
+        recorded_select_statements = select_statement_recorder(database_read_session)
         assert get_devices_by_ids(database_read_session, []) == {}
         assert get_devices_by_name_keys(database_read_session, []) == {}
-        assert not observed_statement_list
+        assert not recorded_select_statements
         selected_equipment_ids = [equipment_catalog_records[selected_device_name] for selected_device_name in ("Main", "Backup", "A", "B")]
-        resolved_device_records = get_devices_by_ids(database_read_session, [*selected_equipment_ids, 99999])
-        assert set(resolved_device_records) == set(selected_equipment_ids)
-        assert resolved_device_records[equipment_catalog_records["Backup"]].equipment_profile_status == "inactive"
-        assert len(observed_statement_list) == 1
-        resolved_name_records = get_devices_by_name_keys(
+        device_records_by_id = get_devices_by_ids(database_read_session, [*selected_equipment_ids, 99999])
+        assert set(device_records_by_id) == set(selected_equipment_ids)
+        assert device_records_by_id[equipment_catalog_records["Backup"]].equipment_profile_status == "inactive"
+        assert len(recorded_select_statements) == 1
+        device_records_by_name_key = get_devices_by_name_keys(
             database_read_session,
             [normalize_search_name_key("Main"), normalize_search_name_key("Backup"), normalize_search_name_key("Missing device")],
         )
-        assert set(resolved_name_records) == {
+        assert set(device_records_by_name_key) == {
             normalize_search_name_key("Main"),
             normalize_search_name_key("Backup"),
         }
-        assert resolved_name_records[normalize_search_name_key("Backup")].equipment_profile_status == "inactive"
-        assert len(observed_statement_list) == 2
+        assert device_records_by_name_key[normalize_search_name_key("Backup")].equipment_profile_status == "inactive"
+        assert len(recorded_select_statements) == 2
 
 
 def test_rename_uses_current_display_key(isolated_transaction_manager, equipment_catalog_records):

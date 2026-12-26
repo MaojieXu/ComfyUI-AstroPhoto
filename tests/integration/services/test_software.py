@@ -10,14 +10,14 @@ from astrophoto.services.environment.service import EnvironmentSettingsService
 from astrophoto.services.software import SoftwareRegistryService
 
 
-def test_software_notification_failure_preserves_commit_and_shutdown(tmp_path, monkeypatch):
+def test_software_notification_failure_preserves_commit_and_shutdown(tmp_path):
     """Keep both committed revisions even if notification and session retirement fail."""
     initial_program_path = tmp_path / "initial.exe"
     updated_program_path = tmp_path / "updated.exe"
     initial_program_path.touch()
     updated_program_path.touch()
-    retired_program_calls = []
-    delivered_program_changes = []
+    program_shutdown_attempts = []
+    notified_program_change_flags = []
 
     def notify_unavailable_host(is_program_changed):
         """Record the event before simulating an unavailable host.
@@ -25,12 +25,12 @@ def test_software_notification_failure_preserves_commit_and_shutdown(tmp_path, m
         Args:
             is_program_changed: Whether the executable identity changed.
         """
-        delivered_program_changes.append(is_program_changed)
+        notified_program_change_flags.append(is_program_changed)
         raise ConnectionError("host unavailable")
 
     def close_unavailable_session():
         """Fail after receiving the request to retire the previous executable."""
-        retired_program_calls.append(True)
+        program_shutdown_attempts.append(True)
         raise RuntimeError("session unavailable")
 
     external_program_spec = ExternalProgramDefinition(
@@ -51,26 +51,24 @@ def test_software_notification_failure_preserves_commit_and_shutdown(tmp_path, m
     software_registry_service.register_software_bundles((installed_software_bundle,), ())
     software_registry_service.software_change_listener = notify_unavailable_host
 
-    program_save_result = software_registry_service.save_software_program(
+    program_save_catalog = software_registry_service.save_software_program(
         installed_software_bundle.registered_software_identifier,
         SoftwareProgramPathSaveInput(path=str(updated_program_path), expected_revision=0),
     )
-    software_toggle_result = software_registry_service.set_software_enabled(
+    software_toggle_catalog = software_registry_service.set_software_enabled(
         installed_software_bundle.registered_software_identifier,
         SoftwareEnablementChange(enabled=False, expected_revision=1),
     )
 
     assert [
-        program_save_result.preference_document_revision,
-        software_toggle_result.preference_document_revision,
+        program_save_catalog.preference_document_revision,
+        software_toggle_catalog.preference_document_revision,
     ] == [1, 2]
-    assert retired_program_calls == [True]
-    assert delivered_program_changes == [True, False]
-    saved_software_preferences = (
-        EnvironmentSettingsService(8188, tmp_path)
-        .runtime_settings_manager.current_saved_environment.software_preferences_by_identifier[
-            installed_software_bundle.registered_software_identifier
-        ]
-    )
+    assert program_shutdown_attempts == [True]
+    assert notified_program_change_flags == [True, False]
+    reloaded_preference_document = EnvironmentSettingsService(8188, tmp_path).runtime_settings_manager.current_saved_environment
+    saved_software_preferences = reloaded_preference_document.software_preferences_by_identifier[
+        installed_software_bundle.registered_software_identifier
+    ]
     assert saved_software_preferences.executable_file_path == str(updated_program_path)
     assert saved_software_preferences.is_software_enabled is False

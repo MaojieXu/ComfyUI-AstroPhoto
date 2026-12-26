@@ -9,10 +9,12 @@ import numpy
 import pytest
 from numpy.typing import NDArray
 
+from astrophoto.core.constants import FITS_BLOCK_SIZE_BYTES
 from astrophoto.services.media.pixels import PixelFrameBuffer
 from astrophoto.services.nodes.preview.display import render_preview_pixels
 from astrophoto.services.nodes.preview.frames import (
     convert_fits_working_file,
+    inspect_preview_input,
     open_fits_image,
     resolve_integer_sample_range,
 )
@@ -58,6 +60,24 @@ def test_working_float_conversion_preserves_signed_and_hdr_samples(
     numpy.testing.assert_allclose(working_pixel_values, signed_pixel_values)
 
 
+@pytest.mark.parametrize(("image_width_pixels", "expected_block_count"), [(719, 2), (720, 2), (721, 3)])
+def test_working_float_reservation_and_normalized_camera_samples(tmp_path, image_width_pixels, expected_block_count):
+    """Reserve whole FITS blocks for float32 samples and reuse an unscaled working file."""
+    camera_source_path = tmp_path / "camera.fits"
+    converted_working_path = tmp_path / "working.fits"
+    camera_sample_codes = numpy.arange(image_width_pixels, dtype=numpy.uint16)[None, :]
+    write_fits_pixels_callback(camera_source_path, camera_sample_codes, header=FITS_IO_MODULE.Header({"BUNIT": "ADU"}))
+    prepared_source_frame, conversion_size_bytes = inspect_preview_input(camera_source_path)
+    assert prepared_source_frame.display_value_bounds == (0.0, 1.0)
+    assert conversion_size_bytes == expected_block_count * FITS_BLOCK_SIZE_BYTES
+    convert_fits_working_file(camera_source_path, converted_working_path)
+    assert converted_working_path.stat().st_size == conversion_size_bytes
+    converted_pixel_values, converted_header_values = read_fits_pixels_callback(converted_working_path, header=True)
+    assert "BUNIT" not in converted_header_values
+    numpy.testing.assert_array_equal(converted_pixel_values, (camera_sample_codes / 65535).astype(numpy.float32))
+    assert inspect_preview_input(converted_working_path)[1] == 0
+
+
 def test_conversion_preserves_calibration_and_blank_values(
     tmp_path: Path,
 ) -> None:
@@ -97,24 +117,24 @@ def test_physical_unit_compensation_prevents_unsigned_normalization(
 
 
 def decode_pixel_frame(
-    decoded_pixel_frame: PixelFrameBuffer,
+    packed_pixel_frame: PixelFrameBuffer,
 ) -> NDArray[numpy.uint16]:
     """Decode one mono or RGB pixel frame into its row-major sample grid.
 
     Args:
-        decoded_pixel_frame: Pixel frame whose encoded bytes are decoded.
+        packed_pixel_frame: Packed uint16 samples and their image dimensions.
 
     Returns:
         Row-major pixel array matching the frame's channel layout.
     """
-    frame_pixel_buffer = numpy.frombuffer(decoded_pixel_frame.packed_pixel_bytes, dtype=numpy.uint16)
+    frame_pixel_buffer = numpy.frombuffer(packed_pixel_frame.packed_pixel_bytes, dtype=numpy.uint16)
     assert frame_pixel_buffer.size == (
-        decoded_pixel_frame.image_width_pixels * decoded_pixel_frame.image_height_pixels * decoded_pixel_frame.image_channel_count
+        packed_pixel_frame.image_width_pixels * packed_pixel_frame.image_height_pixels * packed_pixel_frame.image_channel_count
     )
     frame_pixel_shape = (
-        (decoded_pixel_frame.image_height_pixels, decoded_pixel_frame.image_width_pixels, 3)
-        if decoded_pixel_frame.image_channel_count == 3
-        else (decoded_pixel_frame.image_height_pixels, decoded_pixel_frame.image_width_pixels)
+        (packed_pixel_frame.image_height_pixels, packed_pixel_frame.image_width_pixels, 3)
+        if packed_pixel_frame.image_channel_count == 3
+        else (packed_pixel_frame.image_height_pixels, packed_pixel_frame.image_width_pixels)
     )
     return frame_pixel_buffer.reshape(frame_pixel_shape)
 
@@ -173,7 +193,7 @@ def test_shared_baseline_and_channel_mismatch(
         result_fits_path,
         requested_stretch_mode=requested_stretch_mode,
         is_channel_linked=True,
-        baseline_source_path=baseline_fits_path,
+        baseline_frame_or_path=baseline_fits_path,
         display_value_bounds=(0, 4),
         baseline_value_bounds=(0, 2),
     )
@@ -188,7 +208,7 @@ def test_shared_baseline_and_channel_mismatch(
         result_fits_path,
         requested_stretch_mode=requested_stretch_mode,
         is_channel_linked=True,
-        baseline_source_path=baseline_fits_path,
+        baseline_frame_or_path=baseline_fits_path,
         display_value_bounds=(0, 2),
         baseline_value_bounds=(0, 2),
     )
@@ -207,7 +227,7 @@ def test_shared_baseline_and_channel_mismatch(
         rgb_fits_path,
         requested_stretch_mode=requested_stretch_mode,
         is_channel_linked=False,
-        baseline_source_path=baseline_fits_path,
+        baseline_frame_or_path=baseline_fits_path,
     )
     linked_display_frame, _ = render_preview_pixels(
         rgb_fits_path,
@@ -337,7 +357,7 @@ def test_float_rgb_conversion_preserves_grid_with_nonfinite_neighbors(
 
 @pytest.mark.parametrize(
     (
-        "bit_depth_value",
+        "fits_bitpix_value",
         "stored_scale_factor",
         "stored_zero_value",
         "expected_physical_bounds",
@@ -350,7 +370,7 @@ def test_float_rgb_conversion_preserves_grid_with_nonfinite_neighbors(
     ],
 )
 def test_physical_integer_samples_exclude_float_display_defaults(
-    bit_depth_value,
+    fits_bitpix_value,
     stored_scale_factor,
     stored_zero_value,
     expected_physical_bounds,
@@ -358,7 +378,7 @@ def test_physical_integer_samples_exclude_float_display_defaults(
     """Return integer-domain physical bounds and no bounds for float FITS."""
     source_header_values = FITS_IO_MODULE.Header(
         {
-            "BITPIX": bit_depth_value,
+            "BITPIX": fits_bitpix_value,
             "BSCALE": stored_scale_factor,
             "BZERO": stored_zero_value,
         }

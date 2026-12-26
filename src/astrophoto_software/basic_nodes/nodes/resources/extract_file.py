@@ -6,10 +6,11 @@ from astrophoto.nodes import (
     HostNodeDefinition,
     NodeInputPort,
     NodeOutputPort,
-    NodeParameterDescriptor,
     NodePreviewComponent,
     load_localized_node_catalog,
 )
+
+from . import create_resource_parameter
 
 node_locale_catalog = load_localized_node_catalog(__file__)
 
@@ -28,14 +29,11 @@ EXTRACT_FILE_NODE_DEFINITION = HostNodeDefinition(
     node_locale_catalog.description,
     declared_input_ports=(SEQUENCE_FOLDER_INPUT,),
     declared_parameter_descriptors=(
-        NodeParameterDescriptor(
+        create_resource_parameter(
             "selection",
-            node_locale_catalog.parameters.selection.label,
-            "",
+            node_locale_catalog.parameters.selection,
             relative_input_port=SEQUENCE_FOLDER_INPUT,
             resource_control_kind="member",
-            parameter_summary_text=node_locale_catalog.parameters.selection.summary,
-            parameter_description_text=node_locale_catalog.parameters.selection.description,
         ),
     ),
     declared_component_descriptors=(NodePreviewComponent(SELECTED_SEQUENCE_FILE_OUTPUT),),

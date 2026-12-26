@@ -87,18 +87,21 @@ def build_software_routes(
             worker_event_source="http",
         )
 
+    software_program_route = partial(
+        JsonHttpRouteDefinition,
+        request_access_policy=RequestAccessPolicy.LIBRARY,
+        browser_target_kind=BrowserTargetKind.RUNTIME,
+        storage_request_scope=RequestStorageScope.RUNTIME,
+        path_input_model=SoftwareIdentifierInput,
+        is_body_required=True,
+    )
     return [
         *(
-            JsonHttpRouteDefinition(
+            software_program_route(
                 http_method_name="POST",
                 route_path_template="/software/{id}/" + software_operation_name,
                 route_action_callback=probe_software_program,
-                request_access_policy=RequestAccessPolicy.LIBRARY,
-                browser_target_kind=BrowserTargetKind.RUNTIME,
-                storage_request_scope=RequestStorageScope.RUNTIME,
-                path_input_model=SoftwareIdentifierInput,
                 body_input_model=route_input_model,
-                is_body_required=True,
                 response_output_model=ExternalProgramInfo,
             )
             for software_operation_name, route_input_model in (
@@ -106,16 +109,11 @@ def build_software_routes(
                 ("validate", SoftwareProgramValidationInput),
             )
         ),
-        JsonHttpRouteDefinition(
+        software_program_route(
             http_method_name="PUT",
             route_path_template="/software/{id}/program",
             route_action_callback=save_software_program,
-            request_access_policy=RequestAccessPolicy.LIBRARY,
-            browser_target_kind=BrowserTargetKind.RUNTIME,
-            storage_request_scope=RequestStorageScope.RUNTIME,
-            path_input_model=SoftwareIdentifierInput,
             body_input_model=SoftwareProgramPathSaveInput,
-            is_body_required=True,
             response_output_model=SoftwareCatalogResponse,
         ),
         JsonHttpRouteDefinition(
@@ -128,16 +126,11 @@ def build_software_routes(
             response_output_model=SoftwareCatalogResponse,
             maximum_body_byte_count=0,
         ),
-        JsonHttpRouteDefinition(
+        software_program_route(
             http_method_name="PUT",
             route_path_template="/software/{id}/enabled",
             route_action_callback=set_software_enabled,
-            request_access_policy=RequestAccessPolicy.LIBRARY,
-            browser_target_kind=BrowserTargetKind.RUNTIME,
-            storage_request_scope=RequestStorageScope.RUNTIME,
-            path_input_model=SoftwareIdentifierInput,
             body_input_model=SoftwareEnablementChange,
-            is_body_required=True,
             response_output_model=SoftwareCatalogResponse,
         ),
     ]

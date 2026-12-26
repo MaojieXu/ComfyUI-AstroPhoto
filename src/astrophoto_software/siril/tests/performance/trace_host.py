@@ -14,24 +14,31 @@ from threading import local
 from typing import Any
 
 repository_root_path = Path(__file__).resolve().parents[5]
+# Keep report_latency's event labels stable across Python symbol renames.
+TRACE_LABELS_BY_QUALIFIED_NAME = {
+    "run_node_operation": "execute_node",
+    "inspect_preview_input": "inspect_input",
+    "convert_fits_working_file": "convert_fits",
+    "SirilCommandDriver.run_autostretch_operation": "SirilDriver.autostretch",
+    "_build_image_command_sequence": "_commands",
+    "_validate_fits_output_path": "_validate_output",
+    "_render_node_preview": "_render",
+    "render_preview_pixels": "render_pixels",
+}
 MONITORED_CALLABLE_NAMES = frozenset(
     {
-        "execute_node",
-        "inspect_input",
-        "convert_fits",
-        "acquire_working",
-        "autostretch",
-        "_commands",
-        "_run_command",
-        "_read_line",
-        "_validate_output",
+        "acquire_working_frame",
+        "_run_siril_command",
+        "_read_response_line",
         "_publish_no_overwrite",
-        "_render",
-        "render_pixels",
         "task_done",
         "execute",
         "post_prompt",
         "put",
+    }
+    | {
+        qualified_function_name.rsplit(".", 1)[-1]
+        for qualified_function_name in TRACE_LABELS_BY_QUALIFIED_NAME
     }
 )
 
@@ -137,7 +144,7 @@ def build_monitoring_callbacks(
             or callable_filename_text.endswith(("/execution.py", "/server.py"))
         ):
             return python_monitoring_module.DISABLE
-        if callable_code_object.co_name == "acquire_working":
+        if callable_code_object.co_name == "acquire_working_frame":
             working_frame_probe.start_working_frame_acquisition()
             python_monitoring_module.set_local_events(
                 monitoring_tool_id,
@@ -146,13 +153,13 @@ def build_monitoring_callbacks(
                 | python_monitoring_module.events.PY_RETURN,
             )
             return None
-        if callable_code_object.co_name == "convert_fits":
+        if callable_code_object.co_name == "convert_fits_working_file":
             working_frame_probe.set_working_frame_state("miss")
         if (
             callable_filename_text.endswith("/siril/adapter/session.py")
-            and callable_code_object.co_name == "_run_command"
+            and callable_code_object.co_name == "_run_siril_command"
         ):
-            command_line_text = sys._getframe(1).f_locals["command"]
+            command_line_text = sys._getframe(1).f_locals["siril_command_line"]
             trace_event_callback("command " + command_line_text.split()[0])
             if command_line_text.startswith("autostretch "):
                 trace_event_callback(command_line_text)
@@ -162,9 +169,12 @@ def build_monitoring_callbacks(
             callable_code_object,
             python_monitoring_module.events.PY_RETURN,
         )
-        if callable_code_object.co_name == "_read_line":
+        if callable_code_object.co_name == "_read_response_line":
             return None
-        trace_event_callback("start " + callable_code_object.co_qualname)
+        trace_event_label = TRACE_LABELS_BY_QUALIFIED_NAME.get(
+            callable_code_object.co_qualname, callable_code_object.co_qualname
+        )
+        trace_event_callback("start " + trace_event_label)
         return None
 
     def record_callable_yield(
@@ -179,7 +189,7 @@ def build_monitoring_callbacks(
             instruction_byte_offset: Bytecode offset of the yield instruction.
             callable_yielded_value: Value yielded by the callable.
         """
-        if callable_code_object.co_name == "acquire_working":
+        if callable_code_object.co_name == "acquire_working_frame":
             working_frame_probe.finish_yielded_acquisition()
 
     def return_callable_trace(
@@ -194,23 +204,26 @@ def build_monitoring_callbacks(
             instruction_byte_offset: Bytecode offset of the return instruction.
             callable_return_value: Value produced by the callable.
         """
-        if callable_code_object.co_name == "acquire_working":
+        if callable_code_object.co_name == "acquire_working_frame":
             working_frame_probe.clear_pending_acquisition()
             return
         if (
-            callable_code_object.co_name == "inspect_input"
+            callable_code_object.co_name == "inspect_preview_input"
             and isinstance(callable_return_value, tuple)
             and callable_return_value[1]
         ):
             working_frame_probe.set_working_frame_state("hit")
-        if callable_code_object.co_name == "_read_line":
+        if callable_code_object.co_name == "_read_response_line":
             if (
                 isinstance(callable_return_value, str)
                 and "Reading FITS:" in callable_return_value
             ):
                 trace_event_callback(callable_return_value)
             return
-        trace_event_callback("end " + callable_code_object.co_qualname)
+        trace_event_label = TRACE_LABELS_BY_QUALIFIED_NAME.get(
+            callable_code_object.co_qualname, callable_code_object.co_qualname
+        )
+        trace_event_callback("end " + trace_event_label)
 
     return start_callable_trace, record_callable_yield, return_callable_trace
 

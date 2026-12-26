@@ -2,12 +2,14 @@
 
 from collections.abc import Sequence
 
-from sqlalchemy import func, select, update
+from sqlalchemy import ColumnElement, func, select, update
 from sqlalchemy.orm import Session
 
+from ....core.constants import DEFAULT_PAGE_ITEM_COUNT
 from ...models.assets import AssetSourceRecord, MediaAssetRecord
 from ..pagination import RepositoryPageResult
 from .projections import AssetSourceInput
+from .queries import load_asset_id_page
 
 
 def list_asset_sources(
@@ -15,7 +17,7 @@ def list_asset_sources(
     asset_record_id: int,
     *,
     after_source_position: int | None = None,
-    maximum_item_count: int = 50,
+    maximum_item_count: int = DEFAULT_PAGE_ITEM_COUNT,
 ) -> RepositoryPageResult[AssetSourceRecord, int]:
     """List direct ordered provenance sources for one result asset.
 
@@ -28,11 +30,11 @@ def list_asset_sources(
     Returns:
         Full source count together with one position-ordered page.
     """
-    is_asset_source_match = AssetSourceRecord.result_asset_id == asset_record_id
+    source_owner_predicate: ColumnElement[bool] = AssetSourceRecord.result_asset_id == asset_record_id
     matched_source_count = (
-        database_read_session.scalar(select(func.count()).select_from(AssetSourceRecord).where(is_asset_source_match)) or 0
+        database_read_session.scalar(select(func.count()).select_from(AssetSourceRecord).where(source_owner_predicate)) or 0
     )
-    source_page_statement = select(AssetSourceRecord).where(is_asset_source_match)
+    source_page_statement = select(AssetSourceRecord).where(source_owner_predicate)
     if after_source_position is not None:
         source_page_statement = source_page_statement.where(AssetSourceRecord.asset_source_position > after_source_position)
     page_source_records = list(
@@ -55,7 +57,7 @@ def list_asset_references(
     asset_relation_kind: str,
     *,
     after_asset_id: int | None = None,
-    maximum_item_count: int = 50,
+    maximum_item_count: int = DEFAULT_PAGE_ITEM_COUNT,
 ) -> RepositoryPageResult[MediaAssetRecord, int] | None:
     """List direct derived-result references without treating unsupported relations as empty.
 
@@ -71,27 +73,18 @@ def list_asset_references(
     """
     if asset_relation_kind != "derived_result":
         return None
-    reference_asset_ids = select(AssetSourceRecord.result_asset_id).where(AssetSourceRecord.source_asset_id == asset_record_id)
+    source_asset_predicate: ColumnElement[bool] = AssetSourceRecord.source_asset_id == asset_record_id
+    result_asset_id_query = select(AssetSourceRecord.result_asset_id).where(source_asset_predicate)
     matched_reference_count = (
-        database_read_session.scalar(
-            select(func.count(func.distinct(AssetSourceRecord.result_asset_id))).where(AssetSourceRecord.source_asset_id == asset_record_id)
-        )
+        database_read_session.scalar(select(func.count(func.distinct(AssetSourceRecord.result_asset_id))).where(source_asset_predicate))
         or 0
     )
-    reference_page_statement = select(MediaAssetRecord).where(MediaAssetRecord.media_asset_id.in_(reference_asset_ids))
-    if after_asset_id is not None:
-        reference_page_statement = reference_page_statement.where(MediaAssetRecord.media_asset_id > after_asset_id)
-    page_reference_records = list(
-        database_read_session.scalars(reference_page_statement.order_by(MediaAssetRecord.media_asset_id).limit(maximum_item_count + 1))
-    )
-    next_page_cursor = None
-    if len(page_reference_records) > maximum_item_count:
-        page_reference_records.pop()
-        next_page_cursor = page_reference_records[-1].media_asset_id
-    return RepositoryPageResult(
-        page_item_records=page_reference_records,
-        matched_record_count=matched_reference_count,
-        next_page_cursor=next_page_cursor,
+    return load_asset_id_page(
+        database_read_session,
+        MediaAssetRecord.media_asset_id.in_(result_asset_id_query),
+        matched_asset_count=matched_reference_count,
+        maximum_item_count=maximum_item_count,
+        after_asset_id=after_asset_id,
     )
 
 

@@ -180,16 +180,16 @@ def test_simultaneous_same_version_updates_commit_once(application_database_endp
         with ThreadPoolExecutor(max_workers=2) as worker_thread_executor:
             asset_write_results = list(worker_thread_executor.map(update_asset_notes, ("Writer A", "Writer B")))
 
-        committed_write_results = [
+        committed_write_receipts = [
             write_attempt_result for write_attempt_result in asset_write_results if isinstance(write_attempt_result, CommittedWriteReceipt)
         ]
-        rejected_error_results = [
+        rejected_write_errors = [
             write_attempt_result for write_attempt_result in asset_write_results if isinstance(write_attempt_result, AstroPhotoError)
         ]
-        assert len(committed_write_results) == len(rejected_error_results) == 1
-        assert rejected_error_results[0].application_error_code is ApplicationErrorCode.REVISION_CONFLICT
+        assert len(committed_write_receipts) == len(rejected_write_errors) == 1
+        assert rejected_write_errors[0].application_error_code is ApplicationErrorCode.REVISION_CONFLICT
         current_asset_detail = asset_library_service.read_asset_detail(created_asset_identifier)
-        assert current_asset_detail.asset_row_version == committed_write_results[0].confirmed_write_result.asset_row_version == 2
-        assert current_asset_detail.asset_notes_text == committed_write_results[0].confirmed_write_result.asset_notes_text
+        assert current_asset_detail.asset_row_version == committed_write_receipts[0].confirmed_write_result.asset_row_version == 2
+        assert current_asset_detail.asset_notes_text == committed_write_receipts[0].confirmed_write_result.asset_notes_text
     finally:
         database_transaction_manager.close_database_engines()

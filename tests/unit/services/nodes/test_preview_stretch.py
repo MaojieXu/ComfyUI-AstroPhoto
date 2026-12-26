@@ -1,13 +1,15 @@
 """Verify preview stretch curves, resampling, PNG encoding, and display cache limits."""
 
-from types import SimpleNamespace
+from unittest.mock import patch
 
 import imagecodecs
 import numpy
 import pytest
 from PIL import Image
+from tests.support.nodes.service_parameter_trials import build_native_tensor_proxy
 
 from astrophoto.schemas.node_preview import NodeResultRenderRequest
+from astrophoto.services.nodes.preview import display, stretch
 from astrophoto.services.nodes.preview.display import (
     _render_box_overview,
     render_preview_pixels,
@@ -19,9 +21,19 @@ from astrophoto.services.nodes.preview.frames import (
 from astrophoto.services.nodes.preview.observation import encode_preview_png
 from astrophoto.services.nodes.preview.stretch import (
     LINEAR_CHANNEL_STRETCH,
+    calculate_channel_statistics,
     render_preview_panel,
 )
 from astrophoto.services.nodes.working_fits import FitsSampleScaleProcessor
+
+
+def test_stretch_curve_ignores_missing_samples_but_requires_finite_data():
+    """Calculate from available measurements and reject a channel with none."""
+    source_pixel_planes = numpy.array([[[0.4, numpy.nan, 0.4]], [[numpy.inf, numpy.nan, -numpy.inf]]])
+    display_sample_scale = FitsSampleScaleProcessor(1, 0, None)
+    assert calculate_channel_statistics(source_pixel_planes, display_sample_scale, True, 0.25) == (LINEAR_CHANNEL_STRETCH,)
+    with pytest.raises(ValueError, match="No finite FITS samples"):
+        calculate_channel_statistics(source_pixel_planes, display_sample_scale, False, 0.25)
 
 
 @pytest.mark.parametrize("source_image_shape", [(1335, 2000, 3), (2667, 3001)])
@@ -38,7 +50,7 @@ def test_roi_render_preserves_global_stretch_and_last_pixel(requested_stretch_mo
     """Return the cropped pixels produced by the global display curve."""
     source_pixel_values = numpy.random.default_rng(9).random((1, 71, 95, image_channel_count), dtype=numpy.float32)
     source_pixel_values.flags.writeable = False
-    native_tensor_proxy = SimpleNamespace(detach=lambda: SimpleNamespace(numpy=lambda: source_pixel_values))
+    native_tensor_proxy = build_native_tensor_proxy(source_pixel_values)
     full_display_frame, _ = render_preview_pixels(
         PublishedMatrixFrameRecord(native_tensor_proxy),
         requested_stretch_mode=requested_stretch_mode,
@@ -51,10 +63,32 @@ def test_roi_render_preserves_global_stretch_and_last_pixel(requested_stretch_mo
         viewport_pixel_bounds=[44, 18, 51, 53],
     )
     assert (cropped_display_frame.image_width_pixels, cropped_display_frame.image_height_pixels) == (51, 53)
-    expected_pixel_values = numpy.frombuffer(full_display_frame.packed_pixel_bytes, numpy.uint8).reshape(
-        71, 95, image_channel_count
-    )[18:, 44:]
+    expected_pixel_values = numpy.frombuffer(full_display_frame.packed_pixel_bytes, numpy.uint8).reshape(71, 95, image_channel_count)[
+        18:, 44:
+    ]
     assert cropped_display_frame.packed_pixel_bytes == expected_pixel_values.tobytes()
+
+
+def test_display_reuses_borrowed_planes_and_cached_curve_across_views():
+    """Read the working view once per render and compute statistics only on the first request."""
+    source_pixel_values = numpy.linspace(0, 1, 35, dtype=numpy.float32).reshape(1, 5, 7, 1)
+    native_tensor_proxy = build_native_tensor_proxy(source_pixel_values)
+    preview_display_cache = PreviewDisplayCache()
+    published_matrix_frame = PublishedMatrixFrameRecord(native_tensor_proxy, preview_display_cache, 4)
+    with (
+        patch.object(display, "_read_pixel_planes", wraps=display._read_pixel_planes) as read_plane_spy,
+        patch.object(display, "calculate_channel_statistics", wraps=display.calculate_channel_statistics) as channel_statistics_spy,
+    ):
+        full_display_frame, _ = render_preview_pixels(published_matrix_frame, requested_stretch_mode="normal", is_channel_linked=True)
+        cropped_display_frame, _ = render_preview_pixels(
+            published_matrix_frame, requested_stretch_mode="normal", is_channel_linked=True, viewport_pixel_bounds=[5, 4, 2, 1]
+        )
+    assert cropped_display_frame.packed_pixel_bytes == full_display_frame.packed_pixel_bytes[-2:]
+    assert channel_statistics_spy.call_count == 1
+    assert read_plane_spy.call_count == 2
+    preview_display_cache.remove_generation_pixels(4)
+    assert not preview_display_cache.channel_stretch_curves_by_key
+    assert preview_display_cache.used_display_bytes == 0
 
 
 @pytest.mark.parametrize(
@@ -90,9 +124,7 @@ def test_png_encoding_preserves_every_display_code(image_channel_count, is_top_d
         FitsSampleScaleProcessor(1, 0, None),
         (256, 256),
     )
-    expected_pixel_values = (
-        stacked_code_planes[0] if image_channel_count == 1 else numpy.moveaxis(stacked_code_planes, 0, -1)
-    )
+    expected_pixel_values = stacked_code_planes[0] if image_channel_count == 1 else numpy.moveaxis(stacked_code_planes, 0, -1)
     encoded_png_bytes = encode_preview_png(rendered_panel_pixels)
     assert encoded_png_bytes[24] == 16
     numpy.testing.assert_array_equal(
@@ -138,15 +170,15 @@ def test_packed_byte_panel_matches_linear_render_pixels(
             numpy.nextafter(half_code_values, 1),
         )
     )
-    rgb_pixel_values = numpy.resize(combined_sample_values, (17, 37, image_channel_count))
-    rgb_pixel_values.flags.writeable = False
-    source_pixel_planes = rgb_pixel_values.transpose(2, 0, 1)
-    sample_scale_value = FitsSampleScaleProcessor(1, 0, None)
+    packed_pixel_values = numpy.resize(combined_sample_values, (17, 37, image_channel_count))
+    packed_pixel_values.flags.writeable = False
+    source_pixel_planes = packed_pixel_values.transpose(2, 0, 1)
+    display_sample_scale = FitsSampleScaleProcessor(1, 0, None)
     expected_panel_pixels = render_preview_panel(
         source_pixel_planes,
         (LINEAR_CHANNEL_STRETCH,),
         False,
-        sample_scale_value,
+        display_sample_scale,
         (37, 17),
         is_byte_output=True,
     )[::-1]
@@ -154,11 +186,34 @@ def test_packed_byte_panel_matches_linear_render_pixels(
         source_pixel_planes,
         (LINEAR_CHANNEL_STRETCH,),
         True,
-        sample_scale_value,
+        display_sample_scale,
         (37, 17),
         is_byte_output=True,
     )
     numpy.testing.assert_array_equal(rendered_panel_pixels, expected_panel_pixels)
+
+
+@pytest.mark.parametrize("is_channel_linked", [True, False])
+def test_parallel_stretch_matches_scaled_rows_with_missing_samples(is_channel_linked):
+    """Compare shared row blocks and independent channels against the general float64 path."""
+    source_pixel_planes = numpy.random.default_rng(3).random((3, 39, 17), dtype=numpy.float32)
+    source_pixel_planes[:, 8, 4] = [numpy.nan, numpy.inf, -numpy.inf]
+    source_pixel_planes.flags.writeable = False
+    display_sample_scale = FitsSampleScaleProcessor(1, 0, None)
+    display_channel_stretches = calculate_channel_statistics(source_pixel_planes, display_sample_scale, is_channel_linked, 0.25)
+    expected_panel_pixels = render_preview_panel(
+        source_pixel_planes, display_channel_stretches, False, display_sample_scale, (17, 39), is_byte_output=True
+    )[::-1]
+    with (
+        patch.object(stretch, "_PANEL_PARALLEL_MIN_SAMPLES", 1),
+        patch.object(stretch, "ThreadPoolExecutor", wraps=stretch.ThreadPoolExecutor) as panel_executor_factory,
+    ):
+        rendered_panel_pixels = render_preview_panel(
+            source_pixel_planes, display_channel_stretches, True, display_sample_scale, (17, 39), is_byte_output=True
+        )
+    panel_executor_factory.assert_called_once_with(max_workers=4)
+    numpy.testing.assert_array_equal(rendered_panel_pixels, expected_panel_pixels)
+    assert not rendered_panel_pixels[8, 4].any()
 
 
 def test_parallel_rgb_panel_preserves_row_boundaries():
@@ -199,7 +254,7 @@ def test_matrix_pyramid_matches_global_box_at_seams_and_odd_edges(
     """Match tiled pyramid views to Pillow BOX resizing at odd image seams."""
     source_pixel_values = numpy.random.default_rng(51).random((1, 137, 1031, 3), dtype=numpy.float32)
     source_pixel_values.flags.writeable = False
-    native_tensor_proxy = SimpleNamespace(detach=lambda: SimpleNamespace(numpy=lambda: source_pixel_values))
+    native_tensor_proxy = build_native_tensor_proxy(source_pixel_values)
     preview_display_cache = PreviewDisplayCache()
 
     def render_level_region(requested_viewport_bounds=None, pyramid_level_index=0):
@@ -245,11 +300,11 @@ def test_matrix_pyramid_matches_global_box_at_seams_and_odd_edges(
     assert not preview_display_cache.used_display_bytes and not preview_display_cache.channel_stretch_curves_by_key
 
 
-def test_extreme_stretch_increases_background_contrast_and_clips_highlights():
-    """Increase faint-background contrast from normal to extreme and clip highlights."""
+def test_strong_stretch_increases_background_contrast_and_clips_highlights():
+    """Increase faint-background contrast from normal to strong and clip highlights."""
     source_pixel_values = numpy.linspace(0.097, 0.103, 101, dtype=numpy.float32).reshape(1, 1, 101, 1)
     source_pixel_values[0, 0, -1, 0] = 0.7
-    native_tensor_proxy = SimpleNamespace(detach=lambda: SimpleNamespace(numpy=lambda: source_pixel_values))
+    native_tensor_proxy = build_native_tensor_proxy(source_pixel_values)
     rendered_byte_rows = [
         render_preview_pixels(
             PublishedMatrixFrameRecord(native_tensor_proxy),
@@ -261,9 +316,9 @@ def test_extreme_stretch_increases_background_contrast_and_clips_highlights():
     (
         linear_display_contrast,
         normal_display_contrast,
-        extreme_display_contrast,
+        strong_display_contrast,
     ) = [rendered_byte_row[60] - rendered_byte_row[40] for rendered_byte_row in rendered_byte_rows]
-    assert linear_display_contrast < normal_display_contrast < extreme_display_contrast
+    assert linear_display_contrast < normal_display_contrast < strong_display_contrast
     assert rendered_byte_rows[-1][-1] == 255
 
 

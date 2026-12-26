@@ -61,18 +61,13 @@ from ..router import (
     JsonHttpRouteDefinition,
     NativeHttpResponse,
     NativeHttpRouteDefinition,
+    library_media_route_factory,
 )
 from .media_queries import MediaPageQueryModel, OperationListQueryModel
 
 MEDIA_MANIFEST_JSON_LIMIT_BYTES = 4 * 1024**2
 WORKBENCH_CALLER_SCOPE: OperationCallerScope = "workbench"
 _UPLOAD_CHUNK_BYTES = 1024 * 1024
-library_media_route_factory = partial(
-    JsonHttpRouteDefinition,
-    request_access_policy=RequestAccessPolicy.LIBRARY,
-    browser_target_kind=BrowserTargetKind.STORAGE,
-    storage_request_scope=RequestStorageScope.STORAGE,
-)
 _upload_receipt_adapter = TypeAdapter(TemporaryUploadReceipt)
 
 
@@ -132,13 +127,14 @@ def build_import_routes() -> list[JsonHttpRouteDefinition | NativeHttpRouteDefin
             raise web.HTTPUnsupportedMediaType()
         media_runtime_service = active_library_services.library_media_runtime
         maximum_upload_bytes = media_runtime_service.media_runtime_settings.max_upload_bytes
-        if incoming_http_request.content_length is not None:
-            if incoming_http_request.content_length > maximum_upload_bytes:
+        declared_upload_size_bytes = incoming_http_request.content_length
+        if declared_upload_size_bytes is not None:
+            if declared_upload_size_bytes > maximum_upload_bytes:
                 raise web.HTTPRequestEntityTooLarge(
                     max_size=maximum_upload_bytes,
-                    actual_size=incoming_http_request.content_length,
+                    actual_size=declared_upload_size_bytes,
                 )
-            if incoming_http_request.content_length == 0:
+            if declared_upload_size_bytes == 0:
                 raise build_invalid_request_error("body", "missing")
         try:
             upload_file_writer = await run_blocking_work(
@@ -151,25 +147,21 @@ def build_import_routes() -> list[JsonHttpRouteDefinition | NativeHttpRouteDefin
             )
         except FileExistsError:
             raise web.HTTPConflict() from None
-        received_upload_bytes = 0
+        written_upload_byte_count = 0
         try:
             async for upload_chunk_bytes in incoming_http_request.content.iter_chunked(_UPLOAD_CHUNK_BYTES):
-                if upload_chunk_bytes:
-                    next_received_byte_count = received_upload_bytes + len(upload_chunk_bytes)
-                    if next_received_byte_count > maximum_upload_bytes:
-                        raise web.HTTPRequestEntityTooLarge(
-                            max_size=maximum_upload_bytes,
-                            actual_size=next_received_byte_count,
-                        )
-                    await run_blocking_work(
-                        partial(
-                            upload_file_writer.write_upload_chunk,
-                            upload_chunk_bytes,
-                        ),
-                        worker_event_source="http",
+                received_upload_byte_count = written_upload_byte_count + len(upload_chunk_bytes)
+                if received_upload_byte_count > maximum_upload_bytes:
+                    raise web.HTTPRequestEntityTooLarge(
+                        max_size=maximum_upload_bytes,
+                        actual_size=received_upload_byte_count,
                     )
-                    received_upload_bytes = next_received_byte_count
-            if received_upload_bytes == 0:
+                await run_blocking_work(
+                    partial(upload_file_writer.write_upload_chunk, upload_chunk_bytes),
+                    worker_event_source="http",
+                )
+                written_upload_byte_count = received_upload_byte_count
+            if written_upload_byte_count == 0:
                 raise build_invalid_request_error("body", "missing")
             upload_receipt_record = await run_blocking_work(
                 partial(

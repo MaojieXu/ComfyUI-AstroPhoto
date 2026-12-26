@@ -187,7 +187,7 @@ def _build_optional_fixture(
             fits_header_record,
         )
 
-    registered_entries_by_node_identifier = {
+    registrations_by_node_type = {
         registered_node_entry.declared_node_definition.node_type_identifier: registered_node_entry
         for registered_node_entry in register_software_bundles(
             SoftwareBundleDefinition(
@@ -230,9 +230,9 @@ def _build_optional_fixture(
             )
         )
     }
-    source_node_entry = registered_entries_by_node_identifier["AstroPhotoSdkOptionalSource"]
-    single_node_entry = registered_entries_by_node_identifier["AstroPhotoSdkOptionalInput"]
-    batch_node_entry = registered_entries_by_node_identifier["AstroPhotoSdkOptionalInputBatch"]
+    source_node_entry = registrations_by_node_type["AstroPhotoSdkOptionalSource"]
+    single_node_entry = registrations_by_node_type["AstroPhotoSdkOptionalInput"]
+    batch_node_entry = registrations_by_node_type["AstroPhotoSdkOptionalInputBatch"]
     result_node_store = NodeResultStore(RuntimeCacheSettings(minimum_free_bytes=0))
     for cache_node_identifier, registered_node_entry in (
         ("1", source_node_entry),

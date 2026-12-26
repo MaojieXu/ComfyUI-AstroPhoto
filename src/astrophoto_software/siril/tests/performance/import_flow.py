@@ -378,14 +378,14 @@ def build_import_timeline(
     recorded_timeline_events = []
     browser_marks_record = browser_trace_record["marks"]
 
-    def find_click_timestamp(click_label_text):
+    def find_click_timestamp_ms(click_label_text):
         """Return the first raw click timestamp matching a label.
 
         Args:
             click_label_text: Visible button or label text identifying the click.
 
         Returns:
-            Raw click timestamp recorded by the browser trace.
+            Browser-relative click timestamp in milliseconds.
         """
         return next(
             recorded_click_record["at"]
@@ -405,34 +405,34 @@ def build_import_timeline(
         if request_call_record["path"].endswith("/asset-imports")
     )
 
-    def convert_browser_time_to_ns(browser_time_seconds):
-        """Convert a browser-relative timestamp in seconds to epoch nanoseconds.
+    def convert_browser_time_to_ns(browser_time_ms):
+        """Convert a browser-relative timestamp in milliseconds to epoch nanoseconds.
 
         Args:
-            browser_time_seconds: Browser timestamp in seconds relative to timeOrigin.
+            browser_time_ms: Browser timestamp in milliseconds relative to timeOrigin.
 
         Returns:
             Epoch timestamp in nanoseconds.
         """
         return round(browser_trace_record["timeOrigin"] * 1e6) + round(
-            browser_time_seconds * 1e6
+            browser_time_ms * 1e6
         )
 
     def append_timeline_event(
         timeline_event_identifier,
-        event_start_seconds,
-        event_end_seconds,
+        event_start_ms,
+        event_end_ms,
         event_kind_name,
         event_location_path,
         timeline_event_status="expandable",
         **additional_event_values,
     ):
-        """Append one timeline event expressed in browser-relative seconds.
+        """Append one timeline event expressed in browser-relative milliseconds.
 
         Args:
             timeline_event_identifier: Stable timeline event identifier.
-            event_start_seconds: Event start offset in seconds.
-            event_end_seconds: Event end offset in seconds.
+            event_start_ms: Event start offset in milliseconds.
+            event_end_ms: Event end offset in milliseconds.
             event_kind_name: Timeline event category name.
             event_location_path: Source location associated with the event.
             timeline_event_status: Expansion status assigned to the event.
@@ -441,8 +441,8 @@ def build_import_timeline(
         recorded_timeline_events.append(
             dict(
                 id=timeline_event_identifier,
-                start=convert_browser_time_to_ns(event_start_seconds),
-                end=convert_browser_time_to_ns(event_end_seconds),
+                start=convert_browser_time_to_ns(event_start_ms),
+                end=convert_browser_time_to_ns(event_end_ms),
                 type=event_kind_name,
                 location=event_location_path,
                 status=timeline_event_status,
@@ -451,9 +451,9 @@ def build_import_timeline(
             )
         )
 
-    check_click_seconds = find_click_timestamp("Check files")
-    details_click_seconds = find_click_timestamp("Enter details")
-    confirm_click_seconds = find_click_timestamp("Import images (1)")
+    check_click_ms = find_click_timestamp_ms("Check files")
+    details_click_ms = find_click_timestamp_ms("Enter details")
+    confirm_click_ms = find_click_timestamp_ms("Import images (1)")
     append_timeline_event(
         "select",
         browser_marks_record["selection"],
@@ -465,7 +465,7 @@ def build_import_timeline(
     append_timeline_event(
         "check",
         browser_marks_record["selected"],
-        check_click_seconds,
+        check_click_ms,
         "AUTOMATION",
         "Check files",
         "automation",
@@ -473,7 +473,7 @@ def build_import_timeline(
     if IS_DIRECT_IMPORT_MODE_ENABLED:
         append_timeline_event(
             "direct",
-            check_click_seconds,
+            check_click_ms,
             preview_request_record["start"],
             "UI_STATE",
             UI_SOURCE_PREFIX + "Plan.ts",
@@ -487,7 +487,7 @@ def build_import_timeline(
         )
         append_timeline_event(
             "upload",
-            check_click_seconds,
+            check_click_ms,
             upload_request_record["end"],
             "HTTP",
             MEDIA_API_SOURCE_PATH + ":61",
@@ -518,14 +518,14 @@ def build_import_timeline(
     append_timeline_event(
         "enter_wait",
         browser_readiness_record["details"],
-        details_click_seconds,
+        details_click_ms,
         "AUTOMATION",
         "Enter details",
         "automation",
     )
     append_timeline_event(
         "form",
-        details_click_seconds,
+        details_click_ms,
         browser_readiness_record["confirm"],
         "UI_RENDER",
         UI_SOURCE_PREFIX + "Plan.ts:249",
@@ -541,14 +541,14 @@ def build_import_timeline(
     append_timeline_event(
         "confirm",
         browser_marks_record["confirm_ready_observed"],
-        confirm_click_seconds,
+        confirm_click_ms,
         "AUTOMATION",
         "Import images",
         "automation",
     )
     append_timeline_event(
         "submit",
-        confirm_click_seconds,
+        confirm_click_ms,
         submit_request_record["end"],
         "HTTP",
         MEDIA_IMPORT_SOURCE_PREFIX + "commit.py",
@@ -591,7 +591,7 @@ def build_import_timeline(
         "Images",
         "automation",
     )
-    for scan_target_name, scan_target_start, scan_target_stop in (
+    for scan_target_name, scan_target_start_ms, scan_target_end_ms in (
         (
             "details",
             preview_request_record["end"],
@@ -604,19 +604,19 @@ def build_import_timeline(
         ),
     ):
         if scan_target_name in expanded_plan_entries:
-            dom_scan_timestamp = browser_marks_record.get(scan_target_name + "Scan")
-            if dom_scan_timestamp is not None:
+            dom_scan_timestamp_ms = browser_marks_record.get(scan_target_name + "Scan")
+            if dom_scan_timestamp_ms is not None:
                 append_timeline_event(
                     scan_target_name + ".render",
-                    scan_target_start,
-                    dom_scan_timestamp,
+                    scan_target_start_ms,
+                    dom_scan_timestamp_ms,
                     "UI_RENDER",
                     UI_SOURCE_PREFIX + ".ts",
                 )
                 append_timeline_event(
                     scan_target_name + ".scan",
-                    dom_scan_timestamp,
-                    scan_target_stop,
+                    dom_scan_timestamp_ms,
+                    scan_target_end_ms,
                     "PROBE",
                     "MutationObserver",
                     "observer",
@@ -652,7 +652,7 @@ def build_import_timeline(
     if "upload" in expanded_plan_entries:
         append_timeline_event(
             "upload.prepare",
-            check_click_seconds,
+            check_click_ms,
             upload_request_record["start"],
             "UI_STATE",
             UI_SOURCE_PREFIX + "Plan.ts",
@@ -679,7 +679,7 @@ def build_import_timeline(
                     "observer",
                 )
     if "form" in expanded_plan_entries:
-        first_equipment_request_start = min(
+        first_equipment_request_start_ms = min(
             (
                 request_call_record["start"]
                 for request_call_record in browser_trace_record["calls"]
@@ -687,13 +687,13 @@ def build_import_timeline(
             ),
             default=browser_readiness_record["confirm"],
         )
-        form_split_timestamp = min(
-            first_equipment_request_start, browser_readiness_record["confirm"]
+        form_split_timestamp_ms = min(
+            first_equipment_request_start_ms, browser_readiness_record["confirm"]
         )
         append_timeline_event(
             "form.render",
-            details_click_seconds,
-            form_split_timestamp,
+            details_click_ms,
+            form_split_timestamp_ms,
             "UI_RENDER",
             UI_SOURCE_PREFIX + "Plan.ts:249",
         )
@@ -703,7 +703,7 @@ def build_import_timeline(
             )
             append_timeline_event(
                 "form.render.transition",
-                details_click_seconds,
+                details_click_ms,
                 browser_marks_record["formSetup"],
                 "UI_STATE",
                 UI_SOURCE_PREFIX + "Plan.ts:249",
@@ -711,48 +711,48 @@ def build_import_timeline(
             append_timeline_event(
                 "form.render.fields",
                 browser_marks_record["formSetup"],
-                form_split_timestamp,
+                form_split_timestamp_ms,
                 "UI_RENDER",
                 form_location_source_path,
             )
             if "form.render.fields" in expanded_plan_entries:
-                optional_section_timestamps = [
-                    section_timestamp_value
-                    for section_timestamp_value in browser_marks_record["groups"]
+                optional_section_timestamps_ms = [
+                    section_timestamp_ms
+                    for section_timestamp_ms in browser_marks_record["groups"]
                     if browser_marks_record["formSetup"]
-                    <= section_timestamp_value
-                    <= form_split_timestamp
+                    <= section_timestamp_ms
+                    <= form_split_timestamp_ms
                 ]
-                if len(optional_section_timestamps) != 3:
+                if len(optional_section_timestamps_ms) != 3:
                     raise ValueError(
-                        f"Unexpected optional sections: {optional_section_timestamps}"
+                        f"Unexpected optional sections: {optional_section_timestamps_ms}"
                     )
-                section_stage_bounds = [
+                section_stage_bounds_ms = [
                     browser_marks_record["formSetup"],
-                    *optional_section_timestamps,
-                    form_split_timestamp,
+                    *optional_section_timestamps_ms,
+                    form_split_timestamp_ms,
                 ]
                 for (
                     form_section_name,
-                    form_section_start,
-                    form_section_end,
+                    form_section_start_ms,
+                    form_section_end_ms,
                 ) in zip(
                     ("basic", "equipment", "capture", "advanced"),
-                    section_stage_bounds[:-1],
-                    section_stage_bounds[1:],
+                    section_stage_bounds_ms[:-1],
+                    section_stage_bounds_ms[1:],
                     strict=True,
                 ):
                     append_timeline_event(
                         "form.render.fields." + form_section_name,
-                        form_section_start,
-                        form_section_end,
+                        form_section_start_ms,
+                        form_section_end_ms,
                         "UI_RENDER",
                         form_location_source_path,
                     )
-        if form_split_timestamp < browser_readiness_record["confirm"]:
+        if form_split_timestamp_ms < browser_readiness_record["confirm"]:
             append_timeline_event(
                 "form.ready",
-                form_split_timestamp,
+                form_split_timestamp_ms,
                 browser_readiness_record["confirm"],
                 "UI_RENDER",
                 UI_SOURCE_PREFIX + ".ts",
@@ -839,8 +839,8 @@ def build_import_timeline(
                 dispatch_stage_record["link_id"] = dispatch_stage_index
             for (
                 dispatch_suffix_name,
-                dispatch_start_seconds,
-                dispatch_end_seconds,
+                dispatch_start_ns,
+                dispatch_end_ns,
             ) in (
                 (
                     "submit",
@@ -856,8 +856,8 @@ def build_import_timeline(
                 recorded_timeline_events.append(
                     dict(
                         id="upload.stream.dispatch." + dispatch_suffix_name,
-                        start=dispatch_start_seconds,
-                        end=dispatch_end_seconds,
+                        start=dispatch_start_ns,
+                        end=dispatch_end_ns,
                         location="src/astrophoto/core/concurrency.py:22",
                         status="unresolved",
                         type="ASYNC_WAIT",

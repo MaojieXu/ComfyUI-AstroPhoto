@@ -6,28 +6,26 @@ from collections.abc import Callable
 from pathlib import Path
 from statistics import median
 from time import perf_counter
-from typing import TypeVar
 
 import numpy
 import pytest
 from astropy.io import fits
 
-FULL_FRAME_PIXEL_SHAPE = (6000, 4000)
+FULL_FRAME_DIMENSIONS_PIXELS = (6000, 4000)
 BENCHMARK_IMAGE_SIZES = (
     ("1024", 1024, 1024),
     ("2048", 2048, 2048),
     ("4096", 4096, 4096),
-    ("full-frame", *FULL_FRAME_PIXEL_SHAPE),
+    ("full-frame", *FULL_FRAME_DIMENSIONS_PIXELS),
 )
 WARMUP_RUN_COUNT = 1
 MEASURED_RUN_COUNT = 5
 BATCH_FRAME_COUNT = 4
-BATCH_FRAME_SIZE_PIXELS = 1024
-SHADOWS_CLIPPING_VALUE = -2.8
-TARGET_BACKGROUND_VALUE = 0.25
+BATCH_FRAME_SIDE_PIXELS = 1024
+SHADOWS_CLIP_SIGMA = -2.8
+TARGET_BACKGROUND_LEVEL = 0.25
 IS_LINKED_CHANNELS = True
-
-TMeasuredOperationResult = TypeVar("TMeasuredOperationResult")
+OUTPUT_SAMPLES_PER_AXIS = 64
 
 
 def _return_without_cancellation() -> None:
@@ -39,7 +37,7 @@ def _write_synthetic_fits(
     source_file_path: Path,
     image_width_pixels: int,
     image_height_pixels: int,
-    frame_index_value: int = 0,
+    source_frame_index: int = 0,
 ) -> None:
     """Write deterministic unsigned 16-bit synthetic FITS frame pixels.
 
@@ -47,19 +45,19 @@ def _write_synthetic_fits(
         source_file_path: Destination path for the synthetic FITS frame.
         image_width_pixels: Frame width in pixels.
         image_height_pixels: Frame height in pixels.
-        frame_index_value: Frame index used to shift generated pixel values.
+        source_frame_index: Frame index used to shift generated pixel values.
     """
     synthetic_frame_pixels = numpy.empty(
         (image_height_pixels, image_width_pixels), dtype=numpy.uint16
     )
-    column_offset_values = numpy.arange(image_width_pixels, dtype=numpy.uint32)
+    column_offsets_adu = numpy.arange(image_width_pixels, dtype=numpy.uint32)
     for pixel_row_index in range(image_height_pixels):
         synthetic_frame_pixels[pixel_row_index] = (
             1000
             + (
-                column_offset_values
+                column_offsets_adu
                 + pixel_row_index * 7
-                + frame_index_value * 257
+                + source_frame_index * 257
             )
             % 50000
         )
@@ -74,7 +72,7 @@ def _write_synthetic_fits(
 def _verify_fits_output(
     output_file_path: Path, expected_image_shape: tuple[int, int]
 ) -> None:
-    """Verify that a generated FITS file exists and holds finite image data.
+    """Verify the generated shape and sample a grid for non-finite pixels.
 
     Args:
         output_file_path: Generated FITS output path to inspect.
@@ -84,22 +82,20 @@ def _verify_fits_output(
     with fits.open(
         output_file_path, memmap=True, do_not_scale_image_data=True
     ) as opened_fits_hdus:
-        sample_image_data = opened_fits_hdus[0].data
-        assert sample_image_data is not None
-        assert sample_image_data.shape == expected_image_shape
-        row_sample_step = max(1, expected_image_shape[0] // 64)
-        column_sample_step = max(1, expected_image_shape[1] // 64)
-        sampled_pixel_values = numpy.array(
-            sample_image_data[::row_sample_step, ::column_sample_step], copy=True
-        )
-    assert sampled_pixel_values.size > 0 and numpy.isfinite(
-        sampled_pixel_values
-    ).all()
+        output_image_pixels = opened_fits_hdus[0].data
+        assert output_image_pixels is not None
+        assert output_image_pixels.shape == expected_image_shape
+        row_stride_pixels = max(1, expected_image_shape[0] // OUTPUT_SAMPLES_PER_AXIS)
+        column_stride_pixels = max(1, expected_image_shape[1] // OUTPUT_SAMPLES_PER_AXIS)
+        sampled_pixel_values = output_image_pixels[::row_stride_pixels, ::column_stride_pixels]
+        has_finite_samples = sampled_pixel_values.size > 0 and bool(numpy.isfinite(sampled_pixel_values).all())
+        del sampled_pixel_values, output_image_pixels
+    assert has_finite_samples
 
 
-def _run_repeated_operation_timing[T](
-    measured_operation_callback: Callable[[], T],
-) -> tuple[list[T], list[float]]:
+def _run_repeated_operation_timing[TMeasuredOperationResult](
+    measured_operation_callback: Callable[[], TMeasuredOperationResult],
+) -> tuple[list[TMeasuredOperationResult], list[float]]:
     """Run the selected Siril operation for the configured sample count.
 
     Args:
@@ -108,7 +104,7 @@ def _run_repeated_operation_timing[T](
     Returns:
         Measured operation results and durations in milliseconds.
     """
-    measured_operation_results: list[T] = []
+    measured_operation_results: list[TMeasuredOperationResult] = []
     measured_duration_ms_values: list[float] = []
     for measurement_attempt_index in range(
         WARMUP_RUN_COUNT + MEASURED_RUN_COUNT
@@ -155,8 +151,8 @@ def _measure_single_autostretch(
             siril_command_driver.run_autostretch_operation(
                 source_image_path,
                 target_image_path,
-                shadows_clipping_value=SHADOWS_CLIPPING_VALUE,
-                target_background_value=TARGET_BACKGROUND_VALUE,
+                shadows_clipping_value=SHADOWS_CLIP_SIGMA,
+                target_background_value=TARGET_BACKGROUND_LEVEL,
                 is_linked_channels=IS_LINKED_CHANNELS,
                 operation_cancellation_callback=_return_without_cancellation,
             )
@@ -236,9 +232,9 @@ def test_autostretch_batch_processing(installed_siril_driver, tmp_path):
     for source_frame_index, source_image_path in enumerate(source_image_paths):
         _write_synthetic_fits(
             source_image_path,
-            BATCH_FRAME_SIZE_PIXELS,
-            BATCH_FRAME_SIZE_PIXELS,
-            frame_index_value=source_frame_index,
+            BATCH_FRAME_SIDE_PIXELS,
+            BATCH_FRAME_SIDE_PIXELS,
+            source_frame_index=source_frame_index,
         )
 
     measured_batch_duration_ms_values: list[float] = []
@@ -260,8 +256,8 @@ def test_autostretch_batch_processing(installed_siril_driver, tmp_path):
                 installed_siril_driver.run_autostretch_operation(
                     source_image_path,
                     target_image_path,
-                    shadows_clipping_value=SHADOWS_CLIPPING_VALUE,
-                    target_background_value=TARGET_BACKGROUND_VALUE,
+                    shadows_clipping_value=SHADOWS_CLIP_SIGMA,
+                    target_background_value=TARGET_BACKGROUND_LEVEL,
                     is_linked_channels=IS_LINKED_CHANNELS,
                     operation_cancellation_callback=_return_without_cancellation,
                 )
@@ -269,7 +265,7 @@ def test_autostretch_batch_processing(installed_siril_driver, tmp_path):
             for target_image_path in target_image_paths:
                 _verify_fits_output(
                     target_image_path,
-                    (BATCH_FRAME_SIZE_PIXELS, BATCH_FRAME_SIZE_PIXELS),
+                    (BATCH_FRAME_SIDE_PIXELS, BATCH_FRAME_SIDE_PIXELS),
                 )
         finally:
             for target_image_path in target_image_paths:
@@ -282,8 +278,8 @@ def test_autostretch_batch_processing(installed_siril_driver, tmp_path):
         for measured_duration_ms in measured_batch_duration_ms_values
     ]
     print(
-        f"autostretch batch {BATCH_FRAME_COUNT}x{BATCH_FRAME_SIZE_PIXELS}x"
-        f"{BATCH_FRAME_SIZE_PIXELS}: "
+        f"autostretch batch {BATCH_FRAME_COUNT}x{BATCH_FRAME_SIDE_PIXELS}x"
+        f"{BATCH_FRAME_SIDE_PIXELS}: "
         f"median total {median(measured_batch_duration_ms_values):.3f} ms, "
         f"per frame {median(per_frame_duration_ms_values):.3f} ms "
         f"over {MEASURED_RUN_COUNT} batches"
@@ -297,26 +293,18 @@ def test_detect_and_version():
     detected_executable_paths, measured_detect_ms_values = (
         _run_repeated_operation_timing(driver.detect_siril_executable)
     )
-    missing_location_flags = [
-        detected_executable_path is None
-        for detected_executable_path in detected_executable_paths
-    ]
-    assert all(missing_location_flags) or not any(missing_location_flags), (
+    detected_executable_path = detected_executable_paths[0]
+    assert all(candidate_executable_path == detected_executable_path for candidate_executable_path in detected_executable_paths), (
         detected_executable_paths
     )
-    if all(missing_location_flags):
+    if detected_executable_path is None:
         print(
             f"detect: median {median(measured_detect_ms_values):.3f} ms; "
             "Siril CLI was not detected"
         )
         pytest.skip("Siril CLI was not detected")
 
-    detected_executable_path = detected_executable_paths[0]
     assert isinstance(detected_executable_path, Path)
-    assert all(
-        candidate_executable_path == detected_executable_path
-        for candidate_executable_path in detected_executable_paths
-    )
     recorded_validation_results, measured_validation_ms_values = (
         _run_repeated_operation_timing(
             lambda: driver.validate_siril_executable(detected_executable_path)

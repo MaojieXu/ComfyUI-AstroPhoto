@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from ...database.models.assets import MediaAssetRecord
 from ...database.repositories.assets.files import load_asset_file_totals
+from ...database.repositories.assets.projections import AssetFileMatchRecord as RepositoryFileMatchRecord
 from ...database.repositories.assets.projections import AssetStatisticsRecord
 from ...domain.assets import calculate_sequence_exposure
 from ...schemas.assets import (
@@ -15,12 +16,29 @@ from ...schemas.assets import (
     CaptureMetadataRecord,
 )
 
+# ORM attribute and corresponding capture field, in schema order.
+CAPTURE_FIELD_BINDINGS = (
+    ("media_asset_target", "capture_target_name"),
+    ("captured_at_utc", "captured_at_timestamp"),
+    ("asset_exposure_seconds", "exposure_duration_seconds"),
+    ("media_asset_gain", "sensor_gain_value"),
+    ("media_asset_offset", "sensor_offset_value"),
+    ("media_asset_iso", "sensitivity_iso_value"),
+    ("sensor_temperature_celsius", "sensor_temperature_celsius"),
+    ("sensor_binning_factor", "pixel_binning_factor"),
+    ("focal_length_mm", "focal_length_millimeters"),
+    ("lens_aperture_number", "relative_aperture_number"),
+)
+
 
 def _project_asset_summary(
     managed_asset_record: MediaAssetRecord,
     registered_file_count: int,
     excluded_file_count: int,
-    matched_file_record=None,
+    *,
+    total_exposure_seconds: float | None,
+    unexcluded_exposure_seconds: float | None,
+    matched_file_record: RepositoryFileMatchRecord | None = None,
     has_matrix_format: bool = False,
 ) -> AssetSummaryRecord:
     """Project one asset record and its aggregate file facts.
@@ -29,8 +47,10 @@ def _project_asset_summary(
         managed_asset_record: Persistent asset row whose fields are projected.
         registered_file_count: Number of registered managed files.
         excluded_file_count: Number of registered files excluded from use.
-        matched_file_record: Optional file row matching an asset-name search.
-        has_matrix_format: Whether the selected file uses managed matrix storage.
+        total_exposure_seconds: Exposure of all sequence frames when known.
+        unexcluded_exposure_seconds: Exposure of the included sequence frames when known.
+        matched_file_record: First managed file matching the search text, if any.
+        has_matrix_format: Whether the sole file of a single-file asset is a managed matrix.
 
     Returns:
         Public asset summary with current count, exposure, and equipment names.
@@ -39,12 +59,6 @@ def _project_asset_summary(
         equipment_member_record["id"]: equipment_member_record["name"]
         for equipment_member_record in (managed_asset_record.media_asset_equipment_snapshot or {}).get("members", [])
     }
-    total_exposure_seconds, remaining_exposure_seconds = calculate_sequence_exposure(
-        managed_asset_record.asset_media_type,
-        managed_asset_record.asset_exposure_seconds,
-        registered_file_count,
-        excluded_file_count,
-    )
     return AssetSummaryRecord(
         asset_record_identifier=managed_asset_record.media_asset_id,
         asset_display_name=managed_asset_record.media_asset_name,
@@ -72,7 +86,7 @@ def _project_asset_summary(
         filter_profile_name=equipment_member_names_by_identifier.get(managed_asset_record.media_asset_filter_id),
         exposure_duration_seconds=managed_asset_record.asset_exposure_seconds,
         total_exposure_seconds=total_exposure_seconds,
-        unexcluded_exposure_seconds=remaining_exposure_seconds,
+        unexcluded_exposure_seconds=unexcluded_exposure_seconds,
         file_match_record=(
             AssetFileMatchRecord(
                 matched_file_identifier=matched_file_record.file_record_id,
@@ -87,7 +101,7 @@ def _project_asset_summary(
 
 
 def _project_capture_fields(managed_asset_record: MediaAssetRecord) -> CaptureMetadataRecord:
-    """Project stored capture values while preserving omitted and cleared fields.
+    """Project stored capture values, omitting SQL nulls and preserving zeros.
 
     Args:
         managed_asset_record: Persistent asset row whose capture metadata is projected.
@@ -95,48 +109,14 @@ def _project_capture_fields(managed_asset_record: MediaAssetRecord) -> CaptureMe
     Returns:
         Capture fields with missing values represented by ``MISSING``.
     """
-    capture_field_values = {
-        "capture_target_name": (
-            managed_asset_record.media_asset_target if managed_asset_record.media_asset_target is not None else MISSING
-        ),
-        "captured_at_timestamp": (
-            managed_asset_record.captured_at_utc if managed_asset_record.captured_at_utc is not None else MISSING
-        ),
-        "exposure_duration_seconds": (
-            managed_asset_record.asset_exposure_seconds
-            if managed_asset_record.asset_exposure_seconds is not None
-            else MISSING
-        ),
-        "sensor_gain_value": (
-            managed_asset_record.media_asset_gain if managed_asset_record.media_asset_gain is not None else MISSING
-        ),
-        "sensor_offset_value": (
-            managed_asset_record.media_asset_offset if managed_asset_record.media_asset_offset is not None else MISSING
-        ),
-        "sensitivity_iso_value": (
-            managed_asset_record.media_asset_iso if managed_asset_record.media_asset_iso is not None else MISSING
-        ),
-        "sensor_temperature_celsius": (
-            managed_asset_record.sensor_temperature_celsius if managed_asset_record.sensor_temperature_celsius is not None else MISSING
-        ),
-        "pixel_binning_factor": (
-            managed_asset_record.sensor_binning_factor
-            if managed_asset_record.sensor_binning_factor is not None
-            else MISSING
-        ),
-        "focal_length_millimeters": (
-            managed_asset_record.focal_length_mm if managed_asset_record.focal_length_mm is not None else MISSING
-        ),
-        "relative_aperture_number": (
-            managed_asset_record.lens_aperture_number
-            if managed_asset_record.lens_aperture_number is not None
-            else MISSING
-        ),
-    }
+    capture_field_values = {}
+    for asset_attribute_name, capture_field_name in CAPTURE_FIELD_BINDINGS:
+        stored_capture_value = getattr(managed_asset_record, asset_attribute_name)
+        capture_field_values[capture_field_name] = MISSING if stored_capture_value is None else stored_capture_value
     return CaptureMetadataRecord(**capture_field_values)
 
 
-def _project_equipment_snapshot(managed_asset_record: MediaAssetRecord):
+def _project_equipment_snapshot(managed_asset_record: MediaAssetRecord) -> AssetEquipmentSnapshotRecord | None:
     """Validate the stored equipment snapshot for an asset row.
 
     Args:
@@ -165,10 +145,18 @@ def _project_asset_detail(database_read_session: Session, managed_asset_record: 
     registered_file_count, excluded_file_count, registered_size_bytes, has_matrix_format = load_asset_file_totals(
         database_read_session, managed_asset_record.media_asset_id
     )
+    total_exposure_seconds, unexcluded_exposure_seconds = calculate_sequence_exposure(
+        managed_asset_record.asset_media_type,
+        managed_asset_record.asset_exposure_seconds,
+        registered_file_count,
+        excluded_file_count,
+    )
     projected_asset_summary = _project_asset_summary(
         managed_asset_record,
         registered_file_count,
         excluded_file_count,
+        total_exposure_seconds=total_exposure_seconds,
+        unexcluded_exposure_seconds=unexcluded_exposure_seconds,
         has_matrix_format=has_matrix_format,
     )
     return AssetDetailRecord(

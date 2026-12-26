@@ -26,9 +26,9 @@ from ...schemas.equipment_common import (
     EquipmentDeletionImpactRecord,
     EquipmentDeletionInput,
     EquipmentUsagePage,
-    EquipmentUsageRecord,
 )
 from ...schemas.equipment_setup import (
+    SETUP_MEMBER_SELECTORS_BY_ROLE,
     EquipmentSetupCreateInput,
     EquipmentSetupCreateSelectionInput,
     EquipmentSetupDetailRecord,
@@ -39,9 +39,8 @@ from ...schemas.equipment_setup import (
     EquipmentSetupUsageInput,
 )
 from .persistence import flush_equipment_profile, load_required_profile
-from .projections import project_setup_detail, project_setup_summary
+from .projections import project_asset_usage, project_setup_detail, project_setup_summary
 from .rules import (
-    MEMBER_NAMES_BY_ROLE,
     EquipmentMemberMap,
     collect_changed_roles,
     collect_named_members,
@@ -85,15 +84,13 @@ def _resolve_setup_members(
         loaded_devices_by_id.update(get_devices_by_ids(database_write_session, added_member_ids))
 
     # Resolve under the same write lock as version, role and history checks.
-    named_member_names = (
-        collect_named_members(setup_mutation_input)
-        if isinstance(setup_mutation_input, EquipmentSetupMemberSelectionInput)
-        else {}
+    member_names_by_role = (
+        collect_named_members(setup_mutation_input) if isinstance(setup_mutation_input, EquipmentSetupMemberSelectionInput) else {}
     )
-    if named_member_names:
+    if member_names_by_role:
         member_name_keys_by_role = {
             member_equipment_role: tuple(normalize_search_name_key(member_display_name) for member_display_name in role_member_names)
-            for member_equipment_role, role_member_names in named_member_names.items()
+            for member_equipment_role, role_member_names in member_names_by_role.items()
         }
         matched_devices_by_name_key = get_devices_by_name_keys(
             database_write_session,
@@ -104,7 +101,7 @@ def _resolve_setup_members(
             for matched_device_record in matched_devices_by_name_key.values()
         )
         missing_member_fields_by_role = {
-            MEMBER_NAMES_BY_ROLE[member_equipment_role]: "missing_equipment"
+            SETUP_MEMBER_SELECTORS_BY_ROLE[member_equipment_role].public_name_field: "missing_equipment"
             for member_equipment_role, role_name_keys in member_name_keys_by_role.items()
             if any(member_name_key not in matched_devices_by_name_key for member_name_key in role_name_keys)
         }
@@ -121,22 +118,22 @@ def _resolve_setup_members(
         resolved_members_by_role,
         loaded_devices_by_id,
         previous_members_by_role=previous_members_by_role,
-        named_member_roles=named_member_names.keys(),
+        named_member_roles=member_names_by_role.keys(),
     )
     return resolved_members_by_role
 
 
-def _build_deletion_scope(database_read_session: Session, setup_profile_record: EquipmentSetupRecord) -> EquipmentDeletionScope:
+def _build_setup_deletion_scope(database_access_session: Session, setup_profile_record: EquipmentSetupRecord) -> EquipmentDeletionScope:
     """Bind setup deletion to its revision and current ordered member IDs.
 
     Args:
-        database_read_session: Active session reading current membership.
+        database_access_session: Read snapshot or locked write session for the current check.
         setup_profile_record: Setup revision targeted for deletion.
 
     Returns:
         The signed confirmation scope with ordered member identifiers.
     """
-    setup_member_rows = load_setup_members(database_read_session, [setup_profile_record.equipment_profile_id])[
+    setup_member_rows = load_setup_members(database_access_session, [setup_profile_record.equipment_profile_id])[
         setup_profile_record.equipment_profile_id
     ]
     return EquipmentDeletionScope(
@@ -168,12 +165,8 @@ class EquipmentSetupService:
             setup_profile_page = list_setup_profile_page(
                 database_read_session,
                 search_keyword_text=setup_list_query.search_query_text,
-                exact_profile_name=(
-                    None if setup_list_query.exact_profile_name is MISSING else setup_list_query.exact_profile_name
-                ),
-                profile_status_filter=(
-                    None if setup_list_query.profile_status_filter == "all" else setup_list_query.profile_status_filter
-                ),
+                exact_profile_name=(None if setup_list_query.exact_profile_name is MISSING else setup_list_query.exact_profile_name),
+                profile_status_filter=(None if setup_list_query.profile_status_filter == "all" else setup_list_query.profile_status_filter),
                 profile_sort_field=setup_list_query.sort_field_name,
                 profile_sort_direction=setup_list_query.sort_direction_value,
                 after_page_cursor=page_cursor_key,
@@ -198,11 +191,11 @@ class EquipmentSetupService:
                 ),
             )
 
-    def get_setup_profile(self, setup_lookup_identifier: int | str) -> EquipmentSetupDetailRecord:
+    def get_setup_profile(self, target_setup_selector: int | str) -> EquipmentSetupDetailRecord:
         """Return one setup profile with ordered component details.
 
         Args:
-            setup_lookup_identifier: Integer ID or exact setup profile name.
+            target_setup_selector: Integer ID or exact setup profile name.
 
         Returns:
             Complete detached setup details.
@@ -211,7 +204,7 @@ class EquipmentSetupService:
             setup_profile_record = load_required_profile(
                 database_read_session,
                 EquipmentSetupRecord,
-                setup_lookup_identifier,
+                target_setup_selector,
             )
             return project_setup_detail(
                 setup_profile_record,
@@ -302,15 +295,11 @@ class EquipmentSetupService:
                 changed_member_roles,
                 has_capture_history=setup_profile_record.first_used_at_utc is not None,
             ):
-                raise AstroPhotoError(
-                    ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "save_as_required"}
-                )
+                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "save_as_required"})
 
             if setup_patch_input.profile_display_name is not MISSING:
                 setup_profile_record.equipment_profile_name = setup_patch_input.profile_display_name
-                setup_profile_record.equipment_name_key = normalize_search_name_key(
-                    setup_patch_input.profile_display_name
-                )
+                setup_profile_record.equipment_name_key = normalize_search_name_key(setup_patch_input.profile_display_name)
             if setup_patch_input.profile_notes_text is not MISSING:
                 setup_profile_record.equipment_profile_notes = setup_patch_input.profile_notes_text
             if setup_patch_input.profile_status_kind is not MISSING:
@@ -345,13 +334,13 @@ class EquipmentSetupService:
 
     def list_setup_usage_assets(
         self,
-        setup_lookup_identifier: int | str,
+        target_setup_selector: int | str,
         setup_usage_query: EquipmentSetupUsageInput,
     ) -> EquipmentUsagePage:
         """List assets referencing one setup through the authenticated cursor.
 
         Args:
-            setup_lookup_identifier: Integer ID or exact setup profile name.
+            target_setup_selector: Integer ID or exact setup profile name.
             setup_usage_query: Page limit and optional continuation cursor.
 
         Returns:
@@ -361,7 +350,7 @@ class EquipmentSetupService:
             setup_profile_record = load_required_profile(
                 database_read_session,
                 EquipmentSetupRecord,
-                setup_lookup_identifier,
+                target_setup_selector,
             )
             usage_cursor_key = self.equipment_token_codec.decode_usage_cursor(setup_profile_record.equipment_profile_id, setup_usage_query)
             asset_usage_page = list_equipment_usage_assets(
@@ -372,19 +361,8 @@ class EquipmentSetupService:
                 maximum_item_count=setup_usage_query.maximum_item_count,
             )
             return EquipmentUsagePage(
-                usage_counts_by_relation={
-                    "asset": asset_usage_page.matched_record_count
-                }
-                if asset_usage_page.matched_record_count
-                else {},
-                usage_item_records=[
-                    EquipmentUsageRecord(
-                        usage_relationship_kind="asset",
-                        referencing_resource_identifier=asset_usage_record.media_asset_id,
-                        referencing_resource_name=asset_usage_record.media_asset_name,
-                    )
-                    for asset_usage_record in asset_usage_page.page_item_records
-                ],
+                usage_counts_by_relation={"asset": asset_usage_page.matched_record_count} if asset_usage_page.matched_record_count else {},
+                usage_item_records=[project_asset_usage(asset_usage_record) for asset_usage_record in asset_usage_page.page_item_records],
                 next_page_cursor=self.equipment_token_codec.encode_usage_cursor(
                     setup_profile_record.equipment_profile_id,
                     setup_usage_query,
@@ -392,11 +370,11 @@ class EquipmentSetupService:
                 ),
             )
 
-    def read_setup_deletion_impact(self, setup_lookup_identifier: int | str) -> EquipmentDeletionImpactRecord:
+    def read_setup_deletion_impact(self, target_setup_selector: int | str) -> EquipmentDeletionImpactRecord:
         """Report asset blockers and issue a member-scoped deletion confirmation.
 
         Args:
-            setup_lookup_identifier: Integer ID or exact setup profile name.
+            target_setup_selector: Integer ID or exact setup profile name.
 
         Returns:
             Current blockers, counts, revision, and optional confirmation.
@@ -405,7 +383,7 @@ class EquipmentSetupService:
             setup_profile_record = load_required_profile(
                 database_read_session,
                 EquipmentSetupRecord,
-                setup_lookup_identifier,
+                target_setup_selector,
             )
             asset_reference_count = get_equipment_asset_reference_count(
                 database_read_session,
@@ -425,7 +403,7 @@ class EquipmentSetupService:
                 deletion_confirmation_token=MISSING
                 if deletion_blocker_kinds
                 else self.equipment_token_codec.create_deletion_confirmation(
-                    _build_deletion_scope(database_read_session, setup_profile_record)
+                    _build_setup_deletion_scope(database_read_session, setup_profile_record)
                 ),
             )
 
@@ -457,7 +435,7 @@ class EquipmentSetupService:
             ):
                 raise AstroPhotoError(ApplicationErrorCode.EQUIPMENT_CONFLICT, public_error_details={"reason": "in_use"})
             self.equipment_token_codec.verify_deletion_confirmation(
-                _build_deletion_scope(
+                _build_setup_deletion_scope(
                     database_write_transaction.database_write_session,
                     setup_profile_record,
                 ),

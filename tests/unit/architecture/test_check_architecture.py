@@ -32,7 +32,7 @@ def write_fixture_file(
         "source_relative_path",
         "fixture_source_content",
         "expected_line_number",
-        "expected_target_module",
+        "expected_forbidden_reference",
     ),
     [
         ("ARCH001", "src/astrophoto/core/module.py", "from astrophoto.services.assets import value\n", 1, "astrophoto.services.assets"),
@@ -105,13 +105,13 @@ def write_fixture_file(
         ("ARCH012", "src/astrophoto/nodes/sample.py", "import ctypes\n", 1, "ctypes"),
     ],
 )
-def test_architecture_rules_report_forbidden_imports(
+def test_architecture_rules_report_forbidden_imports_and_attribute_access(
     tmp_path: Path,
     expected_rule_code: str,
     source_relative_path: str,
     fixture_source_content: str,
     expected_line_number: int,
-    expected_target_module: str,
+    expected_forbidden_reference: str,
 ) -> None:
     write_fixture_file(
         tmp_path,
@@ -135,7 +135,7 @@ def test_architecture_rules_report_forbidden_imports(
             expected_line_number,
         )
     ]
-    assert expected_target_module in architecture_violation_records[0].message
+    assert expected_forbidden_reference in architecture_violation_records[0].message
     assert any(
         suggested_fix_verb in architecture_violation_records[0].message
         for suggested_fix_verb in (

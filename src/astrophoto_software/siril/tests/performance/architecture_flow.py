@@ -20,10 +20,14 @@ from tune_flow import (
     TUNING_IMAGE_TENSOR_DIMENSIONS,
     TUNING_SOURCE_IMAGE_PATH,
     build_tuning_contract,
+    calculate_display_samples,
     check_tuning_preflight,
+    select_edit_requests,
 )
 
 ARCHITECTURE_BASELINE_DIRECTORY = repository_root_path / ".artifact/performance/rgb-arch"
+COMPARISON_BLOCK_ROWS = 64
+PEER_DISCOVERY_INTERVAL_SECONDS = 0.01
 MEASURED_ARCHITECTURE_VARIANTS = (
     *"ABCDEF",
     "E5",
@@ -42,18 +46,18 @@ class PeerProcessSamplingWorker(Sampler):
 
     def __init__(
         self,
-        sampler_host_identifier,
-        sampler_driver_identifier,
+        host_process_id,
+        browser_driver_pid,
         workspace_directory_path,
     ):
         """Initialize peer sampling bound to the recorded peers file.
 
         Args:
-            sampler_host_identifier: Host identifier passed to the base sampler.
-            sampler_driver_identifier: Driver identifier passed to the base sampler.
+            host_process_id: PID of the isolated ComfyUI host.
+            browser_driver_pid: PID of the browser automation driver.
             workspace_directory_path: Benchmark workspace containing peers.json.
         """
-        super().__init__(sampler_host_identifier, sampler_driver_identifier)
+        super().__init__(host_process_id, browser_driver_pid)
         self.peers_file_path = workspace_directory_path / "peers.json"
         self.peer_observer_thread = threading.Thread(
             target=self.scan_peer_processes
@@ -62,7 +66,7 @@ class PeerProcessSamplingWorker(Sampler):
 
     def scan_peer_processes(self):
         """Poll peer process counters until sampling stops or a peer exits."""
-        while not self.stop.wait(0.01):
+        while not self.stop.wait(PEER_DISCOVERY_INTERVAL_SECONDS):
             try:
                 recorded_peer_pids = read(self.peers_file_path)
                 break
@@ -142,30 +146,26 @@ def run_architecture_variant(architecture_variant_name):
         ),
     )
     save(run_folder_path / "contract.json", build_tuning_contract())
-    if (
-        architecture_variant_name != "A"
-        and read(ARCHITECTURE_BASELINE_DIRECTORY / "A/contract.json")
-        != build_tuning_contract()
-    ):
+    if read(ARCHITECTURE_BASELINE_DIRECTORY / "A/contract.json") != build_tuning_contract():
         raise ValueError("Input changed")
     launch_isolated_session(
         run_folder_path,
         TUNING_SOURCE_IMAGE_PATH,
         "tune",
-        lambda sampler_host_identifier, sampler_driver_identifier: PeerProcessSamplingWorker(
-            sampler_host_identifier,
-            sampler_driver_identifier,
+        lambda host_process_id, browser_driver_pid: PeerProcessSamplingWorker(
+            host_process_id,
+            browser_driver_pid,
             resolve_workspace_directory(run_folder_path),
         ),
     )
 
 
-def compare_pixel_arrays(first_image_pixels, second_image_pixels):
-    """Compare two image arrays and return differing count and maximum difference.
+def compare_pixel_arrays(candidate_image_pixels: numpy.ndarray, reference_image_pixels: numpy.ndarray) -> list[int | float]:
+    """Compare two BHWC batches in row blocks without materializing the full difference.
 
     Args:
-        first_image_pixels: First image array participating in the comparison.
-        second_image_pixels: Second image array participating in the comparison.
+        candidate_image_pixels: Measured output or display samples.
+        reference_image_pixels: Corresponding samples from the reference run.
 
     Returns:
         Differing sample count and maximum absolute difference.
@@ -174,43 +174,31 @@ def compare_pixel_arrays(first_image_pixels, second_image_pixels):
         ValueError: Shapes or dtypes differ, or the first array contains non-finite samples.
     """
     if (
-        first_image_pixels.shape != second_image_pixels.shape
-        or first_image_pixels.dtype != second_image_pixels.dtype
+        candidate_image_pixels.shape != reference_image_pixels.shape
+        or candidate_image_pixels.dtype != reference_image_pixels.dtype
     ):
         raise ValueError(
             (
-                first_image_pixels.shape,
-                second_image_pixels.shape,
-                first_image_pixels.dtype,
-                second_image_pixels.dtype,
+                candidate_image_pixels.shape,
+                reference_image_pixels.shape,
+                candidate_image_pixels.dtype,
+                reference_image_pixels.dtype,
             )
         )
-    differing_pixel_count = 0
+    differing_sample_count = 0
     maximum_absolute_difference = 0.0
-    for column_start_index in range(0, first_image_pixels.shape[1], 64):
-        first_slice_pixels = first_image_pixels[
-            :, column_start_index : column_start_index + 64
-        ]
-        second_slice_pixels = second_image_pixels[
-            :, column_start_index : column_start_index + 64
-        ]
-        if not numpy.isfinite(first_slice_pixels).all():
+    for row_start_index in range(0, candidate_image_pixels.shape[1], COMPARISON_BLOCK_ROWS):
+        pixel_row_slice = slice(row_start_index, row_start_index + COMPARISON_BLOCK_ROWS)
+        candidate_block_pixels = candidate_image_pixels[:, pixel_row_slice]
+        reference_block_pixels = reference_image_pixels[:, pixel_row_slice]
+        if not numpy.isfinite(candidate_block_pixels).all():
             raise ValueError("Nonfinite pixels")
-        differing_pixel_count += int(
-            numpy.count_nonzero(first_slice_pixels != second_slice_pixels)
-        )
+        differing_sample_count += int(numpy.count_nonzero(candidate_block_pixels != reference_block_pixels))
         maximum_absolute_difference = max(
             maximum_absolute_difference,
-            float(
-                numpy.max(
-                    numpy.abs(
-                        first_slice_pixels.astype(numpy.float64)
-                        - second_slice_pixels
-                    )
-                )
-            ),
+            float(numpy.max(numpy.abs(candidate_block_pixels.astype(numpy.float64) - reference_block_pixels))),
         )
-    return [differing_pixel_count, maximum_absolute_difference]
+    return [differing_sample_count, maximum_absolute_difference]
 
 
 def report_architecture_variant(architecture_variant_name):
@@ -226,25 +214,11 @@ def report_architecture_variant(architecture_variant_name):
     browser_trace_record = read(workspace_directory_path / "browser.json")
     browser_timing_record = browser_trace_record["timing"]
     first_frame_record, second_frame_record = browser_timing_record["frames"]
-    edit_start_timestamp = browser_timing_record["edit"]
-    edit_end_timestamp = second_frame_record["end"]
-    window_call_records = [
-        request_call_record
-        for request_call_record in browser_timing_record["calls"]
-        if edit_start_timestamp
-        <= request_call_record["start"]
-        <= edit_end_timestamp
-    ]
-    (prompt_request_record,) = [
-        request_call_record
-        for request_call_record in window_call_records
-        if request_call_record["path"].endswith("/prompt")
-    ]
-    (render_request_record,) = [
-        request_call_record
-        for request_call_record in window_call_records
-        if request_call_record["path"].endswith("nodes/render")
-    ]
+    edit_start_ms = browser_timing_record["edit"]
+    edit_end_ms = second_frame_record["end"]
+    edit_request_count, prompt_request_record, render_request_record = select_edit_requests(
+        browser_timing_record["calls"], edit_start_ms, edit_end_ms
+    )
     (
         _,
         (
@@ -273,7 +247,7 @@ def report_architecture_variant(architecture_variant_name):
         raise ValueError("Unexpected session")
     if (
         browser_trace_record["errors"]
-        or first_frame_record["end"] > edit_start_timestamp
+        or first_frame_record["end"] > edit_start_ms
         or render_request_record["status"] != 200
         or prompt_request_record["status"] != 200
         or render_request_record["format"] != "uint8"
@@ -295,8 +269,8 @@ def report_architecture_variant(architecture_variant_name):
     ]
     resource_sample_rows = intervals(
         resource_sample_records,
-        round(edit_start_timestamp * 1e6),
-        round(edit_end_timestamp * 1e6),
+        round(edit_start_ms * 1e6),
+        round(edit_end_ms * 1e6),
     )
     if not {"host", "siril", "worker", "renderer"} <= {
         resource_sample_row["role"]
@@ -322,15 +296,11 @@ def report_architecture_variant(architecture_variant_name):
     (matrix_file_path,) = library_directory_path.rglob("*.npy")
     source_matrix_pixels = numpy.load(matrix_file_path, mmap_mode="r")
     with fits.open(TUNING_SOURCE_IMAGE_PATH, memmap=True) as opened_fits_hdus:
-        for column_start_index in range(
-            0, TUNING_IMAGE_TENSOR_DIMENSIONS[1], 64
-        ):
-            source_column_slice = slice(
-                column_start_index, column_start_index + 64
-            )
+        for row_start_index in range(0, TUNING_IMAGE_TENSOR_DIMENSIONS[1], COMPARISON_BLOCK_ROWS):
+            source_row_slice = slice(row_start_index, row_start_index + COMPARISON_BLOCK_ROWS)
             numpy.testing.assert_array_equal(
-                source_matrix_pixels[0, source_column_slice],
-                opened_fits_hdus[0].data[:, source_column_slice].transpose(
+                source_matrix_pixels[0, source_row_slice],
+                opened_fits_hdus[0].data[:, source_row_slice].transpose(
                     1, 2, 0
                 ),
             )
@@ -352,33 +322,20 @@ def report_architecture_variant(architecture_variant_name):
         workspace_directory_path / "pixels.bin", mode="r", dtype="u1"
     ).reshape(TUNING_IMAGE_TENSOR_DIMENSIONS)
     if architecture_variant_name == "A":
-        for column_start_index in range(
-            0, TUNING_IMAGE_TENSOR_DIMENSIONS[1], 64
-        ):
-            output_column_slice = slice(
-                column_start_index, column_start_index + 64
-            )
+        for row_start_index in range(0, TUNING_IMAGE_TENSOR_DIMENSIONS[1], COMPARISON_BLOCK_ROWS):
+            output_row_slice = slice(row_start_index, row_start_index + COMPARISON_BLOCK_ROWS)
             numpy.testing.assert_array_equal(
-                display_pixel_bytes[:, output_column_slice],
-                numpy.rint(
-                    numpy.clip(
-                        output_image_pixels[:, output_column_slice].astype(
-                            "f8"
-                        ),
-                        0,
-                        1,
-                    )
-                    * 255
-                ),
+                display_pixel_bytes[:, output_row_slice],
+                calculate_display_samples(output_image_pixels[:, output_row_slice]),
             )
     architecture_report_record = dict(
         variant=architecture_variant_name,
-        wall=edit_end_timestamp - edit_start_timestamp,
-        edit=prompt_request_record["start"] - edit_start_timestamp,
+        wall=edit_end_ms - edit_start_ms,
+        edit=prompt_request_record["start"] - edit_start_ms,
         compute=render_request_record["start"]
         - prompt_request_record["start"],
         render=render_request_record["end"] - render_request_record["start"],
-        paint=edit_end_timestamp - render_request_record["end"],
+        paint=edit_end_ms - render_request_record["end"],
         first=first_frame_record["end"]
         - browser_trace_record["steps"]["trigger"],
         bridge=(
@@ -388,7 +345,7 @@ def report_architecture_variant(architecture_variant_name):
         cli=recorded_peer_pids[0],
         worker=recorded_peer_pids[1],
         browser=browser_trace_record["version"],
-        requests=len(window_call_records),
+        requests=edit_request_count,
         image_diff=compare_pixel_arrays(
             output_image_pixels,
             numpy.load(
@@ -422,20 +379,20 @@ def report_architecture_variant(architecture_variant_name):
         ):
             raise ValueError("Output differs from baseline")
         (
-            start_stage_timestamp,
-            load_stage_timestamp,
-            autostretch_stage_timestamp,
-            save_stage_timestamp,
+            worker_start_ns,
+            load_end_ns,
+            autostretch_end_ns,
+            save_end_ns,
         ) = hot_bridge_record["stages"]
         architecture_report_record["exchange_ms"] = {
             exchange_stage_name: (
-                stage_right_boundary - stage_left_boundary
+                stage_end_ns - stage_start_ns
             )
             / 1e6
             for (
                 exchange_stage_name,
-                stage_left_boundary,
-                stage_right_boundary,
+                stage_start_ns,
+                stage_end_ns,
             ) in (
                 (
                     "prepare",
@@ -452,22 +409,22 @@ def report_architecture_variant(architecture_variant_name):
                 (
                     "submit",
                     hot_bridge_record["send"],
-                    start_stage_timestamp,
+                    worker_start_ns,
                 ),
-                ("load", start_stage_timestamp, load_stage_timestamp),
+                ("load", worker_start_ns, load_end_ns),
                 (
                     "autostretch",
-                    load_stage_timestamp,
-                    autostretch_stage_timestamp,
+                    load_end_ns,
+                    autostretch_end_ns,
                 ),
                 (
                     "save",
-                    autostretch_stage_timestamp,
-                    save_stage_timestamp,
+                    autostretch_end_ns,
+                    save_end_ns,
                 ),
                 (
                     "reply",
-                    save_stage_timestamp,
+                    save_end_ns,
                     hot_bridge_record["map_start"],
                 ),
                 (

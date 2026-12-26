@@ -171,7 +171,7 @@ async def _measure_preview_application(benchmark_data_root_path: Path) -> None:
             ),
         )
         for preview_request_payload in preview_request_payloads:
-            render_elapsed_times = []
+            render_elapsed_samples_ms = []
             preview_png_bytes = b""
             preview_panel_entries = []
             for _sample_position_index in range(BENCHMARK_SAMPLE_COUNT):
@@ -182,7 +182,7 @@ async def _measure_preview_application(benchmark_data_root_path: Path) -> None:
                     preview_request_payload,
                 )
                 render_finished_time = perf_counter()
-                render_elapsed_times.append((render_finished_time - render_started_time) * 1000)
+                render_elapsed_samples_ms.append((render_finished_time - render_started_time) * 1000)
             rendered_image_dimensions_pixels = _validate_rendered_preview_result(
                 preview_png_bytes,
                 preview_panel_entries,
@@ -190,7 +190,7 @@ async def _measure_preview_application(benchmark_data_root_path: Path) -> None:
             print(
                 f"{type(preview_request_payload).__name__}: "
                 f"{rendered_image_dimensions_pixels[0]}x{rendered_image_dimensions_pixels[1]}, "
-                f"render_and_encode_ms={float(numpy.median(render_elapsed_times)):.2f}, "
+                f"render_and_encode_ms={float(numpy.median(render_elapsed_samples_ms)):.2f}, "
                 f"{len(preview_png_bytes)} bytes"
             )
 

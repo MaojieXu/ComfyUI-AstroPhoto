@@ -10,14 +10,9 @@ from pathlib import Path
 
 import numpy
 from astropy.io import fits
+from image_atom_report import PERFORMANCE_ARTIFACT_ROOT_PATH, read_jsonl_artifact, read_verified_image_matrix
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "src"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
-from tests.support.postgres import open_postgres_connection
-
-repository_root_path = Path(__file__).resolve().parents[5]
-performance_artifact_root_path = repository_root_path / ".artifact/performance"
-image_results_directory_path = performance_artifact_root_path / "image-results"
+image_results_directory_path = PERFORMANCE_ARTIFACT_ROOT_PATH / "image-results"
 image_results_directory_path.mkdir(exist_ok=True)
 source_image_file_path = Path(sys.argv[1])
 original_source_pixels = fits.getdata(source_image_file_path, ext=0)
@@ -25,25 +20,6 @@ assert original_source_pixels.shape == (5008, 6652)
 recorded_measurement_rows = []
 recorded_resource_rows = []
 metric_samples_by_group_and_name = defaultdict(list)
-
-
-def read_jsonl_records(recorded_log_name):
-    """Load recorded image measurements for reporting.
-
-    Args:
-        recorded_log_name: JSONL log stem inside the current case workspace directory.
-
-    Returns:
-        Parsed JSON records in file order.
-    """
-    return [
-        json.loads(json_line_text)
-        for json_line_text in (
-            case_work_directory_path / (recorded_log_name + ".jsonl")
-        )
-        .read_text()
-        .splitlines()
-    ]
 
 
 def record_measurement_row(
@@ -75,47 +51,12 @@ def record_measurement_row(
 
 
 for recorded_case_name in sys.argv[2:]:
-    case_work_directory_path = performance_artifact_root_path / (
+    case_work_directory_path = PERFORMANCE_ARTIFACT_ROOT_PATH / (
         "image-" + recorded_case_name
     )
-    library_data_directory_path = (
-        case_work_directory_path
-        / "custom_nodes"
-        / repository_root_path.name
-        / ".artifact/image-demo/.astrophoto"
-    )
-    with open_postgres_connection(
-        library_data_directory_path
-    ) as library_database_connection:
-        assert library_database_connection.execute(
-            "select count(*) from assets"
-        ).fetchone() == (1,)
-        managed_file_rows = library_database_connection.execute(
-            "select managed_file_format,managed_file_size_bytes,managed_file_position,managed_file_sample_type from managed_files"
-        ).fetchall()
-        assert managed_file_rows == [("npy", 133252992, 0, "float32")], (
-            managed_file_rows
-        )
-    matrix_file_paths = list(library_data_directory_path.rglob("*.npy"))
-    assert len(matrix_file_paths) == 1 and not list(
-        library_data_directory_path.rglob("*.fit*")
-    )
-    imported_float32_array = numpy.load(
-        matrix_file_paths[0], mmap_mode="r", allow_pickle=False
-    )
-    assert (
-        imported_float32_array.shape == (1, 5008, 6652, 1)
-        and imported_float32_array.dtype == numpy.float32
-        and imported_float32_array.flags.c_contiguous
-    )
-    numpy.testing.assert_array_equal(
-        original_source_pixels, imported_float32_array[0, :, :, 0]
-    )
-    assert (
-        json.loads((case_work_directory_path / "closed.json").read_text())[1]
-        == 0
-    )
-    recorded_event_records = read_jsonl_records("events")
+    _, imported_float32_array = read_verified_image_matrix(case_work_directory_path, original_source_pixels)
+    recorded_event_records = read_jsonl_artifact(case_work_directory_path, "events")
+    process_resource_samples = read_jsonl_artifact(case_work_directory_path, "resources")
     for recorded_event_record in recorded_event_records:
         if (
             recorded_event_record[1:4]
@@ -123,7 +64,7 @@ for recorded_case_name in sys.argv[2:]:
             and recorded_event_record[4]
         ):
             (
-                output_node_value,
+                execution_node_identifier,
                 output_dtype_text,
                 output_shape_list,
                 sampled_pixel_values,
@@ -132,14 +73,14 @@ for recorded_case_name in sys.argv[2:]:
                 output_dtype_text == "torch.float32"
                 and output_shape_list == list(imported_float32_array.shape)
             )
-            if output_node_value == "1":
+            if execution_node_identifier == "1":
                 numpy.testing.assert_array_equal(
                     sampled_pixel_values,
                     original_source_pixels[
                         [0, 0, -1, -1, 2504], [0, -1, 0, -1, 3326]
                     ],
                 )
-    recorded_step_records = read_jsonl_records("steps")
+    recorded_step_records = read_jsonl_artifact(case_work_directory_path, "steps")
     step_times_by_name = {
         step_name_value: step_time_value
         for step_time_value, step_name_value in recorded_step_records
@@ -252,7 +193,7 @@ for recorded_case_name in sys.argv[2:]:
         "import",
         "P09 launch to ready",
         (
-            read_jsonl_records("resources")[0][0]
+            process_resource_samples[0][0]
             - recorded_event_records[0][0]
         )
         / 1e6,
@@ -277,8 +218,8 @@ for recorded_case_name in sys.argv[2:]:
         "queue to verified",
         step_times_by_name["formal done"] - step_times_by_name["formal"],
     )
-    ((display_draw_records, browser_ui_events),) = read_jsonl_records(
-        "display"
+    ((display_draw_records, browser_ui_events),) = read_jsonl_artifact(
+        case_work_directory_path, "display"
     )
     assert len(display_draw_records) == 10
     prompt_request_times = [
@@ -517,7 +458,7 @@ for recorded_case_name in sys.argv[2:]:
         mcp_tool_arguments,
         decoded_response_body,
         decoded_image_lengths,
-    ) in enumerate(read_jsonl_records("client")):
+    ) in enumerate(read_jsonl_artifact(case_work_directory_path, "client")):
         if not decoded_response_body["ok"]:
             assert decoded_response_body["error"] == "PREVIEW_STALE"
             continue
@@ -582,7 +523,7 @@ for recorded_case_name in sys.argv[2:]:
         ),
     )
     resource_rows_by_process_key = defaultdict(list)
-    for resource_row_record in read_jsonl_records("resources")[1:]:
+    for resource_row_record in process_resource_samples[1:]:
         resource_rows_by_process_key[
             tuple(resource_row_record[1:4])
         ].append(resource_row_record)

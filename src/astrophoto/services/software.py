@@ -1,6 +1,6 @@
 """Project installed SDK registrations into the host's software settings."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,7 +10,7 @@ from ..core.config.preferences import RuntimePreferenceFile, RuntimeSoftwarePref
 from ..core.errors.catalog import ApplicationErrorCode
 from ..core.errors.exceptions import AstroPhotoError
 from ..core.logging import get_module_logger
-from ..nodes import ExternalProgramDefinition, NodeRegistrationRecord, SoftwareBundleDefinition
+from ..nodes import ExternalProgramDefinition, LocalizedTextValue, NodeRegistrationRecord, SoftwareBundleDefinition
 from ..schemas.software import (
     ExternalProgramInfo,
     SoftwareCatalogResponse,
@@ -22,11 +22,14 @@ from ..schemas.software import (
 from .environment.service import EnvironmentSettingsService
 
 
-def _read_program_identity(executable_file_path: Path) -> tuple[int, ...] | None:
+def _read_program_identity(executable_file_path: Path) -> tuple[int, int, int, int] | None:
     """Read the filesystem identity used to invalidate a replaced executable.
 
     Args:
         executable_file_path: Absolute path returned by software discovery or manual configuration.
+
+    Returns:
+        Device, file number, size in bytes and modification time in nanoseconds, or None if stat fails.
     """
     try:
         program_file_status = executable_file_path.stat()
@@ -35,13 +38,18 @@ def _read_program_identity(executable_file_path: Path) -> tuple[int, ...] | None
     return program_file_status.st_dev, program_file_status.st_ino, program_file_status.st_size, program_file_status.st_mtime_ns
 
 
+def _is_program_available(is_bundle_enabled: bool, external_program_info: ExternalProgramInfo | None) -> bool:
+    """Require a ready executable only for enabled bundles that use an external program."""
+    return is_bundle_enabled and (external_program_info is None or external_program_info.program_availability_status == "ready")
+
+
 @dataclass(frozen=True)
 class SoftwareProgramSnapshot:
     """Keep a validated executable and its identity together for later use."""
 
     executable_file_path: Path
     external_program_version: str
-    executable_file_identity: tuple[int, ...]
+    executable_file_identity: tuple[int, int, int, int]
 
     def is_program_current(self) -> bool:
         """Check whether the validated executable still occupies its original path."""
@@ -75,76 +83,58 @@ class SoftwareRegistryService:
             installed_software_bundles: Discovered software definitions.
             registered_node_entries: Nodes accepted by the host registration pass.
         """
+        runtime_settings_manager = self.environment_settings_service.runtime_settings_manager if self.environment_settings_service else None
         for software_feature_bundle in installed_software_bundles:
-            if self.environment_settings_service:
-                self.environment_settings_service.runtime_settings_manager.software_bundle_preferences_by_identifier[
-                    software_feature_bundle.registered_software_identifier
-                ] = RuntimeSoftwarePreferences(
+            software_bundle_id = software_feature_bundle.registered_software_identifier
+            external_program_spec = software_feature_bundle.external_program_definition
+            if runtime_settings_manager:
+                runtime_settings_manager.software_bundle_preferences_by_identifier[software_bundle_id] = RuntimeSoftwarePreferences(
                     enabled=software_feature_bundle.is_enabled_by_default,
-                    path="" if software_feature_bundle.external_program_definition else None,
+                    path="" if external_program_spec else None,
                 )
-            node_counts_by_group = Counter(
-                declared_software_node.category_label_text
-                or software_feature_bundle.software_display_name
+            # Counts describe declarations. IDs and titles also include generated batch variants.
+            declared_counts_by_category = Counter(
+                declared_software_node.category_label_text or software_feature_bundle.software_display_name
                 for declared_software_node in software_feature_bundle.declared_node_definitions
             )
-            registered_bundle_nodes = [
-                node_registration_entry.declared_node_definition
-                for node_registration_entry in registered_node_entries
-                if node_registration_entry.software_bundle_definition is software_feature_bundle
-            ]
+            registered_node_ids: list[str] = []
+            registered_titles_by_category: defaultdict[LocalizedTextValue, list[LocalizedTextValue]] = defaultdict(list)
+            for node_registration_entry in registered_node_entries:
+                if node_registration_entry.software_bundle_definition is not software_feature_bundle:
+                    continue
+                registered_bundle_node = node_registration_entry.declared_node_definition
+                registered_node_ids.append(registered_bundle_node.node_type_identifier)
+                registered_category_name = registered_bundle_node.category_label_text or software_feature_bundle.software_display_name
+                registered_titles_by_category[registered_category_name].append(registered_bundle_node.display_title_text)
             external_program_info = None
-            if software_feature_bundle.external_program_definition:
-                self._external_programs_by_id[
-                    software_feature_bundle.registered_software_identifier
-                ] = software_feature_bundle.external_program_definition
+            if external_program_spec:
+                self._external_programs_by_id[software_bundle_id] = external_program_spec
                 software_bundle_preferences = (
-                    self.environment_settings_service.runtime_settings_manager.current_saved_environment.software_preferences_by_identifier.get(
-                        software_feature_bundle.registered_software_identifier
-                    )
-                    if self.environment_settings_service
+                    runtime_settings_manager.current_saved_environment.software_preferences_by_identifier.get(software_bundle_id)
+                    if runtime_settings_manager
                     else None
                 )
-                executable_file_path = (
-                    software_bundle_preferences.executable_file_path or None
-                ) if software_bundle_preferences else None
+                configured_program_path = software_bundle_preferences.executable_file_path if software_bundle_preferences else None
                 external_program_info, validated_software_program = self._probe_software_program(
-                    software_feature_bundle.registered_software_identifier,
-                    executable_file_path,
+                    software_bundle_id, configured_program_path or None
                 )
                 if validated_software_program:
-                    self._validated_programs_by_id[
-                        software_feature_bundle.registered_software_identifier
-                    ] = validated_software_program
-            self.software_items_by_id[
-                software_feature_bundle.registered_software_identifier
-            ] = SoftwarePackageRecord(
-                registered_software_identifier=software_feature_bundle.registered_software_identifier,
+                    self._validated_programs_by_id[software_bundle_id] = validated_software_program
+            self.software_items_by_id[software_bundle_id] = SoftwarePackageRecord(
+                registered_software_identifier=software_bundle_id,
                 software_display_name=software_feature_bundle.software_display_name,
                 software_description_text=software_feature_bundle.software_description_text,
                 is_software_enabled=software_feature_bundle.is_enabled_by_default,
                 external_program_info=external_program_info,
-                is_program_available=software_feature_bundle.is_enabled_by_default
-                and (not external_program_info or external_program_info.program_availability_status == "ready"),
-                registered_node_identifiers=[
-                    declared_software_node.node_type_identifier
-                    for declared_software_node in registered_bundle_nodes
-                ],
+                is_program_available=_is_program_available(software_feature_bundle.is_enabled_by_default, external_program_info),
+                registered_node_identifiers=registered_node_ids,
                 node_group_records=[
                     SoftwareNodeGroupRecord(
                         group_display_name=node_category_name,
                         grouped_node_count=category_node_count,
-                        node_title_texts=[
-                            registered_bundle_node.display_title_text
-                            for registered_bundle_node in registered_bundle_nodes
-                            if (
-                                registered_bundle_node.category_label_text
-                                or software_feature_bundle.software_display_name
-                            )
-                            == node_category_name
-                        ],
+                        node_title_texts=registered_titles_by_category[node_category_name],
                     )
-                    for node_category_name, category_node_count in node_counts_by_group.items()
+                    for node_category_name, category_node_count in declared_counts_by_category.items()
                 ],
             )
 
@@ -160,17 +150,14 @@ class SoftwareRegistryService:
         external_program_spec = self._external_programs_by_id.get(software_bundle_id)
         if not external_program_spec:
             raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-        if executable_file_path is not None and ("\x00" in executable_file_path or not Path(executable_file_path).is_absolute()):
-            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
-        candidate_program_path = (
-            Path(executable_file_path)
-            if executable_file_path
-            else external_program_spec.program_detection_callback()
-        )
+        if executable_file_path is None:
+            candidate_program_path = external_program_spec.program_detection_callback()
+        else:
+            candidate_program_path = Path(executable_file_path)
+            if "\x00" in executable_file_path or not candidate_program_path.is_absolute():
+                raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
         program_probe_status, external_program_version = (
-            external_program_spec.program_validation_callback(candidate_program_path)
-            if candidate_program_path
-            else ("not_found", None)
+            external_program_spec.program_validation_callback(candidate_program_path) if candidate_program_path else ("not_found", None)
         )
         validated_software_program = None
         if candidate_program_path and program_probe_status == "ready" and external_program_version:
@@ -228,14 +215,11 @@ class SoftwareRegistryService:
             is_program_changed = previous_program_snapshot != validated_software_program
             self._validated_programs_by_id[software_bundle_id] = validated_software_program
             self.software_items_by_id[software_bundle_id].external_program_info = external_program_info
-            committed_software_list = self.build_software_snapshot(saved_preference_file)
-        program_shutdown_callback = self._external_programs_by_id[
-            software_bundle_id
-        ].program_shutdown_callback
+            committed_software_catalog = self.build_software_snapshot(saved_preference_file)
+        program_shutdown_callback = self._external_programs_by_id[software_bundle_id].program_shutdown_callback
         if (
             is_program_changed
-            or saved_preference_file.preference_document_revision
-            != software_preference_change.expected_preference_revision
+            or saved_preference_file.preference_document_revision != software_preference_change.expected_preference_revision
         ):
             self._notify_software_change(is_program_changed)
         if previous_program_snapshot and is_program_changed and program_shutdown_callback:
@@ -243,7 +227,7 @@ class SoftwareRegistryService:
                 program_shutdown_callback()
             except Exception as program_shutdown_error:
                 get_module_logger("astrophoto.session").error("software.program_shutdown_failed", error=program_shutdown_error)
-        return committed_software_list
+        return committed_software_catalog
 
     def _notify_software_change(self, is_program_changed: bool) -> None:
         """Deliver an invalidation after commit without changing the persistence outcome.
@@ -257,6 +241,20 @@ class SoftwareRegistryService:
             except Exception as notification_delivery_error:
                 get_module_logger("astrophoto.session").error("software.notification_failed", error=notification_delivery_error)
 
+    def _get_current_program(self, software_bundle_id: str) -> SoftwareProgramSnapshot | None:
+        """Recheck the saved executable identity each time a node depends on it.
+
+        Args:
+            software_bundle_id: Registered software that owns the executable.
+
+        Returns:
+            The validated snapshot, or None when absent or stale.
+        """
+        validated_software_program = self._validated_programs_by_id.get(software_bundle_id)
+        if validated_software_program and validated_software_program.is_program_current():
+            return validated_software_program
+        return None
+
     def get_software_program(self, software_feature_bundle: SoftwareBundleDefinition) -> SoftwareProgramSnapshot | None:
         """Require a current executable for external bundles before execution.
 
@@ -265,13 +263,9 @@ class SoftwareRegistryService:
         """
         if not software_feature_bundle.external_program_definition:
             return None
-        validated_software_program = self._validated_programs_by_id.get(
-            software_feature_bundle.registered_software_identifier
-        )
-        if not validated_software_program or not validated_software_program.is_program_current():
-            raise RuntimeError(
-                f"Check {software_feature_bundle.software_display_name.english_text_value} in Settings > Software"
-            )
+        validated_software_program = self._get_current_program(software_feature_bundle.registered_software_identifier)
+        if validated_software_program is None:
+            raise RuntimeError(f"Check {software_feature_bundle.software_display_name.english_text_value} in Settings > Software")
         return validated_software_program
 
     def is_software_enabled(self, software_feature_bundle: SoftwareBundleDefinition) -> bool:
@@ -280,18 +274,12 @@ class SoftwareRegistryService:
         Args:
             software_feature_bundle: Bundle whose nodes would execute.
         """
-        if software_feature_bundle.external_program_definition:
-            validated_software_program = self._validated_programs_by_id.get(
-                software_feature_bundle.registered_software_identifier
-            )
-            if not validated_software_program or not validated_software_program.is_program_current():
-                return False
-        if (
-            self.environment_settings_service
-            and software_feature_bundle.registered_software_identifier in self.software_items_by_id
-        ):
+        software_bundle_id = software_feature_bundle.registered_software_identifier
+        if software_feature_bundle.external_program_definition and self._get_current_program(software_bundle_id) is None:
+            return False
+        if self.environment_settings_service and software_bundle_id in self.software_items_by_id:
             return self.environment_settings_service.runtime_settings_manager.current_saved_environment.is_software_enabled(
-                software_feature_bundle.registered_software_identifier,
+                software_bundle_id,
                 software_feature_bundle.is_enabled_by_default,
             )
         return software_feature_bundle.is_enabled_by_default
@@ -308,31 +296,26 @@ class SoftwareRegistryService:
                 if self.environment_settings_service
                 else RuntimePreferenceFile()
             )
-            software_list_entries = []
+            software_list_entries: list[SoftwarePackageRecord] = []
             for registered_software_item in self.software_items_by_id.values():
+                software_bundle_id = registered_software_item.registered_software_identifier
                 is_bundle_enabled = saved_preference_file.is_software_enabled(
-                    registered_software_item.registered_software_identifier,
-                    registered_software_item.is_software_enabled,
+                    software_bundle_id, registered_software_item.is_software_enabled
                 )
                 external_program_info = registered_software_item.external_program_info
                 if (
                     external_program_info
                     and external_program_info.program_availability_status == "ready"
-                    and not self._validated_programs_by_id[
-                        registered_software_item.registered_software_identifier
-                    ].is_program_current()
+                    and not self._validated_programs_by_id[software_bundle_id].is_program_current()
                 ):
                     external_program_info = external_program_info.model_copy(
                         update={"program_availability_status": "invalid", "program_version_text": None}
                     )
-                is_program_available = is_bundle_enabled and (
-                    not external_program_info or external_program_info.program_availability_status == "ready"
-                )
                 software_list_entries.append(
                     registered_software_item.model_copy(
                         update={
                             "is_software_enabled": is_bundle_enabled,
-                            "is_program_available": is_program_available,
+                            "is_program_available": _is_program_available(is_bundle_enabled, external_program_info),
                             "external_program_info": external_program_info,
                         }
                     )

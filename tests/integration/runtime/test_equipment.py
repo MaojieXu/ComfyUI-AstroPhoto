@@ -181,12 +181,12 @@ def test_bidirectional_visibility_scopes_and_confirmations(tmp_path, monkeypatch
     asyncio.run(run_equipment_visibility_scenario())
 
 
-@pytest.mark.parametrize("competing_resource_name", ["device", "setup", "delete"])
-def test_cross_protocol_competition(tmp_path, monkeypatch, competing_resource_name):
+@pytest.mark.parametrize("competition_scenario_name", ["device", "setup", "delete"])
+def test_cross_protocol_competition(tmp_path, monkeypatch, competition_scenario_name):
     published_event_payloads = []
 
     async def run_competition_scenario():
-        """Exercise competing HTTP and MCP updates against one resource version."""
+        """Race versioned updates or compete with deletion by creating a setup."""
         async with open_isolated_runtime(
             tmp_path,
             monkeypatch,
@@ -201,7 +201,7 @@ def test_cross_protocol_competition(tmp_path, monkeypatch, competing_resource_na
             created_camera_item = await invoke_equipment_operation(test_mcp_client, "create", **CAMERA_PROFILE_PAYLOAD)
             http_request_payload = {"expected_version": 1, "notes": "HTTP"}
             http_request_method = "PATCH"
-            if competing_resource_name == "setup":
+            if competition_scenario_name == "setup":
                 setup_profile_item = await invoke_equipment_operation(
                     test_mcp_client,
                     "setup_create",
@@ -230,7 +230,7 @@ def test_cross_protocol_competition(tmp_path, monkeypatch, competing_resource_na
                     "expected_version": 1,
                     "notes": "MCP",
                 }
-            if competing_resource_name == "delete":
+            if competition_scenario_name == "delete":
                 deletion_impact_payload = await send_http_test_request(
                     test_http_client,
                     request_header_values,
@@ -283,7 +283,7 @@ def test_cross_protocol_competition(tmp_path, monkeypatch, competing_resource_na
 
                 monkeypatch.setattr(equipment_service_class, method_name_text, wait_through_barrier)
 
-            if competing_resource_name == "delete":
+            if competition_scenario_name == "delete":
                 install_competition_barrier(
                     EquipmentProfileService,
                     "delete_equipment_profile",
@@ -294,8 +294,8 @@ def test_cross_protocol_competition(tmp_path, monkeypatch, competing_resource_na
                 )
             else:
                 install_competition_barrier(
-                    EquipmentSetupService if competing_resource_name == "setup" else EquipmentProfileService,
-                    "update_setup_profile" if competing_resource_name == "setup" else "update_equipment_profile",
+                    EquipmentSetupService if competition_scenario_name == "setup" else EquipmentProfileService,
+                    "update_setup_profile" if competition_scenario_name == "setup" else "update_equipment_profile",
                 )
             published_event_payloads.clear()
             http_competition_response, mcp_competition_result = await asyncio.gather(
@@ -315,7 +315,7 @@ def test_cross_protocol_competition(tmp_path, monkeypatch, competing_resource_na
                 ),
             )
             assert len(published_event_payloads) == 1
-            if competing_resource_name == "delete":
+            if competition_scenario_name == "delete":
                 if http_competition_response.status == 204:
                     assert mcp_competition_result.is_error and json.loads(mcp_competition_result.content[0].text)["error"]["details"][
                         "fields"
@@ -424,12 +424,12 @@ def test_history_conflict_matches_both_protocols(tmp_path, monkeypatch):
 def test_mcp_receipt_loss_keeps_http_lookup_id(tmp_path, monkeypatch):
     original_create_method = EquipmentProfileService.create_equipment_profile
 
-    def create_equipment_with_receipt_loss(equipment_service_instance, create_profile_data):
-        """Force the commit receipt loss before creating one equipment profile.
+    def create_equipment_with_receipt_loss(equipment_service_instance, equipment_create_input):
+        """Simulate receipt loss after committing the new equipment profile.
 
         Args:
             equipment_service_instance: Equipment profile service instance.
-            create_profile_data: Equipment creation request payload.
+            equipment_create_input: Validated equipment profile creation input.
 
         Returns:
             Result returned by the original equipment creation method.
@@ -439,7 +439,7 @@ def test_mcp_receipt_loss_keeps_http_lookup_id(tmp_path, monkeypatch):
             """Simulate a missing commit receipt.
 
             Args:
-                database_transaction_connection: SQLAlchemy connection whose commit fails.
+                database_transaction_connection: Driver connection committed before raising the error.
             """
             database_transaction_connection.commit()
             raise psycopg.OperationalError("lost receipt")
@@ -450,7 +450,7 @@ def test_mcp_receipt_loss_keeps_http_lookup_id(tmp_path, monkeypatch):
                 "do_commit",
                 commit_and_lose_receipt,
             )
-            return original_create_method(equipment_service_instance, create_profile_data)
+            return original_create_method(equipment_service_instance, equipment_create_input)
 
     monkeypatch.setattr(
         EquipmentProfileService,

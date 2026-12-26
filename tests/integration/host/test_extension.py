@@ -78,6 +78,7 @@ def test_host_registration_is_exclusive_and_precedes_freeze(host_application_fac
     assert not (tmp_path / "logs").exists()
 
 
+@pytest.mark.usefixtures("runtime_without_database")
 def test_shutdown_rejects_new_requests_and_drains_real_http(host_application_factory):
     request_entered_event = Event()
     request_release_event = Event()

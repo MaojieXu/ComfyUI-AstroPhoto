@@ -14,12 +14,14 @@ from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError
 from ...database.connection.transactions import DatabaseTransactionManager
 from ...database.models import ManagedFileRecord
-from ...database.repositories.assets import get_asset_record
 from ...storage.media import ManagedMediaPaths
-from ...storage.media.identity import MediaFileIdentity, assert_path_matches
+from ...storage.media.identity import MediaFileIdentity, assert_path_matches, build_file_identity
 from ...storage.media.reading import open_managed_file
 from ..media.pixels import PixelFrameBuffer
 from ..media.preview import render_asset_preview
+from .service import load_versioned_asset
+
+type PreviewCacheKey = tuple[int, MediaFileIdentity, str]
 
 
 class AssetPreviewService:
@@ -32,7 +34,7 @@ class AssetPreviewService:
         preview_runtime_settings: RuntimePreviewSettings | None = None,
         *,
         preview_preferences_provider: Callable[[], RuntimePreviewSettings] | None = None,
-    ):
+    ) -> None:
         """Store preview dependencies, limits, and an empty identity-keyed cache.
 
         Args:
@@ -45,11 +47,13 @@ class AssetPreviewService:
         self.database_transaction_manager = database_transaction_manager
         self.managed_media_paths = managed_media_paths
         self.preview_runtime_settings = preview_runtime_settings if preview_runtime_settings is not None else RuntimePreviewSettings()
-        self._frame_cache_by_identity: OrderedDict[tuple[int, MediaFileIdentity, str], PixelFrameBuffer] = OrderedDict()
+        self._frame_cache_by_identity: OrderedDict[PreviewCacheKey, PixelFrameBuffer] = OrderedDict()
         self._cached_payload_byte_count = 0
         self._preview_decode_lock = asyncio.Lock()
 
-    def _resolve_preview_file(self, target_asset_id: int, expected_asset_version: int, target_file_id: int | None):
+    def _resolve_preview_file(
+        self, target_asset_id: int, expected_asset_version: int, target_file_id: int | None
+    ) -> tuple[str, PreviewCacheKey]:
         """Resolve one current asset file and its registered identity.
 
         Args:
@@ -58,14 +62,10 @@ class AssetPreviewService:
             target_file_id: Optional specific managed file identifier.
 
         Returns:
-            Tuple of the relative storage key and registered file identity data.
+            Relative storage key and cache key containing the file ID, registered identity and format.
         """
         with self.database_transaction_manager.open_read_session() as database_read_session:
-            managed_asset_record = get_asset_record(database_read_session, target_asset_id)
-            if managed_asset_record is None:
-                raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-            if managed_asset_record.asset_row_version != expected_asset_version:
-                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
+            managed_asset_record = load_versioned_asset(database_read_session, target_asset_id, expected_asset_version)
             if managed_asset_record.asset_media_type == "video":
                 raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
             managed_file_query = select(ManagedFileRecord).where(ManagedFileRecord.media_asset_id == target_asset_id)
@@ -108,18 +108,8 @@ class AssetPreviewService:
         managed_file_identifier, registered_file_identity, managed_file_format = cache_identity_key
         try:
             with open_managed_file(self.managed_media_paths, managed_file_relative_key) as managed_file_stream:
-                opened_file_stat = os.fstat(managed_file_stream.fileno())
-                if (
-                    opened_file_stat.st_dev,
-                    opened_file_stat.st_ino,
-                    opened_file_stat.st_size,
-                    opened_file_stat.st_mtime_ns,
-                ) != (
-                    registered_file_identity.storage_device_id,
-                    registered_file_identity.storage_file_number,
-                    registered_file_identity.media_size_bytes,
-                    registered_file_identity.media_modified_ns,
-                ):
+                opened_file_identity = build_file_identity(os.fstat(managed_file_stream.fileno()))
+                if opened_file_identity != registered_file_identity:
                     raise ValueError("Changed file")
                 if cache_identity_key in self._frame_cache_by_identity:
                     self._frame_cache_by_identity.move_to_end(cache_identity_key)
@@ -132,7 +122,7 @@ class AssetPreviewService:
                     rendered_pixel_frame = render_asset_preview(managed_file_stream, self.preview_runtime_settings)
             assert_path_matches(
                 self.managed_media_paths.resolve_managed_file_path(managed_file_relative_key),
-                opened_file_stat,
+                opened_file_identity,
             )
         except (ValueError, OSError, TypeError, OverflowError, EOFError) as preview_read_error:
             unavailable_reason_code = "missing" if isinstance(preview_read_error, FileNotFoundError) else "unavailable"
@@ -145,9 +135,10 @@ class AssetPreviewService:
             cache_identity_key,
         ):
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
-        if len(rendered_pixel_frame.packed_pixel_bytes) <= self.preview_runtime_settings.preview_cache_capacity_bytes:
+        frame_payload_byte_count = len(rendered_pixel_frame.packed_pixel_bytes)
+        if frame_payload_byte_count <= self.preview_runtime_settings.preview_cache_capacity_bytes:
             self._frame_cache_by_identity[cache_identity_key] = rendered_pixel_frame
-            self._cached_payload_byte_count += len(rendered_pixel_frame.packed_pixel_bytes)
+            self._cached_payload_byte_count += frame_payload_byte_count
             self._prune_preview_cache()
         return rendered_pixel_frame
 
@@ -185,7 +176,7 @@ class AssetPreviewService:
         expected_asset_version: int,
         target_file_id: int | None = None,
         *,
-        is_request_connected=None,
+        request_connection_predicate: Callable[[], bool] | None = None,
     ) -> PixelFrameBuffer:
         """Render or reuse one display frame while respecting request cancellation.
 
@@ -193,7 +184,7 @@ class AssetPreviewService:
             target_asset_id: Asset identifier whose current file is requested.
             expected_asset_version: Parent row version required by the caller.
             target_file_id: Optional specific managed file identifier.
-            is_request_connected: Optional predicate reporting whether the caller can receive bytes.
+            request_connection_predicate: Check that the caller can still receive bytes after waiting for the lock.
 
         Returns:
             Rendered display-only pixel frame returned by the blocking worker.
@@ -201,7 +192,7 @@ class AssetPreviewService:
         # Wait outside the worker pool. Followers of a miss then reuse the cached frame.
         async with self._preview_decode_lock:
             self._apply_preview_settings()
-            if is_request_connected and not is_request_connected():
+            if request_connection_predicate and not request_connection_predicate():
                 raise asyncio.CancelledError
             return await run_blocking_work(
                 partial(

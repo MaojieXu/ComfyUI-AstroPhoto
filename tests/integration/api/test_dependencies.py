@@ -175,7 +175,7 @@ def test_cancelled_waiter_never_releases_an_active_worker(
     (
         worker_entered_event,
         worker_release_event,
-        worker_exited_event,
+        storage_lease_released_event,
         worker_completed_event,
     ) = (Event(), Event(), Event(), Event())
     early_release_results = []
@@ -187,7 +187,7 @@ def test_cancelled_waiter_never_releases_an_active_worker(
             yield LibraryServiceBinding("instance", object())
         finally:
             early_release_results.append(not worker_completed_event.is_set())
-            worker_exited_event.set()
+            storage_lease_released_event.set()
 
     def run_blocking_operation(http_request_context, validated_http_input):
         """Block one synchronous worker until the test releases it.
@@ -232,10 +232,10 @@ def test_cancelled_waiter_never_releases_an_active_worker(
                 pending_request_task.cancel()
                 with pytest.raises(asyncio.CancelledError):
                     await pending_request_task
-                assert not worker_exited_event.is_set()
+                assert not storage_lease_released_event.is_set()
             finally:
                 worker_release_event.set()
-            assert await asyncio.to_thread(worker_exited_event.wait, 3)
+            assert await asyncio.to_thread(storage_lease_released_event.wait, 3)
             assert early_release_results == [False]
 
     asyncio.run(verify_cancelled_waiter_release())

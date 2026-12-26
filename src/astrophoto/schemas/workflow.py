@@ -4,12 +4,12 @@ from typing import Annotated, Literal
 
 from pydantic import Field, JsonValue, model_validator
 
-from .schema_models import ProtocolInputModel, ProtocolOutputModel, ResourceIdentifierValue
+from .schema_models import MAX_JAVASCRIPT_SAFE_INTEGER, ProtocolInputModel, ProtocolOutputModel, ResourceIdentifierValue
 
 type WorkflowNameValue = Annotated[str, Field(min_length=1, max_length=180, pattern=r'^[^\\/:*?"<>|\x00-\x1f]+$')]
 type CanvasCoordinatePair = Annotated[list[float], Field(min_length=2, max_length=2)]
 type PortSlotIndex = Annotated[int, Field(ge=0)]
-type WorkflowNodeId = Annotated[int, Field(ge=0, le=9_007_199_254_740_991)]
+type WorkflowNodeId = Annotated[int, Field(ge=0, le=MAX_JAVASCRIPT_SAFE_INTEGER)]
 type DisplayTextValue = Annotated[str, Field(min_length=1)]
 
 
@@ -118,7 +118,7 @@ class WorkflowNodeFieldPatch(ProtocolInputModel):
 
     node_display_title: str | None = Field(default=None, alias="title")
     canvas_position_point: CanvasCoordinatePair | None = Field(default=None, alias="position")
-    canvas_size_point: Annotated[list[Annotated[float, Field(gt=0)]], Field(min_length=2, max_length=2)] | None = Field(
+    node_canvas_dimensions: Annotated[list[Annotated[float, Field(gt=0)]], Field(min_length=2, max_length=2)] | None = Field(
         default=None,
         alias="size",
     )
@@ -149,8 +149,6 @@ class AddWorkflowAssetCommand(WorkflowCanvasReference):
 
 class ChangeWorkflowNodeCommand(WorkflowNodeTarget, WorkflowNodeFieldPatch):
     """Change optional fields on one canvas node."""
-
-    pass
 
 
 class ConnectWorkflowNodesCommand(WorkflowCanvasReference):

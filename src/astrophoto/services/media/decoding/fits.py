@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, overload
 
 import fitsio
 import numpy
 import rawpy
 from astropy.io import fits
 
+from ....core.constants import FITS_BLOCK_SIZE_BYTES
+from ....domain.assets import PixelRepresentationKind
 from .formats import CAMERA_RAW_FORMATS
 from .models import MediaConversionResult, MediaDecodeError, MediaProbeFactsRecord
 from .raster import read_raster_pixels
@@ -23,26 +25,22 @@ _BITPIX_SAMPLE_TYPES = {
     -32: "float32",
     -64: "float64",
 }
-_UNSIGNED_SAMPLE_SHIFTS = {
-    16: numpy.uint16(1 << 15),
-    32: numpy.uint32(1 << 31),
-    64: numpy.uint64(1 << 63),
+_UNSIGNED_SAMPLE_ENCODINGS = {
+    "uint16": (numpy.int16, numpy.uint16(1 << 15)),
+    "uint32": (numpy.int32, numpy.uint32(1 << 31)),
+    "uint64": (numpy.int64, numpy.uint64(1 << 63)),
 }
 
 
-def _can_copy_primary(
+def _has_only_structural_cards(
     fits_header_mapping: fits.Header,
     pixel_array_shape: tuple[int, ...],
-    fits_bitpix_code: int,
-    storage_sample_type: str,
 ) -> bool:
-    """Return whether the primary HDU has only structural FITS metadata.
+    """Check card order, types and comments independently of sample scaling.
 
     Args:
         fits_header_mapping: Primary HDU header metadata.
-        pixel_array_shape: FITS storage-axis dimensions.
-        fits_bitpix_code: FITS BITPIX storage code.
-        storage_sample_type: Resolved physical sample dtype name.
+        pixel_array_shape: NumPy shape with FITS axis 1 last.
     """
     mandatory_header_keys = [
         "SIMPLE",
@@ -71,16 +69,7 @@ def _can_copy_primary(
         for header_card_record in fits_header_mapping.cards
     ):
         return False
-    if "EXTEND" in fits_header_mapping and type(fits_header_mapping["EXTEND"]) is not bool:
-        return False
-    if fits_header_mapping.get("BSCALE", 1) != 1:
-        return False
-    scaling_offset_value = fits_header_mapping.get("BZERO", 0)
-    return (
-        scaling_offset_value == 0
-        or (fits_bitpix_code == 8 and storage_sample_type == "int8")
-        or (fits_bitpix_code in (16, 32, 64) and storage_sample_type == f"uint{fits_bitpix_code}")
-    )
+    return "EXTEND" not in fits_header_mapping or type(fits_header_mapping["EXTEND"]) is bool
 
 
 def inspect_fits_structure(source_file_path: Path, file_size_bytes: int) -> tuple[MediaProbeFactsRecord, bool]:
@@ -111,20 +100,21 @@ def inspect_fits_structure(source_file_path: Path, file_size_bytes: int) -> tupl
         pixel_array_shape = tuple(
             int(fits_header_mapping.get(f"NAXIS{axis_dimension_index}", 0)) for axis_dimension_index in range(fits_axis_count, 0, -1)
         )
-        if any(dimension_axis_count <= 0 for dimension_axis_count in pixel_array_shape):
+        if any(axis_element_count <= 0 for axis_element_count in pixel_array_shape):
             raise MediaDecodeError("invalid_image_dimensions")
         fits_bitpix_code = int(fits_header_mapping.get("BITPIX", 0))
-        if fits_bitpix_code not in (8, 16, 32, 64, -32, -64):
+        raw_sample_type = _BITPIX_SAMPLE_TYPES.get(fits_bitpix_code)
+        if raw_sample_type is None:
             raise MediaDecodeError("unsupported_fits_bitpix")
         payload_size_bytes = math.prod(pixel_array_shape) * (abs(fits_bitpix_code) // 8)
         file_layout_info = primary_fits_hdu.fileinfo()
-        payload_start_offset = file_layout_info.get("datLoc") if file_layout_info else None
-        payload_byte_span = file_layout_info.get("datSpan") if file_layout_info else None
+        payload_offset_bytes = file_layout_info.get("datLoc") if file_layout_info else None
+        padded_payload_size_bytes = file_layout_info.get("datSpan") if file_layout_info else None
         if (
-            not isinstance(payload_start_offset, int)
-            or not isinstance(payload_byte_span, int)
-            or payload_byte_span < payload_size_bytes
-            or payload_start_offset + payload_byte_span > file_size_bytes
+            not isinstance(payload_offset_bytes, int)
+            or not isinstance(padded_payload_size_bytes, int)
+            or padded_payload_size_bytes < payload_size_bytes
+            or payload_offset_bytes + padded_payload_size_bytes > file_size_bytes
         ):
             raise MediaDecodeError("invalid_fits_payload")
         (
@@ -134,15 +124,13 @@ def inspect_fits_structure(source_file_path: Path, file_size_bytes: int) -> tupl
             pixel_value_representation,
         ) = _parse_fits_shape(pixel_array_shape)
 
-        storage_sample_type = _resolve_fits_sample_type(
-            fits_bitpix_code,
-            fits_header_mapping.get("BZERO", 0),
-            fits_header_mapping.get("BSCALE", 1),
-        )
-        has_scaled_samples = (
-            fits_header_mapping.get("BSCALE", 1) != 1
+        scaling_bzero_value = fits_header_mapping.get("BZERO", 0)
+        scaling_bscale_value = fits_header_mapping.get("BSCALE", 1)
+        storage_sample_type = _resolve_fits_sample_type(fits_bitpix_code, raw_sample_type, scaling_bzero_value, scaling_bscale_value)
+        has_nonstandard_scaling = (
+            scaling_bscale_value != 1
             or "BLANK" in fits_header_mapping
-            or (fits_header_mapping.get("BZERO", 0) != 0 and storage_sample_type == _BITPIX_SAMPLE_TYPES[fits_bitpix_code])
+            or (scaling_bzero_value != 0 and storage_sample_type == raw_sample_type)
         )
         media_probe_facts = MediaProbeFactsRecord(
             "fits",
@@ -154,25 +142,22 @@ def inspect_fits_structure(source_file_path: Path, file_size_bytes: int) -> tupl
             abs(fits_bitpix_code),
             storage_sample_type,
             {"array_shape": list(pixel_array_shape)},
-            has_nonstandard_scaling=has_scaled_samples,
+            has_nonstandard_scaling=has_nonstandard_scaling,
         )
         can_copy_primary_fits = (
-            payload_start_offset == 2880
-            and file_size_bytes == payload_start_offset + payload_byte_span == estimate_fits_output_bytes(media_probe_facts)
+            payload_offset_bytes == FITS_BLOCK_SIZE_BYTES
+            and file_size_bytes == payload_offset_bytes + padded_payload_size_bytes == estimate_fits_output_bytes(payload_size_bytes)
+            and _has_only_structural_cards(fits_header_mapping, pixel_array_shape)
+            and not has_nonstandard_scaling
         )
-        return media_probe_facts, can_copy_primary_fits and _can_copy_primary(
-            fits_header_mapping,
-            pixel_array_shape,
-            fits_bitpix_code,
-            storage_sample_type,
-        )
+        return media_probe_facts, can_copy_primary_fits
 
 
-def _parse_fits_shape(pixel_array_shape: tuple[int, ...]):
-    """Convert a FITS storage axis shape into display width, height and channels.
+def _parse_fits_shape(pixel_array_shape: tuple[int, ...]) -> tuple[int, int, int, PixelRepresentationKind]:
+    """Read width, height and plane count without assuming that three planes are RGB.
 
     Args:
-        pixel_array_shape: FITS storage-axis dimensions in file order.
+        pixel_array_shape: Height and width, optionally preceded by a plane count.
     """
     if len(pixel_array_shape) == 2:
         return pixel_array_shape[1], pixel_array_shape[0], 1, "mono"
@@ -182,13 +167,13 @@ def _parse_fits_shape(pixel_array_shape: tuple[int, ...]):
 
 
 def _build_native_pixels(source_pixel_array: numpy.ndarray, *, is_private_fits_array: bool) -> numpy.ndarray:
-    """Return a mutable native-endian view only for an owned decoder buffer.
+    """Return contiguous native-endian samples, swapping only private FITS storage in place.
 
     Args:
         source_pixel_array: Array returned by the media decoder.
         is_private_fits_array: Whether Astropy allocated the array privately.
     """
-    native_pixel_array = source_pixel_array.dtype.newbyteorder("=")
+    native_sample_dtype = source_pixel_array.dtype.newbyteorder("=")
     # Only the private primary HDU read with memmap=False may be mutated.
     array_memory_flags = source_pixel_array.flags
     # Astropy reshapes a private 1-D allocation and exposes its big-endian view.
@@ -203,28 +188,28 @@ def _build_native_pixels(source_pixel_array: numpy.ndarray, *, is_private_fits_a
         and pixel_array_owner.flags.writeable
         and pixel_array_owner.nbytes == source_pixel_array.nbytes
     ):
-        return source_pixel_array.byteswap(inplace=True).view(native_pixel_array)
-    return numpy.ascontiguousarray(source_pixel_array, dtype=native_pixel_array)
+        return source_pixel_array.byteswap(inplace=True).view(native_sample_dtype)
+    return numpy.ascontiguousarray(source_pixel_array, dtype=native_sample_dtype)
 
 
 def read_media_pixels(
-    source_file_path: Path | BinaryIO,
+    media_path_or_stream: Path | BinaryIO,
     media_probe_facts: MediaProbeFactsRecord,
 ) -> numpy.ndarray:
     """Read exact storage samples from a path or an already verified stream.
 
     Args:
-        source_file_path: Authorized path or caller-owned binary stream.
+        media_path_or_stream: Authorized path or caller-owned binary stream.
         media_probe_facts: Facts captured by the preview probe.
 
     Returns:
-        A contiguous native-endian array in channel-first layout.
+        A contiguous native-endian image with any channel or plane axis first.
     """
     source_file_format = media_probe_facts.media_file_format
     if source_file_format == "fits":
         # fitsio builds an index of extensions even for ext=0. Only read the primary HDU.
         fits_hdu_list = fits.open(
-            source_file_path,
+            media_path_or_stream,
             memmap=False,
             lazy_load_hdus=True,
             checksum=False,
@@ -234,16 +219,16 @@ def read_media_pixels(
         try:
             source_pixel_array = fits_hdu_list[0].data
         finally:
-            fits_hdu_list.close(closed=isinstance(source_file_path, Path))
+            fits_hdu_list.close(closed=isinstance(media_path_or_stream, Path))
     elif source_file_format in CAMERA_RAW_FORMATS:
-        raw_input_source = str(source_file_path) if isinstance(source_file_path, Path) else source_file_path
+        raw_input_source = str(media_path_or_stream) if isinstance(media_path_or_stream, Path) else media_path_or_stream
         with rawpy.imread(raw_input_source) as raw_media_input:
             visible_raw_image = raw_media_input.raw_image_visible
             if visible_raw_image.ndim != 2:
                 raise MediaDecodeError("raw_layout_unsupported")
             source_pixel_array = visible_raw_image.copy()
     else:
-        source_pixel_array = read_raster_pixels(source_file_path, media_probe_facts)
+        source_pixel_array = read_raster_pixels(media_path_or_stream, media_probe_facts)
     native_pixel_array = _build_native_pixels(
         source_pixel_array,
         is_private_fits_array=source_file_format == "fits",
@@ -254,7 +239,7 @@ def read_media_pixels(
 
 
 def convert_to_fits(
-    media_input_stream: BinaryIO | Path,
+    media_path_or_stream: BinaryIO | Path,
     *,
     media_probe_facts: MediaProbeFactsRecord,
     max_decoded_bytes: int,
@@ -262,17 +247,17 @@ def convert_to_fits(
     """Convert an authorized path or verified stream into one precision-preserving FITS image.
 
     Args:
-        media_input_stream: Authorized path or caller-owned binary stream.
+        media_path_or_stream: Authorized path or caller-owned binary stream.
         media_probe_facts: Facts admitted during the preview probe.
         max_decoded_bytes: Maximum decoded pixel bytes allowed for this conversion.
 
     Returns:
         Conversion metadata and the encoded FITS payload.
     """
-    decoded_size_estimate = media_probe_facts.estimated_decoded_bytes
-    if decoded_size_estimate is None or decoded_size_estimate > max_decoded_bytes:
+    estimated_decoded_bytes = media_probe_facts.estimated_decoded_bytes
+    if estimated_decoded_bytes is None or estimated_decoded_bytes > max_decoded_bytes:
         raise MediaDecodeError("decoded_memory_limit")
-    source_pixel_array = read_media_pixels(media_input_stream, media_probe_facts)
+    source_pixel_array = read_media_pixels(media_path_or_stream, media_probe_facts)
     (
         image_width_pixels,
         image_height_pixels,
@@ -305,7 +290,7 @@ def convert_to_fits(
         )
         converted_payload_bytes = output_stream_handle.read_raw()
     # One primary image, with only structural cards and FITS block padding.
-    if len(converted_payload_bytes) != estimate_fits_output_bytes(media_probe_facts):
+    if len(converted_payload_bytes) != estimate_fits_output_bytes(estimated_decoded_bytes):
         raise MediaDecodeError("fits_structure_mismatch")
 
     converted_media_facts = MediaProbeFactsRecord(
@@ -333,19 +318,18 @@ def convert_to_fits(
 
 def _resolve_fits_sample_type(
     fits_bitpix_code: int,
+    raw_sample_type: str,
     scaling_bzero_value: object,
     scaling_bscale_value: object,
 ) -> str:
-    """Resolve the physical sample type from FITS BITPIX and scaling cards.
+    """Interpret standard FITS integer offsets while ignoring scientific scaling.
 
     Args:
         fits_bitpix_code: FITS BITPIX storage code.
+        raw_sample_type: Storage dtype already selected from the validated BITPIX code.
         scaling_bzero_value: FITS BZERO card value.
         scaling_bscale_value: FITS BSCALE card value.
     """
-    raw_sample_type = _BITPIX_SAMPLE_TYPES.get(fits_bitpix_code)
-    if raw_sample_type is None:
-        raise MediaDecodeError("unsupported_fits_bitpix")
     if scaling_bscale_value == 1:
         if fits_bitpix_code == 8 and scaling_bzero_value == -128:
             return "int8"
@@ -358,33 +342,44 @@ def _restore_fits_storage_samples(
     source_pixel_array: numpy.ndarray,
     storage_sample_type: str | None,
 ) -> numpy.ndarray:
-    """Restore unsigned FITS storage values without applying scientific scaling.
+    """Restore signed bytes or wider unsigned integers without scientific scaling.
 
     Args:
         source_pixel_array: Native-endian samples read without FITS scaling.
-        storage_sample_type: Resolved physical sample dtype name.
+        storage_sample_type: Expected dtype after standard integer offset restoration.
     """
     if storage_sample_type is None or source_pixel_array.dtype.name == storage_sample_type:
         return source_pixel_array
     if storage_sample_type == "int8" and source_pixel_array.dtype == numpy.uint8:
         return numpy.bitwise_xor(source_pixel_array, numpy.uint8(1 << 7)).view(numpy.int8)
-    unsigned_dtype_offsets = {"uint16": numpy.int16, "uint32": numpy.int32, "uint64": numpy.int64}
-    if storage_sample_type in unsigned_dtype_offsets and source_pixel_array.dtype == numpy.dtype(
-        unsigned_dtype_offsets[storage_sample_type]
-    ):
-        unsigned_pixel_view = source_pixel_array.view(numpy.dtype(storage_sample_type))
-        return numpy.bitwise_xor(
-            unsigned_pixel_view,
-            _UNSIGNED_SAMPLE_SHIFTS[int(storage_sample_type[4:])],
-        )
+    unsigned_sample_encoding = _UNSIGNED_SAMPLE_ENCODINGS.get(storage_sample_type)
+    if unsigned_sample_encoding is not None:
+        signed_storage_dtype, sign_bit_mask = unsigned_sample_encoding
+        if source_pixel_array.dtype == numpy.dtype(signed_storage_dtype):
+            unsigned_pixel_view = source_pixel_array.view(numpy.dtype(storage_sample_type))
+            return numpy.bitwise_xor(unsigned_pixel_view, sign_bit_mask)
     raise MediaDecodeError("fits_structure_mismatch")
 
 
-def estimate_fits_output_bytes(media_probe_facts: MediaProbeFactsRecord) -> int | None:
-    """Estimate the one-image FITS payload size including 2880-byte blocks.
+@overload
+def estimate_fits_output_bytes(decoded_size_bytes: int) -> int:
+    """Estimate FITS bytes for a known payload size."""
+    ...
+
+
+@overload
+def estimate_fits_output_bytes(decoded_size_bytes: None) -> None:
+    """Preserve an unknown payload size."""
+    ...
+
+
+def estimate_fits_output_bytes(decoded_size_bytes: int | None) -> int | None:
+    """Account for one structural header block and a whole number of data blocks.
 
     Args:
-        media_probe_facts: Media facts whose decoded footprint is estimated.
+        decoded_size_bytes: Unpadded pixel payload size, or None when unknown.
     """
-    decoded_size_bytes = media_probe_facts.estimated_decoded_bytes
-    return None if decoded_size_bytes is None else 2880 * (1 + (decoded_size_bytes + 2879) // 2880)
+    if decoded_size_bytes is None:
+        return None
+    payload_block_count = (decoded_size_bytes + FITS_BLOCK_SIZE_BYTES - 1) // FITS_BLOCK_SIZE_BYTES
+    return FITS_BLOCK_SIZE_BYTES * (1 + payload_block_count)

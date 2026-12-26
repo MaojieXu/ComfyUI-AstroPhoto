@@ -2,11 +2,13 @@
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from astrophoto.nodes import (
     LocalizedTextValue,
+    NodeInputPort,
     NodeParameterDescriptor,
     load_localized_node_catalog,
 )
@@ -50,6 +52,45 @@ def create_localized_choice_parameter(localized_choice_help):
         default_parameter_value="first",
         choice_option_values=("first", "second"),
     )
+
+
+@pytest.mark.parametrize(
+    "node_parameter_factory, factory_keyword_arguments",
+    [
+        (NodeParameterDescriptor.create_boolean_parameter, {"is_default_parameter_value": True}),
+        (NodeParameterDescriptor.create_integer_parameter, {"default_parameter_value": 2}),
+        (NodeParameterDescriptor.create_float_parameter, {"default_parameter_value": 2}),
+        (NodeParameterDescriptor.create_choice_parameter, {"default_parameter_value": "first", "choice_option_values": ("first",)}),
+        (NodeParameterDescriptor.create_rectangle_parameter, {}),
+        (NodeParameterDescriptor.create_points_parameter, {}),
+        (NodeParameterDescriptor.create_regions_parameter, {}),
+    ],
+)
+def test_parameter_help_preserves_direct_overrides(node_parameter_factory, factory_keyword_arguments):
+    declared_parameter_label = LocalizedTextValue("Amount", "数量")
+    declared_parameter_description = LocalizedTextValue("Direct", "直接说明")
+    localized_help_record = SimpleNamespace(
+        label=LocalizedTextValue("Default", "默认"),
+        description=LocalizedTextValue("Fallback", "备用说明"),
+        summary=LocalizedTextValue("Summary", "摘要"),
+        tips=(LocalizedTextValue("Tip", "提示"),),
+    )
+    if not factory_keyword_arguments:
+        factory_keyword_arguments = {
+            "relative_input_port": NodeInputPort.create_image_input("source", port_display_label=declared_parameter_label)
+        }
+    declared_node_parameter = node_parameter_factory(
+        "amount",
+        parameter_display_label=declared_parameter_label,
+        parameter_description_text=declared_parameter_description,
+        localized_help_record=localized_help_record,
+        **factory_keyword_arguments,
+    )
+    assert declared_node_parameter.parameter_display_label is declared_parameter_label
+    assert declared_node_parameter.parameter_description_text is declared_parameter_description
+    assert declared_node_parameter.parameter_summary_text is localized_help_record.summary
+    assert declared_node_parameter.parameter_tip_texts == localized_help_record.tips
+    assert declared_node_parameter.option_display_labels == ()
 
 
 def test_loader_builds_node_catalog_and_parameter_help(tmp_path: Path):
@@ -101,15 +142,9 @@ def test_loader_builds_node_catalog_and_parameter_help(tmp_path: Path):
     assert loaded_node_catalog.title == LocalizedTextValue("Stretch Example", "拉伸示例")
     assert loaded_node_catalog.inputs.image == LocalizedTextValue("Image", "图像")
     assert declared_choice_parameter.parameter_display_label == LocalizedTextValue("Mode", "模式")
-    assert declared_choice_parameter.parameter_summary_text == LocalizedTextValue(
-        "Choose one mode.", "选择一种模式。"
-    )
-    assert declared_choice_parameter.parameter_description_text == LocalizedTextValue(
-        "Detailed mode help.", "模式详细说明。"
-    )
-    assert declared_choice_parameter.parameter_tip_texts == (
-        LocalizedTextValue("Compare both modes.", "比较两种模式。"),
-    )
+    assert declared_choice_parameter.parameter_summary_text == LocalizedTextValue("Choose one mode.", "选择一种模式。")
+    assert declared_choice_parameter.parameter_description_text == LocalizedTextValue("Detailed mode help.", "模式详细说明。")
+    assert declared_choice_parameter.parameter_tip_texts == (LocalizedTextValue("Compare both modes.", "比较两种模式。"),)
     assert declared_choice_parameter.option_display_labels == (
         LocalizedTextValue("First", "第一"),
         LocalizedTextValue("Second", "第二"),

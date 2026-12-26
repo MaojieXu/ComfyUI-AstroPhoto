@@ -15,7 +15,7 @@ type MediaImportStatusType = Literal["supported", "conditional", "unsupported"]
 
 @dataclass(frozen=True, slots=True)
 class MediaProbeFactsRecord:
-    """Store the storage facts measured for one media input."""
+    """Describe the file and sample layout at probing or after conversion."""
 
     media_file_format: str
     media_file_size_bytes: int
@@ -30,7 +30,7 @@ class MediaProbeFactsRecord:
 
     @property
     def estimated_decoded_bytes(self) -> int | None:
-        """Estimate the in-memory pixel bytes required for one decoded image."""
+        """Estimate decoded bytes for one image or frame, accounting for sample storage width."""
         if (
             self.image_width_pixels is None
             or self.image_height_pixels is None
@@ -81,7 +81,7 @@ class MediaProbeResult:
 
 @dataclass(frozen=True, slots=True)
 class MediaConversionResult:
-    """Pair converted media facts with their conversion method metadata."""
+    """Pair the stored file layout with its source format and conversion method."""
 
     media_probe_facts: MediaProbeFactsRecord
     conversion_metadata_record: dict[str, object]

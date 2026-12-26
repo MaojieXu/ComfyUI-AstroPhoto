@@ -45,7 +45,7 @@ class MediaOperationRecord(RecordTimestampMixin, DatabaseMappingBase):
         Index("ix_asset_operations_created", "created_at_utc", "media_operation_id"),
         Index("ix_asset_operations_status_created", "media_operation_status", "created_at_utc", "media_operation_id"),
         Index(
-            "uq_asset_operations_preview",
+            "ux_asset_operations_preview",
             "media_operation_caller_scope",
             "media_operation_preview_id",
             unique=True,

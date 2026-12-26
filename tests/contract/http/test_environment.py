@@ -4,7 +4,6 @@ import asyncio
 from contextlib import asynccontextmanager
 
 import numpy
-from astropy.io import fits
 from tests.support.application import (
     INSTANCE_IDENTIFIER_HEADER,
     LOCAL_AUTHENTICATION_HEADERS,
@@ -15,9 +14,7 @@ from tests.support.media import create_asset_file
 
 from astrophoto.api.registry import build_http_routes
 from astrophoto.app import AstroPhotoApplication
-from astrophoto.database.models import ManagedFileRecord
 from astrophoto.services.environment.service import EnvironmentSettingsService
-from astrophoto.storage.media.reading import read_managed_file_identity
 
 ENVIRONMENT_SETTINGS_PATH = "/settings/environment"
 
@@ -270,32 +267,13 @@ def test_environment_http_preview_settings_apply_to_live_runtime(tmp_path, monke
         ):
             with bound_application_instance.library_storage_manager.acquire_library_service_binding() as active_storage_binding:
                 library_service_registry = active_storage_binding.active_library_services
-                (
-                    database_transaction_manager,
-                    managed_media_paths,
-                ) = (
+                managed_media_paths = library_service_registry.library_media_runtime.managed_media_paths
+                asset_record_identifier, _, asset_row_version = create_asset_file(
                     library_service_registry.library_media_runtime.database_transaction_manager,
-                    library_service_registry.library_media_runtime.managed_media_paths,
-                )
-                (
-                    asset_record_identifier,
-                    managed_file_identifier,
-                    asset_row_version,
-                ) = create_asset_file(database_transaction_manager, managed_media_paths)
-                source_fits_path = managed_media_paths.resolve_asset_directory("image", "Source") / "source.fit"
-                fits.writeto(
-                    source_fits_path,
-                    numpy.arange(1024**2, dtype=numpy.int32).reshape(1024, 1024),
-                    overwrite=True,
-                )
-                registered_file_identity = read_managed_file_identity(
                     managed_media_paths,
-                    managed_media_paths.build_asset_relative_key("image", "Source", "source.fit"),
+                    source_fits_array=numpy.arange(1024**2, dtype=numpy.int32).reshape(1024, 1024),
                 )
-                with database_transaction_manager.open_write_transaction() as library_write_transaction:
-                    managed_file_record = library_write_transaction.database_write_session.get(ManagedFileRecord, managed_file_identifier)
-                    managed_file_record.managed_file_registered_fingerprint = registered_file_identity.encode_file_identity()
-                    managed_file_record.managed_file_size_bytes = registered_file_identity.media_size_bytes
+                source_fits_path = managed_media_paths.resolve_asset_directory("image", "Source") / "source.fit"
 
                 async def read_active_preview_size():
                     """Read the current preview dimensions after a settings change."""
@@ -480,14 +458,14 @@ def test_environment_patch_ignores_preview_refresh_error_after_commit(tmp_path, 
             with bound_application_instance.library_storage_manager.acquire_library_service_binding() as active_storage_binding:
                 asset_preview_service = active_storage_binding.active_library_services.asset_preview_service
 
-                async def check_preview_refresh_failure():
+                async def raise_preview_refresh_failure():
                     """Raise a private failure if the committed request attempts refresh."""
                     raise RuntimeError("private-preview-refresh-failure")
 
                 monkeypatch.setattr(
                     asset_preview_service,
                     "apply_preview_settings",
-                    check_preview_refresh_failure,
+                    raise_preview_refresh_failure,
                 )
                 saved_environment_response = await send_http_test_request(
                     environment_http_client,

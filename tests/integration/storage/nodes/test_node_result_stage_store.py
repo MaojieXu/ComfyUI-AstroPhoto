@@ -1,6 +1,7 @@
 """Exercise staged-result allocation, publication, cleanup and ownership checks."""
 
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -16,7 +17,7 @@ def test_result_stage_store_rejects_duplicate_result_port(tmp_path: Path) -> Non
     with pytest.raises(ValueError, match="Duplicate result port"):
         result_stage_store.allocate_output_file_path("image", "second.fits")
 
-    assert result_stage_store.port_relative_file_keys == {"image": "first.fits"}
+    assert result_stage_store.relative_file_keys_by_port == {"image": "first.fits"}
     assert first_output_path.parent.is_dir()
     assert not (stage_directory_path / "files" / "second.fits").exists()
 
@@ -62,6 +63,50 @@ def test_result_stage_store_publishes_complete_output_directory(tmp_path: Path) 
     assert not (node_cache_directory / "temp").exists()
 
 
+def test_result_measurement_reuses_checked_file_metadata(tmp_path: Path) -> None:
+    node_cache_directory = tmp_path / "owner"
+    result_stage_store = NodeResultStageStore(node_cache_directory, node_cache_directory / "temp" / "4")
+    staged_output_path = result_stage_store.allocate_output_file_path("image", "nested/image.fits")
+    staged_output_path.mkdir()
+    with pytest.raises(ValueError, match="Missing result file"):
+        result_stage_store.measure_staged_output_bytes()
+    staged_output_path.rmdir()
+    staged_output_path.write_bytes(b"pixels")
+
+    with patch.object(Path, "stat", autospec=True, side_effect=Path.stat) as path_stat_probe:
+        assert result_stage_store.measure_staged_output_bytes() == 6
+    assert [
+        path_stat_call.kwargs.get("follow_symlinks", True)
+        for path_stat_call in path_stat_probe.call_args_list
+        if path_stat_call.args[0] == staged_output_path
+    ] == [False]
+
+
+def test_result_stage_rechecks_ancestors_after_allocation(tmp_path: Path) -> None:
+    import _winapi
+
+    node_cache_directory = tmp_path / "owner"
+    result_stage_store = NodeResultStageStore(node_cache_directory, node_cache_directory / "temp" / "4")
+    with pytest.raises(ValueError, match="Invalid filename"):
+        result_stage_store.allocate_output_file_path("image", "../outside.fits")
+    staged_output_path = result_stage_store.allocate_output_file_path("image", "nested/image.fits")
+    staged_output_path.parent.rmdir()
+    outside_directory_path = tmp_path / "outside"
+    outside_directory_path.mkdir()
+    outside_file_path = outside_directory_path / "image.fits"
+    outside_file_path.write_bytes(b"outside")
+    _winapi.CreateJunction(str(outside_directory_path), str(staged_output_path.parent))
+    try:
+        with pytest.raises(ValueError, match="Links"):
+            result_stage_store.measure_staged_output_bytes()
+        with pytest.raises(ValueError, match="Links"):
+            result_stage_store.allocate_output_file_path("table", "nested/table.fits")
+        assert outside_file_path.read_bytes() == b"outside"
+    finally:
+        if staged_output_path.parent.is_junction():
+            staged_output_path.parent.rmdir()
+
+
 def test_result_stage_store_rejects_foreign_destination(tmp_path: Path) -> None:
     node_cache_directory = tmp_path / "cache" / "owner"
     other_node_directory = tmp_path / "cache" / "other"
@@ -85,3 +130,15 @@ def test_result_stage_store_rejects_foreign_stage_directory(tmp_path: Path) -> N
 
     with pytest.raises(ValueError, match="outside"):
         NodeResultStageStore(node_cache_directory, foreign_stage_path)
+
+
+def test_result_stage_and_publication_refuse_node_root(tmp_path: Path) -> None:
+    node_cache_directory = tmp_path / "owner"
+    with pytest.raises(ValueError, match="outside"):
+        NodeResultStageStore(node_cache_directory, node_cache_directory)
+    result_stage_store = NodeResultStageStore(node_cache_directory, node_cache_directory / "temp" / "7")
+    staged_output_path = result_stage_store.allocate_output_file_path("image", "nested/image.fits")
+    staged_output_path.write_bytes(b"pixels")
+    with pytest.raises(ValueError, match="outside"):
+        result_stage_store.publish_staged_outputs(node_cache_directory)
+    assert staged_output_path.read_bytes() == b"pixels"

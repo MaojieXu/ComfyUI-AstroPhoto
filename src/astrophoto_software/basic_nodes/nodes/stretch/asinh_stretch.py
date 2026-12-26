@@ -17,7 +17,7 @@ from astrophoto.nodes import (
     load_localized_node_catalog,
 )
 
-from ...environment import Float32ImageArray, validate_debayered_header
+from ...environment import Float32ImageArray, load_non_mosaic_image
 
 node_locale_catalog = load_localized_node_catalog(__file__)
 
@@ -73,10 +73,7 @@ def run_asinh_stretch_node(node_execution_context: NodeExecutionContext) -> None
     Args:
         node_execution_context: Active node execution context with resolved inputs and outputs.
     """
-    source_image_pixels, source_fits_header = node_execution_context.software_environment_context.load_working_image(
-        node_execution_context[SOURCE_IMAGE_INPUT]
-    )
-    validate_debayered_header(source_fits_header)
+    source_image_pixels, source_fits_header = load_non_mosaic_image(node_execution_context, SOURCE_IMAGE_INPUT)
     stretched_image_pixels = stretch_asinh_image(
         source_image_pixels,
         node_execution_context[ASINH_STRETCH_STRENGTH_PARAMETER],

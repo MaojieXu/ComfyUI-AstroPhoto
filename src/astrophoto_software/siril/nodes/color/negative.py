@@ -22,15 +22,6 @@ NEGATIVE_IMAGE_OUTPUT = NodeOutputPort.create_image_output(
 )
 
 
-def build_negative_operation_tokens() -> tuple[str, ...]:
-    """Return the fixed Siril operation token for pixel inversion.
-
-    Returns:
-        Tuple containing the Siril neg command name.
-    """
-    return ("neg",)
-
-
 def run_negative_node(node_execution_context: NodeExecutionContext) -> None:
     """Run Siril image inversion and publish the generated result.
 
@@ -40,7 +31,7 @@ def run_negative_node(node_execution_context: NodeExecutionContext) -> None:
     node_execution_context.software_environment_context.run_image_operation(
         node_execution_context[SOURCE_IMAGE_INPUT],
         node_execution_context.get_output_path(NEGATIVE_IMAGE_OUTPUT),
-        siril_operation_tokens=build_negative_operation_tokens(),
+        siril_operation_tokens=("neg",),
         operation_cancellation_callback=node_execution_context.execution_checkpoint_callback,
     )
 

@@ -23,6 +23,10 @@ RULES = {
     "ENG": (1,),
     "SEM": range(1, 5),
     "UNT": (1,),
+    "DBN": range(1, 6),
+    "TYP": range(1, 4),
+    "ARR": (1, 2),
+    "API": range(1, 5),
 }
 
 

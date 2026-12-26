@@ -21,6 +21,7 @@ from ...database.repositories.assets import (
     list_asset_references,
     list_asset_sources,
 )
+from ...database.repositories.assets.queries import is_asset_name_registered
 from ...database.repositories.equipment.devices import get_devices_by_ids
 from ...domain.assets import is_master_role_allowed
 from ...domain.equipment import normalize_search_name_key
@@ -53,6 +54,7 @@ from ...storage.media import ManagedMediaPaths
 from ...storage.media import reading as managed_file_reader
 from .equipment import apply_equipment_change
 from .projections import (
+    CAPTURE_FIELD_BINDINGS,
     _project_asset_detail,
     _project_asset_summary,
     _project_statistics_values,
@@ -60,10 +62,28 @@ from .projections import (
 from .rename import AssetRenameTransaction
 from .tokens import AssetTokenManager
 
+MAX_AMBIGUOUS_NAME_CANDIDATES = 4
+
 
 def _create_asset_not_found_error() -> AstroPhotoError:
     """Create the standard error for a missing asset or managed file."""
     return AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
+
+
+def load_required_asset(database_access_session: Session, target_asset_id: int) -> MediaAssetRecord:
+    """Look up an asset at admission, when a missing target means resource not found.
+
+    Args:
+        database_access_session: Session owned by the calling operation.
+        target_asset_id: Registered asset ID supplied by the caller.
+
+    Raises:
+        AstroPhotoError: If the library contains no such asset.
+    """
+    managed_asset_record = get_asset_record(database_access_session, target_asset_id)
+    if managed_asset_record is None:
+        raise _create_asset_not_found_error()
+    return managed_asset_record
 
 
 def _resolve_asset_record(database_read_session: Session, target_asset_selector: int | str) -> MediaAssetRecord:
@@ -80,15 +100,12 @@ def _resolve_asset_record(database_read_session: Session, target_asset_selector:
         AstroPhotoError: If no asset matches or the name identifies multiple assets.
     """
     if isinstance(target_asset_selector, int) and not isinstance(target_asset_selector, bool):
-        matched_asset_record = get_asset_record(database_read_session, target_asset_selector)
-        if matched_asset_record is None:
-            raise _create_asset_not_found_error()
-        return matched_asset_record
+        return load_required_asset(database_read_session, target_asset_selector)
     normalized_name_key = normalize_search_name_key(target_asset_selector)
-    matching_name_records = find_asset_records_by_name(database_read_session, normalized_name_key, 4)
-    if matching_name_records.matched_record_count == 0:
+    matching_asset_page = find_asset_records_by_name(database_read_session, normalized_name_key, MAX_AMBIGUOUS_NAME_CANDIDATES)
+    if matching_asset_page.matched_record_count == 0:
         raise _create_asset_not_found_error()
-    if matching_name_records.matched_record_count != 1:
+    if matching_asset_page.matched_record_count != 1:
         raise AstroPhotoError(
             ApplicationErrorCode.INVALID_REQUEST,
             public_error_details={
@@ -99,11 +116,28 @@ def _resolve_asset_record(database_read_session: Session, target_asset_selector:
                         "media_type": candidate_asset_record.asset_media_type,
                         "name": candidate_asset_record.media_asset_name,
                     }
-                    for candidate_asset_record in matching_name_records.page_item_records
+                    for candidate_asset_record in matching_asset_page.page_item_records
                 ],
             },
         )
-    return matching_name_records.page_item_records[0]
+    return matching_asset_page.page_item_records[0]
+
+
+def load_versioned_asset(database_access_session: Session, target_asset_id: int, expected_asset_version: int) -> MediaAssetRecord:
+    """Load an asset in the caller's session before an operation requiring an exact version.
+
+    Args:
+        database_access_session: Session that owns the read or update.
+        target_asset_id: Asset selected by its registered ID.
+        expected_asset_version: Row version supplied by the caller.
+
+    Raises:
+        AstroPhotoError: If the asset is absent or its current version differs.
+    """
+    managed_asset_record = load_required_asset(database_access_session, target_asset_id)
+    if managed_asset_record.asset_row_version != expected_asset_version:
+        raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
+    return managed_asset_record
 
 
 def _calculate_excluded_file_count(database_read_session: Session, target_asset_id: int) -> int:
@@ -122,8 +156,6 @@ def _calculate_excluded_file_count(database_read_session: Session, target_asset_
 
 
 def _project_frame_change(
-    target_asset_id: int,
-    target_file_id: int,
     managed_asset_record: MediaAssetRecord,
     managed_file_record: ManagedFileRecord,
     excluded_file_count: int,
@@ -131,18 +163,16 @@ def _project_frame_change(
     """Project the current exclusion state and count for one sequence frame.
 
     Args:
-        target_asset_id: Parent sequence identifier.
-        target_file_id: Managed file identifier within the sequence.
-        managed_asset_record: Current parent row supplying its version.
-        managed_file_record: Current file row supplying its exclusion flag.
+        managed_asset_record: Current parent row supplying its ID and version.
+        managed_file_record: Current file row supplying its ID and exclusion flag.
         excluded_file_count: Current aggregate excluded count for the parent.
 
     Returns:
         Public frame change using one consistent database state.
     """
     return FrameExclusionChangeRecord(
-        asset_record_identifier=target_asset_id,
-        managed_file_identifier=target_file_id,
+        asset_record_identifier=managed_asset_record.media_asset_id,
+        managed_file_identifier=managed_file_record.managed_file_id,
         asset_row_version=managed_asset_record.asset_row_version,
         is_frame_excluded=managed_file_record.is_file_excluded,
         excluded_file_count=excluded_file_count,
@@ -166,7 +196,7 @@ class AssetLibraryService:
         Returns:
             Matching asset summaries with total count and next continuation.
         """
-        page_start_key = self.asset_token_manager.decode_list_cursor(
+        previous_page_key = self.asset_token_manager.decode_list_cursor(
             asset_page_query,
             asset_page_query.after_page_cursor,
         )
@@ -176,7 +206,7 @@ class AssetLibraryService:
                 asset_page_query,
                 asset_sort_field=asset_page_query.sort_field_name,
                 asset_sort_direction=asset_page_query.sort_direction_value,
-                asset_page_key=page_start_key,
+                asset_page_key=previous_page_key,
                 maximum_item_count=asset_page_query.maximum_item_count,
             )
             projected_asset_summaries = []
@@ -185,8 +215,10 @@ class AssetLibraryService:
                     asset_list_item.selected_asset_record,
                     asset_list_item.registered_file_count,
                     asset_list_item.excluded_file_count,
-                    asset_list_item.matched_file_record,
-                    asset_list_item.has_matrix_format,
+                    total_exposure_seconds=asset_list_item.total_exposure_seconds,
+                    unexcluded_exposure_seconds=asset_list_item.unexcluded_exposure_seconds,
+                    matched_file_record=asset_list_item.matched_file_record,
+                    has_matrix_format=asset_list_item.has_matrix_format,
                 )
                 projected_asset_summaries.append(projected_asset_summary)
             return AssetPageResponse(
@@ -231,29 +263,25 @@ class AssetLibraryService:
             AstroPhotoError: If the parent is missing or its version no longer matches.
         """
         with self.database_transaction_manager.open_read_session() as database_read_session:
-            managed_asset_record = get_asset_record(database_read_session, target_asset_id)
-            if managed_asset_record is None:
-                raise _create_asset_not_found_error()
-            if managed_asset_record.asset_row_version != file_page_query.expected_asset_version:
-                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
-            decoded_start_position = self.asset_token_manager.decode_scoped_cursor(
+            managed_asset_record = load_versioned_asset(database_read_session, target_asset_id, file_page_query.expected_asset_version)
+            file_cursor_filters = AssetFilterInput()
+            file_cursor_scope = (target_asset_id, file_page_query.expected_asset_version)
+            previous_file_position = self.asset_token_manager.decode_scoped_cursor(
                 "files",
-                AssetFilterInput(),
+                file_cursor_filters,
                 file_page_query.after_page_cursor,
-                (target_asset_id, file_page_query.expected_asset_version),
+                file_cursor_scope,
             )
             file_record_page = list_asset_files(
                 database_read_session,
                 managed_asset_record,
-                after_file_position=decoded_start_position,
-                starting_file_position=(
-                    None if file_page_query.start_file_position is MISSING else file_page_query.start_file_position
-                ),
+                after_file_position=previous_file_position,
+                starting_file_position=(None if file_page_query.start_file_position is MISSING else file_page_query.start_file_position),
                 maximum_item_count=file_page_query.maximum_item_count,
             )
             managed_file_summaries = []
             for managed_file_record in file_record_page.page_item_records:
-                registered_read_state = managed_file_reader.inspect_file_presence(
+                observed_file_state = managed_file_reader.inspect_file_presence(
                     self.managed_media_paths,
                     managed_asset_record.asset_media_type,
                     managed_asset_record.media_asset_name,
@@ -267,7 +295,7 @@ class AssetLibraryService:
                         stored_file_name=managed_file_record.managed_file_stored_filename,
                         stored_file_format=managed_file_record.managed_file_format,
                         file_size_bytes=managed_file_record.managed_file_size_bytes,
-                        file_read_state_kind=registered_read_state,
+                        file_read_state_kind=observed_file_state,
                         media_metadata_record=ManagedFileMediaMetadata(
                             image_width_pixels=managed_file_record.image_width_pixels,
                             image_height_pixels=managed_file_record.image_height_pixels,
@@ -280,16 +308,12 @@ class AssetLibraryService:
                             source_file_format=managed_file_record.managed_file_conversion.get(
                                 "source_format", managed_file_record.managed_file_format
                             ),
-                            conversion_method_name=managed_file_record.managed_file_conversion.get(
-                                "conversion_method", "copy"
-                            ),
+                            conversion_method_name=managed_file_record.managed_file_conversion.get("conversion_method", "copy"),
                             decoder_program_name=managed_file_record.managed_file_conversion.get("decoder_name"),
                             decoder_program_version=managed_file_record.managed_file_conversion.get("decoder_version"),
                         ),
                         is_frame_excluded=(
-                            managed_file_record.is_file_excluded
-                            if managed_asset_record.asset_media_type == "sequence"
-                            else MISSING
+                            managed_file_record.is_file_excluded if managed_asset_record.asset_media_type == "sequence" else MISSING
                         ),
                     )
                 )
@@ -301,9 +325,9 @@ class AssetLibraryService:
                 managed_file_records=managed_file_summaries,
                 next_page_cursor=self.asset_token_manager.encode_scoped_cursor(
                     "files",
-                    AssetFilterInput(),
+                    file_cursor_filters,
                     file_record_page.next_page_cursor,
-                    (target_asset_id, file_page_query.expected_asset_version),
+                    file_cursor_scope,
                 ),
             )
 
@@ -331,23 +355,23 @@ class AssetLibraryService:
                 if relation_page_query.relationship_kind_filter is MISSING
                 else relation_page_query.relationship_kind_filter
             )
-            decoded_start_identifier = self.asset_token_manager.decode_scoped_cursor(
+            reference_cursor_filters = AssetFilterInput()
+            reference_cursor_scope = (managed_asset_record.media_asset_id, selected_relation_kind)
+            previous_reference_id = self.asset_token_manager.decode_scoped_cursor(
                 "references",
-                AssetFilterInput(),
+                reference_cursor_filters,
                 relation_page_query.after_page_cursor,
-                (managed_asset_record.media_asset_id, selected_relation_kind),
+                reference_cursor_scope,
             )
             reference_record_page = list_asset_references(
                 database_read_session,
                 managed_asset_record.media_asset_id,
                 selected_relation_kind,
-                after_asset_id=decoded_start_identifier,
+                after_asset_id=previous_reference_id,
                 maximum_item_count=relation_page_query.maximum_item_count,
             )
             if reference_record_page is None:
-                raise AstroPhotoError(
-                    ApplicationErrorCode.INVALID_REQUEST, public_error_details={"reason": "relation_not_available"}
-                )
+                raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, public_error_details={"reason": "relation_not_available"})
             projected_reference_items = [
                 AssetReferenceRecord(
                     asset_relationship_kind=selected_relation_kind,
@@ -359,16 +383,14 @@ class AssetLibraryService:
             return AssetReferencePageResponse(
                 asset_record_identifier=managed_asset_record.media_asset_id,
                 asset_row_version=managed_asset_record.asset_row_version,
-                reference_counts_by_relationship={
-                    selected_relation_kind: reference_record_page.matched_record_count
-                },
+                reference_counts_by_relationship={selected_relation_kind: reference_record_page.matched_record_count},
                 asset_reference_records=projected_reference_items,
                 total_reference_count=reference_record_page.matched_record_count,
                 next_page_cursor=self.asset_token_manager.encode_scoped_cursor(
                     "references",
-                    AssetFilterInput(),
+                    reference_cursor_filters,
                     reference_record_page.next_page_cursor,
-                    (managed_asset_record.media_asset_id, selected_relation_kind),
+                    reference_cursor_scope,
                 ),
             )
 
@@ -388,16 +410,18 @@ class AssetLibraryService:
         """
         with self.database_transaction_manager.open_read_session() as database_read_session:
             managed_asset_record = _resolve_asset_record(database_read_session, target_asset_selector)
-            decoded_start_position = self.asset_token_manager.decode_scoped_cursor(
+            source_cursor_filters = AssetFilterInput()
+            source_cursor_scope = (managed_asset_record.media_asset_id,)
+            previous_source_position = self.asset_token_manager.decode_scoped_cursor(
                 "sources",
-                AssetFilterInput(),
+                source_cursor_filters,
                 source_page_query.after_page_cursor,
-                (managed_asset_record.media_asset_id,),
+                source_cursor_scope,
             )
             source_record_page = list_asset_sources(
                 database_read_session,
                 managed_asset_record.media_asset_id,
-                after_source_position=decoded_start_position,
+                after_source_position=previous_source_position,
                 maximum_item_count=source_page_query.maximum_item_count,
             )
             source_asset_identifiers = [asset_source_record.source_asset_id for asset_source_record in source_record_page.page_item_records]
@@ -420,9 +444,7 @@ class AssetLibraryService:
                         source_position_index=asset_source_record.asset_source_position,
                         source_asset_id=asset_source_record.source_asset_id,
                         source_display_name=(
-                            current_source_asset.media_asset_name
-                            if current_source_asset is not None
-                            else stored_source_summary["name"]
+                            current_source_asset.media_asset_name if current_source_asset is not None else stored_source_summary["name"]
                         ),
                         source_media_type=(
                             current_source_asset.asset_media_type
@@ -460,9 +482,9 @@ class AssetLibraryService:
                 total_source_count=source_record_page.matched_record_count,
                 next_page_cursor=self.asset_token_manager.encode_scoped_cursor(
                     "sources",
-                    AssetFilterInput(),
+                    source_cursor_filters,
                     source_record_page.next_page_cursor,
-                    (managed_asset_record.media_asset_id,),
+                    source_cursor_scope,
                 ),
             )
 
@@ -483,9 +505,7 @@ class AssetLibraryService:
                 database_read_session,
                 asset_statistics_query,
                 statistics_group_kind=(
-                    None
-                    if asset_statistics_query.statistics_grouping_kind is MISSING
-                    else asset_statistics_query.statistics_grouping_kind
+                    None if asset_statistics_query.statistics_grouping_kind is MISSING else asset_statistics_query.statistics_grouping_kind
                 ),
             )
             filter_device_identifiers = [
@@ -495,9 +515,7 @@ class AssetLibraryService:
             ]
             filter_devices_by_identifier = get_devices_by_ids(database_read_session, filter_device_identifiers)
             return AssetStatisticsResponse(
-                statistics_totals_record=AssetStatisticsTotalsRecord(
-                    **_project_statistics_values(calculated_statistics_totals)
-                ),
+                statistics_totals_record=AssetStatisticsTotalsRecord(**_project_statistics_values(calculated_statistics_totals)),
                 statistics_group_records=[
                     FrameRoleStatisticsRecord(
                         **_project_statistics_values(statistics_group_row),
@@ -539,46 +557,26 @@ class AssetLibraryService:
         prepared_rename_transaction: AssetRenameTransaction | None = None
         try:
             with self.database_transaction_manager.open_write_transaction() as database_write_transaction:
-                managed_asset_record = get_asset_record(database_write_transaction.database_write_session, target_asset_id)
-                if managed_asset_record is None:
-                    raise _create_asset_not_found_error()
-                if managed_asset_record.asset_row_version != asset_patch_payload.expected_asset_version:
-                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
+                managed_asset_record = load_versioned_asset(
+                    database_write_transaction.database_write_session, target_asset_id, asset_patch_payload.expected_asset_version
+                )
                 database_write_transaction.write_receipt_reference = {"resource_id": managed_asset_record.media_asset_id}
                 if asset_patch_payload.asset_role_kind is not MISSING and not is_master_role_allowed(
                     managed_asset_record.asset_media_type,
                     asset_patch_payload.asset_role_kind,
                 ):
-                    raise AstroPhotoError(
-                        ApplicationErrorCode.INVALID_REQUEST, public_error_details={"reason": "master_image_only"}
-                    )
-                previous_equipment_tuple = (
-                    managed_asset_record.media_asset_camera_id,
-                    managed_asset_record.primary_optics_id,
-                    managed_asset_record.media_asset_filter_id,
-                    managed_asset_record.equipment_setup_id,
-                )
-                changed_field_names = asset_patch_payload.model_fields_set - {
-                    "expected_asset_version",
-                    "equipment_association_basis",
-                    "is_historical_capture",
-                }
+                    raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, public_error_details={"reason": "master_image_only"})
                 if (
                     asset_patch_payload.asset_display_name is not MISSING
                     and asset_patch_payload.asset_display_name != managed_asset_record.media_asset_name
                 ):
-                    conflicting_asset_identifier = database_write_transaction.database_write_session.scalar(
-                        select(MediaAssetRecord.media_asset_id)
-                        .where(
-                            MediaAssetRecord.asset_media_type == managed_asset_record.asset_media_type,
-                            MediaAssetRecord.asset_name_key == normalize_search_name_key(
-                                asset_patch_payload.asset_display_name
-                            ),
-                            MediaAssetRecord.media_asset_id != managed_asset_record.media_asset_id,
-                        )
-                        .limit(1)
-                    )
-                    if conflicting_asset_identifier is not None:
+                    requested_name_key = normalize_search_name_key(asset_patch_payload.asset_display_name)
+                    if is_asset_name_registered(
+                        database_write_transaction.database_write_session,
+                        managed_asset_record.asset_media_type,
+                        requested_name_key,
+                        excluded_asset_id=managed_asset_record.media_asset_id,
+                    ):
                         raise AstroPhotoError(
                             ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "asset_name_conflict"}
                         )
@@ -591,9 +589,7 @@ class AssetLibraryService:
                     )
                     prepared_rename_transaction.move_asset_directory(database_write_transaction.database_write_session)
                     managed_asset_record.media_asset_name = asset_patch_payload.asset_display_name
-                    managed_asset_record.asset_name_key = normalize_search_name_key(
-                        asset_patch_payload.asset_display_name
-                    )
+                    managed_asset_record.asset_name_key = requested_name_key
                 for patch_field_name, asset_attribute_name in [
                     ("asset_notes_text", "media_asset_notes"),
                     ("asset_frame_type", "asset_frame_type"),
@@ -609,18 +605,7 @@ class AssetLibraryService:
                         )
                 capture_field_patch = asset_patch_payload.capture_metadata_fields
                 if capture_field_patch is not MISSING:
-                    for asset_attribute_name, capture_field_name in (
-                        ("media_asset_target", "capture_target_name"),
-                        ("captured_at_utc", "captured_at_timestamp"),
-                        ("asset_exposure_seconds", "exposure_duration_seconds"),
-                        ("media_asset_gain", "sensor_gain_value"),
-                        ("media_asset_offset", "sensor_offset_value"),
-                        ("media_asset_iso", "sensitivity_iso_value"),
-                        ("sensor_temperature_celsius", "sensor_temperature_celsius"),
-                        ("sensor_binning_factor", "pixel_binning_factor"),
-                        ("focal_length_mm", "focal_length_millimeters"),
-                        ("lens_aperture_number", "relative_aperture_number"),
-                    ):
+                    for asset_attribute_name, capture_field_name in CAPTURE_FIELD_BINDINGS:
                         captured_field_value = getattr(capture_field_patch, capture_field_name)
                         if captured_field_value is not MISSING:
                             setattr(
@@ -631,41 +616,27 @@ class AssetLibraryService:
                 has_persistent_field_changes = database_write_transaction.database_write_session.is_modified(
                     managed_asset_record, include_collections=False
                 )
-                has_equipment_field_change = bool(
-                    changed_field_names.intersection(
-                        {
-                            "camera_profile_identifier",
-                            "primary_optics_id",
-                            "filter_profile_identifier",
-                            "equipment_setup_id",
-                        }
-                    )
-                )
-                if has_equipment_field_change:
-                    apply_equipment_change(
+                # The validated patch requires a basis exactly when equipment fields are present.
+                has_equipment_changed = False
+                if asset_patch_payload.equipment_association_basis is not MISSING:
+                    has_equipment_changed = apply_equipment_change(
                         database_write_transaction.database_write_session,
                         managed_asset_record,
                         asset_patch_payload,
                     )
-                current_equipment_tuple = (
-                    managed_asset_record.media_asset_camera_id,
-                    managed_asset_record.primary_optics_id,
-                    managed_asset_record.media_asset_filter_id,
-                    managed_asset_record.equipment_setup_id,
-                )
-                if not has_persistent_field_changes and current_equipment_tuple == previous_equipment_tuple:
+                if not has_persistent_field_changes and not has_equipment_changed:
                     return _project_asset_detail(
                         database_write_transaction.database_write_session,
                         managed_asset_record,
                     )
                 managed_asset_record.asset_row_version += 1
                 database_write_transaction.database_write_session.flush()
-                detail_projection_result = _project_asset_detail(
+                updated_asset_detail = _project_asset_detail(
                     database_write_transaction.database_write_session,
                     managed_asset_record,
                 )
                 database_write_transaction.register_change_scope(DatabaseChangeScope.LIBRARY)
-                if current_equipment_tuple != previous_equipment_tuple:
+                if has_equipment_changed:
                     database_write_transaction.register_change_scope(DatabaseChangeScope.EQUIPMENT)
         except BaseException as original_write_error:
             if prepared_rename_transaction is not None:
@@ -683,7 +654,7 @@ class AssetLibraryService:
         if prepared_rename_transaction is not None:
             prepared_rename_transaction.finish_committed_rename()
         return CommittedWriteReceipt(
-            detail_projection_result,
+            updated_asset_detail,
             database_write_transaction.write_receipt_reference,
         )
 
@@ -707,15 +678,11 @@ class AssetLibraryService:
             AstroPhotoError: If the parent or file is missing, stale, or not a sequence.
         """
         with self.database_transaction_manager.open_write_transaction() as database_write_transaction:
-            managed_asset_record = get_asset_record(database_write_transaction.database_write_session, target_asset_id)
-            if managed_asset_record is None:
-                raise _create_asset_not_found_error()
-            if managed_asset_record.asset_row_version != frame_patch_payload.expected_asset_version:
-                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
+            managed_asset_record = load_versioned_asset(
+                database_write_transaction.database_write_session, target_asset_id, frame_patch_payload.expected_asset_version
+            )
             if managed_asset_record.asset_media_type != "sequence":
-                raise AstroPhotoError(
-                    ApplicationErrorCode.INVALID_REQUEST, public_error_details={"reason": "sequence_required"}
-                )
+                raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, public_error_details={"reason": "sequence_required"})
             managed_file_record = get_asset_file(
                 database_write_transaction.database_write_session,
                 target_asset_id,
@@ -723,17 +690,13 @@ class AssetLibraryService:
             )
             if managed_file_record is None:
                 raise _create_asset_not_found_error()
-            has_exclusion_changed = (
-                managed_file_record.is_file_excluded != frame_patch_payload.is_frame_excluded
-            )
+            has_exclusion_changed = managed_file_record.is_file_excluded != frame_patch_payload.is_frame_excluded
             if has_exclusion_changed:
                 database_write_transaction.write_receipt_reference = {"resource_id": target_asset_id}
                 managed_file_record.is_file_excluded = frame_patch_payload.is_frame_excluded
                 managed_asset_record.asset_row_version += 1
                 database_write_transaction.database_write_session.flush()
             frame_change_result = _project_frame_change(
-                target_asset_id,
-                target_file_id,
                 managed_asset_record,
                 managed_file_record,
                 _calculate_excluded_file_count(

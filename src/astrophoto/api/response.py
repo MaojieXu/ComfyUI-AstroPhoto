@@ -54,11 +54,11 @@ def encode_json_result(
             raise ValueError("Expected a success status")
         if response_status_code == 204:
             return response_status_code, b""
-        encoded_json_payload = {
+        response_field_mapping = {
             **public_serialized_fields,
             "request_id": request_correlation_id,
         }
-        return response_status_code, json.dumps(encoded_json_payload, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode(
+        return response_status_code, json.dumps(response_field_mapping, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode(
             "utf-8"
         )
     except Exception as serialization_failure_error:

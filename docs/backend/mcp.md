@@ -125,7 +125,7 @@ names 省略或 null 表示摘要。空列表、重复名、空白名或未指�
 
 [MCP 适配](../../src/astrophoto/mcp/references.py)将预检 preview_id、目录授权 destination、确认 confirmation 和 next_cursor 映射为最多八位的随机整数。翻页把 next_cursor 原样传给 after，保持原查询条件。HTTP 使用原凭据。两端各自预检和翻页，服务继续校验原签名、有效期、权限和版本。删除或修复仍需用户确认具体范围。
 
-引用随目录实例保存在内存中，容量见 [MCP 配置](../../src/astrophoto/core/constants.py)。按库和用途区分，有会话的连接还绑定 MCP 会话。无会话 HTTP 客户端共享本地监听器的引用空间。重启、切换会话、淘汰后可能返回 INVALID_REQUEST / invalid_reference，需重新查询或授权。编号仅用于定位。
+引用随目录实例保存在内存中，容量见[短编号注册表](../../src/astrophoto/mcp/references.py)的 `MAX_MCP_REFERENCES`。按库和用途区分，有会话的连接还绑定 MCP 会话。无会话 HTTP 客户端共享本地监听器的引用空间。重启、切换会话、淘汰后可能返回 INVALID_REQUEST / invalid_reference，需重新查询或授权。编号仅用于定位。
 
 导入提交自动生成幂等键。其他要求 idempotency_key 的操作沿用调用者为本次动作选定的简短唯一键，重试或核账时复用。错误 request_id 仅供日志定位。提交结果未知时先通过原预检、操作编号或原键核账。原预检编号失效时查询原库操作列表和回执，无法确认时报告未知，禁止自动重放。
 
@@ -217,7 +217,7 @@ PublicOperationDefinition(
 
 ## 指南与活动
 
-[服务端](../../src/astrophoto/mcp/server.py)加载[管理指南](../../src/astrophoto/mcp/skills/astrophoto-management/SKILL.md)与[素材指南](../../src/astrophoto/mcp/skills/assets/SKILL.md)，并校验指南名称与正文，其中素材指南正文必须非空。指南缺失或损坏时报告 GUIDE_INVALID，HTTP 保持可用。支持的现代客户端显式启用 SkillsClientExtension 后验证 skills/list 和两个资源 `skill://astrophoto-management/SKILL.md`、`skill://astrophoto-assets/SKILL.md`。经典握手可通过指南和资源读取验证。默认协商的现代协议不一定提供 ping，优先验证工具发现和只读调用。
+[服务端](../../src/astrophoto/mcp/server.py)加载[管理指南](../../src/astrophoto/mcp/skills/astrophoto-management/SKILL.md)、[素材指南](../../src/astrophoto/mcp/skills/assets/SKILL.md)和[节点调参指南](../../src/astrophoto/mcp/skills/node-tuning/SKILL.md)。每份指南的名称必须匹配，正文必须非空。指南缺失或损坏时报告 GUIDE_INVALID，HTTP 保持可用。支持的现代客户端显式启用 SkillsClientExtension 后验证 skills/list 和三个资源 `skill://astrophoto-management/SKILL.md`、`skill://astrophoto-assets/SKILL.md`、`skill://astrophoto-node-tuning/SKILL.md`。经典握手可通过指南和资源读取验证。默认协商的现代协议不一定提供 ping，优先验证工具发现和只读调用。
 
 [ClientActivityRegistry](../../src/astrophoto/mcp/activity.py) 在工具调用开始和结束时按客户端声明名称更新内存记录及并发计数。短调用完成后仍可见，active 表示还有调用在途。同名合并只用于展示，不是授权或在线证明。关闭时清空，活动事件提示工作台按运行身份重读详情。字段、上限和过期规则见[最近活动契约](../api/README.md#新版-mcp-最近活动)。
 

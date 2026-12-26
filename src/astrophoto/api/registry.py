@@ -60,15 +60,11 @@ def build_http_routes[T](
     advertised_capability_names = selected_route_groups
     if {"assets", "asset_import", "tasks"}.issubset(selected_route_groups):
         advertised_capability_names += ("asset_append", "asset_library_copy")
-    settings_http_routes = (
-        build_environment_routes(bound_application_instance.environment_settings_service)
-        if bound_application_instance.environment_settings_service
-        else []
-    )
-    if bound_application_instance.environment_settings_service:
-        settings_http_routes.extend(
-            build_software_routes(bound_application_instance.software_registry_service)
-        )
+    settings_http_routes: list[HttpRouteDefinition] = []
+    environment_settings_service = bound_application_instance.environment_settings_service
+    if environment_settings_service:
+        settings_http_routes.extend(build_environment_routes(environment_settings_service))
+        settings_http_routes.extend(build_software_routes(bound_application_instance.software_registry_service))
     workflow_http_routes = (
         build_workflow_routes(bound_application_instance.workflow_router_service)
         if bound_application_instance.workflow_router_service

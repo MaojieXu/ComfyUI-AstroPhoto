@@ -1,4 +1,4 @@
-"""Match an Asset to outstanding work, independently of operation list pagination."""
+"""Match an asset to outstanding work independently of operation list pagination."""
 
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -20,26 +20,26 @@ def is_asset_operation_active(
         ignored_operation_id: Optional operation omitted from the result.
 
     Returns:
-        Whether an uncompleted, cleanup-pending, or unconfirmed operation remains.
+        Whether queued or running work references the asset, or a non-export
+        operation still needs cleanup or confirmation.
     """
-    operation_item_model = MediaOperationItemRecord
-    has_referenced_operation = (
-        select(operation_item_model.media_operation_id)
+    asset_item_reference_exists = (
+        select(MediaOperationItemRecord.media_operation_id)
         .where(
-            operation_item_model.media_operation_id == MediaOperationRecord.media_operation_id,
+            MediaOperationItemRecord.media_operation_id == MediaOperationRecord.media_operation_id,
             or_(
-                operation_item_model.media_asset_id == target_asset_id,
-                operation_item_model.media_operation_item_intent["source_asset_id"].as_integer() == target_asset_id,
+                MediaOperationItemRecord.media_asset_id == target_asset_id,
+                MediaOperationItemRecord.media_operation_item_intent["source_asset_id"].as_integer() == target_asset_id,
             ),
         )
         .exists()
     )
     candidate_operation_query = select(MediaOperationRecord.media_operation_id).where(
-        or_(MediaOperationRecord.target_asset_id == target_asset_id, has_referenced_operation),
+        or_(MediaOperationRecord.target_asset_id == target_asset_id, asset_item_reference_exists),
         or_(
-            MediaOperationRecord.is_cleanup_pending & (MediaOperationRecord.media_operation_kind != "export"),
             MediaOperationRecord.media_operation_status.in_(("queued", "running")),
-            (MediaOperationRecord.media_operation_status == "unconfirmed") & (MediaOperationRecord.media_operation_kind != "export"),
+            (MediaOperationRecord.media_operation_kind != "export")
+            & or_(MediaOperationRecord.is_cleanup_pending, MediaOperationRecord.media_operation_status == "unconfirmed"),
         ),
     )
     if ignored_operation_id is not None:

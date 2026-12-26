@@ -1,18 +1,62 @@
-"""Provide isolated equipment records and business query observation helpers."""
+"""Provide shared query and isolated write catalogs for equipment repositories."""
 
 import pytest
-from sqlalchemy import event
+from tests.support.postgres import open_query_manager
 
+from astrophoto.database import DatabaseTransactionManager
 from astrophoto.database.models import EquipmentProfileRecord, EquipmentSetupLinkRecord, EquipmentSetupRecord
 from astrophoto.domain.equipment import normalize_search_name_key
 
 
 @pytest.fixture
 def equipment_catalog_records(isolated_transaction_manager):
-    """Seed stable device, setup, and membership records for repository tests.
+    """Seed a private catalog for tests that open write transactions.
 
     Args:
         isolated_transaction_manager: Isolated database manager used to seed records.
+
+    Returns:
+        A mapping from seeded profile names to assigned identifiers.
+    """
+    return _create_equipment_catalog(isolated_transaction_manager)
+
+
+@pytest.fixture(scope="session")
+def equipment_query_database(open_query_database):
+    """Populate one catalog for read-only equipment queries.
+
+    Args:
+        open_query_database: Factory for a disposable application database.
+
+    Yields:
+        The database endpoint and the seeded equipment identifiers by name.
+    """
+    with open_query_database() as application_database_endpoint:
+        with open_query_manager(application_database_endpoint) as catalog_seed_manager:
+            equipment_identifiers_by_name = _create_equipment_catalog(catalog_seed_manager)
+        yield application_database_endpoint, equipment_identifiers_by_name
+
+
+@pytest.fixture
+def equipment_query_catalog(equipment_query_database):
+    """Open a fresh transaction manager for one catalog query test.
+
+    Args:
+        equipment_query_database: Shared endpoint and seeded profile identifiers.
+
+    Yields:
+        A per-test manager and a private copy of the identifier mapping.
+    """
+    application_database_endpoint, equipment_identifiers_by_name = equipment_query_database
+    with open_query_manager(application_database_endpoint) as equipment_query_manager:
+        yield equipment_query_manager, equipment_identifiers_by_name.copy()
+
+
+def _create_equipment_catalog(catalog_transaction_manager: DatabaseTransactionManager) -> dict[str, int]:
+    """Seed stable device, setup, and membership records for repository tests.
+
+    Args:
+        catalog_transaction_manager: Manager for the empty equipment catalog.
 
     Returns:
         A mapping from seeded profile names to assigned identifiers.
@@ -33,8 +77,8 @@ def equipment_catalog_records(isolated_transaction_manager):
         seeded_profile_entry[0]: seeded_numeric_identifier
         for seeded_numeric_identifier, seeded_profile_entry in enumerate(seeded_device_entries + seeded_setup_entries, 1)
     }
-    shared_creation_timestamp = "2026-12-18T10:00:00.000000Z"
-    with isolated_transaction_manager.open_write_transaction() as database_write_transaction:
+    shared_creation_timestamp_utc = "2026-12-18T10:00:00.000000Z"
+    with catalog_transaction_manager.open_write_transaction() as database_write_transaction:
         for (
             seeded_device_name,
             seeded_equipment_type,
@@ -49,7 +93,7 @@ def equipment_catalog_records(isolated_transaction_manager):
                     equipment_profile_product_name=seeded_product_name,
                     equipment_profile_equipment_type=seeded_equipment_type,
                     equipment_profile_status=seeded_profile_status,
-                    created_at_utc=shared_creation_timestamp,
+                    created_at_utc=shared_creation_timestamp_utc,
                     equipment_profile_notes="private note",
                 )
             )
@@ -60,7 +104,7 @@ def equipment_catalog_records(isolated_transaction_manager):
                     equipment_profile_name=seeded_setup_name,
                     equipment_name_key=normalize_search_name_key(seeded_setup_name),
                     equipment_profile_status=seeded_setup_status,
-                    created_at_utc=shared_creation_timestamp,
+                    created_at_utc=shared_creation_timestamp_utc,
                     equipment_profile_notes="private note",
                 )
             )
@@ -92,46 +136,3 @@ def equipment_catalog_records(isolated_transaction_manager):
                 )
                 role_position_counts[seeded_member_role] = current_member_position + 1
     return equipment_identifiers_by_name
-
-
-@pytest.fixture
-def business_read_observations():
-    """Observe only business SELECTs on the current connection, after identity verification."""
-
-    def record_business_reads(observed_database_session):
-        """Return statements captured for one business database session.
-
-        Args:
-            observed_database_session: Session whose business SELECTs are observed.
-
-        Returns:
-            The list that receives subsequent SELECT statement text.
-        """
-        observed_database_connection = observed_database_session.connection()
-        observed_select_statements: list[str] = []
-
-        @event.listens_for(observed_database_connection, "before_cursor_execute")
-        def record_select_statement(
-            event_database_connection,
-            database_query_cursor,
-            executed_sql_statement,
-            bound_query_parameters,
-            statement_execution_context,
-            is_batch_execution,
-        ):
-            """Record one SELECT statement issued on the observed connection.
-
-            Args:
-                event_database_connection: Database connection emitting the event.
-                database_query_cursor: Driver cursor used for the statement.
-                executed_sql_statement: SQL text about to execute.
-                bound_query_parameters: Parameters bound to the statement.
-                statement_execution_context: SQLAlchemy statement execution context.
-                is_batch_execution: Whether the driver is executing a parameter batch.
-            """
-            if executed_sql_statement.lstrip().upper().startswith("SELECT"):
-                observed_select_statements.append(executed_sql_statement)
-
-        return observed_select_statements
-
-    return record_business_reads

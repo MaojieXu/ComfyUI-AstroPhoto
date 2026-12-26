@@ -58,18 +58,18 @@ async def inspect_host_lifecycle(benchmark_mode_name, project_root_path):
         and isolated_application_instance.library_storage_manager.library_lifecycle_status
         == "ready"
     )
-    assert not any(descriptive_name_text.split(".", 1)[0] == "astrophoto_old" for descriptive_name_text in sys.modules)
-    host_instance_record = isolated_application_instance.library_storage_manager.library_instance_identifier
+    assert not any(loaded_module_name.split(".", 1)[0] == "astrophoto_old" for loaded_module_name in sys.modules)
+    library_instance_identifier = isolated_application_instance.library_storage_manager.library_instance_identifier
     if benchmark_mode_name in WINDOW_HOST_SCENARIOS or benchmark_mode_name in MANAGED_HOST_PORT_MAPPING or benchmark_mode_name == "listener":
         import folder_paths
         import nodes
 
-        host_custom_record = project_root_path.parent / "host/custom_nodes"
-        assert [Path(host_parameter_record) for host_parameter_record in folder_paths.get_folder_paths("custom_nodes")] == [host_custom_record]
-        loaded_module_paths = [Path(host_parameter_record) for host_parameter_record in nodes.LOADED_MODULE_DIRS.values() if Path(host_parameter_record).is_relative_to(host_custom_record)]
-        assert loaded_module_paths == [host_custom_record / "isolated"]
+        custom_nodes_directory = project_root_path.parent / "host/custom_nodes"
+        assert [Path(custom_nodes_path) for custom_nodes_path in folder_paths.get_folder_paths("custom_nodes")] == [custom_nodes_directory]
+        loaded_module_paths = [Path(loaded_module_directory) for loaded_module_directory in nodes.LOADED_MODULE_DIRS.values() if Path(loaded_module_directory).is_relative_to(custom_nodes_directory)]
+        assert loaded_module_paths == [custom_nodes_directory / "isolated"]
         if benchmark_mode_name == "joint":
-            assert Path(nodes.EXTENSION_WEB_DIRS["isolated"]) == host_custom_record / "isolated/web"
+            assert Path(nodes.EXTENSION_WEB_DIRS["isolated"]) == custom_nodes_directory / "isolated/web"
         if benchmark_mode_name in PROBE_HOST_SCENARIOS or benchmark_mode_name in MANAGED_HOST_PORT_MAPPING:
             async with asyncio.timeout(15):
                 while (
@@ -77,35 +77,34 @@ async def inspect_host_lifecycle(benchmark_mode_name, project_root_path):
                     == "starting"
                 ):
                     await asyncio.sleep(0.05)
-            host_port_record = MANAGED_HOST_PORT_MAPPING[benchmark_mode_name][1] if benchmark_mode_name in MANAGED_HOST_PORT_MAPPING else MCP_LISTENER_PORT
+            expected_mcp_port = MANAGED_HOST_PORT_MAPPING[benchmark_mode_name][1] if benchmark_mode_name in MANAGED_HOST_PORT_MAPPING else MCP_LISTENER_PORT
             assert (
                 isolated_application_instance.mcp_listener_controller.read_listener_details().listener_service_url
-                == f"http://127.0.0.1:{host_port_record}/mcp"
+                == f"http://127.0.0.1:{expected_mcp_port}/mcp"
             )
         if benchmark_mode_name not in PROBE_HOST_SCENARIOS and benchmark_mode_name not in PAIRED_HOST_PORT_MAPPING:
             assert "tests.support.probe" not in sys.modules
-        return {"runtime": isolated_application_instance.application_runtime_context.application_runtime_identifier, "instance": host_instance_record, "loaded": [str(host_parameter_record) for host_parameter_record in loaded_module_paths], "root": str(project_root_path)}
-    with isolated_application_instance.library_storage_manager.acquire_library_service_binding() as host_binding_record:
-        host_before_record = await asyncio.to_thread(host_binding_record.active_library_services.read_probe_record)
-    operation_result_record = {"runtime": isolated_application_instance.application_runtime_context.application_runtime_identifier, "instance": host_instance_record, "before": host_before_record.model_dump(by_alias=True)}
+        return {"runtime": isolated_application_instance.application_runtime_context.application_runtime_identifier, "instance": library_instance_identifier, "loaded": [str(loaded_module_path) for loaded_module_path in loaded_module_paths], "root": str(project_root_path)}
+    with isolated_application_instance.library_storage_manager.acquire_library_service_binding() as initial_library_binding:
+        initial_probe_record = await asyncio.to_thread(initial_library_binding.active_library_services.read_probe_record)
+    operation_result_record = {"runtime": isolated_application_instance.application_runtime_context.application_runtime_identifier, "instance": library_instance_identifier, "before": initial_probe_record.model_dump(by_alias=True)}
     if benchmark_mode_name == "controlled":
-        host_entered_record, host_release_record = threading.Event(), threading.Event()
+        commit_paused_event, commit_release_event = threading.Event(), threading.Event()
 
-        def wait_process_pause():
-            """Wait process pause.
-            """
-            host_entered_record.set()
-            assert host_release_record.wait(10)
+        def wait_for_commit_release():
+            """Pause the probe commit until the shutdown check releases it."""
+            commit_paused_event.set()
+            assert commit_release_event.wait(10)
 
         def write_probe_request():
             """Write a controlled probe value during application shutdown."""
             with isolated_application_instance.library_storage_manager.acquire_library_service_binding() as active_storage_binding:
-                assert active_storage_binding.library_instance_identifier == host_instance_record
-                return active_storage_binding.active_library_services.update_probe_record("controlled", host_before_record.probe_record_row_version, before_commit_callback=wait_process_pause)
+                assert active_storage_binding.library_instance_identifier == library_instance_identifier
+                return active_storage_binding.active_library_services.update_probe_record("controlled", initial_probe_record.probe_record_row_version, before_commit_callback=wait_for_commit_release)
 
         host_writing_task = asyncio.create_task(asyncio.to_thread(write_probe_request))
         try:
-            assert await asyncio.to_thread(host_entered_record.wait, 5)
+            assert await asyncio.to_thread(commit_paused_event.wait, 5)
             host_closing_task = asyncio.create_task(isolated_application_instance.close_application_lifecycle())
             await asyncio.sleep(0)
             assert isolated_application_instance.library_storage_manager.library_lifecycle_status == "closing" and not host_closing_task.done()
@@ -116,15 +115,15 @@ async def inspect_host_lifecycle(benchmark_mode_name, project_root_path):
                 assert handled_exception_value.application_error_code == ApplicationErrorCode.STORAGE_NOT_OPEN
             operation_result_record["blocked_until_release"] = True
         finally:
-            host_release_record.set()
+            commit_release_event.set()
         operation_result_record["commit"] = (await host_writing_task).model_dump(by_alias=True)
         await host_closing_task
         assert isolated_application_instance.library_storage_manager.library_lifecycle_status == "closed"
         with FileLock(project_root_path.with_name(".astrophoto.lock"), timeout=0):
             operation_result_record["lock_reacquired_in_process"] = True
     elif benchmark_mode_name == "native":
-        with isolated_application_instance.library_storage_manager.acquire_library_service_binding() as host_current_record:
-            operation_result_record["commit"] = (await asyncio.to_thread(host_current_record.active_library_services.update_probe_record, "native", 2)).model_dump(by_alias=True)
+        with isolated_application_instance.library_storage_manager.acquire_library_service_binding() as current_library_binding:
+            operation_result_record["commit"] = (await asyncio.to_thread(current_library_binding.active_library_services.update_probe_record, "native", 2)).model_dump(by_alias=True)
     return operation_result_record
 
 
@@ -146,32 +145,32 @@ def inspect_status_window(project_root_path, status_window_evidence, benchmark_m
     is_status_window_probe = benchmark_mode_name in PROBE_HOST_SCENARIOS
     status_window_seconds = 0 if benchmark_mode_name == "status" else 600
     try:
-        with open_postgres_connection(project_root_path) as postgres_connection_recorded_object:
-            status_window_identity = postgres_connection_recorded_object.execute("SELECT library_instance_id FROM storage_identity WHERE library_identity_id=1").fetchone()[0]
+        with open_postgres_connection(project_root_path) as library_postgres_connection:
+            status_window_identity = library_postgres_connection.execute("SELECT library_instance_id FROM storage_identity WHERE library_identity_id=1").fetchone()[0]
         status_window_manifest = json.loads((project_root_path / "database/identity.json").read_text(encoding="utf-8"))
         assert status_window_identity == status_window_manifest["instance_id"] == status_window_evidence["instance"]
-        postgres_connection_object = http.client.HTTPConnection(*HTTP_LISTENER_ADDRESS, timeout=5)
+        host_http_connection = http.client.HTTPConnection(*HTTP_LISTENER_ADDRESS, timeout=5)
         try:
-            postgres_connection_object.request("GET", "/api/astrophoto/v1/status", headers={"X-AstroPhoto-Local": "1"})
-            http_response_payload = postgres_connection_object.getresponse()
+            host_http_connection.request("GET", "/api/astrophoto/v1/status", headers={"X-AstroPhoto-Local": "1"})
+            http_response_payload = host_http_connection.getresponse()
             serialized_payload_data = json.loads(http_response_payload.read())
             assert http_response_payload.status == 200 and serialized_payload_data["request_id"] == http_response_payload.getheader("X-Request-ID")
         finally:
-            postgres_connection_object.close()
+            host_http_connection.close()
         assert serialized_payload_data["status"] == "ready" and serialized_payload_data["runtime_id"] == status_window_evidence["runtime"]
         assert serialized_payload_data["storage"] == {"status": "ready", "instance_id": status_window_identity}
         assert serialized_payload_data["mcp"] == {"status": "running" if is_status_window_probe else "stopped"}
         assert serialized_payload_data["capabilities"] == ({} if is_status_window_probe else {lookup_key_name: {"available": True} for lookup_key_name in ("equipment", "equipment_setups")})
         if is_status_window_probe:
             status_window_headers = {"X-AstroPhoto-Local": "1", "X-AstroPhoto-Runtime-ID": serialized_payload_data["runtime_id"], "X-AstroPhoto-Instance-ID": status_window_identity}
-            postgres_connection_object = http.client.HTTPConnection(*HTTP_LISTENER_ADDRESS, timeout=5)
+            host_http_connection = http.client.HTTPConnection(*HTTP_LISTENER_ADDRESS, timeout=5)
             try:
-                postgres_connection_object.request("GET", "/api/astrophoto/v1/test/probe", headers=status_window_headers)
-                http_response_payload = postgres_connection_object.getresponse()
+                host_http_connection.request("GET", "/api/astrophoto/v1/test/probe", headers=status_window_headers)
+                http_response_payload = host_http_connection.getresponse()
                 persisted_probe_record = json.loads(http_response_payload.read())
                 assert http_response_payload.status == 200 and persisted_probe_record["value"] == "before" and persisted_probe_record["row_version"] == 1
             finally:
-                postgres_connection_object.close()
+                host_http_connection.close()
             status_window_evidence.update(mcp_url=MCP_LISTENER_URL, initial=persisted_probe_record)
         status_window_evidence.update(
             origin=f"http://{HTTP_LISTENER_ADDRESS[0]}:{HTTP_LISTENER_ADDRESS[1]}", database_id=status_window_identity, manifest_id=status_window_manifest["instance_id"], response=serialized_payload_data
@@ -208,29 +207,29 @@ def verify_listener_lifecycle(declared_listener_blocker, declared_listener_evide
     loopback_server_instance = PromptServer.instance
     isolated_application_instance = loopback_server_instance.app[_HOST_APPLICATION_KEY]
 
-    def send_listener_request(artifact_file_path, is_declared_retry_record=False):
+    def send_listener_request(listener_request_path, should_retry_listener=False):
         """Send one request to the isolated listener control endpoint.
 
         Args:
-            artifact_file_path: Listener control path appended to the HTTP API prefix.
-            is_declared_retry_record: Whether to POST an empty body for listener retry.
+            listener_request_path: Listener control path appended to the HTTP API prefix.
+            should_retry_listener: Whether to POST an empty JSON object for listener retry.
 
         Returns:
             Decoded JSON response from the listener control route.
         """
-        postgres_connection_object = http.client.HTTPConnection(*HTTP_LISTENER_ADDRESS, timeout=20)
+        host_http_connection = http.client.HTTPConnection(*HTTP_LISTENER_ADDRESS, timeout=20)
         listener_request_headers = {"X-AstroPhoto-Local": "1"}
-        if artifact_file_path != "/status":
+        if listener_request_path != "/status":
             listener_request_headers["X-AstroPhoto-Runtime-ID"] = declared_listener_evidence["runtime"]
-        if is_declared_retry_record:
+        if should_retry_listener:
             listener_request_headers.update({"Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"})
         try:
-            postgres_connection_object.request("POST" if is_declared_retry_record else "GET", "/api/astrophoto/v1" + artifact_file_path, body=b"{}" if is_declared_retry_record else None, headers=listener_request_headers)
-            http_response_payload = postgres_connection_object.getresponse()
+            host_http_connection.request("POST" if should_retry_listener else "GET", "/api/astrophoto/v1" + listener_request_path, body=b"{}" if should_retry_listener else None, headers=listener_request_headers)
+            http_response_payload = host_http_connection.getresponse()
             assert http_response_payload.status == 200
             return json.loads(http_response_payload.read())
         finally:
-            postgres_connection_object.close()
+            host_http_connection.close()
 
     async def verify_protocol_discovery(declared_discover_url):
         """Verify public MCP tool, category, guide, and skill discovery.
@@ -245,21 +244,21 @@ def verify_listener_lifecycle(declared_listener_blocker, declared_listener_evide
         from fastmcp.skills import SkillsClientExtension
 
         async with Client(declared_discover_url, extensions=[SkillsClientExtension()]) as protocol_client_session:
-            discover_tools_record = sorted(discover_tool_record.name for discover_tool_record in await protocol_client_session.list_tools())
-            assert discover_tools_record == ["call_tool", "list_category_tools", "list_tool_categories", "usage_guide"]
-            discover_guide_record = await protocol_client_session.call_tool("usage_guide", {})
-            assert "list_tool_categories" in discover_guide_record.content[0].text
-            discover_categories_record = (await protocol_client_session.call_tool("list_tool_categories", {})).structured_content
-            assert [recorded_entry_measurement["name"] for recorded_entry_measurement in discover_categories_record["categories"]] == ["equipment"]
-            discover_uri_record = "skill://astrophoto-management/SKILL.md"
-            assert [discover_skill_record.uri for discover_skill_record in await protocol_client_session.list_skills()] == [discover_uri_record]
-            assert "list_category_tools" in (await protocol_client_session.read_resource(discover_uri_record))[0].text
-            return {"tools": discover_tools_record, "categories": discover_categories_record["categories"], "guide_available": True, "skill_uri": discover_uri_record}
+            discovered_tool_names = sorted(discovered_tool_entry.name for discovered_tool_entry in await protocol_client_session.list_tools())
+            assert discovered_tool_names == ["call_tool", "list_category_tools", "list_tool_categories", "usage_guide"]
+            usage_guide_response = await protocol_client_session.call_tool("usage_guide", {})
+            assert "list_tool_categories" in usage_guide_response.content[0].text
+            tool_categories_payload = (await protocol_client_session.call_tool("list_tool_categories", {})).structured_content
+            assert [tool_category_entry["name"] for tool_category_entry in tool_categories_payload["categories"]] == ["equipment"]
+            management_skill_uri = "skill://astrophoto-management/SKILL.md"
+            assert [discovered_skill_entry.uri for discovered_skill_entry in await protocol_client_session.list_skills()] == [management_skill_uri]
+            assert "list_category_tools" in (await protocol_client_session.read_resource(management_skill_uri))[0].text
+            return {"tools": discovered_tool_names, "categories": tool_categories_payload["categories"], "guide_available": True, "skill_uri": management_skill_uri}
 
     try:
-        is_operation_failure_state = send_listener_request("/status")
+        listener_conflict_status = send_listener_request("/status")
         listener_details_record = send_listener_request("/mcp")
-        assert is_operation_failure_state["mcp"]["reason_code"] == "port_in_use" and is_operation_failure_state["storage"]["status"] == "ready"
+        assert listener_conflict_status["mcp"]["reason_code"] == "port_in_use" and listener_conflict_status["storage"]["status"] == "ready"
         assert listener_details_record["url"] is None and listener_details_record["error"]["code"] == "PORT_IN_USE"
         declared_listener_blocker.close()
         listener_receipt_record = send_listener_request("/mcp/retry", True)
@@ -321,15 +320,15 @@ def run_child_verifier(benchmark_mode_name):
         try:
             for _ in range(140):
                 time.sleep(0.4)
-                postgres_connection_object = http.client.HTTPConnection(*child_address_record, timeout=2)
+                host_http_connection = http.client.HTTPConnection(*child_address_record, timeout=2)
                 try:
-                    postgres_connection_object.request("GET", "/system_stats")
-                    child_evidence_record["http"] = postgres_connection_object.getresponse().status
+                    host_http_connection.request("GET", "/system_stats")
+                    child_evidence_record["http"] = host_http_connection.getresponse().status
                     break
                 except OSError:
                     continue
                 finally:
-                    postgres_connection_object.close()
+                    host_http_connection.close()
             assert child_evidence_record.get("http") == 200
             from server import PromptServer
 
@@ -415,14 +414,14 @@ def verify_host_lifecycle(benchmark_mode_name=None):
     benchmark_run_record = resolve_checked_path(END_TO_END_ARTIFACT_ROOT / f"{benchmark_mode_name or 'a04'}-{uuid4().hex[:10]}")
     print(benchmark_run_record, flush=True)
     benchmark_run_record.mkdir(parents=True)
-    base_reference_record, child_process_environment = prepare_isolated_host_fixture(benchmark_run_record, benchmark_mode_name)
+    host_base_directory, child_process_environment = prepare_isolated_host_fixture(benchmark_run_record, benchmark_mode_name)
     operation_result_records = []
     benchmark_scenario_modes = (benchmark_mode_name,) if benchmark_mode_name else ("controlled", "native", "reopen")
     for benchmark_mode_name in benchmark_scenario_modes:
         with (benchmark_run_record / f"{benchmark_mode_name}.log").open("wb") as host_log_stream:
             subprocess.run(
                 build_lifecycle_child_command(benchmark_mode_name),
-                cwd=base_reference_record,
+                cwd=host_base_directory,
                 env=child_process_environment,
                 stdout=host_log_stream,
                 stderr=subprocess.STDOUT,

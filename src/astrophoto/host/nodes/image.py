@@ -17,7 +17,7 @@ from ...services.nodes.resources import resolve_matrix_source_record
 from ...services.nodes.results import AuthorizedSourceFile, ImageParameterTrialRecord, PublishedResultMetadata
 from ...storage.media.reading import open_verified_source
 from .identifiers import convert_execution_to_cache_node_identifier
-from .views import build_execution_receipt
+from .views import build_execution_receipt, resolve_node_parameter_values
 
 NORMALIZED_IMAGE_DISPLAY_VALUE_BOUNDS = (0.0, 1.0)
 
@@ -99,7 +99,9 @@ def run_native_image_operation(
                 working_parameter_values["source"],
             )
             authorized_source_file = source_file_signature[-1]
-            with open_verified_source(authorized_source_file.path, authorized_source_file.identity) as verified_source_stream:
+            with open_verified_source(
+                authorized_source_file.source_filesystem_path, authorized_source_file.tracked_file_identity
+            ) as verified_source_stream:
                 raw_matrix_pixels = load_image_matrix(verified_source_stream)
             if (
                 resolve_source_signature(
@@ -143,13 +145,7 @@ def run_native_image_operation(
             configured_software_program = bound_application_instance.software_registry_service.get_software_program(
                 node_registration_entry.software_bundle_definition
             )
-            selected_parameter_values_by_identifier = {
-                declared_node_parameter.declared_parameter_identifier: working_parameter_values.get(
-                    declared_node_parameter.declared_parameter_identifier,
-                    declared_node_parameter.default_parameter_value,
-                )
-                for declared_node_parameter in declared_node_definition.declared_parameter_descriptors
-            }
+            selected_parameter_values_by_identifier = resolve_node_parameter_values(node_registration_entry, working_parameter_values)
             if parent_result_reference is not None:
                 image_trial_record = ImageParameterTrialRecord(
                     node_registration_entry,

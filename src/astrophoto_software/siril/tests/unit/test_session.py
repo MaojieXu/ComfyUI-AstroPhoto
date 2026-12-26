@@ -11,11 +11,17 @@ import threading
 import time
 import types
 import uuid
+from functools import partial
 from pathlib import Path
+from unittest.mock import Mock
 
+import numpy
 import pytest
 
-from astrophoto_software.siril.adapter import session
+from astrophoto_software.siril.adapter import image_bridge, session
+
+SIMULATED_OUTPUT_DESCRIPTOR = 30
+SIMULATED_INPUT_DESCRIPTOR = 31
 
 
 class CancelledSessionError(Exception):
@@ -47,10 +53,10 @@ class RecordingPipeBuffer:
             file_open_flags: Operating-system open flags for the pipe endpoint.
 
         Returns:
-            Descriptor 30 for an output pipe and 31 for an input pipe.
+            The simulated descriptor for the requested direction.
         """
         self.recorded_open_calls.append((windows_pipe_name, file_open_flags))
-        return 30 if windows_pipe_name.endswith("-out") else 31
+        return SIMULATED_OUTPUT_DESCRIPTOR if windows_pipe_name.endswith("-out") else SIMULATED_INPUT_DESCRIPTOR
 
     def read_pipe_chunk(
         self, pipe_file_descriptor: int, requested_byte_count: int
@@ -64,7 +70,7 @@ class RecordingPipeBuffer:
         Returns:
             Available response bytes, or empty bytes once the output is closed.
         """
-        assert pipe_file_descriptor == 30
+        assert pipe_file_descriptor == SIMULATED_OUTPUT_DESCRIPTOR
         with self._pipe_state_condition:
             while not self._pending_response_buffer and not self._is_output_closed:
                 self._pipe_state_condition.wait(0.01)
@@ -88,12 +94,12 @@ class RecordingPipeBuffer:
         Returns:
             Number of bytes accepted by the simulated pipe.
         """
-        assert pipe_file_descriptor == 31
+        assert pipe_file_descriptor == SIMULATED_INPUT_DESCRIPTOR
         with self._pipe_state_condition:
-            self.written_pipe_chunks.append(bytes(written_command_bytes))
+            self.written_pipe_chunks.append(written_command_bytes)
         write_response_handler = self.write_response_callback
         if write_response_handler is not None:
-            write_response_handler(bytes(written_command_bytes))
+            write_response_handler(written_command_bytes)
         return len(written_command_bytes)
 
     def append_response_bytes(self, response_payload_bytes: bytes) -> None:
@@ -121,7 +127,7 @@ class RecordingPipeBuffer:
         self.closed_pipe_descriptors.append(pipe_file_descriptor)
 
 
-class RecordingSirilProcessWorker:
+class SimulatedSirilProcessController:
     """Simulate one child Siril process and its subprocess protocol surface."""
 
     def __init__(self, recording_pipe_pair: RecordingPipeBuffer) -> None:
@@ -160,15 +166,15 @@ class RecordingSirilProcessWorker:
         )
 
 
-RecordingSirilProcessWorker.poll = RecordingSirilProcessWorker.check_process_status
-RecordingSirilProcessWorker.kill = RecordingSirilProcessWorker.stop_running_process
-RecordingSirilProcessWorker.wait = RecordingSirilProcessWorker.wait_for_process_exit
+SimulatedSirilProcessController.poll = SimulatedSirilProcessController.check_process_status
+SimulatedSirilProcessController.kill = SimulatedSirilProcessController.stop_running_process
+SimulatedSirilProcessController.wait = SimulatedSirilProcessController.wait_for_process_exit
 
 
 class RecordingWindowsJob:
     """Simulate a Windows job object owning the child Siril process."""
 
-    def __init__(self, recorded_child_process: RecordingSirilProcessWorker) -> None:
+    def __init__(self, recorded_child_process: SimulatedSirilProcessController) -> None:
         """Initialize the simulated job bound to one child process.
 
         Args:
@@ -210,12 +216,11 @@ def _install_recording_pipe(
         Pipe pair, process, recorded Popen calls, recorded jobs, and removed paths.
     """
     recording_pipe_pair = RecordingPipeBuffer(initial_response_bytes)
-    recording_process_worker = RecordingSirilProcessWorker(recording_pipe_pair)
+    siril_process_double = SimulatedSirilProcessController(recording_pipe_pair)
     recorded_popen_calls: list[tuple[list[str], dict[str, object]]] = []
     recorded_windows_jobs: list[RecordingWindowsJob] = []
     removed_workspace_paths: list[Path] = []
     recording_pipe_pair.write_response_callback = write_response_callback
-    original_tempfile_module = tempfile
 
     def record_popen_call(process_command_arguments, **process_keyword_options):
         """Record one subprocess launch request and return the simulated process.
@@ -227,7 +232,7 @@ def _install_recording_pipe(
         recorded_popen_calls.append(
             (list(process_command_arguments), process_keyword_options)
         )
-        return recording_process_worker
+        return siril_process_double
 
     def bind_process_to_windows_job(launched_child_process):
         """Bind the simulated process to a recording Windows job when enabled.
@@ -238,25 +243,6 @@ def _install_recording_pipe(
         recording_windows_job = RecordingWindowsJob(launched_child_process)
         recorded_windows_jobs.append(recording_windows_job)
         return recording_windows_job if should_use_windows_job else None
-
-    def connect_to_siril_pipe(
-        windows_pipe_name, file_open_flags, **connection_keyword_options
-    ):
-        """Poll cancellation and return the simulated descriptor for one pipe.
-
-        Args:
-            windows_pipe_name: Named pipe path passed by the session.
-            file_open_flags: Operating-system open flags for the pipe endpoint.
-            connection_keyword_options: Connection keyword options supplied by the session.
-        """
-        cancellation_check_callback = connection_keyword_options[
-            "cancellation_check_callback"
-        ]
-        assert callable(cancellation_check_callback)
-        cancellation_check_callback()
-        return recording_pipe_pair.open_pipe_endpoint(
-            windows_pipe_name, file_open_flags
-        )
 
     def remove_test_workspace_directory(workspace_directory_path):
         """Record and remove the session workspace directory.
@@ -272,16 +258,19 @@ def _install_recording_pipe(
         session, "_bind_process_to_windows_job", bind_process_to_windows_job
     )
     monkeypatch_test_fixture.setattr(
-        session, "_connect_to_siril_pipe", connect_to_siril_pipe
-    )
-    monkeypatch_test_fixture.setattr(
-        session.os, "read", recording_pipe_pair.read_pipe_chunk
-    )
-    monkeypatch_test_fixture.setattr(
-        session.os, "write", recording_pipe_pair.write_pipe_chunk
-    )
-    monkeypatch_test_fixture.setattr(
-        session.os, "close", recording_pipe_pair.close_pipe_endpoint
+        session,
+        "os",
+        types.SimpleNamespace(
+            name=os.name,
+            environ=os.environ,
+            O_BINARY=getattr(os, "O_BINARY", 0),
+            O_RDONLY=os.O_RDONLY,
+            O_WRONLY=os.O_WRONLY,
+            open=recording_pipe_pair.open_pipe_endpoint,
+            read=recording_pipe_pair.read_pipe_chunk,
+            write=recording_pipe_pair.write_pipe_chunk,
+            close=recording_pipe_pair.close_pipe_endpoint,
+        ),
     )
     monkeypatch_test_fixture.setattr(
         session, "remove_workspace_directory", remove_test_workspace_directory
@@ -289,16 +278,11 @@ def _install_recording_pipe(
     monkeypatch_test_fixture.setattr(
         session,
         "tempfile",
-        types.SimpleNamespace(
-            mkdtemp=lambda **directory_keyword_options: original_tempfile_module.mkdtemp(
-                prefix=directory_keyword_options["prefix"],
-                dir=temporary_directory_path,
-            )
-        ),
+        types.SimpleNamespace(mkdtemp=partial(tempfile.mkdtemp, dir=temporary_directory_path)),
     )
     return (
         recording_pipe_pair,
-        recording_process_worker,
+        siril_process_double,
         recorded_popen_calls,
         recorded_windows_jobs,
         removed_workspace_paths,
@@ -379,7 +363,7 @@ def test_run_uses_one_isolated_pipe_process_and_confirms_each_command(
     executable_file_path.write_bytes(b"one")
     (
         recording_pipe_pair,
-        recording_process_worker,
+        siril_process_double,
         recorded_popen_calls,
         recorded_windows_jobs,
         removed_workspace_paths,
@@ -403,18 +387,18 @@ def test_run_uses_one_isolated_pipe_process_and_confirms_each_command(
 
     assert len(recorded_popen_calls) == 1
     process_command_arguments, process_keyword_options = recorded_popen_calls[0]
+    session_directory_path = Path(process_keyword_options["cwd"])
+    initialization_file_path = session_directory_path / "siril.ini"
     assert process_command_arguments[:5] == [
         str(executable_file_path.resolve()),
         "--initfile",
-        str(process_command_arguments[2]),
+        str(initialization_file_path),
         "--offline",
         "--pipe",
     ]
-    session_directory_path = Path(process_keyword_options["cwd"])
-    assert session_directory_path == Path(process_command_arguments[2]).parent
     assert session_directory_path.name.startswith("siril-session-")
     assert not list(tmp_path.glob("astrophoto-siril-*"))
-    assert Path(process_command_arguments[2]).read_bytes() == (
+    assert initialization_file_path.read_bytes() == (
         b"[core]\nforce_16bit=false\n"
     )
     assert process_keyword_options[
@@ -428,7 +412,7 @@ def test_run_uses_one_isolated_pipe_process_and_confirms_each_command(
     assert process_keyword_options["shell"] is False
     assert (
         process_keyword_options["creationflags"]
-        == session._WINDOWS_PROCESS_CREATION_FLAGS
+        == session.WINDOWS_PROCESS_CREATION_FLAGS
     )
 
     input_pipe_name = process_command_arguments[
@@ -465,10 +449,49 @@ def test_run_uses_one_isolated_pipe_process_and_confirms_each_command(
         and recorded_windows_jobs[0].is_process_stopped
         and recorded_windows_jobs[0].is_job_handle_closed
     )
-    assert recording_process_worker.is_process_waited
-    assert set(recording_pipe_pair.closed_pipe_descriptors) == {30, 31}
+    assert siril_process_double.is_process_waited
+    assert sorted(recording_pipe_pair.closed_pipe_descriptors) == [SIMULATED_OUTPUT_DESCRIPTOR, SIMULATED_INPUT_DESCRIPTOR]
     assert removed_workspace_paths == [session_directory_path]
     assert not session_directory_path.exists()
+
+
+def test_image_worker_releases_session_on_failed_exchange(monkeypatch, tmp_path):
+    """Start the worker over a simulated command pipe and release it on an error reply."""
+    siril_executable_path = tmp_path / "siril-cli.exe"
+    siril_executable_path.touch()
+    recording_pipe_pair, siril_process_double, recorded_popen_calls, recorded_windows_jobs, removed_workspace_paths = (
+        _install_recording_pipe(monkeypatch, tmp_path)
+    )
+    recording_pipe_pair.write_response_callback = _build_success_response_callback(recording_pipe_pair)
+    worker_connection_mock = Mock()
+    worker_connection_mock.recv_bytes.side_effect = [b'[123, "python", "prefix", "sirilpy"]', b'[1, "ValueError"]']
+    connect_worker_mock = Mock(return_value=worker_connection_mock)
+    monkeypatch.setattr(image_bridge, "Client", connect_worker_mock)
+    monkeypatch.setattr(image_bridge, "tempfile", session.tempfile)
+    monkeypatch.setenv("PYTHONPATH", "host-only")
+    siril_process_double.pid = 456
+    image_exchange_adapter = image_bridge.SirilImageExchangeAdapter()
+    with pytest.raises(RuntimeError, match="Siril worker failed: ValueError"):
+        image_exchange_adapter.run_siril_autostretch_exchange(
+            siril_executable_path,
+            numpy.zeros((1, 5, 7, 1), dtype=numpy.float32),
+            shadows_clipping_value=-2.8,
+            target_background_value=0.25,
+            is_linked_channels=True,
+            operation_cancellation_callback=lambda: None,
+        )
+    ((_, process_launch_options),) = recorded_popen_calls
+    siril_process_environment = process_launch_options["env"]
+    assert "PYTHONPATH" not in siril_process_environment
+    assert connect_worker_mock.call_args.kwargs["authkey"].hex() == siril_process_environment["ASTROPHOTO_WORKER_KEY"]
+    assert recording_pipe_pair.written_pipe_chunks[0] == b"load blank.fit\n"
+    assert recording_pipe_pair.written_pipe_chunks[1].startswith(b'pyscript -async "')
+    worker_connection_mock.close.assert_called_once_with()
+    assert siril_process_double.is_process_waited
+    assert recorded_windows_jobs[0].is_job_handle_closed
+    assert removed_workspace_paths == [process_launch_options["cwd"]]
+    assert not removed_workspace_paths[0].exists()
+    assert not image_exchange_adapter.worker_request_lock.locked()
 
 
 @pytest.mark.parametrize(
@@ -534,7 +557,7 @@ def test_status_matches_command_name_and_errors_do_not_echo_input(
     executable_file_path.write_bytes(b"one")
     (
         recording_pipe_pair,
-        _recording_process_worker,
+        _siril_process_double,
         _recorded_popen_calls,
         _recorded_windows_jobs,
         removed_workspace_paths,
@@ -545,22 +568,19 @@ def test_status_matches_command_name_and_errors_do_not_echo_input(
         )
     )
 
+    run_load_command = partial(
+        session.run_siril_commands,
+        executable_file_path,
+        (siril_command_line,),
+        cancellation_check_callback=lambda: None,
+        operation_timeout_seconds=1.0,
+    )
     if expected_error_message is None:
-        session.run_siril_commands(
-            executable_file_path,
-            (siril_command_line,),
-            cancellation_check_callback=lambda: None,
-            operation_timeout_seconds=1.0,
-        )
+        run_load_command()
         session.shutdown_siril_session()
     else:
         with pytest.raises(RuntimeError) as raised_runtime_error:
-            session.run_siril_commands(
-                executable_file_path,
-                (siril_command_line,),
-                cancellation_check_callback=lambda: None,
-                operation_timeout_seconds=1.0,
-            )
+            run_load_command()
         assert str(raised_runtime_error.value) == expected_error_message
         assert "load" not in str(raised_runtime_error.value)
         assert "C:/" not in str(raised_runtime_error.value)
@@ -587,7 +607,7 @@ def test_command_status_tolerates_whitespace_and_ignores_logs(
     executable_file_path.write_bytes(b"one")
     (
         recording_pipe_pair,
-        _recording_process_worker,
+        _siril_process_double,
         _recorded_popen_calls,
         _recorded_windows_jobs,
         removed_workspace_paths,
@@ -642,21 +662,7 @@ def test_status_error_destroys_session_and_next_call_rebuilds(
     )
     assert len(removed_workspace_paths) == 1
 
-    CountingSirilSession.created_session_instances = []
-    CountingSirilSession.should_fail_next_command_batch = False
-    original_tempfile_module = tempfile
-    monkeypatch.setattr(
-        session, "_SirilCommandPipeSession", CountingSirilSession
-    )
-    monkeypatch.setattr(
-        session,
-        "tempfile",
-        types.SimpleNamespace(
-            mkdtemp=lambda **directory_keyword_options: original_tempfile_module.mkdtemp(
-                prefix=directory_keyword_options["prefix"], dir=tmp_path
-            )
-        ),
-    )
+    _install_counting_siril_session(monkeypatch, tmp_path)
 
     session.run_siril_commands(
         executable_file_path,
@@ -681,14 +687,11 @@ def test_timeout_and_cancel_destroy_pipe_session_and_release_workspace(
 
     (
         recording_pipe_pair,
-        recording_process_worker,
+        siril_process_double,
         _recorded_popen_calls,
         recorded_windows_jobs,
         removed_workspace_paths,
     ) = _install_recording_pipe(monkeypatch, tmp_path)
-    recording_pipe_pair.write_response_callback = (
-        lambda recorded_command_bytes: None
-    )
 
     with pytest.raises(TimeoutError, match="exceeded"):
         session.run_siril_commands(
@@ -701,35 +704,12 @@ def test_timeout_and_cancel_destroy_pipe_session_and_release_workspace(
         recorded_windows_jobs[0].is_process_stopped
         and recorded_windows_jobs[0].is_job_handle_closed
     )
-    assert recording_process_worker.is_process_waited
+    assert siril_process_double.is_process_waited
     assert len(removed_workspace_paths) == 1
 
-    cancel_pipe_pair = RecordingPipeBuffer(b"ready\n")
-    cancel_process_worker = RecordingSirilProcessWorker(cancel_pipe_pair)
-    cancel_windows_job = RecordingWindowsJob(cancel_process_worker)
     cancellation_requested_event = threading.Event()
-    cancel_pipe_pair.write_response_callback = (
-        lambda recorded_command_bytes: cancellation_requested_event.set()
-    )
-    monkeypatch.setattr(
-        session.subprocess,
-        "Popen",
-        lambda *ignored_call_arguments, **ignored_keyword_arguments: cancel_process_worker,
-    )
-    monkeypatch.setattr(
-        session,
-        "_bind_process_to_windows_job",
-        lambda launched_child_process: cancel_windows_job,
-    )
-    monkeypatch.setattr(session.os, "read", cancel_pipe_pair.read_pipe_chunk)
-    monkeypatch.setattr(session.os, "write", cancel_pipe_pair.write_pipe_chunk)
-    monkeypatch.setattr(session.os, "close", cancel_pipe_pair.close_pipe_endpoint)
-    monkeypatch.setattr(
-        session.tempfile,
-        "mkdtemp",
-        lambda **directory_keyword_options: tempfile.mkdtemp(
-            prefix=directory_keyword_options["prefix"], dir=tmp_path
-        ),
+    _, cancel_process_worker, _, cancelled_process_jobs, cancelled_workspace_paths = _install_recording_pipe(
+        monkeypatch, tmp_path, write_response_callback=lambda recorded_command_bytes: cancellation_requested_event.set()
     )
 
     def raise_requested_cancellation() -> None:
@@ -744,11 +724,10 @@ def test_timeout_and_cancel_destroy_pipe_session_and_release_workspace(
             cancellation_check_callback=raise_requested_cancellation,
             operation_timeout_seconds=1.0,
         )
-    assert (
-        cancel_windows_job.is_process_stopped
-        and cancel_windows_job.is_job_handle_closed
-    )
+    (cancel_windows_job,) = cancelled_process_jobs
+    assert cancel_windows_job.is_process_stopped and cancel_windows_job.is_job_handle_closed
     assert cancel_process_worker.is_process_waited
+    assert len(cancelled_workspace_paths) == 1
     assert not list(tmp_path.glob("siril-session-*"))
 
 
@@ -760,7 +739,7 @@ def test_eof_reports_exit_code_without_path_and_reaps_without_job(
     executable_file_path.write_bytes(b"one")
     (
         recording_pipe_pair,
-        recording_process_worker,
+        siril_process_double,
         _recorded_popen_calls,
         _recorded_windows_jobs,
         removed_workspace_paths,
@@ -774,7 +753,7 @@ def test_eof_reports_exit_code_without_path_and_reaps_without_job(
         Args:
             written_command_bytes: Command bytes written to the input pipe.
         """
-        recording_process_worker.process_return_code = 7
+        siril_process_double.process_return_code = 7
         recording_pipe_pair.close_output_channel()
 
     recording_pipe_pair.write_response_callback = (
@@ -789,8 +768,8 @@ def test_eof_reports_exit_code_without_path_and_reaps_without_job(
         )
     assert "C:/" not in str(raised_runtime_error.value)
     assert (
-        not recording_process_worker.is_process_killed
-        and recording_process_worker.is_process_waited
+        not siril_process_double.is_process_killed
+        and siril_process_double.is_process_waited
     )
     assert len(removed_workspace_paths) == 1
 
@@ -803,7 +782,7 @@ def test_startup_waits_through_logs_and_blank_lines_for_ready(
     executable_file_path.write_bytes(b"one")
     (
         recording_pipe_pair,
-        recording_process_worker,
+        siril_process_double,
         recorded_popen_calls,
         recorded_windows_jobs,
         removed_workspace_paths,
@@ -829,7 +808,7 @@ def test_startup_waits_through_logs_and_blank_lines_for_ready(
         recorded_windows_jobs[0].is_process_stopped
         and recorded_windows_jobs[0].is_job_handle_closed
     )
-    assert recording_process_worker.is_process_waited
+    assert siril_process_double.is_process_waited
     assert len(removed_workspace_paths) == 1
 
 
@@ -855,7 +834,7 @@ def test_startup_fails_immediately_on_protocol_error_or_unknown_status(
     executable_file_path.write_bytes(b"one")
     (
         _recording_pipe_pair,
-        recording_process_worker,
+        siril_process_double,
         _recorded_popen_calls,
         recorded_windows_jobs,
         removed_workspace_paths,
@@ -876,7 +855,7 @@ def test_startup_fails_immediately_on_protocol_error_or_unknown_status(
         recorded_windows_jobs[0].is_process_stopped
         and recorded_windows_jobs[0].is_job_handle_closed
     )
-    assert recording_process_worker.is_process_waited
+    assert siril_process_double.is_process_waited
     assert len(removed_workspace_paths) == 1
 
 
@@ -965,19 +944,13 @@ def _install_counting_siril_session(
     """
     CountingSirilSession.created_session_instances = []
     CountingSirilSession.should_fail_next_command_batch = False
-    original_tempfile_module = tempfile
     monkeypatch_test_fixture.setattr(
         session, "_SirilCommandPipeSession", CountingSirilSession
     )
     monkeypatch_test_fixture.setattr(
         session,
         "tempfile",
-        types.SimpleNamespace(
-            mkdtemp=lambda **directory_keyword_options: original_tempfile_module.mkdtemp(
-                prefix=directory_keyword_options["prefix"],
-                dir=temporary_directory_path,
-            )
-        ),
+        types.SimpleNamespace(mkdtemp=partial(tempfile.mkdtemp, dir=temporary_directory_path)),
     )
 
 
@@ -991,69 +964,39 @@ def test_reuses_across_instances_and_rebuilds_on_file_exit_or_error_change(
     first_executable_path.write_bytes(b"one")
     second_executable_path.write_bytes(b"two")
 
-    session.run_siril_commands(
-        first_executable_path,
-        ("ping",),
+    run_session_commands = partial(
+        session.run_siril_commands,
         cancellation_check_callback=lambda: None,
         operation_timeout_seconds=1.0,
     )
-    session.run_siril_commands(
-        first_executable_path,
-        ("close",),
-        cancellation_check_callback=lambda: None,
-        operation_timeout_seconds=1.0,
-    )
+    run_session_commands(first_executable_path, ("ping",))
+    run_session_commands(first_executable_path, ("close",))
     assert len(CountingSirilSession.created_session_instances) == 1
     assert CountingSirilSession.created_session_instances[
         0
     ].recorded_command_batches == [("ping",), ("close",)]
 
     first_executable_path.write_bytes(b"changed executable")
-    session.run_siril_commands(
-        first_executable_path,
-        ("ping",),
-        cancellation_check_callback=lambda: None,
-        operation_timeout_seconds=1.0,
-    )
+    run_session_commands(first_executable_path, ("ping",))
     assert len(CountingSirilSession.created_session_instances) == 2
     assert CountingSirilSession.created_session_instances[0].is_session_closed
 
-    session.run_siril_commands(
-        second_executable_path,
-        ("ping",),
-        cancellation_check_callback=lambda: None,
-        operation_timeout_seconds=1.0,
-    )
+    run_session_commands(second_executable_path, ("ping",))
     assert len(CountingSirilSession.created_session_instances) == 3
     assert CountingSirilSession.created_session_instances[1].is_session_closed
 
     CountingSirilSession.created_session_instances[-1].is_session_alive = False
-    session.run_siril_commands(
-        second_executable_path,
-        ("ping",),
-        cancellation_check_callback=lambda: None,
-        operation_timeout_seconds=1.0,
-    )
+    run_session_commands(second_executable_path, ("ping",))
     assert len(CountingSirilSession.created_session_instances) == 4
     assert CountingSirilSession.created_session_instances[2].is_session_closed
 
     CountingSirilSession.should_fail_next_command_batch = True
     with pytest.raises(RuntimeError, match="failed"):
-        session.run_siril_commands(
-            second_executable_path,
-            ("ping",),
-            cancellation_check_callback=lambda: None,
-            operation_timeout_seconds=1.0,
-        )
+        run_session_commands(second_executable_path, ("ping",))
     assert session._SHARED_PIPE_SESSION_SLOTS[0] is None
     assert CountingSirilSession.created_session_instances[-1].is_session_closed
 
-    session.run_siril_commands(
-        second_executable_path,
-        ("ping",),
-        cancellation_check_callback=lambda: None,
-        operation_timeout_seconds=1.0,
-    )
+    run_session_commands(second_executable_path, ("ping",))
     assert len(CountingSirilSession.created_session_instances) == 5
     session.shutdown_siril_session()
     session.shutdown_siril_session()
@@ -1120,7 +1063,7 @@ def test_lock_wait_is_serial_and_cancellable_and_times_out(monkeypatch, tmp_path
             operation_timeout_seconds=1.0,
         )
 
-    wait_started_time = time.monotonic()
+    lock_wait_start_seconds = time.monotonic()
     with pytest.raises(TimeoutError, match="exceeded"):
         session.run_siril_commands(
             executable_file_path,
@@ -1128,7 +1071,7 @@ def test_lock_wait_is_serial_and_cancellable_and_times_out(monkeypatch, tmp_path
             cancellation_check_callback=lambda: None,
             operation_timeout_seconds=0.03,
         )
-    assert time.monotonic() - wait_started_time < 0.5
+    assert time.monotonic() - lock_wait_start_seconds < 0.5
 
     first_run_release_event.set()
     first_batch_thread.join(2.0)

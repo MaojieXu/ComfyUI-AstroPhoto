@@ -12,7 +12,7 @@ from tests.support.application import (
     open_test_application,
 )
 from tests.support.equipment import CAMERA_PROFILE_PAYLOAD
-from tests.support.http import create_route_test_client, send_http_test_request
+from tests.support.http import create_route_test_client, open_validation_http_client, send_http_test_request
 from tests.support.media import create_asset_file
 
 from astrophoto.api.registry import build_http_routes
@@ -116,14 +116,14 @@ def test_calibration_group_totals_match_filtered_inventory_across_pages(tmp_path
             ]
             with bound_application_instance.library_storage_manager.acquire_library_service_binding() as active_storage_binding:
                 media_library_service = active_storage_binding.active_library_services.library_media_runtime
-                for sequence_frame_index, (
+                for asset_fixture_index, (
                     frame_type_value,
                     asset_role_value,
                 ) in enumerate(frame_role_fixtures):
                     asset_record_identifier, _, _ = create_asset_file(
                         media_library_service.database_transaction_manager,
                         media_library_service.managed_media_paths,
-                        asset_display_name=f"Frame {sequence_frame_index}",
+                        asset_display_name=f"Frame {asset_fixture_index}",
                     )
                     with media_library_service.database_transaction_manager.open_write_transaction() as database_write_transaction:
                         media_asset_record = database_write_transaction.database_write_session.get(
@@ -131,7 +131,7 @@ def test_calibration_group_totals_match_filtered_inventory_across_pages(tmp_path
                         )
                         media_asset_record.asset_frame_type = frame_type_value
                         media_asset_record.media_asset_role = asset_role_value
-                        if sequence_frame_index < len(frame_role_fixtures) - 1:
+                        if asset_fixture_index < len(frame_role_fixtures) - 1:
                             media_asset_record.media_asset_camera_id = created_camera_profile["id"]
             asset_filter_parameters = {
                 "camera_id": created_camera_profile["id"],
@@ -194,18 +194,12 @@ def test_calibration_group_totals_match_filtered_inventory_across_pages(tmp_path
     asyncio.run(verify_calibration_group_inventory_totals())
 
 
-def test_project_routes_are_retired(tmp_path):
+def test_project_routes_are_retired():
     """Retire legacy project endpoints from the HTTP route batch."""
 
     async def verify_retired_project_route():
         """Verify a formerly registered project path now returns 404."""
-        async with (
-            open_test_application(tmp_path) as bound_application_instance,
-            create_route_test_client(
-                *build_http_routes(bound_application_instance),
-                application_runtime_context=bound_application_instance.application_runtime_context,
-            ) as http_test_client,
-        ):
+        async with open_validation_http_client() as (http_test_client, _):
             async with http_test_client.get("/astrophoto/v1/projects") as retired_route_response:
                 assert retired_route_response.status == 404
 
@@ -263,16 +257,15 @@ def test_library_rejects_legacy_project_tables_without_modifying_asset_reference
         "/assets?project_id=1",
     ],
 )
-def test_invalid_organization_filters_are_client_errors(tmp_path, invalid_query_path):
+def test_invalid_organization_filters_are_client_errors(invalid_query_path):
     """Reject retired or invalid organization query filters as client errors."""
 
     async def verify_invalid_organization_filter_rejection():
         """Send one invalid organization filter query and inspect its code."""
-        async with _open_library_http_context(tmp_path) as (
-            _,
-            send_http_request,
-        ):
-            validation_error_payload = await send_http_request("GET", invalid_query_path, 422)
+        async with open_validation_http_client() as (http_test_client, authorized_request_headers):
+            validation_error_payload = await send_http_test_request(
+                http_test_client, authorized_request_headers, "GET", invalid_query_path, 422
+            )
             assert validation_error_payload["code"] == "INVALID_REQUEST"
 
     asyncio.run(verify_invalid_organization_filter_rejection())

@@ -84,11 +84,11 @@ def geometry_result_store(tmp_path: Path) -> Iterator[NodeResultStore]:
                 canvas="SDK Geometry",
                 nodes=[
                     CanvasCacheNodeRecord(
-                        id=str(canvas_node_position),
+                        id=str(canvas_node_id),
                         name=registered_node_definition.display_title_text.english_text_value,
                         type=registered_node_definition.node_type_identifier,
                     )
-                    for canvas_node_position, registered_node_definition in enumerate(
+                    for canvas_node_id, registered_node_definition in enumerate(
                         registered_node_definitions,
                         1,
                     )

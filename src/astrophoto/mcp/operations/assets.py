@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from functools import partial
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, Self
 
 from pydantic import MISSING, Field, RootModel, field_validator, model_validator
 
@@ -84,14 +84,13 @@ class AssetNamedFilterInput(ProtocolInputModel):
         Raises:
             ValueError: If the list is empty or contains normalized duplicates.
         """
-        if not filter_profile_values or len({normalize_search_name_key(requested_filter_name) for requested_filter_name in filter_profile_values}) != len(
-            filter_profile_values
-        ):
+        normalized_filter_keys = {normalize_search_name_key(requested_filter_name) for requested_filter_name in filter_profile_values}
+        if not filter_profile_values or len(normalized_filter_keys) != len(filter_profile_values):
             raise ValueError("Choose one or more distinct filters")
         return filter_profile_values
 
     @model_validator(mode="after")
-    def validate_exclusive_names(self):
+    def validate_exclusive_names(self) -> Self:
         """Reject simultaneous name and numeric identifier selectors."""
         selector_identifier_fields = {
             "camera_profile_name": "camera_profile_identifier",
@@ -108,7 +107,7 @@ class AssetNamedFilterInput(ProtocolInputModel):
         self,
         library_service_registry: LibraryServiceRegistry,
         query_input_model: type[AssetPageQueryInput] | type[AssetStatisticsQueryInput],
-    ):
+    ) -> Self | AssetPageQueryInput | AssetStatisticsQueryInput:
         """Resolve submitted names and return a validated shared asset query.
 
         Args:
@@ -199,7 +198,7 @@ def build_domain_operations(
     def query_asset_summaries(
         library_service_registry: LibraryServiceRegistry,
         validated_search_input: AssetSearchInput,
-    ) -> ProtocolOutputModel:
+    ) -> AssetSearchPage:
         """Execute one validated asset search and project compact or summary rows.
 
         Args:
@@ -212,14 +211,10 @@ def build_domain_operations(
         asset_summary_page = library_service_registry.asset_record_service.list_asset_summaries(
             validated_search_input.resolve_query_input(library_service_registry, AssetPageQueryInput)
         )
-        if validated_search_input.search_view_mode == "summary":
-            return AssetSearchPage(
-                asset_search_items=asset_summary_page.page_item_records,
-                matched_asset_count=asset_summary_page.total_item_count,
-                next_page_cursor=asset_summary_page.next_page_cursor,
-            )
-        return AssetSearchPage(
-            asset_search_items=[
+        search_result_records = (
+            asset_summary_page.page_item_records
+            if validated_search_input.search_view_mode == "summary"
+            else [
                 CompactAssetRecord(
                     asset_record_identifier=asset_summary_record.asset_record_identifier,
                     asset_display_name=asset_summary_record.asset_display_name,
@@ -229,7 +224,10 @@ def build_domain_operations(
                     asset_search_match=asset_summary_record.file_match_record,
                 )
                 for asset_summary_record in asset_summary_page.page_item_records
-            ],
+            ]
+        )
+        return AssetSearchPage(
+            asset_search_items=search_result_records,
             matched_asset_count=asset_summary_page.total_item_count,
             next_page_cursor=asset_summary_page.next_page_cursor,
         )
@@ -354,9 +352,7 @@ def build_domain_operations(
             storage_domain_action=lambda library_service_registry, validated_operation_input: resolve_media_files(
                 library_service_registry.library_media_runtime,
                 validated_operation_input.target_asset_identifier,
-                None
-                if validated_operation_input.managed_file_identifier is MISSING
-                else validated_operation_input.managed_file_identifier,
+                None if validated_operation_input.managed_file_identifier is MISSING else validated_operation_input.managed_file_identifier,
             ),
             is_read_only=True,
         ),

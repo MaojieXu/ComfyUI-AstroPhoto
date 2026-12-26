@@ -151,9 +151,9 @@ def test_io_failure_retires_the_stream_permanently(runtime_log_session, capsys, 
         Args:
             encoded_log_payload: Encoded session log bytes supplied to the failing writer.
         """
-        prefixed_byte_count = original_session_stream.write(encoded_log_payload[:7])
+        written_byte_count = original_session_stream.write(encoded_log_payload[:7])
         if injected_failure_mode == "short":
-            return prefixed_byte_count
+            return written_byte_count
         raise OSError("sensitive text")
 
     if injected_failure_mode == "flush":

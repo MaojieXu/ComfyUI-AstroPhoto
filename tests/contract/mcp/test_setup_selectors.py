@@ -35,7 +35,7 @@ def test_exclusive_roles_even_when_empty(exclusive_role_pair):
 
 
 @pytest.mark.parametrize(
-    "invalid_camera_payload",
+    "invalid_setup_selectors",
     [
         {},
         {"camera": " "},
@@ -45,9 +45,9 @@ def test_exclusive_roles_even_when_empty(exclusive_role_pair):
         {"camera": "A", "others": "X"},
     ],
 )
-def test_missing_camera_and_invalid_values(invalid_camera_payload):
+def test_missing_camera_and_invalid_values(invalid_setup_selectors):
     with pytest.raises(ValidationError):
-        EquipmentSetupCreateSelectionInput.model_validate({"name": "Night", **invalid_camera_payload})
+        EquipmentSetupCreateSelectionInput.model_validate({"name": "Night", **invalid_setup_selectors})
 
 
 def test_progressive_discovery_and_real_mcp_writes(tmp_path):

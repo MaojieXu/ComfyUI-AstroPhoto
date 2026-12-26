@@ -78,7 +78,7 @@ def test_shared_record_and_scoped_events(tmp_path, monkeypatch):
             tmp_path,
             monkeypatch,
             capture_host_event,
-            is_isolated_runtime=True,
+            should_enable_probe_extension=True,
         ) as (test_http_client, test_mcp_client, request_header_values):
             expected_change_event = (
                 "astrophoto.resources.changed",
@@ -170,7 +170,7 @@ def test_shared_record_and_scoped_events(tmp_path, monkeypatch):
 def test_same_version_race_has_one_commit_and_one_event(tmp_path, monkeypatch):
     recorded_event_payloads = []
     concurrent_race_barrier = Barrier(2, timeout=5)
-    original_probe_set_method = IsolatedProbeService.update_probe_record
+    original_probe_update_method = IsolatedProbeService.update_probe_record
 
     def wait_before_probe_update(
         probe_service_instance,
@@ -188,7 +188,7 @@ def test_same_version_race_has_one_commit_and_one_event(tmp_path, monkeypatch):
             Updated probe record from the original probe implementation.
         """
         concurrent_race_barrier.wait()
-        return original_probe_set_method(
+        return original_probe_update_method(
             probe_service_instance,
             *probe_update_arguments,
             **update_keyword_arguments,
@@ -208,7 +208,7 @@ def test_same_version_race_has_one_commit_and_one_event(tmp_path, monkeypatch):
             lambda event_name_text, event_payload_record: (
                 recorded_event_payloads.append(event_payload_record) if event_name_text == RESOURCE_CHANGED_EVENT else None
             ),
-            is_isolated_runtime=True,
+            should_enable_probe_extension=True,
         ) as (
             test_http_client,
             test_mcp_client,
@@ -248,7 +248,7 @@ def test_same_version_race_has_one_commit_and_one_event(tmp_path, monkeypatch):
 def test_delivery_failure_does_not_repeat_or_reject_commits(tmp_path, monkeypatch):
     delivery_attempt_payloads = []
 
-    def report_delivery_failure(event_name_text, event_payload_record):
+    def raise_resource_change_delivery_error(event_name_text, event_payload_record):
         """Simulate host event delivery failure after the database commit.
 
         Args:
@@ -265,8 +265,8 @@ def test_delivery_failure_does_not_repeat_or_reject_commits(tmp_path, monkeypatc
         async with open_isolated_runtime(
             tmp_path,
             monkeypatch,
-            report_delivery_failure,
-            is_isolated_runtime=True,
+            raise_resource_change_delivery_error,
+            should_enable_probe_extension=True,
         ) as (test_http_client, test_mcp_client, request_header_values):
             assert not (
                 await write_probe_record(
@@ -298,7 +298,7 @@ def test_default_host_does_not_offer_probe(tmp_path, monkeypatch):
             tmp_path,
             monkeypatch,
             lambda *_: None,
-            is_isolated_runtime=False,
+            should_enable_probe_extension=False,
         ) as (test_http_client, test_mcp_client, request_header_values):
             runtime_status_payload = await (
                 await test_http_client.get(
@@ -346,7 +346,7 @@ def test_default_host_does_not_offer_probe(tmp_path, monkeypatch):
 
 
 def test_activity_during_write_is_not_commit(tmp_path, monkeypatch):
-    original_probe_set_method = IsolatedProbeService.update_probe_record
+    original_probe_update_method = IsolatedProbeService.update_probe_record
     write_paused_event = Event()
     write_release_event = Event()
 
@@ -357,23 +357,23 @@ def test_activity_during_write_is_not_commit(tmp_path, monkeypatch):
 
     def wait_for_probe_commit(
         probe_service_instance,
-        update_value_text,
-        expected_version_number,
+        updated_probe_value,
+        expected_probe_row_version,
     ):
         """Pause one probe update before its commit callback runs.
 
         Args:
             probe_service_instance: Probe instance receiving the update.
-            update_value_text: Replacement probe value text.
-            expected_version_number: Expected current row version.
+            updated_probe_value: Replacement probe value text.
+            expected_probe_row_version: Expected current row version.
 
         Returns:
             Updated probe record after the test releases the commit.
         """
-        return original_probe_set_method(
+        return original_probe_update_method(
             probe_service_instance,
-            update_value_text,
-            expected_version_number,
+            updated_probe_value,
+            expected_probe_row_version,
             before_commit_callback=wait_before_commit,
         )
 
@@ -408,7 +408,7 @@ def test_activity_during_write_is_not_commit(tmp_path, monkeypatch):
             tmp_path,
             monkeypatch,
             capture_host_event,
-            is_isolated_runtime=True,
+            should_enable_probe_extension=True,
         ) as (_, test_mcp_client, request_header_values):
             background_mcp_task = asyncio.create_task(
                 write_probe_record(
@@ -456,7 +456,7 @@ def test_database_swapped_while_idle_rejects_both_adapters(tmp_path, monkeypatch
             isolated_library_root,
             monkeypatch,
             capture_host_event,
-            is_isolated_runtime=True,
+            should_enable_probe_extension=True,
         ) as (test_http_client, test_mcp_client, request_header_values):
             assert await read_probe_record(test_http_client, request_header_values) == {
                 "value": "before",

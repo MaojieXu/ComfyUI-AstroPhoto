@@ -1,8 +1,8 @@
 """Loaded at listener startup, never during host extension import."""
 
 import socket
-from collections.abc import Callable
-from contextlib import nullcontext
+from collections.abc import Callable, Mapping
+from contextlib import AbstractAsyncContextManager, nullcontext
 from pathlib import Path
 
 import uvicorn
@@ -66,7 +66,7 @@ class LocalOnlyRequestFilter:
         if runtime_mcp_settings.mcp_listener_port == 80:
             self.allowed_listener_authorities.append(DEFAULT_MCP_HOST)
         self.allowed_request_origins = ["http://" + listener_host_name for listener_host_name in self.allowed_listener_authorities]
-        self.is_request_closing = False
+        self.is_listener_closing = False
 
     async def __call__(
         self,
@@ -103,7 +103,7 @@ class LocalOnlyRequestFilter:
                 asgi_send_callback,
             )
             return
-        if self.is_request_closing:
+        if self.is_listener_closing:
             await Response(status_code=503)(
                 connection_scope_record,
                 asgi_receive_callback,
@@ -129,7 +129,7 @@ class _EmbeddedUvicornConfig(uvicorn.Config):
 class _EmbeddedHttpProtocol(AutoHTTPProtocol):
     """Keep HTTP protocol access logging disabled for the embedded server."""
 
-    def __init__(self, *protocol_initialization_arguments, **protocol_initialization_keywords):
+    def __init__(self, *protocol_initialization_arguments, **protocol_initialization_keywords) -> None:
         """Initialize the protocol while preserving the local access-log policy.
 
         Args:
@@ -183,12 +183,12 @@ class EmbeddedMcpServer(uvicorn.Server):
 
     def stop_accepting_requests(self) -> None:
         """Prevent new requests from entering the local MCP listener."""
-        self.local_request_filter.is_request_closing = True
+        self.local_request_filter.is_listener_closing = True
         self.client_activity_registry.close_activity_tracker()
         # Uvicorn owns this public instance attribute; keep its upstream spelling.
         self.__dict__["should_exit"] = True
 
-    def capture_signals(self):
+    def capture_signals(self) -> nullcontext[None]:
         """Keep signal handling under the owning application."""
         return nullcontext()
 
@@ -230,25 +230,24 @@ def create_mcp_server(
         Configured FastMCP server exposing the four public tools.
     """
     try:
-        management_guide_text = resolve_checked_path(MANAGEMENT_GUIDE_PATH).read_text(encoding="utf-8")
-        asset_guide_text = resolve_checked_path(ASSET_GUIDE_PATH).read_text(encoding="utf-8")
-        node_tuning_guide_text = resolve_checked_path(NODE_TUNING_GUIDE_PATH).read_text(encoding="utf-8")
-        parsed_management_skill_document = Skill.from_files({"SKILL.md": management_guide_text})
-        parsed_asset_skill_document = Skill.from_files({"SKILL.md": asset_guide_text})
-        parsed_node_tuning_skill_document = Skill.from_files({"SKILL.md": node_tuning_guide_text})
-        management_guide_body = validate_guide_body(
-            management_guide_text,
-            "astrophoto-management",
-            parsed_management_skill_document,
-        )
-        validate_guide_body(asset_guide_text, "astrophoto-assets", parsed_asset_skill_document)
-        validate_guide_body(node_tuning_guide_text, "astrophoto-node-tuning", parsed_node_tuning_skill_document)
-        bundled_skill_documents = [
-            parsed_management_skill_document,
-            parsed_asset_skill_document,
-            parsed_node_tuning_skill_document,
-        ]
-        skill_catalog_provider = SkillCatalogProvider(bundled_skill_documents)
+        guide_paths_by_name = {
+            "astrophoto-management": MANAGEMENT_GUIDE_PATH,
+            "astrophoto-assets": ASSET_GUIDE_PATH,
+            "astrophoto-node-tuning": NODE_TUNING_GUIDE_PATH,
+        }
+        guide_texts_by_name = {
+            expected_skill_name: resolve_checked_path(bundled_guide_path).read_text(encoding="utf-8")
+            for expected_skill_name, bundled_guide_path in guide_paths_by_name.items()
+        }
+        parsed_skills_by_name = {
+            expected_skill_name: Skill.from_files({"SKILL.md": guide_document_text})
+            for expected_skill_name, guide_document_text in guide_texts_by_name.items()
+        }
+        guide_bodies_by_name = {
+            expected_skill_name: validate_guide_body(guide_texts_by_name[expected_skill_name], expected_skill_name, parsed_skill_document)
+            for expected_skill_name, parsed_skill_document in parsed_skills_by_name.items()
+        }
+        skill_catalog_provider = SkillCatalogProvider(list(parsed_skills_by_name.values()))
     except (OSError, ValueError) as guide_loading_error:
         raise BundledGuideInvalidError from guide_loading_error
     mcp_server_instance = FastMCP(
@@ -258,11 +257,11 @@ def create_mcp_server(
         mask_error_details=True,
     )
     mcp_server_instance.add_provider(skill_catalog_provider)
-    fallback_operation_catalog = declared_operation_catalog if declared_operation_catalog is not None else PublicOperationCatalog({}, ())
+    active_operation_catalog = declared_operation_catalog if declared_operation_catalog is not None else PublicOperationCatalog({}, ())
     register_public_entrypoints(
         mcp_server_instance,
-        fallback_operation_catalog,
-        management_guide_body,
+        active_operation_catalog,
+        guide_bodies_by_name["astrophoto-management"],
     )
     return mcp_server_instance
 
@@ -271,7 +270,7 @@ def build_listener_runtime(
     runtime_mcp_settings: RuntimeMcpSettings,
     server_readiness_callback: Callable[[], None],
     declared_operation_catalog: PublicOperationCatalog | None = None,
-):
+) -> tuple[EmbeddedMcpServer, AbstractAsyncContextManager[Mapping[str, object] | None]]:
     """Return the local listener and its separately managed SDK lifespan.
 
     Args:

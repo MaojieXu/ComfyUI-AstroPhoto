@@ -82,42 +82,39 @@ def _build_expected_node_identifiers():
         Ordered identifier list including batch variants for batch-capable nodes.
     """
     expected_node_identifiers = []
-    for (
-        node_type_identifier,
-        node_type_specification,
-    ) in EXPECTED_NODE_SPECIFICATIONS.items():
+    for node_type_identifier, (batch_source_identifier, _) in EXPECTED_NODE_SPECIFICATIONS.items():
         expected_node_identifiers.append(node_type_identifier)
-        if node_type_specification[0]:
+        if batch_source_identifier:
             expected_node_identifiers.append(node_type_identifier + "Batch")
     return expected_node_identifiers
 
 
-def _resolve_expected_control_type(
+def _resolve_expected_control(
     node_parameter_definition: NodeParameterDescriptor[object],
-) -> type[object]:
-    """Resolve the projected control class for one parameter contract.
+) -> tuple[type[object], str]:
+    """Resolve the expected SDK component and public control kind together.
 
     Args:
         node_parameter_definition: Parameter declaration to project into a UI control.
 
     Returns:
-        Control class matching the parameter geometry and value domain.
+        Component class and serialized control kind for the expected value domain.
     """
     if node_parameter_definition.geometry_selection_kind == "rect":
-        return RectangleSelectorControl
+        return RectangleSelectorControl, "rect"
     if type(node_parameter_definition.default_parameter_value) is bool:
-        return ToggleControlComponent
+        return ToggleControlComponent, "toggle"
     if node_parameter_definition.choice_option_values:
-        return ChoiceSelectControl
+        return ChoiceSelectControl, "select"
     if (
         node_parameter_definition.minimum_allowed_value is None
         or node_parameter_definition.maximum_allowed_value is None
     ):
-        return NumberFieldControlComponent
-    return SliderControlComponent
+        return NumberFieldControlComponent, "number"
+    return SliderControlComponent, "slider"
 
 
-def _build_viewer_schema(
+def _build_expected_viewer_schema(
     registered_node_entry,
     node_preview_component,
 ):
@@ -130,33 +127,19 @@ def _build_viewer_schema(
     Returns:
         Viewer schema mapping with ordered source slots and default selection.
     """
-    registered_node_definition = registered_node_entry.declared_node_definition
-    viewer_source_records = []
-    for preview_source_port in node_preview_component.preview_source_ports:
-        if preview_source_port in registered_node_definition.declared_input_ports:
-            port_slot_index = registered_node_definition.declared_input_ports.index(
-                preview_source_port
-            )
-            port_kind_name = registered_node_entry.registered_input_ports[
-                port_slot_index
-            ].port_media_kind
-            source_direction_name = "input"
-        else:
-            port_slot_index = registered_node_definition.declared_output_ports.index(
-                preview_source_port
-            )
-            port_kind_name = registered_node_entry.registered_output_ports[
-                port_slot_index
-            ].port_media_kind
-            source_direction_name = "output"
-        viewer_source_records.append(
-            {
-                "direction": source_direction_name,
-                "port": preview_source_port.node_port_identifier,
-                "slot": port_slot_index,
-                "sequence": port_kind_name in ("sequence", "folder"),
-            }
+    viewer_source_records = [
+        {
+            "direction": source_direction_name,
+            "port": registered_node_port.node_port_identifier,
+            "slot": port_slot_index,
+            "sequence": registered_node_port.port_media_kind in ("sequence", "folder"),
+        }
+        for source_direction_name, registered_node_ports in (
+            ("input", registered_node_entry.registered_input_ports),
+            ("output", registered_node_entry.registered_output_ports),
         )
+        for port_slot_index, registered_node_port in enumerate(registered_node_ports)
+    ]
     return {
         "sources": viewer_source_records,
         "default": node_preview_component.preview_source_ports.index(
@@ -173,33 +156,27 @@ def _build_viewer_schema(
 def test_registry_types_batch_variants_and_categories():
     """Register all declared nodes with stable categories and backend modules."""
     assert BASIC_NODES_BUNDLE in collect_installed_bundles()
-    assert sorted(
+    assert [
         registered_node_definition.node_type_identifier
         for registered_node_definition in BASIC_NODE_DEFINITIONS
-    ) == sorted(EXPECTED_NODE_SPECIFICATIONS)
-    assert sorted(
+    ] == list(EXPECTED_NODE_SPECIFICATIONS)
+    assert [
         registered_node_entry.declared_node_definition.node_type_identifier
         for registered_node_entry in registered_node_entries
-    ) == sorted(_build_expected_node_identifiers())
+    ] == _build_expected_node_identifiers()
     category_translations_by_name = json.loads(
         (localized_resource_root_path / "main.json").read_text(encoding="utf-8")
     )["nodeCategories"]
     for registered_node_definition in BASIC_NODE_DEFINITIONS:
-        backend_definition_module = sys.modules[
-            registered_node_definition.execution_backend_callback.__module__
-        ]
+        assert isinstance(registered_node_definition, HostNodeDefinition)
+        execution_backend_callback = registered_node_definition.execution_backend_callback
+        assert execution_backend_callback is not None
+        backend_definition_module = sys.modules[execution_backend_callback.__module__]
         assert any(
             module_attribute_value is registered_node_definition
-            for module_attribute_value in vars(
-                backend_definition_module
-            ).values()
-            if isinstance(module_attribute_value, HostNodeDefinition)
+            for module_attribute_value in vars(backend_definition_module).values()
         )
-        assert registered_node_definition.execution_backend_callback is not None
-        assert (
-            registered_node_definition.execution_backend_callback.__module__
-            == backend_definition_module.__name__
-        )
+        assert execution_backend_callback.__module__ == backend_definition_module.__name__
         assert registered_node_definition.category_label_text is not None
         assert (
             category_translations_by_name[
@@ -298,9 +275,10 @@ def test_registered_node_schema_matches_contract(registered_node_entry):
         for node_parameter_definition in registered_node_parameters
     )
 
+    resolved_node_components = registered_node_entry.resolved_component_descriptors
     node_preview_components = [
         node_component_definition
-        for node_component_definition in registered_node_entry.resolved_component_descriptors
+        for node_component_definition in resolved_node_components
         if isinstance(node_component_definition, NodePreviewComponent)
     ]
     assert len(node_preview_components) == 1
@@ -311,20 +289,13 @@ def test_registered_node_schema_matches_contract(registered_node_entry):
     )
     projected_control_components = [
         node_component_definition
-        for node_component_definition in registered_node_entry.resolved_component_descriptors
+        for node_component_definition in resolved_node_components
         if not isinstance(node_component_definition, NodePreviewComponent)
     ]
     assert [
         view_component_definition.bound_parameter_descriptor
         for view_component_definition in projected_control_components
     ] == list(registered_node_parameters)
-    assert [
-        type(view_component_definition)
-        for view_component_definition in projected_control_components
-    ] == [
-        _resolve_expected_control_type(node_parameter_definition)
-        for node_parameter_definition in registered_node_parameters
-    ]
     if (
         registered_node_definition.category_label_text.english_text_value
         == "Stretch"
@@ -356,20 +327,11 @@ def test_registered_node_schema_matches_contract(registered_node_entry):
         projected_control_components,
         strict=True,
     ):
-        control_kind_name = (
-            "rect"
-            if node_parameter_definition.geometry_selection_kind == "rect"
-            else "toggle"
-            if type(node_parameter_definition.default_parameter_value) is bool
-            else "select"
-            if node_parameter_definition.choice_option_values
-            else "number"
-            if isinstance(view_component_definition, NumberFieldControlComponent)
-            else "slider"
-        )
+        expected_control_type, expected_control_kind = _resolve_expected_control(node_parameter_definition)
+        assert type(view_component_definition) is expected_control_type
         expected_control_record = {
             "id": node_parameter_definition.declared_parameter_identifier,
-            "kind": control_kind_name,
+            "kind": expected_control_kind,
         }
         if component_group_label := getattr(
             view_component_definition, "control_group_label", None
@@ -453,7 +415,7 @@ def test_registered_node_schema_matches_contract(registered_node_entry):
     assert view_layout_schema["viewers"] == [
         {
             "id": "0",
-            **_build_viewer_schema(
+            **_build_expected_viewer_schema(
                 registered_node_entry, node_preview_component
             ),
         }

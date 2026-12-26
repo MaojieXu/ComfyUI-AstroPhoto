@@ -15,6 +15,47 @@ class ProtocolQueryModel(BaseModel, extra="forbid", allow_inf_nan=False):
     """Query values arrive as strings. Fields specify their accepted wire format."""
 
 
+def validate_single_line_text(declared_text_value: str) -> str:
+    """Reject embedded line breaks after field-specific length and whitespace rules.
+
+    Args:
+        declared_text_value: Normalized text, possibly empty for search fields.
+    """
+    if declared_text_value and len(declared_text_value.splitlines()) != 1:
+        raise ValueError("Expected a single line")
+    return declared_text_value
+
+
+def parse_positive_decimal(encoded_decimal_value: object, decimal_field_label: str) -> int:
+    """Parse a positive URL integer without signs, padding or non-ASCII digits.
+
+    Args:
+        encoded_decimal_value: Path segment or query value before conversion.
+        decimal_field_label: Field description used in the validation error.
+
+    Returns:
+        Integer to be range-checked by the destination field.
+    """
+    if (
+        not isinstance(encoded_decimal_value, str)
+        or not encoded_decimal_value.isascii()
+        or not encoded_decimal_value.isdecimal()
+        or encoded_decimal_value.startswith("0")
+    ):
+        raise ValueError(f"Expected {decimal_field_label}")
+    return int(encoded_decimal_value)
+
+
+class HttpPageQueryModel(ProtocolQueryModel):
+    """Convert the HTTP limit before applying each resource's page-size bounds."""
+
+    @field_validator("maximum_item_count", mode="before", check_fields=False)
+    @classmethod
+    def parse_page_limit(cls, encoded_limit_value: object) -> int:
+        """Parse one canonical decimal page size from a query string."""
+        return parse_positive_decimal(encoded_limit_value, "a decimal page size")
+
+
 class ProtocolOutputModel(
     BaseModel,
     extra="ignore",
@@ -50,8 +91,9 @@ class EmptyInputModel(ProtocolInputModel):
     """An empty JSON object."""
 
 
-# JSON consumers must be able to round-trip identifiers exactly.
-type ResourceIdentifierValue = Annotated[int, Field(strict=True, gt=0, le=9_007_199_254_740_991)]
+# Browser JSON consumers must be able to round-trip these integers exactly.
+MAX_JAVASCRIPT_SAFE_INTEGER = 2**53 - 1
+type ResourceIdentifierValue = Annotated[int, Field(strict=True, gt=0, le=MAX_JAVASCRIPT_SAFE_INTEGER)]
 
 
 class IdentifierPathInput(ProtocolInputModel):
@@ -67,11 +109,4 @@ class IdentifierPathInput(ProtocolInputModel):
         Args:
             raw_path_identifier: Raw URL path segment before integer conversion.
         """
-        if (
-            not isinstance(raw_path_identifier, str)
-            or not raw_path_identifier.isascii()
-            or not raw_path_identifier.isdecimal()
-            or raw_path_identifier.startswith("0")
-        ):
-            raise ValueError("Expected a positive decimal path ID")
-        return int(raw_path_identifier)
+        return parse_positive_decimal(raw_path_identifier, "a positive decimal path ID")

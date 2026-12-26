@@ -20,6 +20,7 @@ from astrophoto.nodes import (
     NodeOutputPort,
     NodeParameterDescriptor,
     NodePreviewComponent,
+    NodeRegistrationRecord,
     RectangleSelectorControl,
     RegionGroupSelectorControl,
     SampleRegionRecord,
@@ -45,12 +46,8 @@ FRAME_SEQUENCE_OUTPUT = NodeOutputPort.create_sequence_output(
     sequence_member_count=3,
     declared_display_range=(0.0, 10.0),
 )
-IMAGE_SOURCE_INPUT = NodeInputPort.create_image_input(
-    "image", port_display_label=NODE_IMAGE_LABEL
-)
-RESULT_IMAGE_OUTPUT = NodeOutputPort.create_image_output(
-    "result", port_display_label=NODE_IMAGE_LABEL
-)
+IMAGE_SOURCE_INPUT = NodeInputPort.create_image_input("image", port_display_label=NODE_IMAGE_LABEL)
+RESULT_IMAGE_OUTPUT = NodeOutputPort.create_image_output("result", port_display_label=NODE_IMAGE_LABEL)
 RECT_GEOMETRY_PARAMETER = NodeParameterDescriptor.create_rectangle_parameter(
     "rect",
     parameter_display_label=NODE_IMAGE_LABEL,
@@ -76,7 +73,7 @@ write_fits_pixels_callback: Callable[..., None] = fits.writeto
 
 
 def generate_preview_frames(execution_node_context: NodeExecutionContext) -> None:
-    """Write three synthetic top-down frames with distinct constant values.
+    """Write constant FITS frames whose pixel values identify their source indices.
 
     Args:
         execution_node_context: Node execution context receiving staged outputs.
@@ -89,6 +86,27 @@ def generate_preview_frames(execution_node_context: NodeExecutionContext) -> Non
         )
 
 
+def _attach_geometry_node(
+    node_result_store: NodeResultStore,
+    cache_root_path: Path,
+    canvas_node_identifier: str,
+    fixture_node_registration: NodeRegistrationRecord,
+) -> None:
+    """Allocate and attach one isolated cache directory.
+
+    Args:
+        node_result_store: Fixture store shared by the nodes.
+        cache_root_path: Per-test temporary directory.
+        canvas_node_identifier: Unique node identifier on canvas one.
+        fixture_node_registration: Source, transform or region node occupying this slot.
+    """
+    node_cache_directory = cache_root_path / canvas_node_identifier
+    node_cache_directory.mkdir()
+    node_result_store.attach_node_cache(
+        1, canvas_node_identifier, node_cache_directory, fixture_node_registration.declared_node_definition.node_type_identifier
+    )
+
+
 @pytest.fixture
 def node_geometry_fixture(tmp_path: Path):
     """Build registered source, batch copy, and crop nodes on real directories.
@@ -96,7 +114,7 @@ def node_geometry_fixture(tmp_path: Path):
     Args:
         tmp_path: Temporary directory owning node cache directories.
     """
-    backend_call_ordinals: list[int] = []
+    processed_frame_indices: list[int] = []
     rectangle_selection_records = []
 
     def copy_frame_pixels(execution_node_context: NodeExecutionContext) -> None:
@@ -106,7 +124,7 @@ def node_geometry_fixture(tmp_path: Path):
             execution_node_context: Node execution context carrying input pixels.
         """
         source_pixel_values = read_fits_pixels_callback(execution_node_context[IMAGE_SOURCE_INPUT])
-        backend_call_ordinals.append(int(source_pixel_values[0, 0]))
+        processed_frame_indices.append(int(source_pixel_values[0, 0]))
         write_fits_pixels_callback(
             execution_node_context.get_output_path(RESULT_IMAGE_OUTPUT),
             source_pixel_values,
@@ -198,20 +216,13 @@ def node_geometry_fixture(tmp_path: Path):
         ("3", batch_node_registration),
         ("4", crop_node_registration),
     ):
-        node_cache_directory = tmp_path / canvas_node_identifier
-        node_cache_directory.mkdir()
-        node_result_store.attach_node_cache(
-            1,
-            canvas_node_identifier,
-            node_cache_directory,
-            current_node_registration.declared_node_definition.node_type_identifier,
-        )
+        _attach_geometry_node(node_result_store, tmp_path, canvas_node_identifier, current_node_registration)
     return (
         node_result_store,
         source_node_registration,
         batch_node_registration,
         crop_node_registration,
-        backend_call_ordinals,
+        processed_frame_indices,
         rectangle_selection_records,
     )
 
@@ -260,7 +271,7 @@ def test_unsigned_fits_samples_enter_nodes_as_float32(
         {},
         registered_node_type=source_node_registration.declared_node_definition.node_type_identifier,
     )
-    observed_normalized_values = []
+    normalized_frame_arrays = []
 
     def copy_normalized_frame(execution_node_context: NodeExecutionContext) -> None:
         """Verify normalized input metadata and values before copying.
@@ -276,7 +287,7 @@ def test_unsigned_fits_samples_enter_nodes_as_float32(
         normalized_pixel_values = read_fits_pixels_callback(execution_node_context[IMAGE_SOURCE_INPUT])
         assert normalized_pixel_values.dtype.kind == "f" and normalized_pixel_values.dtype.itemsize == 4
         numpy.testing.assert_allclose(normalized_pixel_values, expected_normalized_value, rtol=1e-6)
-        observed_normalized_values.append(normalized_pixel_values)
+        normalized_frame_arrays.append(normalized_pixel_values)
         write_fits_pixels_callback(
             execution_node_context.get_output_path(RESULT_IMAGE_OUTPUT),
             normalized_pixel_values,
@@ -292,14 +303,7 @@ def test_unsigned_fits_samples_enter_nodes_as_float32(
     upstream_result_reference = published_source_references[0]
     for canvas_node_identifier in ("4", "5", "6"):
         if canvas_node_identifier != "4":
-            node_cache_root = tmp_path / canvas_node_identifier
-            node_cache_root.mkdir()
-            node_result_store.attach_node_cache(
-                1,
-                canvas_node_identifier,
-                node_cache_root,
-                registered_copy_node.declared_node_definition.node_type_identifier,
-            )
+            _attach_geometry_node(node_result_store, tmp_path, canvas_node_identifier, registered_copy_node)
         supplied_parameter_values = {
             "image": (upstream_result_reference if canvas_node_identifier == "6" else published_source_references[0])
         }
@@ -313,10 +317,10 @@ def test_unsigned_fits_samples_enter_nodes_as_float32(
         )
         if canvas_node_identifier == "4":
             upstream_result_reference = published_execution_result.execution_result_references[0]
-    numpy.testing.assert_array_equal(observed_normalized_values[0], observed_normalized_values[1])
-    numpy.testing.assert_array_equal(observed_normalized_values[0], observed_normalized_values[2])
-    for observed_normalized_value in observed_normalized_values:
-        numpy.testing.assert_allclose(observed_normalized_value, expected_normalized_value, rtol=1e-6)
+    assert len(normalized_frame_arrays) == 3
+    for normalized_frame_array in normalized_frame_arrays[1:]:
+        numpy.testing.assert_array_equal(normalized_frame_arrays[0], normalized_frame_array)
+    numpy.testing.assert_allclose(normalized_frame_arrays[0], expected_normalized_value, rtol=1e-6)
     assert unsigned_fits_path.read_bytes() == original_fits_bytes
 
 
@@ -370,7 +374,7 @@ def test_batch_cancel_stops_before_emitting_next_frame(node_geometry_fixture):
         source_node_registration,
         batch_node_registration,
         _,
-        backend_call_ordinals,
+        processed_frame_indices,
         _,
     ) = node_geometry_fixture
     generated_source_publication = run_node_operation(
@@ -382,9 +386,9 @@ def test_batch_cancel_stops_before_emitting_next_frame(node_geometry_fixture):
         False,
     )
 
-    def check_batch_cancellation():
+    def check_batch_cancellation() -> None:
         """Raise cancellation once any frame has already been computed."""
-        if backend_call_ordinals:
+        if processed_frame_indices:
             raise InterruptedError("Cancelled")
 
     with pytest.raises(InterruptedError, match="Cancelled"):
@@ -397,7 +401,7 @@ def test_batch_cancel_stops_before_emitting_next_frame(node_geometry_fixture):
             True,
             execution_interrupt_callback=check_batch_cancellation,
         )
-    assert backend_call_ordinals == [0]
+    assert processed_frame_indices == [0]
     assert not node_result_store.node_states_by_identifier[1, "2"].current_versions_by_kind
     assert node_result_store._reserved_cache_bytes == 0
 
@@ -411,7 +415,7 @@ def test_trial_batch_preserves_sparse_suffix_across_two_nodes(
         source_node_registration,
         batch_node_registration,
         _,
-        backend_call_ordinals,
+        processed_frame_indices,
         _,
     ) = node_geometry_fixture
     generated_sequence_publication = run_node_operation(
@@ -452,7 +456,7 @@ def test_trial_batch_preserves_sparse_suffix_across_two_nodes(
         },
         True,
     )
-    assert backend_call_ordinals == [2, 2]
+    assert processed_frame_indices == [2, 2]
     assert (
         tuple(
             sequence_result_reference.output_port_identifier
@@ -505,7 +509,7 @@ def test_trial_batch_preserves_sparse_suffix_across_two_nodes(
         },
         True,
     )
-    assert backend_call_ordinals == [2, 2, 0, 1, 2]
+    assert processed_frame_indices == [2, 2, 0, 1, 2]
     assert tuple(
         frame_result_reference.output_port_identifier for frame_result_reference in all_frame_publication.execution_result_references
     ) == ("result.0", "result.1", "result.2")
@@ -529,7 +533,7 @@ def test_selected_trial_frame_reuses_complete_formal_batch_chain(
         source_node_registration,
         batch_node_registration,
         _,
-        backend_call_ordinals,
+        processed_frame_indices,
         _,
     ) = node_geometry_fixture
     generated_source_publication = run_node_operation(
@@ -588,7 +592,7 @@ def test_selected_trial_frame_reuses_complete_formal_batch_chain(
     )
     assert trial_first_publication == formal_first_publication
     assert trial_second_publication == formal_second_publication
-    assert backend_call_ordinals == [0, 1, 2, 0, 1, 2]
+    assert processed_frame_indices == [0, 1, 2, 0, 1, 2]
 
 
 def test_odd_fits_geometry_preserves_crop_metadata(node_geometry_fixture):
@@ -640,24 +644,14 @@ def test_odd_fits_geometry_preserves_crop_metadata(node_geometry_fixture):
                 opened_fits_image_hdu.shape[-2],
             ) == (4, 3)
 
-    with pytest.raises(ValueError, match="outside"):
-        run_node_operation(
-            crop_node_registration,
-            node_result_store,
-            1,
-            "4",
-            {**supplied_parameter_values, "rect": "[8,0,2,1]"},
-            True,
-        )
-    with pytest.raises(ValueError, match="outside"):
-        run_node_operation(
-            crop_node_registration,
-            node_result_store,
-            1,
-            "4",
-            {**supplied_parameter_values, "points": "[[9,6]]"},
-            True,
-        )
+    for invalid_selection_fields, expected_error_text in (
+        ({"rect": "[8,0,2,1]"}, "Rectangle outside"),
+        ({"points": "[[9,6]]"}, "Point outside"),
+    ):
+        with pytest.raises(ValueError, match=expected_error_text):
+            run_node_operation(
+                crop_node_registration, node_result_store, 1, "4", {**supplied_parameter_values, **invalid_selection_fields}, True
+            )
     assert (
         run_node_operation(
             crop_node_registration,
@@ -724,23 +718,18 @@ def test_regions_preserve_input_selection_and_single_frame_report(node_geometry_
         ),
     ]
 
-    def select_region_frame(execution_node_context: NodeExecutionContext) -> None:
+    def record_region_selections(execution_node_context: NodeExecutionContext) -> None:
         """Record region input parsing and attach synthetic region reports.
 
         Args:
             execution_node_context: Node execution context carrying region inputs.
         """
         frame_pixel_values = read_fits_pixels_callback(execution_node_context[IMAGE_SOURCE_INPUT])
-        observed_region_selections.append(
-            (
-                execution_node_context[REGIONS_SELECTION_PARAMETER],
-                execution_node_context.input_sizes_by_port[IMAGE_SOURCE_INPUT],
-            )
-        )
-        execution_node_context.sampling_dimension_size = (
-            execution_node_context.input_sizes_by_port[IMAGE_SOURCE_INPUT]
-        )
-        if execution_node_context[REGIONS_SELECTION_PARAMETER] is not None:
+        selected_region_records = execution_node_context[REGIONS_SELECTION_PARAMETER]
+        sampling_pixel_dimensions = execution_node_context.input_sizes_by_port[IMAGE_SOURCE_INPUT]
+        observed_region_selections.append((selected_region_records, sampling_pixel_dimensions))
+        execution_node_context.sampling_dimension_size = sampling_pixel_dimensions
+        if selected_region_records is not None:
             execution_node_context.region_statistics_records.extend(region_report_records)
         write_fits_pixels_callback(
             execution_node_context.get_output_path(RESULT_IMAGE_OUTPUT),
@@ -758,7 +747,7 @@ def test_regions_preserve_input_selection_and_single_frame_report(node_geometry_
                     "Regions",
                     NODE_IMAGE_LABEL,
                     (RESULT_IMAGE_OUTPUT,),
-                    select_region_frame,
+                    record_region_selections,
                     declared_input_ports=(IMAGE_SOURCE_INPUT,),
                     declared_parameter_descriptors=(
                         REGIONS_SELECTION_PARAMETER,
@@ -782,14 +771,7 @@ def test_regions_preserve_input_selection_and_single_frame_report(node_geometry_
         ("5", region_single_registration),
         ("6", region_batch_registration),
     ):
-        node_cache_directory = tmp_path / canvas_node_identifier
-        node_cache_directory.mkdir()
-        node_result_store.attach_node_cache(
-            1,
-            canvas_node_identifier,
-            node_cache_directory,
-            current_node_registration.declared_node_definition.node_type_identifier,
-        )
+        _attach_geometry_node(node_result_store, tmp_path, canvas_node_identifier, current_node_registration)
 
     region_payload_json = (
         '[{"x":2,"y":1,"width":3,"height":2,"override":{"sigma_high":1.8}},{"x":7,"y":6,"width":2,"height":1,"enabled":false}]'
@@ -804,7 +786,7 @@ def test_regions_preserve_input_selection_and_single_frame_report(node_geometry_
     )
     expected_region_selection = (original_region_values, (9, 7))
 
-    published_region_publication = run_node_operation(
+    region_trial_result = run_node_operation(
         region_single_registration,
         node_result_store,
         1,
@@ -813,13 +795,13 @@ def test_regions_preserve_input_selection_and_single_frame_report(node_geometry_
         True,
     )
     assert observed_region_selections == [expected_region_selection]
-    published_result_metadata = node_result_store.read_result_metadata(published_region_publication.execution_result_references[0])
+    published_result_metadata = node_result_store.read_result_metadata(region_trial_result.execution_result_references[0])
     assert published_result_metadata.measured_region_reports == tuple(region_report_records)
     assert published_result_metadata.sampling_pixel_dimensions == (9, 7)
     published_receipt_payload = build_execution_receipt(
         region_single_registration,
         node_result_store,
-        published_region_publication,
+        region_trial_result,
         supplied_parameter_values,
     )
     assert published_receipt_payload["region_report"] == region_report_records
@@ -833,7 +815,7 @@ def test_regions_preserve_input_selection_and_single_frame_report(node_geometry_
         supplied_parameter_values,
         True,
     )
-    assert cached_region_publication == published_region_publication
+    assert cached_region_publication == region_trial_result
     cached_result_metadata = node_result_store.read_result_metadata(cached_region_publication.execution_result_references[0])
     assert cached_result_metadata.measured_region_reports == published_result_metadata.measured_region_reports
     assert cached_result_metadata.sampling_pixel_dimensions == published_result_metadata.sampling_pixel_dimensions

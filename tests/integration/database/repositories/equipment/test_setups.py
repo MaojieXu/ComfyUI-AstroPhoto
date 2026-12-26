@@ -1,7 +1,10 @@
 """Exercise setup search, member loading, and membership replacement behavior."""
 
+from unittest.mock import Mock
+
 import pytest
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from astrophoto.database.models import EquipmentProfileRecord, EquipmentSetupRecord
 from astrophoto.database.repositories.equipment.setups import (
@@ -25,12 +28,12 @@ from astrophoto.domain.equipment import normalize_search_name_key
     ],
 )
 def test_search_counts_parents_and_includes_inactive_members(
-    isolated_transaction_manager,
-    equipment_catalog_records,
+    equipment_query_catalog,
     search_keyword_value,
     expected_setup_names,
 ):
-    with isolated_transaction_manager.open_read_session() as database_read_session:
+    equipment_query_manager, _ = equipment_query_catalog
+    with equipment_query_manager.open_read_session() as database_read_session:
         setup_profile_page = list_setup_profile_page(database_read_session, search_keyword_text=search_keyword_value)
         assert setup_profile_page.matched_record_count == len(expected_setup_names)
         assert [
@@ -38,8 +41,9 @@ def test_search_counts_parents_and_includes_inactive_members(
         ] == expected_setup_names
 
 
-def test_filtered_page_keeps_unmatched_members_in_role_order(isolated_transaction_manager, equipment_catalog_records):
-    with isolated_transaction_manager.open_read_session() as database_read_session:
+def test_filtered_page_keeps_unmatched_members_in_role_order(equipment_query_catalog):
+    equipment_query_manager, equipment_catalog_records = equipment_query_catalog
+    with equipment_query_manager.open_read_session() as database_read_session:
         filtered_setup_page = list_setup_profile_page(
             database_read_session,
             search_keyword_text="ASI2600",
@@ -90,22 +94,22 @@ def test_member_rename_updates_search_and_projection(isolated_transaction_manage
         camera_profile_record.equipment_profile_name = "New camera"
         camera_profile_record.equipment_name_key = normalize_search_name_key(camera_profile_record.equipment_profile_name)
     with isolated_transaction_manager.open_read_session() as database_read_session:
-        missing_setup_page = list_setup_profile_page(
+        previous_member_name_page = list_setup_profile_page(
             database_read_session,
             search_keyword_text="Main",
             profile_status_filter=None,
         )
-        assert missing_setup_page.matched_record_count == 0
-        renamed_setup_page = list_setup_profile_page(
+        assert previous_member_name_page.matched_record_count == 0
+        updated_member_name_page = list_setup_profile_page(
             database_read_session,
             search_keyword_text="new camera",
             profile_status_filter=None,
         )
-        assert renamed_setup_page.matched_record_count == 2
-        renamed_setup_members = load_setup_members(database_read_session, [equipment_catalog_records["Zulu"]])[
+        assert updated_member_name_page.matched_record_count == 2
+        updated_setup_members = load_setup_members(database_read_session, [equipment_catalog_records["Zulu"]])[
             equipment_catalog_records["Zulu"]
         ]
-        assert renamed_setup_members[0].member_display_name == "New camera"
+        assert updated_setup_members[0].member_display_name == "New camera"
 
 
 def test_replace_only_requested_roles_and_clear_an_empty_role(isolated_transaction_manager, equipment_catalog_records):
@@ -167,8 +171,7 @@ def test_failed_insert_restores_all_replaced_roles_and_parent(isolated_transacti
         assert database_read_session.get(EquipmentSetupRecord, target_setup_id).profile_row_version == 1
 
 
-def test_empty_page_needs_no_member_query(isolated_transaction_manager, business_read_observations):
-    with isolated_transaction_manager.open_read_session() as database_read_session:
-        observed_statement_list = business_read_observations(database_read_session)
-        assert load_setup_members(database_read_session, []) == {}
-        assert not observed_statement_list
+def test_empty_page_needs_no_member_query():
+    forbidden_query_session = Mock(spec_set=Session)
+    assert load_setup_members(forbidden_query_session, []) == {}
+    assert not forbidden_query_session.mock_calls

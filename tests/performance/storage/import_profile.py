@@ -29,9 +29,8 @@ _ATTRIBUTE_PROBE_METRICS = (
     (uploads, "_build_upload_sources", "resolve_upload_sources"),
     (generated, "_set_operation_item", "_set_item"),
     (publish, "_set_operation_item", "_set_item"),
-    (publish, "_update_operation_state", "_update_state"),
+    (publish, "_mark_commit_unconfirmed", "_update_state"),
     (publish, "_update_operation_item", "_update_item"),
-    (publication, "add_staged_file", "add_staged_file"),
     (publication, "publish_asset_stage", "publish_asset_stage"),
     (staging, "write_staged_file", "write_stage"),
 )
@@ -90,13 +89,13 @@ class ImportBenchmarkProfile:
         Args:
             span_metric_name: Metric key identifying the measured span.
         """
-        span_start_counter = perf_counter()
+        span_start_seconds = perf_counter()
         thread_span_stack = self.thread_local_state.__dict__.setdefault("stack", [])
         thread_span_stack.append(0.0)
         try:
             yield
         finally:
-            elapsed_span_seconds = perf_counter() - span_start_counter
+            elapsed_span_seconds = perf_counter() - span_start_seconds
             nested_span_seconds = thread_span_stack.pop()
             with self.metric_update_lock:
                 self.span_call_counts[span_metric_name] += 1
@@ -171,7 +170,7 @@ class ImportBenchmarkProfile:
             with self.measure_span_duration(probe_metric_name):
                 staged_payload_result = probed_target_function(*positional_call_arguments, **keyword_call_arguments)
                 with self.metric_update_lock:
-                    self.payload_byte_counts[probe_metric_name] += staged_payload_result.media_size_bytes
+                    self.payload_byte_counts[probe_metric_name] += staged_payload_result.staged_file_identity.media_size_bytes
                 return staged_payload_result
 
         return invoke_payload_writer

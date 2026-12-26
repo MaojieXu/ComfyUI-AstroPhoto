@@ -2,13 +2,13 @@
 
 from collections.abc import Callable
 from functools import partial
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, Self
 from uuid import uuid4
 
 from pydantic import MISSING, Field, NonNegativeInt, RootModel, model_validator
 
 from ...domain.assets import AssetMediaType, AssetRoleKind, FrameTypeKind
-from ...schemas.assets import CaptureMetadataInput
+from ...schemas.assets import CaptureMetadataInput, OperationIdempotencyKey
 from ...schemas.equipment_common import EquipmentNotesValue, EquipmentProfileNameValue
 from ...schemas.media import (
     AcceptedMediaOperation,
@@ -33,7 +33,6 @@ from ...schemas.media import (
     MediaPageInput,
     NamedSourceItem,
     OperationCancellationReceipt,
-    OperationIdempotencyKey,
     OperationListInput,
     PlanSelectionSource,
     RetryImportInput,
@@ -115,13 +114,12 @@ class AssetOperationLookupInput(
     operation_idempotency_key: OperationIdempotencyKey | None = Field(default=None, alias="idempotency_key")
 
     @model_validator(mode="after")
-    def validate_lookup_selector(self):
+    def validate_lookup_selector(self) -> Self:
         """Require exactly one preview identifier or idempotency lookup selector."""
         has_preview_identifier = self.import_preview_identifier is not None
-        has_idempotency_selector = self.media_operation_kind is not None and self.operation_idempotency_key is not None
-        if has_preview_identifier == has_idempotency_selector or (
-            (self.media_operation_kind is None) != (self.operation_idempotency_key is None)
-        ):
+        has_operation_kind = self.media_operation_kind is not None
+        has_idempotency_key = self.operation_idempotency_key is not None
+        if has_operation_kind != has_idempotency_key or has_preview_identifier == has_operation_kind:
             raise ValueError("Provide preview_id or kind and idempotency_key")
         return self
 
@@ -165,7 +163,7 @@ class FlatMediaImportInput(ProtocolInputModel):
     append_target_sequence: SequenceAppendTarget | None = Field(default=None, alias="append_to")
 
     @model_validator(mode="after")
-    def validate_source_selection(self):
+    def validate_source_selection(self) -> Self:
         """Require exactly one source and reject conflicting equipment selectors."""
         selected_source_flags = [
             self.source_file_paths is not None,
@@ -174,9 +172,7 @@ class FlatMediaImportInput(ProtocolInputModel):
             self.sequence_frame_source is not None,
             self.import_preview_identifier is not None,
         ]
-        if sum(selected_source_flags) != 1 or (
-            (self.import_preview_identifier is None) != (self.selected_plan_indices is None)
-        ):
+        if sum(selected_source_flags) != 1 or (self.import_preview_identifier is None) != (self.selected_plan_indices is None):
             raise ValueError("Provide exactly one source; plan selections require preview_id and indices")
         selector_field_pairs = (
             ("camera_profile_name", "camera_profile_identifier", "camera", "camera_id"),
@@ -282,16 +278,6 @@ def build_media_operations(
         can_write_operation=can_write_operation,
     )
 
-    def read_operation_input(library_service_registry: LibraryServiceRegistry, operation_get_input: OperationGetInput):
-        """Read one operation receipt or public operation detail."""
-        return read_operation_receipt(
-            library_service_registry.library_media_runtime,
-            operation_get_input.media_operation_identifier,
-            after_page_cursor=operation_get_input.after_page_cursor,
-            maximum_item_count=operation_get_input.maximum_item_count,
-            operation_caller_scope="agent",
-        )
-
     return [
         construct_domain_operation(
             storage_operation_name="media_capabilities",
@@ -376,7 +362,13 @@ def build_media_operations(
             ),
             storage_operation_model=OperationGetInput,
             operation_output_model=MediaOperationResult,
-            storage_domain_action=read_operation_input,
+            storage_domain_action=lambda library_service_registry, validated_operation_input: read_operation_receipt(
+                library_service_registry.library_media_runtime,
+                validated_operation_input.media_operation_identifier,
+                after_page_cursor=validated_operation_input.after_page_cursor,
+                maximum_item_count=validated_operation_input.maximum_item_count,
+                operation_caller_scope="agent",
+            ),
             is_read_only=True,
         ),
         construct_domain_operation(

@@ -87,12 +87,12 @@ def measure_memory_usage(sampling_interval_seconds: float = 0.01):
     benchmark_process_handle = psutil.Process()
     sampling_stop_event = threading.Event()
     initial_rss_bytes = benchmark_process_handle.memory_info().rss
-    resident_memory_samples = [initial_rss_bytes]
+    process_rss_byte_samples = [initial_rss_bytes]
 
     def capture_resident_memory_usage() -> None:
         """Append resident memory samples until sampling is stopped."""
         while not sampling_stop_event.wait(sampling_interval_seconds):
-            resident_memory_samples.append(
+            process_rss_byte_samples.append(
                 benchmark_process_handle.memory_info().rss
             )
 
@@ -111,7 +111,7 @@ def measure_memory_usage(sampling_interval_seconds: float = 0.01):
     finally:
         sampling_stop_event.set()
         memory_sampler_thread.join()
-        memory_sample_result["rss_peak"] = max(resident_memory_samples)
+        memory_sample_result["rss_peak"] = max(process_rss_byte_samples)
 
 
 def calculate_percentile_value(

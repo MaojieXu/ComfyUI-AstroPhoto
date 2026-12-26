@@ -52,7 +52,7 @@ def run_image_measurement(
         cwd=REPOSITORY_ROOT_PATH,
     )
     host_process_handle = psutil.Process(isolated_host_process.pid)
-    recorded_host_child_processes = set()
+    recorded_host_processes = set()
     try:
         for _poll_attempt_index in range(160):
             if isolated_host_process.poll() is not None:
@@ -137,7 +137,7 @@ def run_image_measurement(
                         try:
                             with sampled_process_record.oneshot():
                                 if process_group_name == "host":
-                                    recorded_host_child_processes.add(
+                                    recorded_host_processes.add(
                                         sampled_process_record
                                     )
                                 process_cpu_times = (
@@ -183,9 +183,9 @@ def run_image_measurement(
             (work_directory_path / "stop").touch(exist_ok=False)
         isolated_host_process.wait(timeout=25)
         assert not [
-            child_process_record
-            for child_process_record in recorded_host_child_processes
-            if child_process_record.is_running()
+            host_process_record
+            for host_process_record in recorded_host_processes
+            if host_process_record.is_running()
         ]
         if work_directory_path.exists():
             (work_directory_path / "closed.json").write_text(

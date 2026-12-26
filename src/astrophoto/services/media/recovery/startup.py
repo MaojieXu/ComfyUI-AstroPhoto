@@ -1,16 +1,18 @@
-"""Recovery startup for managed media."""
+"""Reconcile interrupted media operations before accepting new work."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 from ....database.repositories.media_operations import get_media_operation, list_recovery_operations, update_media_operation
 from ....domain.operations import MediaOperationKind, OperationStatusKind
 from ....storage.media import uploads as media_upload_storage
 from ...assets.rename import recover_asset_renames
-from ..recovery.imports import _recover_import_operation
-from ..recovery.management import _recover_management_operation
 from ..runtime import MediaLibraryService
+from .imports import _recover_import_operation
+from .management import _recover_management_operation
+
+_MIN_RECOVERY_PAGE_ITEMS = 50
 
 
 def recover_startup_operations(media_runtime_service: MediaLibraryService) -> None:
@@ -23,7 +25,7 @@ def recover_startup_operations(media_runtime_service: MediaLibraryService) -> No
     recover_asset_renames(media_runtime_service.database_transaction_manager, media_runtime_service.managed_media_paths)
     media_upload_storage.remove_expired_uploads(
         media_runtime_service.managed_media_paths,
-        expiration_cutoff_time=current_utc_time - timedelta(seconds=media_runtime_service.media_runtime_settings.preview_ttl_seconds),
+        expiration_cutoff_time=current_utc_time - media_runtime_service.media_runtime_settings.import_preview_lifetime,
     )
     with media_runtime_service._media_state_lock:
         media_runtime_service._import_plans_by_id.clear()
@@ -31,21 +33,22 @@ def recover_startup_operations(media_runtime_service: MediaLibraryService) -> No
         media_runtime_service._export_targets_by_token.clear()
         media_runtime_service._export_targets_by_operation.clear()
         media_runtime_service._repair_sources_by_operation.clear()
-    pending_operations_by_id: dict[int, MediaOperationKind] = {}
+    # Finish discovery in primary-key order before recovery changes operation statuses.
+    pending_recovery_operations: list[tuple[int, MediaOperationKind]] = []
     after_operation_id = 0
-    maximum_item_count = max(50, media_runtime_service.media_runtime_settings.max_plan_items)
+    recovery_page_limit = max(_MIN_RECOVERY_PAGE_ITEMS, media_runtime_service.media_runtime_settings.max_plan_items)
     while True:
-        with media_runtime_service.database_transaction_manager.open_read_session() as database_access_session:
-            media_operation_records = list_recovery_operations(
-                database_access_session,
+        with media_runtime_service.database_transaction_manager.open_read_session() as database_read_session:
+            recovery_page_entries = list_recovery_operations(
+                database_read_session,
                 after_operation_id=after_operation_id,
-                maximum_item_count=maximum_item_count,
+                maximum_item_count=recovery_page_limit,
             )
-        pending_operations_by_id.update(media_operation_records)
-        if len(media_operation_records) < maximum_item_count:
+        pending_recovery_operations.extend(recovery_page_entries)
+        if len(recovery_page_entries) < recovery_page_limit:
             break
-        after_operation_id = media_operation_records[-1][0]
-    for media_operation_id, media_operation_kind in pending_operations_by_id.items():
+        after_operation_id = recovery_page_entries[-1][0]
+    for media_operation_id, media_operation_kind in pending_recovery_operations:
         try:
             if media_operation_kind in ("delete", "delete_frame", "repair"):
                 _recover_management_operation(media_runtime_service, media_operation_id, media_operation_kind)
@@ -53,8 +56,8 @@ def recover_startup_operations(media_runtime_service: MediaLibraryService) -> No
                 _recover_import_operation(media_runtime_service, media_operation_id)
             else:
                 stop_interrupted_external_operation(media_runtime_service, media_operation_id, media_operation_kind)
-        except Exception as caught_operation_failure:
-            stop_conflicting_recovery_operation(media_runtime_service, media_operation_id, type(caught_operation_failure).__name__)
+        except Exception as operation_recovery_error:
+            stop_conflicting_recovery_operation(media_runtime_service, media_operation_id, type(operation_recovery_error).__name__)
 
 
 def stop_interrupted_external_operation(
@@ -67,24 +70,30 @@ def stop_interrupted_external_operation(
         media_operation_id: Interrupted operation identifier.
         media_operation_kind: Operation kind deciding the reselection reason.
     """
-    failure_reason_code = (
-        "export_destination_reselection_required" if media_operation_kind == "export" else "external_source_reselection_required"
-    )
-    failure_error_code = (
-        "operation_requires_destination_reselection" if media_operation_kind == "export" else "operation_requires_source_reselection"
-    )
     with media_runtime_service.database_transaction_manager.open_write_transaction() as database_write_transaction:
         media_operation_record = get_media_operation(database_write_transaction.database_write_session, media_operation_id)
         if media_operation_record is None or media_operation_record.media_operation_status not in ("queued", "running"):
             return
-        operation_status_value: OperationStatusKind = "unconfirmed" if media_operation_kind == "export" else "blocked"
+        if media_operation_kind == "export":
+            interrupted_operation_status: OperationStatusKind = "unconfirmed"
+            operation_error_code = "operation_requires_destination_reselection"
+            failure_reason_code = "export_destination_reselection_required"
+        else:
+            interrupted_operation_status = "blocked"
+            operation_error_code = "operation_requires_source_reselection"
+            failure_reason_code = "external_source_reselection_required"
         update_media_operation(
             database_write_transaction.database_write_session,
             media_operation_id,
             {
-                "status": operation_status_value,
+                "status": interrupted_operation_status,
                 "phase": "finished",
-                "error": {"code": failure_error_code, "stage": "startup_recovery", "reason_code": failure_reason_code, "request_id": None},
+                "error": {
+                    "code": operation_error_code,
+                    "stage": "startup_recovery",
+                    "reason_code": failure_reason_code,
+                    "request_id": None,
+                },
             },
         )
 
@@ -100,9 +109,6 @@ def stop_conflicting_recovery_operation(
         failure_reason_code: Failure class recorded for manual reconciliation.
     """
     with media_runtime_service.database_transaction_manager.open_write_transaction() as database_write_transaction:
-        media_operation_record = get_media_operation(database_write_transaction.database_write_session, media_operation_id)
-        if media_operation_record is None:
-            return
         update_media_operation(
             database_write_transaction.database_write_session,
             media_operation_id,

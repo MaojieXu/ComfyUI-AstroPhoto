@@ -2,6 +2,7 @@
 
 import asyncio
 
+import pytest
 from fastmcp import Client
 from pydantic import ValidationError
 from tests.support.application import open_test_application
@@ -132,23 +133,25 @@ def test_media_operations_share_assets_category_and_service(tmp_path):
                 "limit",
             } <= category_tools_by_name["asset_operation_get"]["inputSchema"]["properties"].keys()
 
-            media_capabilities_payload = await mcp_protocol_client.call_tool(
+            media_capabilities_result = await mcp_protocol_client.call_tool(
                 "call_tool",
                 {"name": "media_capabilities", "arguments": {}},
             )
-            assert isinstance(
-                media_capabilities_payload.structured_content["items"],
-                list,
-            )
-            operation_list_payload = await mcp_protocol_client.call_tool(
+            media_capability_items = media_capabilities_result.structured_content["items"]
+            assert isinstance(media_capability_items, list) and media_capability_items
+            for media_capability_record in media_capability_items:
+                assert media_capability_record["import"] in {"supported", "conditional", "unsupported"}
+                assert type(media_capability_record["probe"]) is bool
+            operation_list_result = await mcp_protocol_client.call_tool(
                 "call_tool",
                 {"name": "asset_operation_list", "arguments": {}},
             )
-            assert operation_list_payload.structured_content["items"] == []
+            assert operation_list_result.structured_content["items"] == []
 
     asyncio.run(verify_media_category_contract())
 
 
+@pytest.mark.usefixtures("runtime_without_database")
 def test_media_page_operations_expose_strict_integer_inputs(tmp_path):
     async def verify_media_page_contracts():
         """Verify media page schemas and strict runtime limits."""
@@ -187,19 +190,10 @@ def test_media_page_operations_expose_strict_integer_inputs(tmp_path):
 
 
 def test_flat_import_input_requires_one_source_and_exclusive_equipment_selector():
-    try:
+    with pytest.raises(ValidationError, match="Provide exactly one source"):
         FlatMediaImportInput(media_type="image")
-    except ValidationError:
-        pass
-    else:
-        raise AssertionError("A media source is required")
-
-    try:
+    with pytest.raises(ValidationError, match="Provide camera or camera_id"):
         FlatMediaImportInput(media_type="image", paths=["D:/Lights/M42.fit"], camera="Main", camera_id=1)
-    except ValidationError:
-        pass
-    else:
-        raise AssertionError("Equipment name and ID selectors are exclusive")
 
 
 def test_operation_get_reads_one_snapshot_for_each_receipt(tmp_path):
@@ -236,7 +230,7 @@ def test_operation_get_reads_one_snapshot_for_each_receipt(tmp_path):
                             if media_operation_kind == "import"
                             else (),
                         ).media_operation_id
-            sql_query_records = []
+            operation_select_statements = []
 
             def record_sql_query(
                 database_connection_handle,
@@ -257,7 +251,7 @@ def test_operation_get_reads_one_snapshot_for_each_receipt(tmp_path):
                     is_executemany_operation: Whether execution uses executemany mode.
                 """
                 if sql_statement_text.startswith("SELECT") and "asset_operation" in sql_statement_text:
-                    sql_query_records.append(sql_statement_text)
+                    operation_select_statements.append(sql_statement_text)
 
             event.listen(
                 database_transaction_manager._database_read_engine,
@@ -269,7 +263,7 @@ def test_operation_get_reads_one_snapshot_for_each_receipt(tmp_path):
                     media_operation_kind,
                     media_operation_identifier,
                 ) in operation_identifiers_by_kind.items():
-                    sql_query_records.clear()
+                    operation_select_statements.clear()
                     operation_get_request = {
                         "name": "asset_operation_get",
                         "arguments": {"operation_id": media_operation_identifier},
@@ -282,7 +276,7 @@ def test_operation_get_reads_one_snapshot_for_each_receipt(tmp_path):
                     ).structured_content
                     assert operation_get_response["kind"] == media_operation_kind
                     assert "private" not in str(operation_get_response)
-                    assert len(sql_query_records) == (2 if media_operation_kind == "import" else 1)
+                    assert len(operation_select_statements) == (2 if media_operation_kind == "import" else 1)
                     if media_operation_kind == "import":
                         assert operation_get_response["remaining"] == operation_get_response["retryable_units"] == [0]
                     elif media_operation_kind == "export":

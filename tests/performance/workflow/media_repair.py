@@ -42,12 +42,12 @@ def begin_benchmark_phase(benchmark_trial_record):
     )
 
 
-def write_fits_fixture(artifact_file_path: Path, recorded_measurement_value: int, declared_fits_width_pixels: int = 128, declared_fits_height_pixels: int = 128) -> None:
+def write_fits_fixture(artifact_file_path: Path, pixel_fill_value: int, declared_fits_width_pixels: int = 128, declared_fits_height_pixels: int = 128) -> None:
     """Write one constant-value uint16 FITS fixture for a repair benchmark case.
 
     Args:
         artifact_file_path: Destination FITS file path.
-        recorded_measurement_value: Pixel value written into every image sample.
+        pixel_fill_value: Pixel value written into every image sample.
         declared_fits_width_pixels: Generated image width in pixels.
         declared_fits_height_pixels: Generated image height in pixels.
     """
@@ -55,7 +55,7 @@ def write_fits_fixture(artifact_file_path: Path, recorded_measurement_value: int
         artifact_file_path,
         numpy.full(
             (declared_fits_height_pixels, declared_fits_width_pixels),
-            recorded_measurement_value,
+            pixel_fill_value,
             dtype=numpy.uint16,
         ),
         overwrite=True,
@@ -75,20 +75,20 @@ def import_single_asset(project_root_path: Path, fixture_source_path: Path, mana
         media_type="image",
         source=HostPathsSource(kind="host_paths", paths=[str(fixture_source_path)]),
     )
-    one_plan_record, one_receipt_record, one_operation_id = run_inline_media_import(managed_media_bundle, http_request_payload, lookup_key_name)
-    assert one_receipt_record.operation_status_kind == "completed" and one_receipt_record.created_asset_count == 1
-    managed_asset_record = managed_media_bundle.media_runtime_service.asset_record_service.read_asset_detail(
-        one_receipt_record.created_unit_results[0].created_asset_identifier
+    fixture_import_plan, fixture_import_receipt, fixture_operation_id = run_inline_media_import(managed_media_bundle, http_request_payload, lookup_key_name)
+    assert fixture_import_receipt.operation_status_kind == "completed" and fixture_import_receipt.created_asset_count == 1
+    imported_asset_detail = managed_media_bundle.media_runtime_service.asset_record_service.read_asset_detail(
+        fixture_import_receipt.created_unit_results[0].created_asset_identifier
     )
-    with managed_media_bundle.benchmark_database_manager.open_read_session() as one_session_record:
-        artifact_file_path = one_session_record.query(ManagedFileRecord).filter(
-            ManagedFileRecord.media_asset_id == managed_asset_record.asset_record_identifier
+    with managed_media_bundle.benchmark_database_manager.open_read_session() as database_read_session:
+        managed_file_record = database_read_session.query(ManagedFileRecord).filter(
+            ManagedFileRecord.media_asset_id == imported_asset_detail.asset_record_identifier
         ).one()
         return (
-            managed_asset_record.asset_record_identifier,
-            managed_asset_record.asset_row_version,
-            artifact_file_path.managed_file_id,
-            artifact_file_path.managed_file_stored_filename,
+            imported_asset_detail.asset_record_identifier,
+            imported_asset_detail.asset_row_version,
+            managed_file_record.managed_file_id,
+            managed_file_record.managed_file_stored_filename,
         )
 
 
@@ -100,8 +100,8 @@ def run_media_repair_benchmark(
     Args:
         execution_context_record: Scenario context supplying scale, trials and result collection.
     """
-    artifact_root_record = (Path(__file__).resolve().parents[3] / ".artifact").resolve()
-    artifact_root_record.mkdir(parents=True, exist_ok=True)
+    benchmark_artifact_root = (Path(__file__).resolve().parents[3] / ".artifact").resolve()
+    benchmark_artifact_root.mkdir(parents=True, exist_ok=True)
     selected_variant_labels = ("asset-rename", "repair-missing-file")
     if execution_context_record.execution_mode_name == "trace":
         selected_variant_labels = ("repair-missing-file",)
@@ -113,7 +113,7 @@ def run_media_repair_benchmark(
             is_warmup_round = (
                 item_position_index < execution_context_record.warmup_trial_count
             )
-            with tempfile.TemporaryDirectory(prefix="repair-bench-", dir=artifact_root_record) as temporary_directory_path:
+            with tempfile.TemporaryDirectory(prefix="repair-bench-", dir=benchmark_artifact_root) as temporary_directory_path:
                 project_root_path = Path(temporary_directory_path)
                 fixture_source_path = project_root_path / "source.fits"
                 write_fits_fixture(fixture_source_path, 1000 + item_position_index)
@@ -181,9 +181,9 @@ def run_media_repair_benchmark(
                             """
                             assert operation_result_record.asset_display_name == measurement_new_name and operation_result_record.asset_record_identifier == declared_asset_id
                             assert measurement_new_directory.is_dir() and not measurement_old_directory.exists()
-                            managed_file_records = list(measurement_new_directory.iterdir())
-                            assert [recorded_entry_measurement.name for recorded_entry_measurement in managed_file_records] == [measurement_stored_filename]
-                            with fits.open(managed_file_records[0], memmap=False) as opened_fits_hdus:
+                            managed_file_paths = list(measurement_new_directory.iterdir())
+                            assert [managed_file_path.name for managed_file_path in managed_file_paths] == [measurement_stored_filename]
+                            with fits.open(managed_file_paths[0], memmap=False) as opened_fits_hdus:
                                 assert numpy.all(opened_fits_hdus[0].data == 1000 + item_position_index)
 
                         benchmark_trial_record.measure_operation_call(

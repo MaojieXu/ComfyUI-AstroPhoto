@@ -115,15 +115,28 @@ def test_integer_operation_id_is_scoped_by_log_context():
     assert "operation_id" not in unscoped_context_attributes
 
 
-def test_large_or_nonfinite_values_are_omitted_without_losing_the_event():
+def test_invalid_metrics_and_oversized_fields_are_omitted_without_losing_the_event():
     encoded_event_bytes = render_warning_event(
         trace_id="a" * 129,
         duration_ms=float("inf"),
         file_count=-1,
+        failed_count=float("nan"),
+        size_bytes=9_007_199_254_740_992,
+        occurrences=False,
+        http_status=float("-inf"),
         payload="x" * 100_000,
     )
     assert set(json.loads(encoded_event_bytes)["attributes"]) == {"runtime_id"}
     assert len(encoded_event_bytes) < 4096
+
+
+def test_metric_bounds_include_zero_and_largest_safe_integer():
+    encoded_event_bytes = render_warning_event(duration_ms=0.0, size_bytes=9_007_199_254_740_991)
+    assert json.loads(encoded_event_bytes)["attributes"] == {
+        "runtime_id": "runtime",
+        "duration_ms": 0.0,
+        "size_bytes": 9_007_199_254_740_991,
+    }
 
 
 @pytest.mark.parametrize("invalid_event_name", ["invalid\nline", "C:/sensitive", "a" * 97])

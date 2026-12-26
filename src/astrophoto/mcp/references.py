@@ -4,7 +4,7 @@ from collections import OrderedDict
 from contextvars import ContextVar
 from secrets import randbelow
 from threading import Lock
-from typing import Any
+from typing import Any, NamedTuple
 
 from ..core.errors.catalog import ApplicationErrorCode
 from ..core.errors.exceptions import AstroPhotoError
@@ -51,14 +51,23 @@ def project_reference_schema(
     return json_schema_document
 
 
+class _WireReferenceRecord(NamedTuple):
+    """Bind the original value to its session, library and protocol purpose."""
+
+    mcp_session_identifier: str | None
+    library_instance_identifier: str | None
+    output_field_name: str
+    original_reference_value: str
+
+
 class WireReferenceRegistry:
     """Store short wire identifiers for original top-level MCP reference values."""
 
     def __init__(self) -> None:
         """Initialize thread-safe reference state for one listener."""
         self._reference_state_lock = Lock()
-        self._reference_values_by_id: OrderedDict[int, tuple[str | None, str | None, str, str]] = OrderedDict()
-        self._reference_ids_by_identity: dict[tuple[str | None, str | None, str, str], int] = {}
+        self._reference_records_by_id: OrderedDict[int, _WireReferenceRecord] = OrderedDict()
+        self._reference_ids_by_identity: dict[_WireReferenceRecord, int] = {}
 
     def encode_output_references(
         self, wire_response_payload: dict[str, object], library_instance_identifier: str | None
@@ -73,29 +82,29 @@ class WireReferenceRegistry:
             The wire payload with encoded output references.
         """
         for output_field_name in REFERENCE_OUTPUT_FIELD_NAMES:
-            encoded_field_value = wire_response_payload.get(output_field_name)
-            if not isinstance(encoded_field_value, str):
+            original_reference_value = wire_response_payload.get(output_field_name)
+            if not isinstance(original_reference_value, str):
                 continue
-            reference_identity_tuple = (
+            output_reference_record = _WireReferenceRecord(
                 mcp_session_scope.get(),
                 library_instance_identifier,
                 output_field_name,
-                encoded_field_value,
+                original_reference_value,
             )
             with self._reference_state_lock:
-                numeric_reference_key = self._reference_ids_by_identity.get(reference_identity_tuple)
+                numeric_reference_key = self._reference_ids_by_identity.get(output_reference_record)
                 if numeric_reference_key is None:
-                    numeric_reference_key = MINIMUM_SHORT_REFERENCE_IDENTIFIER + randbelow(MAXIMUM_SHORT_REFERENCE_IDENTIFIER)
-                    while numeric_reference_key in self._reference_values_by_id:
-                        numeric_reference_key = MINIMUM_SHORT_REFERENCE_IDENTIFIER + randbelow(
-                            MAXIMUM_SHORT_REFERENCE_IDENTIFIER
-                        )
-                    if len(self._reference_values_by_id) >= MAX_MCP_REFERENCES:
-                        _, expired_reference_key = self._reference_values_by_id.popitem(last=False)
-                        del self._reference_ids_by_identity[expired_reference_key]
-                    self._reference_ids_by_identity[reference_identity_tuple] = numeric_reference_key
-                    self._reference_values_by_id[numeric_reference_key] = reference_identity_tuple
-                self._reference_values_by_id.move_to_end(numeric_reference_key)
+                    while True:
+                        numeric_reference_key = MINIMUM_SHORT_REFERENCE_IDENTIFIER + randbelow(MAXIMUM_SHORT_REFERENCE_IDENTIFIER)
+                        if numeric_reference_key not in self._reference_records_by_id:
+                            break
+                    if len(self._reference_records_by_id) >= MAX_MCP_REFERENCES:
+                        _, evicted_reference_record = self._reference_records_by_id.popitem(last=False)
+                        del self._reference_ids_by_identity[evicted_reference_record]
+                    self._reference_ids_by_identity[output_reference_record] = numeric_reference_key
+                    self._reference_records_by_id[numeric_reference_key] = output_reference_record
+                else:
+                    self._reference_records_by_id.move_to_end(numeric_reference_key)
                 wire_response_payload[output_field_name] = numeric_reference_key
         return wire_response_payload
 
@@ -127,14 +136,15 @@ class WireReferenceRegistry:
             reference_kind_name = "next_cursor" if reference_field_name == "after" else reference_field_name
             if type(provided_reference_key) is int:
                 with self._reference_state_lock:
-                    stored_reference_entry = self._reference_values_by_id.get(provided_reference_key)
-                    if stored_reference_entry and stored_reference_entry[:3] == (
-                        mcp_session_scope.get(),
-                        library_instance_identifier,
-                        reference_kind_name,
+                    stored_reference_record = self._reference_records_by_id.get(provided_reference_key)
+                    if (
+                        stored_reference_record is not None
+                        and stored_reference_record.mcp_session_identifier == mcp_session_scope.get()
+                        and stored_reference_record.library_instance_identifier == library_instance_identifier
+                        and stored_reference_record.output_field_name == reference_kind_name
                     ):
-                        self._reference_values_by_id.move_to_end(provided_reference_key)
-                        decoded_argument_mapping[reference_field_name] = stored_reference_entry[3]
+                        self._reference_records_by_id.move_to_end(provided_reference_key)
+                        decoded_argument_mapping[reference_field_name] = stored_reference_record.original_reference_value
                         continue
             raise AstroPhotoError(
                 ApplicationErrorCode.INVALID_REQUEST,

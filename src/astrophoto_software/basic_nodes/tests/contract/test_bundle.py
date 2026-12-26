@@ -17,9 +17,10 @@ def test_software_catalog_switch_round_trip(tmp_path, monkeypatch):
         EnvironmentSettingsService(8188)
     )
     installed_software_bundles = collect_installed_bundles()
+    installed_node_entries = register_software_bundles(*installed_software_bundles)
     software_registry_service.register_software_bundles(
         installed_software_bundles,
-        register_software_bundles(*installed_software_bundles),
+        installed_node_entries,
     )
     software_catalog_snapshot = software_registry_service.build_software_snapshot()
     basic_nodes_catalog_item = next(
@@ -49,13 +50,14 @@ def test_software_catalog_switch_round_trip(tmp_path, monkeypatch):
     } == node_category_counts
     expected_node_identifiers = [
         registered_node_entry.declared_node_definition.node_type_identifier
-        for registered_node_entry in register_software_bundles(BASIC_NODES_BUNDLE)
+        for registered_node_entry in installed_node_entries
+        if registered_node_entry.software_bundle_definition is BASIC_NODES_BUNDLE
     ]
     assert (
         basic_nodes_catalog_item.registered_node_identifiers
         == expected_node_identifiers
     )
-    disabled_switch_result = software_registry_service.set_software_enabled(
+    disabled_catalog_snapshot = software_registry_service.set_software_enabled(
         basic_nodes_catalog_item.registered_software_identifier,
         SoftwareEnablementChange(
             enabled=False,
@@ -71,15 +73,15 @@ def test_software_catalog_switch_round_trip(tmp_path, monkeypatch):
         .is_software_enabled
         is False
     )
-    restored_switch_result = software_registry_service.set_software_enabled(
+    restored_catalog_snapshot = software_registry_service.set_software_enabled(
         basic_nodes_catalog_item.registered_software_identifier,
         SoftwareEnablementChange(
             enabled=True,
-            expected_revision=disabled_switch_result.preference_document_revision,
+            expected_revision=disabled_catalog_snapshot.preference_document_revision,
         ),
     )
     assert (
-        restored_switch_result.software_package_records
+        restored_catalog_snapshot.software_package_records
         == software_catalog_snapshot.software_package_records
     )
     assert software_registry_service.is_software_enabled(BASIC_NODES_BUNDLE)

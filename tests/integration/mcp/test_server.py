@@ -5,6 +5,7 @@ import logging
 
 import fastmcp
 import httpx
+import pytest
 from fastmcp.server.mixins import transport
 from tests.support.listener import bind_exclusive_loopback_port, find_available_loopback_port
 
@@ -33,53 +34,42 @@ def test_invalid_guide_releases_socket_and_reloads(tmp_path, monkeypatch):
                 if invalid_guide_bytes:
                     management_guide_path.write_bytes(invalid_guide_bytes)
                 await mcp_listener_controller.retry_listener_startup()
-                assert (
-                    mcp_listener_controller.read_listener_details()
-                    .listener_startup_error.listener_error_code
-                    == "GUIDE_INVALID"
-                )
+                assert mcp_listener_controller.read_listener_details().listener_startup_error.listener_error_code == "GUIDE_INVALID"
                 with bind_exclusive_loopback_port(mcp_listener_port):
                     pass
             management_guide_path.write_bytes(guide_source_bytes)
             await mcp_listener_controller.retry_listener_startup()
-            assert (
-                mcp_listener_controller.read_listener_details()
-                .listener_lifecycle_status
-                == "running"
-            )
+            assert mcp_listener_controller.read_listener_details().listener_lifecycle_status == "running"
         finally:
             await mcp_listener_controller.close_listener_controller()
 
     asyncio.run(verify_guide_reload_behavior())
 
 
-def test_empty_asset_guide_reports_guide_invalid(tmp_path, monkeypatch):
-    asset_guide_text = server.ASSET_GUIDE_PATH.read_text(encoding="utf-8")
-    front_matter_text = asset_guide_text.partition("\n---\n")[0] + "\n---\n\n"
-    asset_guide_directory = tmp_path / "assets"
-    asset_guide_directory.mkdir()
-    asset_guide_document_path = asset_guide_directory / "SKILL.md"
-    asset_guide_document_path.write_text(front_matter_text, encoding="utf-8")
-    monkeypatch.setattr(server, "ASSET_GUIDE_PATH", asset_guide_document_path)
+@pytest.mark.parametrize("guide_path_attribute", ["ASSET_GUIDE_PATH", "NODE_TUNING_GUIDE_PATH"])
+def test_empty_domain_guide_reports_guide_invalid(tmp_path, monkeypatch, guide_path_attribute):
+    bundled_guide_path = getattr(server, guide_path_attribute)
+    bundled_guide_text = bundled_guide_path.read_text(encoding="utf-8")
+    front_matter_text = bundled_guide_text.partition("\n---\n")[0] + "\n---\n\n"
+    empty_guide_path = tmp_path / bundled_guide_path.parent.name / "SKILL.md"
+    empty_guide_path.parent.mkdir()
+    empty_guide_path.write_text(front_matter_text, encoding="utf-8")
+    monkeypatch.setattr(server, guide_path_attribute, empty_guide_path)
     mcp_listener_port = find_available_loopback_port()
     monkeypatch.setenv("ASTROPHOTO_MCP_PORT", str(mcp_listener_port))
 
-    async def verify_asset_guide_rejection():
-        """Verify an empty asset guide body fails before binding."""
+    async def verify_domain_guide_rejection():
+        """Verify an empty guide prevents startup and releases the bound port."""
         mcp_listener_controller = McpListenerController(is_trusted_local=True)
         try:
             await mcp_listener_controller.retry_listener_startup()
-            assert (
-                mcp_listener_controller.read_listener_details()
-                .listener_startup_error.listener_error_code
-                == "GUIDE_INVALID"
-            )
+            assert mcp_listener_controller.read_listener_details().listener_startup_error.listener_error_code == "GUIDE_INVALID"
             with bind_exclusive_loopback_port(mcp_listener_port):
                 pass
         finally:
             await mcp_listener_controller.close_listener_controller()
 
-    asyncio.run(verify_asset_guide_rejection())
+    asyncio.run(verify_domain_guide_rejection())
 
 
 def test_default_http_authority_in_memory():
@@ -118,6 +108,11 @@ def test_default_http_authority_in_memory():
                     headers={"Host": request_host_header},
                 )
                 assert authority_probe_response.status_code == 403
+            embedded_server_instance.stop_accepting_requests()
+            listener_shutdown_response = await http_protocol_client.post("http://127.0.0.1/mcp")
+            assert listener_shutdown_response.status_code == 503
+            rejected_origin_response = await http_protocol_client.post("http://127.0.0.1/mcp", headers={"Origin": "null"})
+            assert rejected_origin_response.status_code == 403
 
     asyncio.run(verify_default_http_authority())
 
@@ -148,16 +143,10 @@ def test_uvicorn_access_logger_survives_retry_and_close(monkeypatch):
         try:
             with bind_exclusive_loopback_port(mcp_listener_port):
                 await mcp_listener_controller.retry_listener_startup()
-                assert (
-                    mcp_listener_controller.read_listener_summary()
-                    .listener_lifecycle_status
-                    == "failed"
-                )
+                assert mcp_listener_controller.read_listener_summary().listener_lifecycle_status == "failed"
             await mcp_listener_controller.retry_listener_startup()
             check_logger_configuration_preserved()
-            listener_endpoint_url = (
-                mcp_listener_controller.read_listener_details().listener_service_url
-            )
+            listener_endpoint_url = mcp_listener_controller.read_listener_details().listener_service_url
             async with httpx.AsyncClient(trust_env=False) as http_protocol_client:
                 boundary_probe_response = await http_protocol_client.get(
                     listener_endpoint_url + "?marker=private-path",
@@ -208,7 +197,7 @@ def test_sdk_defaults_cannot_enable_debug_or_override_transport(monkeypatch):
         assert sdk_creation_call_records[0]["session_idle_timeout"] == "auto"
         assert fastmcp.settings.debug and fastmcp.settings.json_response
 
-        async def dispatch_private_failure(asgi_request_record):
+        async def raise_private_route_error(asgi_request_record):
             """Raise a private exception from one synthetic ASGI route."""
             raise RuntimeError("private-detail")
 
@@ -216,7 +205,7 @@ def test_sdk_defaults_cannot_enable_debug_or_override_transport(monkeypatch):
 
         embedded_server_instance.local_request_filter.downstream_asgi_app.router.routes.insert(
             0,
-            Route("/fault", dispatch_private_failure),
+            Route("/fault", raise_private_route_error),
         )
         async with (
             sdk_lifespan_context,
@@ -227,9 +216,9 @@ def test_sdk_defaults_cannot_enable_debug_or_override_transport(monkeypatch):
                 )
             ) as http_protocol_client,
         ):
-            fault_response_payload = await http_protocol_client.get("http://127.0.0.1:18766/fault")
-            assert fault_response_payload.status_code == 500
-            assert "private-detail" not in fault_response_payload.text
-            assert "Traceback" not in fault_response_payload.text
+            fault_http_response = await http_protocol_client.get("http://127.0.0.1:18766/fault")
+            assert fault_http_response.status_code == 500
+            assert "private-detail" not in fault_http_response.text
+            assert "Traceback" not in fault_http_response.text
 
     asyncio.run(verify_sdk_default_isolation())

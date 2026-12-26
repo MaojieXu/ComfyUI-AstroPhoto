@@ -75,7 +75,7 @@ def build_trace_event(
     )
 
 
-class ImportTransactionAuditRunner(unittest.TestCase):
+class ImportTransactionAuditSpec(unittest.TestCase):
     """Check transaction coverage, classification, parsing, and offline output."""
 
     def test_empty_transaction_reports_full_unmeasured_window(self) -> None:

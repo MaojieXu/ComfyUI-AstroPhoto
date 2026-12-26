@@ -1,56 +1,15 @@
 """Check four image operations, broadcasting, zero division, and execute wiring."""
 
-from pathlib import Path
-
 import numpy
 import pytest
+from astropy.io import fits
 
-from astrophoto.nodes import ChoiceSelectControl, NodeExecutionContext
+from astrophoto.nodes import ChoiceSelectControl
 from astrophoto_software.basic_nodes.nodes.pixel_math.image_math import (
     IMAGE_MATH_NODE_DEFINITION,
     IMAGE_MATH_OPERATION_PARAMETER,
-    IMAGE_MATH_RESULT_OUTPUT,
-    LEFT_IMAGE_INPUT,
-    RIGHT_IMAGE_INPUT,
     calculate_image_arithmetic,
-    run_image_math_node,
 )
-
-
-class ImageMathRecordingEnvironment:
-    """Record loaded source images and generated results for image math tests."""
-
-    def __init__(self, images_by_path, headers_by_path):
-        """Store prepared images and headers keyed by source path.
-
-        Args:
-            images_by_path: Float32 image samples keyed by source file path.
-            headers_by_path: FITS header mappings keyed by source file path.
-        """
-        self.images_by_path = images_by_path
-        self.headers_by_path = headers_by_path
-        self.saved_result_pixels = None
-        self.saved_header_values = None
-
-    def load_working_image(self, source_image_path):
-        """Return copied source pixels and header metadata for the given path."""
-        return (
-            self.images_by_path[source_image_path].copy(),
-            dict(self.headers_by_path[source_image_path]),
-        )
-
-    def save_float32_result(
-        self, result_image_pixels, fits_header_values, destination_file_path
-    ):
-        """Capture generated Float32 pixels and header metadata without writing a file.
-
-        Args:
-            result_image_pixels: Float32 pixel samples produced by the node.
-            fits_header_values: FITS header metadata forwarded to the backend.
-            destination_file_path: Requested result file path ignored by the recorder.
-        """
-        self.saved_result_pixels = result_image_pixels
-        self.saved_header_values = fits_header_values
 
 
 @pytest.mark.parametrize(
@@ -111,6 +70,20 @@ def test_image_math_broadcasts_rgb_and_same_size_monochrome():
     )
 
 
+def test_image_division_masks_zero_denominators_in_both_broadcast_orders():
+    """Each RGB channel uses the denominator at the same spatial position."""
+    rgb_image_pixels = numpy.array([[[2, 0, 1]], [[4, 2, -2]], [[0, 4, 0]]], dtype=numpy.float32)
+    monochrome_image_pixels = numpy.array([[2, 0, -1]], dtype=numpy.float32)
+    numpy.testing.assert_array_equal(
+        calculate_image_arithmetic(rgb_image_pixels, monochrome_image_pixels, "divide"),
+        [[[1, numpy.nan, -1]], [[2, numpy.nan, 2]], [[0, numpy.nan, 0]]],
+    )
+    numpy.testing.assert_array_equal(
+        calculate_image_arithmetic(monochrome_image_pixels, rgb_image_pixels, "divide"),
+        [[[1, numpy.nan, -1]], [[0.5, 0, 0.5]], [[numpy.nan, 0, numpy.nan]]],
+    )
+
+
 def test_image_math_rejects_incompatible_shapes_and_operations():
     """Reject shapes that cannot broadcast and unsupported arithmetic operations."""
     for left_image_pixels, right_image_pixels in (
@@ -130,48 +103,32 @@ def test_image_math_rejects_incompatible_shapes_and_operations():
         )
 
 
-def test_image_math_execute_and_declaration():
-    """Wire image math inputs through execution and declare the node controls."""
-    left_image_path, right_image_path = Path("left.fits"), Path("right.fits")
-    images_by_path = {
-        left_image_path: numpy.array(
-            [[1.0, 2.0], [3.0, 4.0]], dtype=numpy.float32
-        ),
-        right_image_path: numpy.array(
-            [
-                [[10.0, 20.0], [30.0, 40.0]],
-                [[50.0, 60.0], [70.0, 80.0]],
-                [[90.0, 100.0], [110.0, 120.0]],
-            ],
-            dtype=numpy.float32,
-        ),
-    }
-    headers_by_path = {
-        left_image_path: {"EXPTIME": 20},
-        right_image_path: {"EXPTIME": 30, "CTYPE3": "RGB"},
-    }
-    image_math_recording_environment = ImageMathRecordingEnvironment(
-        images_by_path, headers_by_path
-    )
-    node_execution_context = NodeExecutionContext(
-        declared_input_value_map={
-            LEFT_IMAGE_INPUT: left_image_path,
-            RIGHT_IMAGE_INPUT: right_image_path,
-            IMAGE_MATH_OPERATION_PARAMETER: "add",
+@pytest.mark.parametrize(
+    ("is_left_rgb", "is_right_rgb", "expected_exposure_seconds"),
+    [(False, True, 30), (True, False, 20), (True, True, 20), (False, False, 20)],
+)
+def test_image_math_uses_left_header_unless_only_right_is_rgb(
+    image_execution_callback, is_left_rgb, is_right_rgb, expected_exposure_seconds
+):
+    """Keep the header of the first operand with the result shape."""
+    monochrome_image_pixels = numpy.arange(1, 5, dtype=numpy.float32).reshape(2, 2)
+    rgb_image_pixels = numpy.arange(10, 130, 10, dtype=numpy.float32).reshape(3, 2, 2)
+    left_image_pixels = rgb_image_pixels if is_left_rgb else monochrome_image_pixels
+    right_image_pixels = rgb_image_pixels if is_right_rgb else monochrome_image_pixels
+    ((saved_result_pixels, saved_fits_header),) = image_execution_callback(
+        IMAGE_MATH_NODE_DEFINITION,
+        {
+            "left": (left_image_pixels, fits.Header({"EXPTIME": 20})),
+            "right": (right_image_pixels, fits.Header({"EXPTIME": 30})),
         },
-        output_paths_by_port={IMAGE_MATH_RESULT_OUTPUT: (Path("result.fits"),)},
-        software_environment_context=image_math_recording_environment,
-        execution_checkpoint_callback=lambda: None,
+        operation="add",
     )
+    numpy.testing.assert_allclose(saved_result_pixels, left_image_pixels + right_image_pixels)
+    assert saved_fits_header["EXPTIME"] == expected_exposure_seconds
+    assert saved_fits_header.get("CTYPE3") == ("RGB" if is_left_rgb or is_right_rgb else None)
 
-    run_image_math_node(node_execution_context)
 
-    numpy.testing.assert_allclose(
-        image_math_recording_environment.saved_result_pixels,
-        images_by_path[right_image_path] + images_by_path[left_image_path],
-    )
-    assert image_math_recording_environment.saved_header_values["EXPTIME"] == 30
-    assert image_math_recording_environment.saved_header_values["CTYPE3"] == "RGB"
+def test_image_math_declares_add_without_batch_execution():
     assert IMAGE_MATH_NODE_DEFINITION.node_type_identifier == "AstroPhotoImageMath"
     assert (
         IMAGE_MATH_NODE_DEFINITION.category_label_text.english_text_value,

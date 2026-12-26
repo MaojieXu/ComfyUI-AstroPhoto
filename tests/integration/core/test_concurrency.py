@@ -39,18 +39,18 @@ def worker_cancellation_signal(monkeypatch):
     return cancellation_observed_event
 
 
-class QueueObservingExecutor(ThreadPoolExecutor):
-    """Signal when a single-worker executor queues its second submission."""
+class SubmissionObservingExecutor(ThreadPoolExecutor):
+    """Signal the start of the second submit call before delegating to the pool."""
 
-    def __init__(self, queue_observed_event: asyncio.Event):
-        """Initialize an executor that signals after its second submission is queued.
+    def __init__(self, second_submission_started_event: asyncio.Event):
+        """Observe submissions to a single-worker pool.
 
         Args:
-            queue_observed_event: Signal set when the executor queues its second submission.
+            second_submission_started_event: Signal set before the pool receives the second call.
         """
         super().__init__(max_workers=1)
-        self.queue_observed_event = queue_observed_event
-        self._queued_submission_count = 0
+        self.second_submission_started_event = second_submission_started_event
+        self._submission_attempt_count = 0
 
     @override
     def submit(
@@ -60,16 +60,16 @@ class QueueObservingExecutor(ThreadPoolExecutor):
         *submitted_positional_args,
         **submitted_keyword_args,
     ):
-        """Record submission order before exposing the returned pending future.
+        """Count submission attempts before forwarding work to the pool.
 
         Args:
             submitted_operation_callback: Callable forwarded to the executor for execution.
             *submitted_positional_args: Positional arguments forwarded to the callable.
             **submitted_keyword_args: Keyword arguments forwarded to the callable.
         """
-        self._queued_submission_count += 1
-        if self._queued_submission_count == 2:
-            self.queue_observed_event.set()
+        self._submission_attempt_count += 1
+        if self._submission_attempt_count == 2:
+            self.second_submission_started_event.set()
         return super().submit(
             submitted_operation_callback,
             *submitted_positional_args,
@@ -84,8 +84,8 @@ def test_cancelled_queued_operation_never_starts(worker_cancellation_signal):
         """Cancel the second submission before the only worker becomes available."""
         running_event_loop = asyncio.get_running_loop()
         busy_worker_started_event = asyncio.Event()
-        second_submission_queued_event = asyncio.Event()
-        running_event_loop.set_default_executor(QueueObservingExecutor(second_submission_queued_event))
+        second_submission_started_event = asyncio.Event()
+        running_event_loop.set_default_executor(SubmissionObservingExecutor(second_submission_started_event))
 
         def run_blocking_worker():
             """Hold the executor until the event loop confirms cancellation."""
@@ -97,7 +97,7 @@ def test_cancelled_queued_operation_never_starts(worker_cancellation_signal):
             async with asyncio.timeout(5):
                 await busy_worker_started_event.wait()
                 queued_worker_task = asyncio.create_task(concurrency.run_blocking_work(operation_entered_event.set))
-                await second_submission_queued_event.wait()
+                await second_submission_started_event.wait()
                 queued_worker_task.cancel()
                 await worker_cancellation_signal.wait()
         finally:

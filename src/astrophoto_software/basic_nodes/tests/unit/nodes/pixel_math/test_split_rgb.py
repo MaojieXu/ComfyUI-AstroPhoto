@@ -1,70 +1,14 @@
 """Check RGB channel separation, output ports, and headers."""
 
-from pathlib import Path
-
 import numpy
 import pytest
+from astropy.io import fits
 
-from astrophoto.nodes import NodeExecutionContext
 from astrophoto_software.basic_nodes.nodes.pixel_math.split_rgb import (
-    BLUE_CHANNEL_OUTPUT,
-    GREEN_CHANNEL_OUTPUT,
-    RED_CHANNEL_OUTPUT,
     SOURCE_IMAGE_INPUT,
     SPLIT_RGB_NODE_DEFINITION,
-    run_split_rgb_node,
     split_rgb_channel_arrays,
 )
-
-
-class SplitRgbRecordingEnvironment:
-    """Record source RGB pixels and generated channel outputs for split tests."""
-
-    def __init__(self, source_image_pixels, source_fits_header=None):
-        """Store prepared RGB pixels and optional FITS header metadata.
-
-        Args:
-            source_image_pixels: Float32 RGB image samples returned on load.
-            source_fits_header: Optional FITS header mapping copied for each load.
-        """
-        self.source_image_pixels = source_image_pixels
-        self.source_fits_header = (
-            {} if source_fits_header is None else source_fits_header
-        )
-        self.saved_outputs_by_name = {}
-
-    def load_working_image(self, source_image_path):
-        """Return copied source pixels and header metadata for the node input."""
-        return self.source_image_pixels.copy(), dict(self.source_fits_header)
-
-    def save_float32_result(
-        self, result_image_pixels, fits_header_values, destination_file_path
-    ):
-        """Capture generated channel pixels and headers keyed by file name.
-
-        Args:
-            result_image_pixels: Float32 channel pixels produced by the node.
-            fits_header_values: FITS header metadata forwarded to the backend.
-            destination_file_path: Requested channel result file path.
-        """
-        self.saved_outputs_by_name[destination_file_path.name] = (
-            result_image_pixels.copy(),
-            fits_header_values,
-        )
-
-
-def _create_split_rgb_context(split_rgb_recording_environment):
-    """Create a node context wiring the RGB input and three channel outputs."""
-    return NodeExecutionContext(
-        declared_input_value_map={SOURCE_IMAGE_INPUT: Path("rgb.fits")},
-        output_paths_by_port={
-            RED_CHANNEL_OUTPUT: (Path("red.fits"),),
-            GREEN_CHANNEL_OUTPUT: (Path("green.fits"),),
-            BLUE_CHANNEL_OUTPUT: (Path("blue.fits"),),
-        },
-        software_environment_context=split_rgb_recording_environment,
-        execution_checkpoint_callback=lambda: None,
-    )
 
 
 def test_split_rgb_preserves_channels_nan_and_unclipped_values():
@@ -99,40 +43,23 @@ def test_split_rgb_preserves_channels_nan_and_unclipped_values():
         split_rgb_channel_arrays(numpy.zeros((2, 2), dtype=numpy.float32))
 
 
-def test_split_rgb_execute_writes_three_outputs_and_rejects_bayer():
+def test_split_rgb_execute_writes_three_outputs_and_rejects_bayer(image_execution_callback):
     """Write all three channel outputs with copied headers and reject Bayer data."""
     source_image_pixels = numpy.arange(12, dtype=numpy.float32).reshape(3, 2, 2)
-    split_rgb_recording_environment = SplitRgbRecordingEnvironment(
-        source_image_pixels,
-        {"EXPTIME": 30, "CTYPE3": "RGB", "CRPIX1": 1.5},
+    source_fits_header = fits.Header({"EXPTIME": 30, "CTYPE3": "RGB", "CRPIX1": 1.5})
+    saved_channel_images = image_execution_callback(
+        SPLIT_RGB_NODE_DEFINITION, {"image": (source_image_pixels, source_fits_header)}
     )
-    run_split_rgb_node(
-        _create_split_rgb_context(split_rgb_recording_environment)
-    )
-
-    assert list(split_rgb_recording_environment.saved_outputs_by_name) == [
-        "red.fits",
-        "green.fits",
-        "blue.fits",
-    ]
-    for saved_output_pair, expected_channel_pixels in zip(
-        split_rgb_recording_environment.saved_outputs_by_name.values(),
-        source_image_pixels,
-        strict=True,
+    assert len({id(channel_fits_header) for _, channel_fits_header in saved_channel_images}) == 3
+    for (saved_channel_pixels, saved_fits_header), expected_channel_pixels in zip(
+        saved_channel_images, source_image_pixels, strict=True
     ):
-        numpy.testing.assert_array_equal(
-            saved_output_pair[0], expected_channel_pixels
-        )
-        assert saved_output_pair[1] == {"EXPTIME": 30, "CRPIX1": 1.5}
+        numpy.testing.assert_array_equal(saved_channel_pixels, expected_channel_pixels)
+        assert dict(saved_fits_header) == {"EXPTIME": 30, "CRPIX1": 1.5}
 
+    source_fits_header["BAYERPAT"] = "RGGB"
     with pytest.raises(ValueError, match="Debayer"):
-        run_split_rgb_node(
-            _create_split_rgb_context(
-                SplitRgbRecordingEnvironment(
-                    source_image_pixels, {"BAYERPAT": "RGGB"}
-                )
-            )
-        )
+        image_execution_callback(SPLIT_RGB_NODE_DEFINITION, {"image": (source_image_pixels, source_fits_header)})
 
 
 def test_split_rgb_declaration():

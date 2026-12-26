@@ -4,62 +4,12 @@ import numpy
 import pytest
 from astropy.io import fits
 
-from astrophoto.nodes import (
-    NodeExecutionContext,
-    NodePreviewComponent,
-    RectangleSelectorControl,
-)
-from astrophoto_software.basic_nodes.environment import BasicNodesEnvironment
+from astrophoto.nodes import NodePreviewComponent, RectangleSelectorControl
 from astrophoto_software.basic_nodes.nodes.color_calibration import white_balance
 
 
-def _create_white_balance_context(
-    temporary_directory_path,
-    source_image_pixels,
-    neutral_reference_rectangle,
-    *,
-    has_bayer_pattern=False,
-):
-    """Build a node context with a synthetic FITS input and neutral reference.
-
-    Args:
-        temporary_directory_path: Pytest temporary directory receiving generated FITS files.
-        source_image_pixels: Float32 RGB image samples written to the input FITS file.
-        neutral_reference_rectangle: Display rectangle as left, top, width, and height.
-        has_bayer_pattern: Whether to mark the FITS input as an undebayered mosaic.
-
-    Returns:
-        Node context configured for white-balance execution.
-    """
-    source_fits_path = temporary_directory_path / "input.fits"
-    fits_header_values = fits.Header(
-        {"ROWORDER": "TOP-DOWN", "EXPTIME": 75}
-    )
-    if has_bayer_pattern:
-        fits_header_values["BAYERPAT"] = "RGGB"
-    fits.writeto(
-        source_fits_path,
-        source_image_pixels,
-        fits_header_values,
-        overwrite=True,
-    )
-    return NodeExecutionContext(
-        {
-            white_balance.SOURCE_IMAGE_INPUT: source_fits_path,
-            white_balance.NEUTRAL_REFERENCE_REGION_PARAMETER: neutral_reference_rectangle,
-        },
-        {
-            white_balance.WHITE_BALANCED_IMAGE_OUTPUT: (
-                temporary_directory_path / "output.fits",
-            )
-        },
-        BasicNodesEnvironment(),
-        lambda: None,
-    )
-
-
-def test_white_balance_uses_all_finite_reference_pixels(tmp_path):
-    """Scale channels from all finite pixels in the neutral reference region."""
+def test_white_balance_matches_green_median_with_missing_samples(create_image_node_context):
+    """Scale red and blue to the measured green level despite invalid reference samples."""
     source_image_pixels = numpy.empty((3, 4, 5), dtype=numpy.float32)
     source_image_pixels[0] = -0.5
     source_image_pixels[1] = 2.0
@@ -76,8 +26,11 @@ def test_white_balance_uses_all_finite_reference_pixels(tmp_path):
         [-0.1, -0.05, 0.05],
         [0.1, 0.15, numpy.nan],
     ]
-    node_execution_context = _create_white_balance_context(
-        tmp_path, source_image_pixels, (1, 1, 3, 2)
+    node_execution_context = create_image_node_context(
+        white_balance.WHITE_BALANCE_NODE_DEFINITION,
+        source_image_pixels,
+        {white_balance.NEUTRAL_REFERENCE_REGION_PARAMETER: (1, 1, 3, 2)},
+        exposure_time_seconds=75,
     )
     white_balance.run_white_balance_node(node_execution_context)
 
@@ -109,20 +62,26 @@ def test_white_balance_uses_all_finite_reference_pixels(tmp_path):
     )
 
 
-def test_white_balance_requires_positive_reference_and_debayered_input(tmp_path):
+def test_white_balance_requires_positive_reference_and_debayered_input(create_image_node_context):
     """Reject missing references, zero medians, and undebayered RGB mosaics."""
     source_image_pixels = numpy.ones((3, 4, 5), dtype=numpy.float32)
     with pytest.raises(ValueError, match="neutral reference"):
         white_balance.run_white_balance_node(
-            _create_white_balance_context(tmp_path, source_image_pixels, None)
+            create_image_node_context(
+                white_balance.WHITE_BALANCE_NODE_DEFINITION,
+                source_image_pixels,
+                {white_balance.NEUTRAL_REFERENCE_REGION_PARAMETER: None},
+                exposure_time_seconds=75,
+            )
         )
     with pytest.raises(ValueError, match="Debayer"):
         white_balance.run_white_balance_node(
-            _create_white_balance_context(
-                tmp_path,
+            create_image_node_context(
+                white_balance.WHITE_BALANCE_NODE_DEFINITION,
                 source_image_pixels,
-                (1, 1, 2, 2),
-                has_bayer_pattern=True,
+                {white_balance.NEUTRAL_REFERENCE_REGION_PARAMETER: (1, 1, 2, 2)},
+                exposure_time_seconds=75,
+                stored_bayer_pattern="RGGB",
             )
         )
     mixed_reference_pixels = source_image_pixels.copy()
@@ -140,6 +99,15 @@ def test_white_balance_requires_positive_reference_and_debayered_input(tmp_path)
         white_balance.normalize_rgb_channel_levels(
             zero_reference_pixels, (1, 1, 2, 2)
         )
+
+
+def test_white_balance_rejects_invalid_image_and_reference_bounds():
+    """Keep the original input error and the white-balance region diagnostic."""
+    with pytest.raises(ValueError, match="White Balance requires an RGB image"):
+        white_balance.normalize_rgb_channel_levels(numpy.ones((4, 5), dtype=numpy.float32), None)
+    for invalid_reference_rectangle in ((1, 0, 1, 0), (3, 1, 3, 2), (1, 2, 2, 3)):
+        with pytest.raises(ValueError, match="White Balance neutral reference .* is outside the image"):
+            white_balance.normalize_rgb_channel_levels(numpy.ones((3, 4, 5), dtype=numpy.float32), invalid_reference_rectangle)
 
 
 def test_white_balance_node_declaration():

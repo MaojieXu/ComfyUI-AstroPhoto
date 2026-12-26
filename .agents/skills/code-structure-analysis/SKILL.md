@@ -7,7 +7,7 @@ description: 静态查看源码调用关系、消费者和 AST 非行数指标�
 
 只读取源码并把结果输出到终端。分析授权不包含业务重构。先核对仓库根、任务范围和相关目录规则。存在 `.codegraph/` 时，按[根规则](../../../AGENTS.md#codegraph)核对动态注册等索引盲区。
 
-命名、职责说明和调用契约检查使用 `uv run --no-sync python scripts/check_standards.py`，规则见[命名规范](../../../docs/standards/naming.md)。本 Skill 不判断名称、文档完整性、行数或词数。
+命名、职责说明和调用契约检查使用 `..\..\.venv\Scripts\python.exe scripts/check_standards.py`，规则见[命名规范](../../../docs/standards/naming.md)。本 Skill 不判断名称、文档完整性、行数或词数。
 
 ## 统计范围
 
@@ -19,9 +19,9 @@ description: 静态查看源码调用关系、消费者和 AST 非行数指标�
 
 ```powershell
 $s = '.agents/skills/code-structure-analysis/scripts'
-uv run --no-sync python "$s/call_tree.py" src/astrophoto/services/media/access.py
-uv run --no-sync python "$s/call_tree.py" src/astrophoto/services/media/access.py --mode project --direction up
-uv run --no-sync python "$s/call_tree.py" --function read_asset --mode project --direction both --codegraph
+..\..\.venv\Scripts\python.exe "$s/call_tree.py" src/astrophoto/services/media/access.py
+..\..\.venv\Scripts\python.exe "$s/call_tree.py" src/astrophoto/services/media/access.py --mode project --direction up
+..\..\.venv\Scripts\python.exe "$s/call_tree.py" --function read_asset --mode project --direction both --codegraph
 ```
 
 - 默认 `--direction down` 查实现依赖，`up` 查直接和间接消费者，`both` 分别输出两侧并合并去重后的可达函数。

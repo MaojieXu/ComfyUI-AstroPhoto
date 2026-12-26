@@ -1,13 +1,12 @@
 """Check Chambolle TV denoising, RGB separation, and execution guards."""
 
 import numpy
-import pytest
 from skimage.restoration import denoise_tv_chambolle
 
-from astrophoto_software.basic_nodes.nodes.detail import tv_denoise
 from astrophoto_software.basic_nodes.nodes.detail.tv_denoise import (
+    TV_DENOISE_NODE_DEFINITION,
     TV_DENOISE_WEIGHT_PARAMETER,
-    denoise_tv_image,
+    apply_tv_denoising,
 )
 
 
@@ -30,7 +29,7 @@ def test_tv_denoise_matches_independent_spatial_channels():
         [base_pixel_values - 3.0, base_pixel_values, base_pixel_values + 6.0]
     )
 
-    actual_denoised_pixels = denoise_tv_image(source_image_pixels, 0.001)
+    actual_denoised_pixels = apply_tv_denoising(source_image_pixels, 0.001)
     expected_denoised_pixels = numpy.stack(
         [
             denoise_tv_chambolle(source_channel_pixels, weight=0.001)
@@ -50,16 +49,12 @@ def test_tv_denoise_matches_independent_spatial_channels():
     assert actual_denoised_pixels.max() > 1.0
     assert not numpy.allclose(
         actual_denoised_pixels,
-        denoise_tv_image(source_image_pixels, 0.01),
+        apply_tv_denoising(source_image_pixels, 0.01),
     )
 
 
-def test_weight_default_and_minimum_execute(detail_node_runner):
-    """Execute TV denoising with default and minimum declared weights.
-
-    Args:
-        detail_node_runner: Fixture that executes one detail node with overrides.
-    """
+def test_weight_default_and_minimum_execute(run_image_filter):
+    """Execute TV denoising with default and minimum declared weights."""
     source_image_pixels = numpy.array(
         [
             [0.0, 5.0, 0.0, 5.0, 0.0],
@@ -74,54 +69,25 @@ def test_weight_default_and_minimum_execute(detail_node_runner):
     assert TV_DENOISE_WEIGHT_PARAMETER.minimum_allowed_value == 0.0001
     assert TV_DENOISE_WEIGHT_PARAMETER.parameter_step_increment == 0.0001
 
-    default_denoised_pixels = detail_node_runner(
-        tv_denoise, source_image_pixels
-    )
-    minimum_denoised_pixels = detail_node_runner(
-        tv_denoise,
+    default_denoised_pixels = run_image_filter(TV_DENOISE_NODE_DEFINITION, source_image_pixels)
+    minimum_denoised_pixels = run_image_filter(
+        TV_DENOISE_NODE_DEFINITION,
         source_image_pixels,
         weight=TV_DENOISE_WEIGHT_PARAMETER.minimum_allowed_value,
     )
 
     numpy.testing.assert_allclose(
         default_denoised_pixels,
-        denoise_tv_image(source_image_pixels, 0.001),
+        apply_tv_denoising(source_image_pixels, 0.001),
         rtol=0,
         atol=1e-6,
     )
     numpy.testing.assert_allclose(
         minimum_denoised_pixels,
-        denoise_tv_image(source_image_pixels, 0.0001),
+        apply_tv_denoising(source_image_pixels, 0.0001),
         rtol=0,
         atol=1e-6,
     )
     assert not numpy.allclose(
         default_denoised_pixels, minimum_denoised_pixels
     )
-
-
-def test_execute_rejects_nonfinite_pixels(detail_node_runner):
-    """Reject NaN source pixels before total variation denoising.
-
-    Args:
-        detail_node_runner: Fixture that executes one detail node with overrides.
-    """
-    source_image_pixels = numpy.zeros((5, 5), dtype=numpy.float32)
-    source_image_pixels[2, 2] = numpy.nan
-
-    with pytest.raises(ValueError, match="finite"):
-        detail_node_runner(tv_denoise, source_image_pixels)
-
-
-def test_execute_rejects_bayer_mosaic(detail_node_runner):
-    """Reject an undebayered Bayer mosaic before total variation denoising.
-
-    Args:
-        detail_node_runner: Fixture that executes one detail node with overrides.
-    """
-    with pytest.raises(ValueError, match="Bayer"):
-        detail_node_runner(
-            tv_denoise,
-            numpy.zeros((5, 5), dtype=numpy.float32),
-            fits_header_values={"BAYERPAT": "RGGB"},
-        )

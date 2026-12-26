@@ -98,6 +98,7 @@ class McpListenerController:
     def read_listener_details(self) -> McpListenerDetailsResponse:
         """Return public listener details including recent client activity."""
         current_listener_status = self._current_listener_status
+        is_listener_running = current_listener_status.listener_lifecycle_status == "running"
         embedded_mcp_server = self._embedded_mcp_server
         runtime_mcp_settings = self._mcp_runtime_settings
         listener_error_payload = None
@@ -119,14 +120,10 @@ class McpListenerController:
         return McpListenerDetailsResponse(
             listener_lifecycle_status=current_listener_status.listener_lifecycle_status,
             listener_transport_protocol="streamable_http",
-            listener_service_url=(
-                runtime_mcp_settings.mcp_listener_url
-                if runtime_mcp_settings and current_listener_status.listener_lifecycle_status == "running"
-                else None
-            ),
+            listener_service_url=runtime_mcp_settings.mcp_listener_url if runtime_mcp_settings and is_listener_running else None,
             recent_client_activities=(
                 embedded_mcp_server.client_activity_registry.read_activity_snapshot()
-                if current_listener_status.listener_lifecycle_status == "running" and embedded_mcp_server is not None
+                if is_listener_running and embedded_mcp_server is not None
                 else []
             ),
             listener_startup_error=listener_error_payload,
@@ -176,9 +173,10 @@ class McpListenerController:
                 try:
                     bound_listener_socket.bind((DEFAULT_MCP_HOST, self._mcp_runtime_settings.mcp_listener_port))
                 except OSError as socket_bind_error:
-                    if socket_bind_error.errno == errno.EADDRINUSE or getattr(
-                        socket_bind_error, "winerror", None
-                    ) in WINDOWS_LISTENER_BIND_FAILURE_CODES:
+                    if (
+                        socket_bind_error.errno == errno.EADDRINUSE
+                        or getattr(socket_bind_error, "winerror", None) in WINDOWS_LISTENER_BIND_FAILURE_CODES
+                    ):
                         listener_failure_reason = "port_in_use"
                         return
                     raise

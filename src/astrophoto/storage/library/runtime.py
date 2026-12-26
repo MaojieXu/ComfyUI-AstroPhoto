@@ -61,13 +61,14 @@ class LibraryStorageLifecycleManager[T]:
         )
         self._database_transaction_manager: DatabaseTransactionManager | None = None
         self._runtime_state_lock = Lock()
-        self._drain_completion_future: Future[None] | None = None
+        self._lease_drain_future: Future[None] | None = None
         self._active_lease_count = 0
 
     @property
     def library_instance_identifier(self) -> str | None:
         """Return the active library identifier or None when unavailable."""
-        return self.read_library_storage_snapshot()[1]
+        _, active_instance_id, _ = self.read_library_storage_snapshot()
+        return active_instance_id
 
     def read_library_storage_snapshot(self) -> tuple[str, str | None, str | None]:
         """Read lifecycle status, active identity and failure reason under the state lock."""
@@ -79,33 +80,42 @@ class LibraryStorageLifecycleManager[T]:
             )
 
     def open_library_storage(self) -> None:
-        """Acquire the shared root lock before creating any business service bindings."""
+        """Open the database under the exclusive root lock and publish only fully built services.
+
+        Expected open failures leave the library unavailable. Other failures propagate
+        after cleanup, and an unconfirmed server shutdown retains the lock.
+        """
         if self.library_lifecycle_status != "closed":
             raise RuntimeError("Storage already initialized")
         self.library_unavailable_reason = None
         self.library_lifecycle_status = "opening"
         try:
-            library_instance_identifier, postgres_connection_settings = self._library_postgres_manager.open_library_database()
+            opened_instance_id, postgres_connection_settings = self._library_postgres_manager.open_library_database()
 
-            def notify_library_change(database_change_scope: DatabaseChangeScope) -> None:
-                """Notify observers only while the committing library is still active.
+            library_change_listener = self._library_change_listener
+            database_change_listener = None
+            if library_change_listener:
 
-                Args:
-                    database_change_scope: Database change scope committed by the active library.
-                """
-                # A draining transaction may commit after its binding was withdrawn.
-                if self._library_change_listener is not None and self.library_instance_identifier == library_instance_identifier:
-                    self._library_change_listener(library_instance_identifier, database_change_scope)
+                def notify_library_change(database_change_scope: DatabaseChangeScope) -> None:
+                    """Notify observers only while the committing library is still active.
 
-            database_change_listener = notify_library_change if self._library_change_listener else None
+                    Args:
+                        database_change_scope: Domain committed by the opened library.
+                    """
+                    # A draining transaction may commit after its binding was withdrawn.
+                    if self.library_instance_identifier == opened_instance_id:
+                        library_change_listener(opened_instance_id, database_change_scope)
+
+                database_change_listener = notify_library_change
+
             self._database_transaction_manager = DatabaseTransactionManager(
                 postgres_connection_settings,
-                library_instance_id=library_instance_identifier,
+                library_instance_id=opened_instance_id,
                 database_runtime_settings=self._postgres_runtime_settings,
                 database_change_listener=database_change_listener,
             )
             active_service_binding = LibraryServiceBinding(
-                library_instance_identifier,
+                opened_instance_id,
                 self._library_services_factory(self._database_transaction_manager, self.library_storage_layout),
             )
         except Timeout:
@@ -143,9 +153,9 @@ class LibraryStorageLifecycleManager[T]:
             if active_service_binding is not None:
                 with self._runtime_state_lock:
                     self._active_lease_count -= 1
-                    if not self._active_lease_count and self._drain_completion_future is not None:
-                        self._drain_completion_future.set_result(None)
-                        self._drain_completion_future = None
+                    if not self._active_lease_count and self._lease_drain_future is not None:
+                        self._lease_drain_future.set_result(None)
+                        self._lease_drain_future = None
 
     @contextmanager
     def acquire_library_service_binding(self) -> Iterator[LibraryServiceBinding[T]]:
@@ -167,19 +177,19 @@ class LibraryStorageLifecycleManager[T]:
         with self._runtime_state_lock:
             self.library_lifecycle_status = "closing"
             self._active_service_binding = None
-            if self._active_lease_count and self._drain_completion_future is None:
-                self._drain_completion_future = Future()
+            if self._active_lease_count and self._lease_drain_future is None:
+                self._lease_drain_future = Future()
 
     async def wait_for_active_library_leases(self) -> None:
         """Wait for every admitted request lease to leave the closing binding."""
         # A lease may need the last executor thread to finish its work.
         with self._runtime_state_lock:
-            pending_drain_future = self._drain_completion_future
-        if pending_drain_future is not None:
-            await asyncio.shield(asyncio.wrap_future(pending_drain_future))
+            lease_drain_future = self._lease_drain_future
+        if lease_drain_future is not None:
+            await asyncio.shield(asyncio.wrap_future(lease_drain_future))
 
     def close_library_database_engines(self) -> None:
-        """Close the database before the library lock is released."""
+        """Dispose connection pools while retaining the server and the library lock."""
         if self._database_transaction_manager is not None:
             self._database_transaction_manager.close_database_engines()
             self._database_transaction_manager = None

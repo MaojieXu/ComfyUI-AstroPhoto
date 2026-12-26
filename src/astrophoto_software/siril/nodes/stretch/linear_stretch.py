@@ -15,6 +15,7 @@ from astrophoto.nodes import (
 )
 
 from ...adapter.arguments import (
+    STRETCH_CLIP_MODES,
     ensure_boolean_value,
     validate_choice_value,
     validate_ranged_number,
@@ -31,7 +32,6 @@ LINEAR_STRETCHED_IMAGE_OUTPUT = NodeOutputPort.create_image_output(
     declared_display_range=(0.0, 1.0),
 )
 
-CLIP_MODE_CHOICES = ("rgbblend", "clip", "rescale", "globalrescale")
 BLACKPOINT_LEVEL_PARAMETER = NodeParameterDescriptor.create_float_parameter(
     "blackpoint",
     localized_help_record=node_locale_catalog.parameters.blackpoint,
@@ -49,36 +49,31 @@ CLIP_MODE_PARAMETER = NodeParameterDescriptor.create_choice_parameter(
     "clipmode",
     localized_help_record=node_locale_catalog.parameters.clipmode,
     default_parameter_value="rgbblend",
-    choice_option_values=CLIP_MODE_CHOICES,
+    choice_option_values=STRETCH_CLIP_MODES,
 )
 
 
 def build_linear_stretch_operation_tokens(
-    blackpoint_level_value: float,
+    black_point_level: float,
     should_enable_saturation: bool,
     selected_clip_mode: str,
 ) -> tuple[str, ...]:
     """Build validated Siril command tokens for a linear stretch.
 
     Args:
-        blackpoint_level_value: Normalized black-point level.
+        black_point_level: Normalized black-point level.
         should_enable_saturation: Whether to enable the saturation option.
         selected_clip_mode: Selected Siril highlight clipping mode.
 
     Returns:
         Siril linstretch command name and validated option tokens.
     """
-    validated_blackpoint_level = validate_ranged_number(
-        "blackpoint",
-        blackpoint_level_value,
-        minimum_parameter_value=0.0,
-        maximum_parameter_value=0.99,
-    )
+    validated_blackpoint_level = validate_ranged_number(BLACKPOINT_LEVEL_PARAMETER, black_point_level)
     is_saturation_enabled = ensure_boolean_value(
         "saturation", should_enable_saturation
     )
     validated_clip_mode = validate_choice_value(
-        "clip mode", selected_clip_mode, CLIP_MODE_CHOICES
+        "clip mode", selected_clip_mode, STRETCH_CLIP_MODES
     )
     siril_operation_tokens = [
         "linstretch",
@@ -96,20 +91,17 @@ def run_linear_stretch_node(node_execution_context: NodeExecutionContext) -> Non
     Args:
         node_execution_context: Active node execution context with resolved inputs and outputs.
     """
-    blackpoint_level_value = node_execution_context[BLACKPOINT_LEVEL_PARAMETER]
+    black_point_level = node_execution_context[BLACKPOINT_LEVEL_PARAMETER]
     is_saturation_enabled = node_execution_context[SATURATION_ENABLED_PARAMETER]
     selected_clip_mode = node_execution_context[CLIP_MODE_PARAMETER]
     siril_operation_tokens = build_linear_stretch_operation_tokens(
-        blackpoint_level_value, is_saturation_enabled, selected_clip_mode
+        black_point_level, is_saturation_enabled, selected_clip_mode
     )
-    if is_saturation_enabled:
-        source_image_shape = node_execution_context.software_environment_context.inspect_image_shape(
-            node_execution_context[SOURCE_IMAGE_INPUT]
-        )
-        if len(source_image_shape) != 3 or source_image_shape[0] != 3:
-            raise ValueError("saturation requires a three-channel RGB image")
+    source_image_path = node_execution_context[SOURCE_IMAGE_INPUT]
+    if is_saturation_enabled and not node_execution_context.software_environment_context.is_rgb_image(source_image_path):
+        raise ValueError("saturation requires a three-channel RGB image")
     node_execution_context.software_environment_context.run_image_operation(
-        node_execution_context[SOURCE_IMAGE_INPUT],
+        source_image_path,
         node_execution_context.get_output_path(LINEAR_STRETCHED_IMAGE_OUTPUT),
         siril_operation_tokens=siril_operation_tokens,
         operation_cancellation_callback=node_execution_context.execution_checkpoint_callback,

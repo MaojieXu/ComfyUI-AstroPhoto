@@ -19,10 +19,11 @@ from ...database.postgres.credentials import PostgresCredentialStore
 from .layout import LibraryStorageLayout, acquire_library_lock, can_initialize_library
 
 LIBRARY_IDENTITY_MAX_BYTES = 1024
+_ALLOWED_STAGING_NAMES = frozenset({"postgres", "logs", "launch", "identity.json"})
 
 
-def read_library_identity(library_storage_layout: LibraryStorageLayout) -> str:
-    """Read the published library identifier without opening a database.
+def read_library_instance_id(library_storage_layout: LibraryStorageLayout) -> str:
+    """Read a staged or published instance identifier without opening PostgreSQL.
 
     Args:
         library_storage_layout: Layout containing the identity document path.
@@ -58,7 +59,7 @@ def validate_library_postgres_layout(
         The validated library instance identifier.
     """
     library_storage_layout.validate_library_storage_volume()
-    library_instance_identifier = read_library_identity(library_storage_layout)
+    library_instance_identifier = read_library_instance_id(library_storage_layout)
     postgres_version_path = resolve_checked_path(library_storage_layout.postgres_data_directory / "PG_VERSION")
     postgres_control_path = resolve_checked_path(library_storage_layout.postgres_data_directory / "global" / "pg_control")
     if not resolve_checked_path(library_storage_layout.postgres_logs_directory).is_dir() or not postgres_control_path.is_file():
@@ -75,12 +76,11 @@ def _remove_unpublished_library_stage(staging_library_layout: LibraryStorageLayo
         staging_library_layout: Staging layout whose database directory is unpublished.
     """
     staging_directory_path = resolve_checked_path(staging_library_layout.database_directory_path)
-    allowed_staging_entries = {"postgres", "logs", "launch", "identity.json"}
     if staging_library_layout.staging_instance_identifier is None or any(
-        staging_entry_path.name not in allowed_staging_entries for staging_entry_path in staging_directory_path.iterdir()
+        staging_entry_path.name not in _ALLOWED_STAGING_NAMES for staging_entry_path in staging_directory_path.iterdir()
     ):
         raise ValueError("Unexpected staging contents")
-    if staging_library_layout.identity_document_path.exists() and read_library_identity(staging_library_layout) != str(
+    if staging_library_layout.identity_document_path.exists() and read_library_instance_id(staging_library_layout) != str(
         staging_library_layout.staging_instance_identifier
     ):
         raise ValueError("Unexpected staging identity")
@@ -109,67 +109,75 @@ class LibraryPostgresManager:
         self.postgres_server_controller: PostgresServerController | None = None
         self._library_root_lock: FileLock | None = None
 
-    def _recover_unpublished_library_stage(self) -> None:
-        """Retire only our recorded staging process, never scan or delete adjacent roots."""
-        library_root_path = self.library_storage_layout.library_root_path
-        library_instance_identifier = self.postgres_credential_store.read_interrupted_instance(library_root_path)
-        if library_instance_identifier is None:
-            return
-        staging_library_layout = LibraryStorageLayout(library_root_path, UUID(library_instance_identifier))
-        if not resolve_checked_path(staging_library_layout.database_directory_path).exists():
-            if validate_library_postgres_layout(self.library_storage_layout, self.postgres_runtime_settings) != library_instance_identifier:
-                raise ValueError("Missing staging directory")
-            self.postgres_credential_store.load_postgres_credentials(
-                library_instance_identifier, self.library_storage_layout.postgres_data_directory
-            )
-            self.postgres_credential_store.resolve_pending_record_path(library_root_path).unlink()
-            return
-        self.postgres_credential_store.load_postgres_credentials(
-            library_instance_identifier, staging_library_layout.postgres_data_directory
-        )
-        self.postgres_server_controller = PostgresServerController(
-            staging_library_layout.postgres_data_directory,
-            staging_library_layout.postgres_logs_directory,
+    def _create_postgres_controller(self, target_library_layout: LibraryStorageLayout) -> PostgresServerController:
+        """Bind a new server controller to one stage or published database.
+
+        Args:
+            target_library_layout: Layout supplying both the data and log directories.
+        """
+        return PostgresServerController(
+            target_library_layout.postgres_data_directory,
+            target_library_layout.postgres_logs_directory,
             self.postgres_runtime_settings,
         )
+
+    def _stop_owned_server(self) -> None:
+        """Keep the controller and root lock available for retry if shutdown is unconfirmed."""
+        if self.postgres_server_controller is not None:
+            self.postgres_server_controller.stop_postgres_server()
+            self.postgres_server_controller = None
+
+    def _recover_interrupted_publication(self) -> None:
+        """Confirm a published database or retire only the recorded, unpublished stage."""
+        library_root_path = self.library_storage_layout.library_root_path
+        pending_instance_id = self.postgres_credential_store.read_interrupted_instance(library_root_path)
+        if pending_instance_id is None:
+            return
+        staging_library_layout = LibraryStorageLayout(library_root_path, UUID(pending_instance_id))
+        if not resolve_checked_path(staging_library_layout.database_directory_path).exists():
+            published_instance_id = validate_library_postgres_layout(self.library_storage_layout, self.postgres_runtime_settings)
+            if published_instance_id != pending_instance_id:
+                raise ValueError("Missing staging directory")
+            self.postgres_credential_store.load_postgres_credentials(
+                pending_instance_id, self.library_storage_layout.postgres_data_directory
+            )
+            self.postgres_credential_store.remove_pending_record(library_root_path)
+            return
+        self.postgres_credential_store.load_postgres_credentials(pending_instance_id, staging_library_layout.postgres_data_directory)
+        self.postgres_server_controller = self._create_postgres_controller(staging_library_layout)
         self.postgres_server_controller.recover_postgres_process()
         self.postgres_server_controller = None
         _remove_unpublished_library_stage(staging_library_layout)
-        self.postgres_credential_store.remove_unpublished_credentials(library_root_path, library_instance_identifier)
+        self.postgres_credential_store.remove_unpublished_credentials(library_root_path, pending_instance_id)
 
-    def _initialize_library_database(self) -> None:
+    def _publish_new_database(self) -> None:
         """Initialize a sibling, shut it down and publish without replacing any files."""
         library_root_path = self.library_storage_layout.library_root_path
         library_root_path.mkdir(exist_ok=True)
-        staging_instance_identifier = uuid4()
-        library_instance_identifier = str(staging_instance_identifier)
-        staging_library_layout = LibraryStorageLayout(library_root_path, staging_instance_identifier)
+        staging_instance_uuid = uuid4()
+        library_instance_identifier = str(staging_instance_uuid)
+        staging_library_layout = LibraryStorageLayout(library_root_path, staging_instance_uuid)
         staging_library_layout.database_directory_path.mkdir()
         staging_library_layout.postgres_data_directory.mkdir()
         staging_library_layout.postgres_logs_directory.mkdir()
-        postgres_library_credentials = self.postgres_credential_store.create_postgres_credentials(
+        staging_postgres_credentials = self.postgres_credential_store.create_postgres_credentials(
             library_instance_identifier, staging_library_layout.postgres_data_directory
         )
-        self.postgres_server_controller = PostgresServerController(
-            staging_library_layout.postgres_data_directory,
-            staging_library_layout.postgres_logs_directory,
-            self.postgres_runtime_settings,
-        )
+        self.postgres_server_controller = self._create_postgres_controller(staging_library_layout)
         self.postgres_credential_store.write_pending_record(library_root_path, library_instance_identifier)
-        self.postgres_server_controller.initialize_postgres_cluster(postgres_library_credentials.database_administrator_password)
-        self.postgres_server_controller.start_postgres_server()
-        self.postgres_server_controller.initialize_postgres_database(postgres_library_credentials)
+        self.postgres_server_controller.initialize_postgres_cluster(staging_postgres_credentials.database_administrator_password)
+        staging_postgres_process = self.postgres_server_controller.start_postgres_server()
+        self.postgres_server_controller.initialize_postgres_database(staging_postgres_credentials)
         initialize_database_schema(
             PostgresConnectionSettings(
-                self.postgres_server_controller.postgres_process_handle.postgres_listener_port,
-                postgres_library_credentials.database_administrator_password,
-                "postgres",
+                staging_postgres_process.postgres_listener_port,
+                staging_postgres_credentials.database_administrator_password,
+                database_login_name="postgres",
                 postgres_runtime_settings=self.postgres_runtime_settings,
             ),
             library_instance_identifier,
         )
-        self.postgres_server_controller.stop_postgres_server()
-        self.postgres_server_controller = None
+        self._stop_owned_server()
         write_atomic_json(
             staging_library_layout.identity_document_path,
             {"instance_id": library_instance_identifier},
@@ -182,7 +190,7 @@ class LibraryPostgresManager:
             resolve_checked_path(staging_library_layout.database_directory_path),
             resolve_checked_path(self.library_storage_layout.database_directory_path),
         )
-        self.postgres_credential_store.resolve_pending_record_path(library_root_path).unlink()
+        self.postgres_credential_store.remove_pending_record(library_root_path)
 
     def open_library_database(self) -> tuple[str, PostgresConnectionSettings]:
         """Publish readiness only after application authentication succeeds.
@@ -194,18 +202,14 @@ class LibraryPostgresManager:
             raise RuntimeError("Already open")
         self._library_root_lock = acquire_library_lock(self.library_storage_layout)
         try:
-            self._recover_unpublished_library_stage()
+            self._recover_interrupted_publication()
             if can_initialize_library(self.library_storage_layout):
-                self._initialize_library_database()
+                self._publish_new_database()
             library_instance_identifier = validate_library_postgres_layout(self.library_storage_layout, self.postgres_runtime_settings)
             postgres_library_credentials = self.postgres_credential_store.load_postgres_credentials(
                 library_instance_identifier, self.library_storage_layout.postgres_data_directory
             )
-            self.postgres_server_controller = PostgresServerController(
-                self.library_storage_layout.postgres_data_directory,
-                self.library_storage_layout.postgres_logs_directory,
-                self.postgres_runtime_settings,
-            )
+            self.postgres_server_controller = self._create_postgres_controller(self.library_storage_layout)
             self.postgres_server_controller.recover_postgres_process()
             postgres_process_handle = self.postgres_server_controller.start_postgres_server()
             postgres_connection_settings = PostgresConnectionSettings(
@@ -225,9 +229,7 @@ class LibraryPostgresManager:
 
     def close_library_database(self) -> None:
         """Stop the owned PostgreSQL server and release the root lock after confirmed shutdown."""
-        if self.postgres_server_controller:
-            self.postgres_server_controller.stop_postgres_server()
-            self.postgres_server_controller = None
+        self._stop_owned_server()
         if self._library_root_lock:
             self._library_root_lock.release()
             self._library_root_lock = None

@@ -11,7 +11,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-DEFAULT_TRACE_DOCUMENT_PATH = Path(".artifact/performance/reports")
+DEFAULT_TRACE_REPORT_DIRECTORY = Path(".artifact/performance/reports")
 _GENERIC_TRANSACTION_SPAN_NAME = "db.transaction"
 _READ_TRANSACTION_SPAN_NAME = "db.transaction.read"
 _WRITE_TRANSACTION_SPAN_NAME = "db.transaction.write"
@@ -103,7 +103,7 @@ class TransactionCoverageResult:
     is_writer_lock_observed: bool
 
     @property
-    def transaction_window_ns(self) -> int:
+    def transaction_duration_ns(self) -> int:
         """Return the total transaction span duration in nanoseconds."""
         return self.transaction_root_event.event_end_time_ns - self.transaction_root_event.event_start_time_ns
 
@@ -655,18 +655,18 @@ def format_transaction_audit(transaction_audit_result: TraceAuditResult, trace_s
     for transaction_report_position, audited_transaction_result in enumerate(write_transaction_results, start=1):
         root_trace_event = audited_transaction_result.transaction_root_event
         root_failure_suffix = f" | error={root_trace_event.event_failure_message}" if root_trace_event.event_failure_message else ""
-        relation_totals_by_name: dict[str, int] = defaultdict(int)
+        gap_duration_ns_by_relation: dict[str, int] = defaultdict(int)
         for unmeasured_gap_record in audited_transaction_result.unmeasured_gap_records:
-            relation_totals_by_name[unmeasured_gap_record.gap_relation_name] += unmeasured_gap_record.gap_duration_ns
+            gap_duration_ns_by_relation[unmeasured_gap_record.gap_relation_name] += unmeasured_gap_record.gap_duration_ns
         gap_relation_summary = ", ".join(
-            f"{gap_relation_name}={relation_totals_by_name[gap_relation_name] / 1_000_000:.6f} ms"
+            f"{gap_relation_name}={gap_duration_ns_by_relation[gap_relation_name] / 1_000_000:.6f} ms"
             for gap_relation_name in (
                 "before-first-sql",
                 "between-sql",
                 "tail-after-last-sql",
                 "no-sql-measured",
             )
-            if gap_relation_name in relation_totals_by_name
+            if gap_relation_name in gap_duration_ns_by_relation
         )
         transaction_report_lines.extend(
             [
@@ -677,7 +677,7 @@ def format_transaction_audit(transaction_audit_result: TraceAuditResult, trace_s
                 f"  PostgreSQL writer-lock marker: {'observed' if audited_transaction_result.is_writer_lock_observed else 'missing'}",
                 f"  window: {root_trace_event.event_start_time_ns / 1_000_000:.6f} .. "
                 f"{root_trace_event.event_end_time_ns / 1_000_000:.6f} ms "
-                f"({audited_transaction_result.transaction_window_ns / 1_000_000:.6f} ms)",
+                f"({audited_transaction_result.transaction_duration_ns / 1_000_000:.6f} ms)",
                 f"  terminal coverage: {audited_transaction_result.measured_coverage_ns / 1_000_000:.6f} ms "
                 f"({len(audited_transaction_result.terminal_span_events)} spans; "
                 f"raw sum={audited_transaction_result.raw_terminal_duration_ns / 1_000_000:.6f} ms)",
@@ -799,7 +799,7 @@ def run_audit_command(command_argument_values: list[str] | None = None) -> int:
     trace_argument_parser.add_argument(
         "trace_document",
         nargs="?",
-        default=str(DEFAULT_TRACE_DOCUMENT_PATH),
+        default=str(DEFAULT_TRACE_REPORT_DIRECTORY),
         help="Profiler trace JSON file or directory containing one (default: %(default)s)",
     )
     parsed_command_arguments = trace_argument_parser.parse_args(command_argument_values)

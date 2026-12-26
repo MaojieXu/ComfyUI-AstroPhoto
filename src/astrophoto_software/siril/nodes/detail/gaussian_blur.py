@@ -23,12 +23,11 @@ GAUSSIAN_BLURRED_IMAGE_OUTPUT = NodeOutputPort.create_image_output(
     "result", port_display_label=node_locale_catalog.outputs.result
 )
 
-MINIMUM_GAUSSIAN_SIGMA_PIXELS = 0.01
 GAUSSIAN_SIGMA_PIXELS_PARAMETER = NodeParameterDescriptor.create_float_parameter(
     "sigma",
     localized_help_record=node_locale_catalog.parameters.sigma,
     default_parameter_value=1.0,
-    minimum_allowed_value=MINIMUM_GAUSSIAN_SIGMA_PIXELS,
+    minimum_allowed_value=0.01,
     parameter_step_increment=0.1,
 )
 
@@ -44,11 +43,7 @@ def build_gaussian_blur_operation_tokens(
     Returns:
         Siril gauss command name and validated sigma token.
     """
-    validated_sigma_pixels = validate_ranged_number(
-        "sigma",
-        gaussian_sigma_pixels,
-        minimum_parameter_value=MINIMUM_GAUSSIAN_SIGMA_PIXELS,
-    )
+    validated_sigma_pixels = validate_ranged_number(GAUSSIAN_SIGMA_PIXELS_PARAMETER, gaussian_sigma_pixels)
     return ("gauss", repr(validated_sigma_pixels))
 
 

@@ -189,23 +189,25 @@ def test_invalid_complete_target_reports_only_public_field_and_reason(
 
 def test_inactive_member_can_be_retained_or_removed_but_not_added_replaced_or_copied():
     """Allow retained inactive members while rejecting new inactive ones."""
+    inactive_filter_id = 3
+    alternate_inactive_filter_id = 4
     loaded_devices_by_id = {
         CAMERA_PROFILE_ID: EquipmentProfileRecord(
             equipment_profile_equipment_type="camera",
             equipment_profile_status="active",
         ),
-        ACCESSORY_PROFILE_ID: EquipmentProfileRecord(
+        inactive_filter_id: EquipmentProfileRecord(
             equipment_profile_equipment_type="filter",
             equipment_profile_status="inactive",
         ),
-        ALTERNATE_ACCESSORY_ID: EquipmentProfileRecord(
+        alternate_inactive_filter_id: EquipmentProfileRecord(
             equipment_profile_equipment_type="filter",
             equipment_profile_status="inactive",
         ),
     }
     original_member_map = {
         "camera": (CAMERA_PROFILE_ID,),
-        "filter": (ACCESSORY_PROFILE_ID,),
+        "filter": (inactive_filter_id,),
     }
     validate_setup_members(
         original_member_map,
@@ -222,7 +224,7 @@ def test_inactive_member_can_be_retained_or_removed_but_not_added_replaced_or_co
         {"camera": (CAMERA_PROFILE_ID,)},
         {
             "camera": (CAMERA_PROFILE_ID,),
-            "filter": (ALTERNATE_ACCESSORY_ID,),
+            "filter": (alternate_inactive_filter_id,),
         },
     ):
         with pytest.raises(AstroPhotoError) as raised_equipment_error:
@@ -282,18 +284,20 @@ def test_reordering_existing_accessories_keeps_membership_but_changes_the_optica
 
 def test_order_is_significant_only_for_accessories_and_history_protects_core_roles():
     """Apply order sensitivity and history protection to the exact roles."""
+    first_member_id = 3
+    second_member_id = 4
     for member_equipment_role in ("filter", "other", "optical_accessory"):
         changed_member_roles = collect_changed_roles(
             {
                 member_equipment_role: (
-                    ACCESSORY_PROFILE_ID,
-                    ALTERNATE_ACCESSORY_ID,
+                    first_member_id,
+                    second_member_id,
                 )
             },
             {
                 member_equipment_role: (
-                    ALTERNATE_ACCESSORY_ID,
-                    ACCESSORY_PROFILE_ID,
+                    second_member_id,
+                    first_member_id,
                 )
             },
         )
@@ -307,10 +311,10 @@ def test_order_is_significant_only_for_accessories_and_history_protects_core_rol
         "other",
     ):
         changed_member_roles = collect_changed_roles(
-            {member_equipment_role: (ACCESSORY_PROFILE_ID,)},
-            {member_equipment_role: (ALTERNATE_ACCESSORY_ID,)},
+            {member_equipment_role: (first_member_id,)},
+            {member_equipment_role: (second_member_id,)},
         )
-        assert changed_member_roles == {member_equipment_role: (ALTERNATE_ACCESSORY_ID,)}
+        assert changed_member_roles == {member_equipment_role: (second_member_id,)}
         assert should_create_setup_copy(changed_member_roles, has_capture_history=True) == (
             member_equipment_role not in ("filter", "other")
         )

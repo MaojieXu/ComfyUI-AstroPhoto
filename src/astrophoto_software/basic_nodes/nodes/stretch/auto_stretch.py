@@ -13,9 +13,11 @@ from astrophoto.nodes import (
     load_localized_node_catalog,
 )
 
-from ...environment import Float32ImageArray, validate_debayered_header
+from ...environment import Float32ImageArray, load_non_mosaic_image
 
 node_locale_catalog = load_localized_node_catalog(__file__)
+
+_ASINH_TRANSITION_LEVEL = 0.1
 
 SOURCE_IMAGE_INPUT = NodeInputPort.create_image_input(
     "image", port_display_label=node_locale_catalog.inputs.image
@@ -47,12 +49,13 @@ def stretch_auto_image(
     Raises:
         ValueError: No finite sample exists or ZScale cannot map a valid interval.
     """
-    if not numpy.isfinite(source_image_pixels).any():
-        raise ValueError("Auto Stretch requires at least one finite pixel")
-    # ZScale already selects finite samples. Do not duplicate the full image.
-    zscale_minimum_value, zscale_maximum_value = ZScaleInterval().get_limits(
-        source_image_pixels
-    )
+    try:
+        zscale_minimum_value, zscale_maximum_value = ZScaleInterval().get_limits(source_image_pixels)
+    except (IndexError, ValueError):
+        # Astropy 7 indexes the first sample after filtering. Diagnose an empty interval only on failure.
+        if not numpy.isfinite(source_image_pixels).any():
+            raise ValueError("Auto Stretch requires at least one finite pixel") from None
+        raise
     if not (
         numpy.isfinite(zscale_minimum_value)
         and numpy.isfinite(zscale_maximum_value)
@@ -65,7 +68,7 @@ def stretch_auto_image(
     ManualInterval(
         float(zscale_minimum_value), float(zscale_maximum_value)
     )(source_image_pixels, clip=True, out=stretched_image_pixels)
-    AsinhStretch(a=0.1)(
+    AsinhStretch(a=_ASINH_TRANSITION_LEVEL)(
         stretched_image_pixels, clip=False, out=stretched_image_pixels
     )
     return stretched_image_pixels
@@ -77,10 +80,7 @@ def run_auto_stretch_node(node_execution_context: NodeExecutionContext) -> None:
     Args:
         node_execution_context: Active node execution context with resolved inputs and outputs.
     """
-    source_image_pixels, source_fits_header = node_execution_context.software_environment_context.load_working_image(
-        node_execution_context[SOURCE_IMAGE_INPUT]
-    )
-    validate_debayered_header(source_fits_header)
+    source_image_pixels, source_fits_header = load_non_mosaic_image(node_execution_context, SOURCE_IMAGE_INPUT)
     stretched_image_pixels = stretch_auto_image(source_image_pixels)
     node_execution_context.software_environment_context.save_float32_result(
         stretched_image_pixels,

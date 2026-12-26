@@ -1,4 +1,4 @@
-"""Opt-in native prompt regression on a temporary canvas. Never edit the active workflow."""
+"""Opt-in native prompt regression on a temporary canvas of the daily development host."""
 
 import json
 import time
@@ -8,9 +8,13 @@ from urllib.request import Request, urlopen
 import numpy
 from astropy.io import fits
 
+_HOST_REQUEST_TIMEOUT_SECONDS = 15
+_MAX_HISTORY_POLL_ATTEMPTS = 180
+_HISTORY_POLL_INTERVAL_SECONDS = 0.1
+
 
 def test_native_core_node_ports_and_trial(tmp_path):
-    """Verify native resource ports and a trial run against the isolated host.
+    """Verify resource ports, submit preview and formal prompts, then close the test canvas.
 
     Args:
         tmp_path: Pytest temporary directory used for source and staged FITS files.
@@ -28,7 +32,7 @@ def test_native_core_node_ports_and_trial(tmp_path):
     }
 
     def open_host_http_request(endpoint_url_path, json_request_body=None):
-        """Open one request to the selected isolated host endpoint.
+        """Open one request to the local development host.
 
         Args:
             endpoint_url_path: Host URL path appended to the base URL.
@@ -48,11 +52,11 @@ def test_native_core_node_ports_and_trial(tmp_path):
                 data=encoded_request_body,
                 headers=http_request_headers,
             ),
-            timeout=15,
+            timeout=_HOST_REQUEST_TIMEOUT_SECONDS,
         )
 
     def invoke_host_endpoint(endpoint_url_path, json_request_body=None):
-        """Invoke the isolated host endpoint and decode its JSON response.
+        """Invoke the development host endpoint and decode its JSON response.
 
         Args:
             endpoint_url_path: Host URL path appended to the base URL.
@@ -147,10 +151,10 @@ def test_native_core_node_ports_and_trial(tmp_path):
             ],
         },
     )["canvas_id"]
-    preview_target_node_type = "astrophoto_preview_target"
+    preview_target_node_id = "astrophoto_preview_target"
 
     def submit_resource_prompt(is_trial_execution):
-        """Submit a resource workflow to the isolated host.
+        """Submit a resource workflow on the temporary canvas.
 
         Args:
             is_trial_execution: Whether to submit an isolated preview target.
@@ -198,7 +202,7 @@ def test_native_core_node_ports_and_trial(tmp_path):
             },
         }
         if is_trial_execution:
-            prompt_node_graph[preview_target_node_type] = {
+            prompt_node_graph[preview_target_node_id] = {
                 "class_type": "AstroPhotoPreviewTarget",
                 "inputs": {
                     "image": ["5", 0],
@@ -210,11 +214,11 @@ def test_native_core_node_ports_and_trial(tmp_path):
             {
                 "prompt": prompt_node_graph,
                 "partial_execution_targets": [
-                    preview_target_node_type if is_trial_execution else "5"
+                    preview_target_node_id if is_trial_execution else "5"
                 ],
             },
         )["prompt_id"]
-        for _poll_attempt_number in range(180):
+        for _ in range(_MAX_HISTORY_POLL_ATTEMPTS):
             prompt_history_item = invoke_host_endpoint(
                 "/history/" + submitted_prompt_identifier
             ).get(submitted_prompt_identifier)
@@ -224,17 +228,17 @@ def test_native_core_node_ports_and_trial(tmp_path):
                     == "success"
                 ), prompt_history_item["status"]
                 return prompt_history_item["outputs"]
-            time.sleep(0.1)
+            time.sleep(_HISTORY_POLL_INTERVAL_SECONDS)
         raise AssertionError("The native Core prompt did not finish")
 
     try:
-        returned_prompt_outputs = submit_resource_prompt(True)
-        preview_execution_result = returned_prompt_outputs["5"][
+        preview_prompt_outputs = submit_resource_prompt(True)
+        preview_execution_result = preview_prompt_outputs["5"][
             "astrophoto_result"
         ][0]
         assert (
             preview_execution_result["generation"]
-            == returned_prompt_outputs[preview_target_node_type][
+            == preview_prompt_outputs[preview_target_node_id][
                 "generation"
             ][0]
             and preview_execution_result["kind"] == "preview"
@@ -266,26 +270,20 @@ def test_native_core_node_ports_and_trial(tmp_path):
                 == render_http_response.headers["X-AstroPhoto-Height"]
                 == "8"
             )
-            assert (
-                render_http_response.headers["X-AstroPhoto-Channels"] == "1"
-                and len(render_http_response.read()) == 64
-            )
-        returned_prompt_outputs = submit_resource_prompt(False)
-        assert (
-            returned_prompt_outputs["5"]["astrophoto_result"][0]["kind"]
-            == "output"
-        )
-        published_result_directories = list(
+            assert render_http_response.headers["X-AstroPhoto-Channels"] == "1"
+            assert render_http_response.headers["X-AstroPhoto-Pixel-Format"] == "uint16le"
+            assert len(render_http_response.read()) == 8 * 8 * 2
+        formal_prompt_outputs = submit_resource_prompt(False)
+        assert formal_prompt_outputs["5"]["astrophoto_result"][0]["kind"] == "output"
+        published_result_paths = list(
             (
                 canvas_cache_directory
                 / "AstroPhotoExtractFiles #5"
                 / "output"
             ).glob("*/A_2.fit")
         )
-        assert len(published_result_directories) == 1
-        assert (
-            fits.getdata(published_result_directories[0])[0, 0] == 2
-        )
+        assert len(published_result_paths) == 1
+        assert fits.getdata(published_result_paths[0])[0, 0] == 2
     finally:
         invoke_host_endpoint(
             api_path_prefix + "/cache/close",

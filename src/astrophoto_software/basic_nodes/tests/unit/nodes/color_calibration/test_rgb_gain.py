@@ -4,57 +4,16 @@ import numpy
 import pytest
 from astropy.io import fits
 
-from astrophoto.nodes import NodeExecutionContext
-from astrophoto_software.basic_nodes.environment import BasicNodesEnvironment
 from astrophoto_software.basic_nodes.nodes.color_calibration import rgb_gain
 
-
-def _create_rgb_gain_context(
-    temporary_directory_path,
-    source_image_pixels,
-    *,
-    has_bayer_pattern=False,
-):
-    """Build a node context with representative non-unity RGB gain values.
-
-    Args:
-        temporary_directory_path: Pytest temporary directory receiving generated FITS files.
-        source_image_pixels: Float32 RGB image samples written to the input FITS file.
-        has_bayer_pattern: Whether to mark the FITS input as an undebayered mosaic.
-
-    Returns:
-        Node context configured with non-unity red, green, and blue gain factors.
-    """
-    source_fits_path = temporary_directory_path / "input.fits"
-    fits_header_values = fits.Header(
-        {"ROWORDER": "TOP-DOWN", "EXPTIME": 45}
-    )
-    if has_bayer_pattern:
-        fits_header_values["BAYERPAT"] = "RGGB"
-    fits.writeto(
-        source_fits_path,
-        source_image_pixels,
-        fits_header_values,
-        overwrite=True,
-    )
-    return NodeExecutionContext(
-        {
-            rgb_gain.SOURCE_IMAGE_INPUT: source_fits_path,
-            rgb_gain.RED_GAIN_FACTOR_PARAMETER: 0.5,
-            rgb_gain.GREEN_GAIN_FACTOR_PARAMETER: 2.0,
-            rgb_gain.BLUE_GAIN_FACTOR_PARAMETER: 3.0,
-        },
-        {
-            rgb_gain.RGB_GAIN_ADJUSTED_IMAGE_OUTPUT: (
-                temporary_directory_path / "output.fits",
-            )
-        },
-        BasicNodesEnvironment(),
-        lambda: None,
-    )
+_NON_UNITY_GAINS = {
+    rgb_gain.RED_GAIN_FACTOR_PARAMETER: 0.5,
+    rgb_gain.GREEN_GAIN_FACTOR_PARAMETER: 2.0,
+    rgb_gain.BLUE_GAIN_FACTOR_PARAMETER: 3.0,
+}
 
 
-def test_rgb_gain_multiplies_each_plane_without_clipping(tmp_path):
+def test_rgb_gain_multiplies_each_plane_without_clipping(create_image_node_context):
     """Multiply each RGB plane by its gain without clipping signed or high values."""
     source_image_pixels = numpy.array(
         [
@@ -64,8 +23,8 @@ def test_rgb_gain_multiplies_each_plane_without_clipping(tmp_path):
         ],
         dtype=numpy.float32,
     )
-    node_execution_context = _create_rgb_gain_context(
-        tmp_path, source_image_pixels
+    node_execution_context = create_image_node_context(
+        rgb_gain.RGB_GAIN_NODE_DEFINITION, source_image_pixels, _NON_UNITY_GAINS, exposure_time_seconds=45
     )
     rgb_gain.run_rgb_gain_node(node_execution_context)
 
@@ -91,17 +50,18 @@ def test_rgb_gain_multiplies_each_plane_without_clipping(tmp_path):
     assert result_header_values["EXPTIME"] == 45
 
 
-def test_rgb_gain_defaults_are_unity_and_reject_non_rgb_or_bayer(tmp_path):
+def test_rgb_gain_defaults_are_unity_and_reject_non_rgb_or_bayer(create_image_node_context):
     """Use unity gain defaults and reject monochrome or Bayer inputs."""
     gain_parameter_definitions = (
         rgb_gain.RED_GAIN_FACTOR_PARAMETER,
         rgb_gain.GREEN_GAIN_FACTOR_PARAMETER,
         rgb_gain.BLUE_GAIN_FACTOR_PARAMETER,
     )
-    assert [
-        gain_parameter_definition.default_parameter_value
-        for gain_parameter_definition in gain_parameter_definitions
-    ] == [1.0, 1.0, 1.0]
+    for gain_parameter_definition in gain_parameter_definitions:
+        assert gain_parameter_definition.default_parameter_value == 1.0
+        assert gain_parameter_definition.minimum_allowed_value == 0.0
+        assert gain_parameter_definition.maximum_allowed_value == 4.0
+        assert gain_parameter_definition.parameter_step_increment == 0.01
     source_image_pixels = numpy.ones((3, 4, 4), dtype=numpy.float32)
     numpy.testing.assert_array_equal(
         rgb_gain.apply_rgb_channel_gains(source_image_pixels),
@@ -113,14 +73,14 @@ def test_rgb_gain_defaults_are_unity_and_reject_non_rgb_or_bayer(tmp_path):
         )
     with pytest.raises(ValueError, match="Debayer"):
         rgb_gain.run_rgb_gain_node(
-            _create_rgb_gain_context(
-                tmp_path, source_image_pixels, has_bayer_pattern=True
+            create_image_node_context(
+                rgb_gain.RGB_GAIN_NODE_DEFINITION, source_image_pixels, _NON_UNITY_GAINS, exposure_time_seconds=45, stored_bayer_pattern="RGGB"
             )
         )
 
 
 def test_rgb_gain_node_declaration():
-    """Declare RGB gain parameters, one result port, and non-batch execution."""
+    """Declare RGB gain parameters, one result port and batch execution without matching dimensions."""
     rgb_gain_node_definition = rgb_gain.RGB_GAIN_NODE_DEFINITION
     assert rgb_gain_node_definition.node_type_identifier == "AstroPhotoRGBGain"
     assert (

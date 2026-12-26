@@ -7,6 +7,7 @@ from typing import Literal
 from sqlalchemy import and_, func, or_, select, tuple_
 from sqlalchemy.orm import Session, load_only
 
+from ...core.constants import DEFAULT_PAGE_ITEM_COUNT
 from ...domain.operations import (
     MediaOperationKind,
     OperationCallerScope,
@@ -18,6 +19,7 @@ from .pagination import RepositoryPageResult
 
 type MediaOperationViewKind = Literal["active", "attention", "all"]
 
+_DEFAULT_OPERATION_ITEMS_PER_PAGE = 100
 _ACTIVE_OPERATION_STATUSES = ("queued", "running")
 _ATTENTION_OPERATION_STATUSES = (
     "paused",
@@ -309,7 +311,7 @@ def list_media_operations(
     media_operation_kind: MediaOperationKind | None = None,
     operation_view_kind: MediaOperationViewKind = "all",
     after_operation_cursor: tuple[str, int] | None = None,
-    maximum_item_count: int = 50,
+    maximum_item_count: int = DEFAULT_PAGE_ITEM_COUNT,
 ) -> MediaOperationPage:
     """List filtered media operations with total and active counts.
 
@@ -323,43 +325,39 @@ def list_media_operations(
     Returns:
         One operation page with full filtered and active counts.
     """
-    operation_filter_predicates = []
-    if media_operation_kind is not None:
-        operation_filter_predicates.append(MediaOperationRecord.media_operation_kind == media_operation_kind)
+    operation_kind_filters = () if media_operation_kind is None else (MediaOperationRecord.media_operation_kind == media_operation_kind,)
+    active_operation_filters = (*operation_kind_filters, MediaOperationRecord.media_operation_status.in_(_ACTIVE_OPERATION_STATUSES))
     if operation_view_kind == "active":
-        operation_filter_predicates.append(MediaOperationRecord.media_operation_status.in_(_ACTIVE_OPERATION_STATUSES))
+        operation_filter_predicates = active_operation_filters
     elif operation_view_kind == "attention":
-        operation_filter_predicates.append(
+        operation_filter_predicates = (
+            *operation_kind_filters,
             or_(
                 MediaOperationRecord.media_operation_status.in_(_ATTENTION_OPERATION_STATUSES),
                 MediaOperationRecord.is_cleanup_pending.is_(True),
-            )
+            ),
         )
-    elif operation_view_kind != "all":
+    elif operation_view_kind == "all":
+        operation_filter_predicates = operation_kind_filters
+    else:
         raise ValueError("Invalid operation view")
 
-    matched_operation_count = (
-        database_read_session.scalar(select(func.count()).select_from(MediaOperationRecord).where(*operation_filter_predicates)) or 0
-    )
+    operation_count_statement = select(func.count()).select_from(MediaOperationRecord)
+    matched_operation_count = database_read_session.scalar(operation_count_statement.where(*operation_filter_predicates)) or 0
     if operation_view_kind == "active":
         active_operation_count = matched_operation_count
     else:
-        active_filter_predicates = [MediaOperationRecord.media_operation_status.in_(_ACTIVE_OPERATION_STATUSES)]
-        if media_operation_kind is not None:
-            active_filter_predicates.append(MediaOperationRecord.media_operation_kind == media_operation_kind)
-        active_operation_count = (
-            database_read_session.scalar(select(func.count()).select_from(MediaOperationRecord).where(*active_filter_predicates)) or 0
-        )
+        active_operation_count = database_read_session.scalar(operation_count_statement.where(*active_operation_filters)) or 0
 
     operation_page_statement = select(MediaOperationRecord).where(*operation_filter_predicates)
     if after_operation_cursor is not None:
-        after_created_at, after_operation_id = after_operation_cursor
+        cursor_created_at_utc, cursor_operation_id = after_operation_cursor
         operation_page_statement = operation_page_statement.where(
             or_(
-                MediaOperationRecord.created_at_utc < after_created_at,
+                MediaOperationRecord.created_at_utc < cursor_created_at_utc,
                 and_(
-                    MediaOperationRecord.created_at_utc == after_created_at,
-                    MediaOperationRecord.media_operation_id < after_operation_id,
+                    MediaOperationRecord.created_at_utc == cursor_created_at_utc,
+                    MediaOperationRecord.media_operation_id < cursor_operation_id,
                 ),
             )
         )
@@ -387,13 +385,28 @@ def list_media_operations(
     )
 
 
+def get_first_media_operation_item(database_access_session: Session, media_operation_id: int) -> MediaOperationItemRecord | None:
+    """Read the lowest-index checkpoint without loading a continuation page.
+
+    Args:
+        database_access_session: Caller-owned session for the operation or its recovery.
+        media_operation_id: Operation whose first member carries the file intent.
+    """
+    return database_access_session.scalar(
+        select(MediaOperationItemRecord)
+        .where(MediaOperationItemRecord.media_operation_id == media_operation_id)
+        .order_by(MediaOperationItemRecord.operation_item_index)
+        .limit(1)
+    )
+
+
 def list_media_operation_items(
     database_read_session: Session,
     media_operation_id: int,
     *,
     after_operation_item_index: int | None = None,
     selected_unit_indices: Collection[int] | None = None,
-    maximum_item_count: int = 100,
+    maximum_item_count: int = _DEFAULT_OPERATION_ITEMS_PER_PAGE,
 ) -> MediaOperationItemPage:
     """List one operation's work items in item-index order.
 

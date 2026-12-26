@@ -129,7 +129,7 @@ def build_file_operation_summary(
             if recording_measurement_kind == "primitive"
             else "boundaries"
         )
-        primitive_operation_name = str(
+        file_operation_name = str(
             recorded_file_span.span_attribute_mapping.get("operation")
             or recorded_file_span.declared_span_name.split("file.", 1)[-1]
         )
@@ -138,7 +138,7 @@ def build_file_operation_summary(
         ][
             collection_bucket_name
         ].setdefault(
-            primitive_operation_name,
+            file_operation_name,
             {
                 "calls": 0,
                 "errors": 0,
@@ -163,10 +163,10 @@ def build_file_operation_summary(
             if recording_measurement_kind == "boundary":
                 file_stage_metrics_by_stage_name[resolved_file_stage][
                     "logical_bytes_by_boundary"
-                ][primitive_operation_name] = (
+                ][file_operation_name] = (
                     file_stage_metrics_by_stage_name[resolved_file_stage][
                         "logical_bytes_by_boundary"
-                    ].get(primitive_operation_name, 0)
+                    ].get(file_operation_name, 0)
                     + int(logical_file_bytes)
                 )
         aggregate_operation_metrics = file_operation_metrics_by_span_name.setdefault(

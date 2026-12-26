@@ -15,6 +15,7 @@ from astrophoto.nodes import (
 )
 
 from ...adapter.arguments import (
+    STRETCH_CLIP_MODES,
     ensure_boolean_value,
     validate_choice_value,
     validate_ranged_number,
@@ -31,8 +32,7 @@ ASINH_STRETCHED_IMAGE_OUTPUT = NodeOutputPort.create_image_output(
     declared_display_range=(0.0, 1.0),
 )
 
-CLIP_MODE_CHOICES = ("rgbblend", "clip", "rescale", "globalrescale")
-ASINH_STRETCH_VALUE_PARAMETER = NodeParameterDescriptor.create_float_parameter(
+ASINH_STRENGTH_PARAMETER = NodeParameterDescriptor.create_float_parameter(
     "stretch",
     localized_help_record=node_locale_catalog.parameters.stretch,
     default_parameter_value=10.0,
@@ -40,7 +40,7 @@ ASINH_STRETCH_VALUE_PARAMETER = NodeParameterDescriptor.create_float_parameter(
     maximum_allowed_value=1000.0,
     parameter_step_increment=0.1,
 )
-ASINH_OFFSET_VALUE_PARAMETER = NodeParameterDescriptor.create_float_parameter(
+BLACK_POINT_OFFSET_PARAMETER = NodeParameterDescriptor.create_float_parameter(
     "offset",
     localized_help_record=node_locale_catalog.parameters.offset,
     default_parameter_value=0.0,
@@ -57,52 +57,42 @@ CLIP_MODE_PARAMETER = NodeParameterDescriptor.create_choice_parameter(
     "clipmode",
     localized_help_record=node_locale_catalog.parameters.clipmode,
     default_parameter_value="rgbblend",
-    choice_option_values=CLIP_MODE_CHOICES,
+    choice_option_values=STRETCH_CLIP_MODES,
 )
 
 
 def build_asinh_stretch_operation_tokens(
-    asinh_stretch_value: float,
-    asinh_offset_value: float,
+    asinh_stretch_strength: float,
+    black_point_offset: float,
     should_use_human_tone: bool,
     selected_clip_mode: str,
 ) -> tuple[str, ...]:
     """Build validated Siril command tokens for an asinh stretch.
 
     Args:
-        asinh_stretch_value: Stretch strength within the node parameter range.
-        asinh_offset_value: Normalized black-point offset.
+        asinh_stretch_strength: Stretch strength within the node parameter range.
+        black_point_offset: Normalized black-point offset.
         should_use_human_tone: Whether Siril applies the human-tone option.
         selected_clip_mode: Selected Siril highlight clipping mode.
 
     Returns:
         Siril asinh command name and validated argument tokens.
     """
-    validated_stretch_value = validate_ranged_number(
-        "stretch",
-        asinh_stretch_value,
-        minimum_parameter_value=1.0,
-        maximum_parameter_value=1000.0,
-    )
-    validated_offset_value = validate_ranged_number(
-        "offset",
-        asinh_offset_value,
-        minimum_parameter_value=0.0,
-        maximum_parameter_value=1.0,
-    )
-    use_human_tone = ensure_boolean_value(
+    validated_stretch_strength = validate_ranged_number(ASINH_STRENGTH_PARAMETER, asinh_stretch_strength)
+    validated_black_point_offset = validate_ranged_number(BLACK_POINT_OFFSET_PARAMETER, black_point_offset)
+    is_human_tone_enabled = ensure_boolean_value(
         "human", should_use_human_tone
     )
     validated_clip_mode = validate_choice_value(
-        "clip mode", selected_clip_mode, CLIP_MODE_CHOICES
+        "clip mode", selected_clip_mode, STRETCH_CLIP_MODES
     )
     siril_operation_tokens = ["asinh"]
-    if use_human_tone:
+    if is_human_tone_enabled:
         siril_operation_tokens.append("-human")
     siril_operation_tokens.extend(
         (
-            repr(validated_stretch_value),
-            repr(validated_offset_value),
+            repr(validated_stretch_strength),
+            repr(validated_black_point_offset),
             f"-clipmode={validated_clip_mode}",
         )
     )
@@ -116,8 +106,8 @@ def run_asinh_stretch_node(node_execution_context: NodeExecutionContext) -> None
         node_execution_context: Active node execution context with resolved inputs and outputs.
     """
     siril_operation_tokens = build_asinh_stretch_operation_tokens(
-        node_execution_context[ASINH_STRETCH_VALUE_PARAMETER],
-        node_execution_context[ASINH_OFFSET_VALUE_PARAMETER],
+        node_execution_context[ASINH_STRENGTH_PARAMETER],
+        node_execution_context[BLACK_POINT_OFFSET_PARAMETER],
         node_execution_context[USE_HUMAN_TONE_PARAMETER],
         node_execution_context[CLIP_MODE_PARAMETER],
     )
@@ -137,14 +127,14 @@ ASINH_STRETCH_NODE_DEFINITION = HostNodeDefinition(
     declared_input_ports=(SOURCE_IMAGE_INPUT,),
     declared_output_ports=(ASINH_STRETCHED_IMAGE_OUTPUT,),
     declared_parameter_descriptors=(
-        ASINH_STRETCH_VALUE_PARAMETER,
-        ASINH_OFFSET_VALUE_PARAMETER,
+        ASINH_STRENGTH_PARAMETER,
+        BLACK_POINT_OFFSET_PARAMETER,
         USE_HUMAN_TONE_PARAMETER,
         CLIP_MODE_PARAMETER,
     ),
     declared_component_descriptors=(
-        SliderControlComponent(ASINH_STRETCH_VALUE_PARAMETER),
-        SliderControlComponent(ASINH_OFFSET_VALUE_PARAMETER),
+        SliderControlComponent(ASINH_STRENGTH_PARAMETER),
+        SliderControlComponent(BLACK_POINT_OFFSET_PARAMETER),
         ToggleControlComponent(USE_HUMAN_TONE_PARAMETER),
         ChoiceSelectControl(CLIP_MODE_PARAMETER),
         NodePreviewComponent(

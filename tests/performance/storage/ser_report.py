@@ -80,7 +80,7 @@ def write_ser_report_summary(benchmark_report_payload: dict[str, object]) -> Non
                 )
                 < 0.003
             )
-        video_format_suffix, image_width_pixels, image_height_pixels, frame_count_total = benchmark_report_payload["cases"][
+        video_format_suffix, image_width_pixels, image_height_pixels, total_frame_count = benchmark_report_payload["cases"][
             benchmark_case_name
         ]
         plain_result_row = next(
@@ -88,7 +88,7 @@ def write_ser_report_summary(benchmark_report_payload: dict[str, object]) -> Non
             for benchmark_result_row in benchmark_report_payload["rows"]
             if benchmark_result_row["case"] == benchmark_case_name and benchmark_result_row["plain"]
         )
-        print(f"\n## {benchmark_case_name}: {video_format_suffix} {image_width_pixels}x{image_height_pixels} x {frame_count_total}")
+        print(f"\n## {benchmark_case_name}: {video_format_suffix} {image_width_pixels}x{image_height_pixels} x {total_frame_count}")
         print(
             "No stage hooks: {:.3f}s. Timed runs:".format(plain_result_row["total"]),
             [round(benchmark_result_row["total"], 3) for benchmark_result_row in measured_benchmark_rows],
@@ -117,7 +117,7 @@ def write_ser_report_summary(benchmark_report_payload: dict[str, object]) -> Non
             """
             return median(measurement_selector_function(benchmark_result_row) for benchmark_result_row in selected_benchmark_rows)
 
-        def calculate_output_throughput_mebibytes(
+        def calculate_output_throughput_mebibytes_per_second(
             benchmark_result_row: dict[str, object],
         ) -> float:
             """Calculate output throughput in mebibytes per second for one row.
@@ -183,7 +183,7 @@ def write_ser_report_summary(benchmark_report_payload: dict[str, object]) -> Non
             "Median {:.3f}s, {:.1f} fps, {:.1f} output MiB/s, CPU {:.3f}s, RSS baseline {:.1f} MiB, peak {:.1f} MiB, increase {:.1f} MiB".format(
                 calculate_median_value(itemgetter("total")),
                 calculate_median_value(itemgetter("fps")),
-                calculate_median_value(calculate_output_throughput_mebibytes),
+                calculate_median_value(calculate_output_throughput_mebibytes_per_second),
                 calculate_median_value(itemgetter("cpu")),
                 calculate_median_value(partial(calculate_rss_metric_mebibytes, rss_metric_key="rss_start")),
                 calculate_median_value(partial(calculate_rss_metric_mebibytes, rss_metric_key="peak")),
@@ -205,14 +205,14 @@ def write_ser_report_summary(benchmark_report_payload: dict[str, object]) -> Non
                     stage_metric_names=stage_metric_names,
                 )
             )
-            peak_rss_value_samples = [
+            stage_peak_rss_bytes = [
                 max(
                     (benchmark_result_row["rss"].get(rss_metric_key, 0) for rss_metric_key in stage_metric_names),
                     default=0,
                 )
                 for benchmark_result_row in measured_benchmark_rows
             ]
-            peak_rss_display_value = f"{median(peak_rss_value_samples) / BYTES_PER_MEBIBYTE:.1f}" if all(peak_rss_value_samples) else "-"
+            peak_rss_display_value = f"{median(stage_peak_rss_bytes) / BYTES_PER_MEBIBYTE:.1f}" if all(stage_peak_rss_bytes) else "-"
             median_stage_share_ratio = calculate_median_value(
                 partial(
                     calculate_stage_share,

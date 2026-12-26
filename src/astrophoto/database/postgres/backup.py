@@ -7,8 +7,7 @@ from ...core.filesystem.operations import rename_without_replacement
 from ...core.filesystem.paths import resolve_checked_path
 from ..connection.engine import PostgresConnectionSettings, create_database_engine
 from ..connection.schema import apply_application_permissions, validate_database_schema
-from .cluster import resolve_postgres_tools
-from .platform import run_platform_command
+from .platform import resolve_postgres_tools, run_postgres_command
 
 
 def _run_postgres_tool(
@@ -41,7 +40,7 @@ def _run_postgres_tool(
         postgres_command_parts.extend(["-Fc", "-f", str(archive_file_path)])
     else:
         postgres_command_parts.extend(["--single-transaction", "--exit-on-error", str(archive_file_path)])
-    run_platform_command(
+    run_postgres_command(
         postgres_command_parts,
         None,
         additional_environment_map={

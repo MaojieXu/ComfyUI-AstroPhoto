@@ -2,6 +2,7 @@
 
 import json
 import re
+from contextlib import ExitStack
 from pathlib import Path
 
 import pytest
@@ -57,6 +58,67 @@ def test_video_instrumentation_exposes_probe_context():
 
     with VideoImportProfile().activate_import_probes():
         pass
+
+
+def test_storage_probes_record_staged_and_published_bytes(tmp_path: Path):
+    """Check hook binding, byte attribution and removal on a four-byte fixture."""
+    from tests.performance.support.profiler import BenchmarkInstrumentationEngine
+    from tests.performance.support.profiling_astrophoto import collect_storage_file_operations
+
+    from astrophoto.storage.library.layout import LibraryStorageLayout
+    from astrophoto.storage.media import ManagedMediaPaths, publication, reading, staging, uploads
+
+    library_storage_root = tmp_path / "library"
+    library_storage_root.mkdir()
+    managed_media_paths = ManagedMediaPaths(LibraryStorageLayout(library_storage_root))
+    storage_probe_engine = BenchmarkInstrumentationEngine()
+    publish_original_file = publication.publish_staged_file
+    with ExitStack() as storage_probe_stack:
+        collect_storage_file_operations(storage_probe_engine, storage_probe_stack)
+        upload_file_writer = uploads.create_upload_writer(
+            managed_media_paths, "ad944432-933d-4c83-a0d4-cf03de4b13e6", maximum_upload_bytes=4
+        )
+        upload_file_writer.write_upload_chunk(b"fits")
+        upload_file_writer.finish_upload_file()
+        stage_file_key = managed_media_paths.allocate_operation_stage_key(1, 0)
+        staged_media_file = staging.write_image_payload(managed_media_paths, stage_file_key, b"fits")
+        published_media_file = publication.publish_staged_file(
+            managed_media_paths,
+            staged_media_file,
+            asset_media_type="image",
+            media_asset_name="M42",
+            stored_media_filename="frame.fits",
+            should_create_asset_directory=True,
+        )
+        reading.copy_managed_file(
+            managed_media_paths,
+            published_media_file.published_relative_key,
+            tmp_path,
+            "copy.fits",
+            published_media_file.published_file_identity,
+        )
+    assert publication.publish_staged_file is publish_original_file
+    for expected_span_name in ("file.upload.finish", "file.write_stage", "file.write_image_payload", "file.publish", "file.copy_out"):
+        assert [
+            recorded_file_span.span_attribute_mapping["logical_bytes"]
+            for recorded_file_span in storage_probe_engine.recorded_span_events
+            if recorded_file_span.declared_span_name == expected_span_name
+        ] == [4]
+
+
+def test_import_profile_counts_image_payload_bytes(tmp_path: Path):
+    """Measure only the byte counter for one isolated image write."""
+    from tests.performance.storage.import_profile import ImportBenchmarkProfile
+
+    from astrophoto.storage.library.layout import LibraryStorageLayout
+    from astrophoto.storage.media import ManagedMediaPaths, staging
+
+    managed_media_paths = ManagedMediaPaths(LibraryStorageLayout(tmp_path))
+    stage_file_key = managed_media_paths.allocate_operation_stage_key(1, 0)
+    import_probe_profile = ImportBenchmarkProfile()
+    with import_probe_profile.activate_import_probes():
+        staging.write_image_payload(managed_media_paths, stage_file_key, b"pixels")
+    assert import_probe_profile.build_profile_record()["bytes"] == {"write_image_payload": 6}
 
 
 def test_unknown_scale_reports_rejected_workload(tmp_path, monkeypatch):

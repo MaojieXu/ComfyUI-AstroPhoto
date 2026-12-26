@@ -1,6 +1,5 @@
 """Isolated two-node catalog. Ordinary installations retain their file nodes."""
 
-import json
 from dataclasses import replace
 from pathlib import Path
 
@@ -14,7 +13,9 @@ from astrophoto.nodes import (
     NodeParameterDescriptor,
     NodePreviewComponent,
     SliderControlComponent,
+    SoftwareBundleDefinition,
     ToggleControlComponent,
+    load_localized_node_catalog,
 )
 
 from .basic_nodes.nodes.resources.bundle import CORE_RESOURCE_BUNDLE
@@ -40,118 +41,73 @@ ISOLATED_SOURCE_NODE_DEFINITION = replace(
 )
 
 
-def _create_stretch_image_node(image_backend_callback) -> HostNodeDefinition:
+def _create_stretch_image_node() -> HostNodeDefinition:
     """Bind the isolated image bridge to the current IMAGE runtime and localized help.
-
-    Args:
-        image_backend_callback: Callable executing one native IMAGE stretch request.
 
     Returns:
         Node definition configured with localized help and live image backend.
     """
-    locale_root_path = Path(__file__).parent / "siril/i18n"
-    localized_json_documents = [
-        json.loads(
-            (locale_root_path / locale_language_code / "stretch/auto_stretch.json").read_text(
-                encoding="utf8"
-            )
-        )
-        for locale_language_code in ("en", "zh-CN")
-    ]
-
-    def read_localized_text(*localization_key_path: str) -> LocalizedTextValue:
-        """Read localized text from both language documents.
-
-        Args:
-            *localization_key_path: Nested JSON object keys selecting one localized value.
-
-        Returns:
-            English and Chinese text selected by the same key path.
-        """
-        localized_text_values = []
-        for localized_document_value in localized_json_documents:
-            for localization_path_key in localization_key_path:
-                localized_document_value = localized_document_value[
-                    localization_path_key
-                ]
-            localized_text_values.append(localized_document_value)
-        return LocalizedTextValue(*localized_text_values)
-
-    def load_parameter_help(
-        node_parameter_identifier: str,
-    ) -> dict[str, LocalizedTextValue]:
-        """Load localized help fields for one parameter identifier.
-
-        Args:
-            node_parameter_identifier: Parameter key inside the software help document.
-
-        Returns:
-            Mapping of label and description fields to localized text.
-        """
-        return {
-            parameter_descriptor_field_name: read_localized_text(
-                "parameters", node_parameter_identifier, help_field_name
-            )
-            for help_field_name, parameter_descriptor_field_name in (
-                ("label", "parameter_display_label"),
-                ("description", "parameter_description_text"),
-            )
-        }
-
-    siril_node_ports = (
-        NodeInputPort.create_image_input(
-            "image", port_display_label=read_localized_text("inputs", "image")
-        ),
-        NodeOutputPort.create_image_output(
-            "result",
-            port_display_label=read_localized_text("outputs", "result"),
-            declared_display_range=(0.0, 1.0),
-        ),
+    # Resolve the template's resources without importing its future node API.
+    stretch_node_catalog = load_localized_node_catalog(
+        Path(__file__).parent / "siril/nodes/stretch/auto_stretch.py"
     )
-    siril_node_parameters = (
-        NodeParameterDescriptor.create_float_parameter(
-            "shadowsclip",
-            default_parameter_value=-2.8,
-            minimum_allowed_value=-10.0,
-            maximum_allowed_value=10.0,
-            parameter_step_increment=0.1,
-            **load_parameter_help("shadowsclip"),
-        ),
-        NodeParameterDescriptor.create_float_parameter(
-            "targetbg",
-            default_parameter_value=0.25,
-            minimum_allowed_value=0.0,
-            maximum_allowed_value=1.0,
-            parameter_step_increment=0.01,
-            **load_parameter_help("targetbg"),
-        ),
-        NodeParameterDescriptor.create_boolean_parameter(
-            "linked",
-            is_default_parameter_value=True,
-            **load_parameter_help("linked"),
-        ),
+    stretch_image_input = NodeInputPort.create_image_input(
+        "image", port_display_label=stretch_node_catalog.inputs.image
+    )
+    stretch_result_output = NodeOutputPort.create_image_output(
+        "result",
+        port_display_label=stretch_node_catalog.outputs.result,
+        declared_display_range=(0.0, 1.0),
+    )
+    shadows_clip_parameter = NodeParameterDescriptor.create_float_parameter(
+        "shadowsclip",
+        default_parameter_value=-2.8,
+        minimum_allowed_value=-10.0,
+        maximum_allowed_value=10.0,
+        parameter_step_increment=0.1,
+        parameter_display_label=stretch_node_catalog.parameters.shadowsclip.label,
+        parameter_description_text=stretch_node_catalog.parameters.shadowsclip.description,
+    )
+    target_background_parameter = NodeParameterDescriptor.create_float_parameter(
+        "targetbg",
+        default_parameter_value=0.25,
+        minimum_allowed_value=0.0,
+        maximum_allowed_value=1.0,
+        parameter_step_increment=0.01,
+        parameter_display_label=stretch_node_catalog.parameters.targetbg.label,
+        parameter_description_text=stretch_node_catalog.parameters.targetbg.description,
+    )
+    linked_channels_parameter = NodeParameterDescriptor.create_boolean_parameter(
+        "linked",
+        is_default_parameter_value=True,
+        parameter_display_label=stretch_node_catalog.parameters.linked.label,
+        parameter_description_text=stretch_node_catalog.parameters.linked.description,
     )
     return HostNodeDefinition(
         node_type_identifier="AstroPhotoSirilImageAutoStretch",
-        display_title_text=read_localized_text("title"),
-        display_description_text=read_localized_text("description"),
-        category_label_text=read_localized_text("category"),
-        declared_input_ports=(siril_node_ports[0],),
-        declared_output_ports=(siril_node_ports[1],),
-        declared_parameter_descriptors=siril_node_parameters,
+        display_title_text=stretch_node_catalog.title,
+        display_description_text=stretch_node_catalog.description,
+        category_label_text=stretch_node_catalog.category,
+        declared_input_ports=(stretch_image_input,),
+        declared_output_ports=(stretch_result_output,),
+        declared_parameter_descriptors=(
+            shadows_clip_parameter,
+            target_background_parameter,
+            linked_channels_parameter,
+        ),
         declared_component_descriptors=(
-            SliderControlComponent(siril_node_parameters[0]),
-            SliderControlComponent(siril_node_parameters[1]),
-            ToggleControlComponent(siril_node_parameters[2]),
+            SliderControlComponent(shadows_clip_parameter),
+            SliderControlComponent(target_background_parameter),
+            ToggleControlComponent(linked_channels_parameter),
             NodePreviewComponent(
-                siril_node_ports[0],
-                siril_node_ports[1],
-                default_preview_port=siril_node_ports[1],
+                stretch_image_input,
+                stretch_result_output,
+                default_preview_port=stretch_result_output,
                 is_linear_display_enabled=True,
             ),
         ),
         execution_backend_callback=None,
-        image_backend_callback=image_backend_callback,
+        image_backend_callback=run_image_demo_autostretch,
         is_terminal_node=True,
     )
 
@@ -177,20 +133,17 @@ def run_image_demo_autostretch(
         TypeError: An unexpected identifier or invalid transport value is supplied.
     """
     from astrophoto_software.siril.adapter.image_bridge import (
+        DEFAULT_IMAGE_EXCHANGE_TIMEOUT_SECONDS,
         siril_image_exchange_adapter,
     )
 
-    shadows_clipping_value = parameter_values_by_identifier.pop("shadowsclip")
-    target_background_value = parameter_values_by_identifier.pop("targetbg")
+    shadows_clip_sigma = parameter_values_by_identifier.pop("shadowsclip")
+    target_background_level = parameter_values_by_identifier.pop("targetbg")
     is_linked_channels = parameter_values_by_identifier.pop("linked")
-    operation_cancellation_callback = parameter_values_by_identifier.pop(
-        "cancel"
-    )
-    input_source_generation_key = parameter_values_by_identifier.pop(
-        "source_key", None
-    )
+    operation_cancellation_callback = parameter_values_by_identifier.pop("cancel")
+    input_source_generation_key = parameter_values_by_identifier.pop("source_key", None)
     operation_timeout_seconds = parameter_values_by_identifier.pop(
-        "operation_timeout_seconds", 60
+        "operation_timeout_seconds", DEFAULT_IMAGE_EXCHANGE_TIMEOUT_SECONDS
     )
     if parameter_values_by_identifier:
         unexpected_parameter_names = ", ".join(
@@ -202,8 +155,8 @@ def run_image_demo_autostretch(
     return siril_image_exchange_adapter.run_siril_autostretch_exchange(
         executable_filesystem_path,
         input_image_pixels,
-        shadows_clipping_value=shadows_clipping_value,
-        target_background_value=target_background_value,
+        shadows_clipping_value=shadows_clip_sigma,
+        target_background_value=target_background_level,
         is_linked_channels=is_linked_channels,
         operation_cancellation_callback=operation_cancellation_callback,
         input_source_generation_key=input_source_generation_key,
@@ -211,8 +164,12 @@ def run_image_demo_autostretch(
     )
 
 
-def load_image_bundles():
-    """Load the experiment only when selected by the local development host."""
+def load_image_bundles() -> tuple[SoftwareBundleDefinition, SoftwareBundleDefinition]:
+    """Load the experiment only when selected by the local development host.
+
+    Returns:
+        The isolated source and stretch bundles in registration order.
+    """
     from astrophoto_software.siril.adapter.image_bridge import siril_image_exchange_adapter
     from astrophoto_software.siril.bundle import SIRIL_SOFTWARE_BUNDLE
 
@@ -221,9 +178,7 @@ def load_image_bundles():
         declared_node_definitions=(ISOLATED_SOURCE_NODE_DEFINITION,),
     ), replace(
         SIRIL_SOFTWARE_BUNDLE,
-        declared_node_definitions=(
-            _create_stretch_image_node(run_image_demo_autostretch),
-        ),
+        declared_node_definitions=(_create_stretch_image_node(),),
         external_program_definition=replace(
             SIRIL_SOFTWARE_BUNDLE.external_program_definition,
             program_shutdown_callback=siril_image_exchange_adapter.close_image_exchange_worker,

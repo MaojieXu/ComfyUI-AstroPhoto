@@ -11,6 +11,7 @@ from ...database.repositories.equipment.setups import EquipmentSetupMemberRecord
 from ...domain.equipment import EQUIPMENT_TYPE_KINDS, EquipmentTypeKind, ProfileStatusKind
 from ...schemas.equipment import EquipmentSpecificationsPatch
 from ...schemas.equipment_setup import (
+    SETUP_MEMBER_SELECTORS_BY_ROLE,
     EquipmentSetupAvailabilityRecord,
     EquipmentSetupBlockerRecord,
     EquipmentSetupCreateInput,
@@ -21,34 +22,6 @@ from ...schemas.equipment_setup import (
 
 type EquipmentMemberMap = dict[EquipmentTypeKind, tuple[int, ...]]
 
-EQUIPMENT_ROLE_FIELDS: dict[EquipmentTypeKind, str] = {
-    "camera": "camera_id",
-    "primary_optics": "primary_optics_id",
-    "optical_accessory": "optical_accessory_ids",
-    "filter": "filter_ids",
-    "other": "other_ids",
-}
-_EQUIPMENT_IDENTIFIER_INPUT_FIELDS: dict[EquipmentTypeKind, str] = {
-    "camera": "camera_profile_identifier",
-    "primary_optics": "primary_optics_profile_identifier",
-    "optical_accessory": "optical_accessory_profile_identifiers",
-    "filter": "filter_profile_identifiers",
-    "other": "other_profile_identifiers",
-}
-MEMBER_NAMES_BY_ROLE = {
-    "camera": "camera",
-    "primary_optics": "primary_optics",
-    "optical_accessory": "optical_accessories",
-    "filter": "filters",
-    "other": "others",
-}
-_MEMBER_NAME_INPUT_FIELDS: dict[EquipmentTypeKind, str] = {
-    "camera": "camera_profile_name",
-    "primary_optics": "primary_optics_profile_name",
-    "optical_accessory": "optical_accessory_profile_names",
-    "filter": "filter_profile_names",
-    "other": "other_profile_names",
-}
 OPTIONAL_MEMBER_ROLES = {"filter", "other"}
 
 
@@ -89,10 +62,7 @@ def resolve_equipment_specifications(
                 public_error_details={"fields": {"specifications": "invalid_value"}},
             )
         return {}
-    if (
-        equipment_specification_patch is MISSING
-        or equipment_specification_patch.color_filter_array_pattern is MISSING
-    ):
+    if equipment_specification_patch is MISSING or equipment_specification_patch.color_filter_array_pattern is MISSING:
         return stored_equipment_specifications if current_equipment_type == "camera" else {}
     if equipment_specification_patch.color_filter_array_pattern is None:
         return {}
@@ -110,7 +80,9 @@ def group_current_members(
     Returns:
         Current member identifiers grouped by equipment role.
     """
-    grouped_member_ids_by_role: dict[EquipmentTypeKind, list[int]] = {member_equipment_role: [] for member_equipment_role in EQUIPMENT_TYPE_KINDS}
+    grouped_member_ids_by_role: dict[EquipmentTypeKind, list[int]] = {
+        member_equipment_role: [] for member_equipment_role in EQUIPMENT_TYPE_KINDS
+    }
     for setup_member_record in setup_member_rows:
         grouped_member_ids_by_role[setup_member_record.member_equipment_role].append(setup_member_record.member_equipment_id)
     return {
@@ -121,17 +93,21 @@ def group_current_members(
 
 def _apply_setup_members[TMemberValue: (str, int)](
     setup_mutation_input: EquipmentSetupCreateInput | EquipmentSetupPatchInput | EquipmentSetupMemberSelectionInput,
-    member_role_fields: Mapping[EquipmentTypeKind, str],
     resolved_members_by_role: dict[EquipmentTypeKind, tuple[TMemberValue, ...]],
+    *,
+    should_read_names: bool,
 ) -> None:
     """Apply supplied member values to a role-keyed collection.
 
     Args:
         setup_mutation_input: Validated create, patch, or selection input.
-        member_role_fields: Input fields mapped from equipment roles.
         resolved_members_by_role: Aggregate target updated in place.
+        should_read_names: Read exact names when true and stable identifiers otherwise.
     """
-    for member_equipment_role, input_field_name in member_role_fields.items():
+    for member_equipment_role, member_selector_fields in SETUP_MEMBER_SELECTORS_BY_ROLE.items():
+        input_field_name = (
+            member_selector_fields.profile_name_attribute if should_read_names else member_selector_fields.identifier_attribute_name
+        )
         supplied_member_value = getattr(setup_mutation_input, input_field_name)
         if supplied_member_value is not MISSING:
             resolved_members_by_role[member_equipment_role] = (
@@ -161,7 +137,7 @@ def merge_setup_members(
         if current_members_by_role is not None
         else {member_equipment_role: () for member_equipment_role in EQUIPMENT_TYPE_KINDS}
     )
-    _apply_setup_members(setup_mutation_input, _EQUIPMENT_IDENTIFIER_INPUT_FIELDS, resolved_members_by_role)
+    _apply_setup_members(setup_mutation_input, resolved_members_by_role, should_read_names=False)
     return resolved_members_by_role
 
 
@@ -176,9 +152,23 @@ def collect_named_members(
     Returns:
         Member names keyed by equipment role.
     """
-    named_member_names_by_role: dict[EquipmentTypeKind, tuple[str, ...]] = {}
-    _apply_setup_members(setup_selection_input, _MEMBER_NAME_INPUT_FIELDS, named_member_names_by_role)
-    return named_member_names_by_role
+    member_names_by_role: dict[EquipmentTypeKind, tuple[str, ...]] = {}
+    _apply_setup_members(setup_selection_input, member_names_by_role, should_read_names=True)
+    return member_names_by_role
+
+
+def is_setup_member_count_valid(member_equipment_role: EquipmentTypeKind, role_member_count: int) -> bool:
+    """Require one camera and at most one primary optical system per setup.
+
+    Args:
+        member_equipment_role: Role in the stored or requested setup.
+        role_member_count: Number of members assigned to this role.
+    """
+    if member_equipment_role == "camera":
+        return role_member_count == 1
+    if member_equipment_role == "primary_optics":
+        return role_member_count <= 1
+    return True
 
 
 def validate_setup_members(
@@ -199,33 +189,33 @@ def validate_setup_members(
     field_validation_errors: dict[str, str] = {}
     seen_member_ids: set[int] = set()
     has_unretained_inactive_member = False
-    for member_equipment_role, validation_field_name in EQUIPMENT_ROLE_FIELDS.items():
-        if member_equipment_role in named_member_roles:
-            validation_field_name = MEMBER_NAMES_BY_ROLE[member_equipment_role]
-        current_member_ids = resolved_members_by_role.get(member_equipment_role, ())
-        if (member_equipment_role == "camera" and len(current_member_ids) != 1) or (
-            member_equipment_role == "primary_optics" and len(current_member_ids) > 1
-        ):
+    for member_equipment_role, member_selector_fields in SETUP_MEMBER_SELECTORS_BY_ROLE.items():
+        validation_field_name = (
+            member_selector_fields.public_name_field
+            if member_equipment_role in named_member_roles
+            else member_selector_fields.public_identifier_field
+        )
+        requested_member_ids = resolved_members_by_role.get(member_equipment_role, ())
+        if not is_setup_member_count_valid(member_equipment_role, len(requested_member_ids)):
             field_validation_errors[validation_field_name] = "invalid_value"
-        retained_member_ids = set(previous_members_by_role.get(member_equipment_role, ())) if previous_members_by_role else set()
-        for member_resource_id in current_member_ids:
+        previous_member_ids = set(previous_members_by_role.get(member_equipment_role, ())) if previous_members_by_role else set()
+        for member_resource_id in requested_member_ids:
             loaded_device_record = loaded_devices_by_id.get(member_resource_id)
             if member_resource_id in seen_member_ids:
                 field_validation_errors[validation_field_name] = "duplicate"
             elif loaded_device_record is None:
                 field_validation_errors.setdefault(validation_field_name, "missing_equipment")
-            elif (
-                loaded_device_record.member_equipment_type
-                if isinstance(loaded_device_record, EquipmentSetupMemberRecord)
-                else loaded_device_record.equipment_profile_equipment_type
-            ) != member_equipment_role:
-                field_validation_errors.setdefault(validation_field_name, "invalid_value")
-            elif (
-                loaded_device_record.member_profile_status
-                if isinstance(loaded_device_record, EquipmentSetupMemberRecord)
-                else loaded_device_record.equipment_profile_status
-            ) == "inactive" and member_resource_id not in retained_member_ids:
-                has_unretained_inactive_member = True
+            else:
+                if isinstance(loaded_device_record, EquipmentSetupMemberRecord):
+                    stored_equipment_type = loaded_device_record.member_equipment_type
+                    stored_profile_status = loaded_device_record.member_profile_status
+                else:
+                    stored_equipment_type = loaded_device_record.equipment_profile_equipment_type
+                    stored_profile_status = loaded_device_record.equipment_profile_status
+                if stored_equipment_type != member_equipment_role:
+                    field_validation_errors.setdefault(validation_field_name, "invalid_value")
+                elif stored_profile_status == "inactive" and member_resource_id not in previous_member_ids:
+                    has_unretained_inactive_member = True
             seen_member_ids.add(member_resource_id)
     if field_validation_errors:
         raise AstroPhotoError(
@@ -233,9 +223,7 @@ def validate_setup_members(
             public_error_details={"fields": field_validation_errors},
         )
     if has_unretained_inactive_member:
-        raise AstroPhotoError(
-            ApplicationErrorCode.EQUIPMENT_CONFLICT, public_error_details={"reason": "inactive_member"}
-        )
+        raise AstroPhotoError(ApplicationErrorCode.EQUIPMENT_CONFLICT, public_error_details={"reason": "inactive_member"})
 
 
 def collect_changed_roles(

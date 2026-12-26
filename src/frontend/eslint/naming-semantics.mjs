@@ -3,6 +3,11 @@ import { URL } from 'node:url'
 
 const vocabulary = JSON.parse(readFileSync(new URL('../../../scripts/standards/vocabulary.json', import.meta.url), 'utf8'))
 const fillerEndings = new Set(vocabulary.fillerEndings)
+const numericPlaceholders = new Set(vocabulary.numericPlaceholders)
+const opposingDirections = new Set(Object.values(vocabulary.directions).flatMap(
+  ([first, second]) => [first + '_' + second, second + '_' + first],
+))
+const units = new Map(Object.entries(vocabulary.units).flatMap(([unit, names]) => names.map(name => [name, unit])))
 export const NAMING_RULE_ID = 'astrophotoNaming/naming'
 
 export function validateNamingBaseline(rawBaseline) {
@@ -58,6 +63,8 @@ const VAGUE_ACTION_WORDS = new Set([
 ])
 
 const ACTION_WORDS = new Set([
+  'upload', 'download', 'revoke', 'return', 'recheck', 'extract', 'exclude', 'combine', 'lock',
+  'repair', 'expand', 'collapse', 'generate', 'prepare', 'activate', 'deactivate', 'list', 'end', 'take',
   'get', 'set', 'read', 'write', 'load', 'save', 'parse', 'validate', 'verify',
   'format', 'normalize', 'ensure', 'resolve', 'create', 'build', 'construct', 'open',
   'close', 'start', 'stop', 'mount', 'unmount', 'bind', 'unbind', 'subscribe',
@@ -239,11 +246,9 @@ export function toCamelCaseEvent(identifier) {
 }
 
 export function isProtocolKey(identifier) {
-  return identifier.includes('_')
-    || identifier.includes(':')
+  return identifier.includes(':')
     || identifier.startsWith('$')
     || STANDARD_PROPS.has(identifier)
-    || HOST_PROTOCOL_NAMES.has(identifier)
 }
 
 function isCamelCase(identifier) {
@@ -280,7 +285,7 @@ function checkVagueAction(tokens, context) {
 
 function semanticWordViolation(tokens) {
   for (const token of tokens) {
-    if (OPAQUE_ANYWHERE_WORDS.has(token))
+    if (OPAQUE_ANYWHERE_WORDS.has(token) && !(token === 'bar' && tokens.indexOf(token) > 0))
       return 'opaque-object'
   }
   const finalToken = tokens[tokens.length - 1]
@@ -328,7 +333,7 @@ function checkCollectionTokens(tokens, rawIdentifier) {
   const finalToken = tokens[tokens.length - 1]
   if (isPluralToken(finalToken) || COLLECTION_TERMS.has(finalToken))
     return null
-  if (/^by[A-Z]/.test(rawIdentifier))
+  if (/^(?:by|[a-z].*By)[A-Z]/.test(rawIdentifier) || finalToken === 'children')
     return null
   return 'collection-semantics'
 }
@@ -344,7 +349,7 @@ function checkNumericTokens(tokens) {
 export function checkIdentifierName(identifier, kind, options = {}) {
   if (!identifier || options.protocol)
     return null
-  if (/^_+$/.test(identifier) || SHORT_SPECIAL_NAMES.has(identifier))
+  if (/^_+$/.test(identifier) || (SHORT_SPECIAL_NAMES.has(identifier) && !options.facets?.resource && !options.facets?.unit))
     return null
   const clearingName = identifier.replace(/^_+/, '')
   if (!clearingName)
@@ -354,6 +359,12 @@ export function checkIdentifierName(identifier, kind, options = {}) {
     return null
   const context = options.context ?? { domainTokens: [] }
   const facets = options.facets ?? {}
+  if (tokens.some(token => /\d$/.test(token) && numericPlaceholders.has(token.replace(/\d+$/, ''))))
+    return { code: 'numeric-placeholder', message: 'State the role instead of appending an ordinal to a generic name.' }
+  if (opposingDirections.has(tokens.slice(0, 2).join('_')))
+    return { code: 'direction-conflict', message: 'Identify which side of the transfer, comparison or update this binding represents.' }
+  if (tokens.length >= 4 && tokens[0] === tokens[2] && tokens[1] === tokens[3])
+    return { code: 'repeated-phrase', message: 'Remove the repeated subject and qualifier.' }
   if (fillerEndings.has(tokens.slice(-2).join('_')) || fillerEndings.has(tokens.slice(-3).join('_')))
     return { code: 'semantic-filler', message: 'Name the quantity or business role instead of appending a generic suffix.' }
 
@@ -400,7 +411,7 @@ export function checkIdentifierName(identifier, kind, options = {}) {
     return null
   }
 
-  if (kind === 'function') {
+  if (kind === 'function' || facets.declaredFunction) {
     const actionViolation = checkFunctionTokens(tokens, context)
     if (actionViolation) {
       const messages = {
@@ -411,7 +422,7 @@ export function checkIdentifierName(identifier, kind, options = {}) {
       }
       return { code: actionViolation, message: messages[actionViolation] }
     }
-    if (facets.predicate && !tokens.some(token => PREDICATE_PREFIXES.has(token)))
+    if (facets.predicate && ['get', 'read', 'find', 'check', 'lookup', 'load'].includes(tokens[0]))
       return { code: 'predicate-function', message: 'Boolean predicates start with is/has/can/should/valid or another explicit predicate.' }
     return null
   }
@@ -435,6 +446,24 @@ export function checkIdentifierName(identifier, kind, options = {}) {
     }
   }
 
+  const last = tokens.at(-1)
+  const roles = tokens.slice(-2).join('_')
+  if (vocabulary.conflictingRoles.includes(roles) && ['identity_identifier', 'identifier_identity'].includes(roles)
+    && (facets.numeric || facets.nonBoolean) && !facets.collection)
+    return { code: 'role-conflict', message: 'Distinguish a lookup identifier from evidence of physical identity.' }
+  if (facets.boolean && vocabulary.lifecycle.includes(last) && tokens.length === 1)
+    return { code: 'boolean-semantics', message: 'Identify which object has reached this lifecycle stage.' }
+  if (facets.resource && !facets.resource.includes(last))
+    return { code: 'resource-role', message: 'Identify the resource as ' + facets.resource.join(' or ') + '.' }
+  if (facets.nonBoolean && (['is', 'has', 'can', 'should'].includes(tokens[0]) || ['busy', 'ready'].includes(last)))
+    return { code: 'boolean-conflict', message: 'This value holds a non-boolean result. Name the stored object or selection.' }
+  if (facets.unit && units.has(last) && units.get(last) !== facets.unit)
+    return { code: 'unit-conflict', message: 'The measured unit is ' + facets.unit + '.' }
+  if (facets.css && last === 'pixels' && !tokens.includes('css'))
+    return { code: 'coordinate-space', message: 'Distinguish CSS viewport pixels from source image pixels.' }
+  if ((facets.elements && tokens.some(word => ['pixel', 'pixels', 'bytes'].includes(word)))
+      || (facets.dtype && tokens.some(word => /^(?:float|u?int)\d+$/.test(word) && word !== facets.dtype)))
+    return { code: 'pixel-representation', message: 'Distinguish sample format, element count, pixels and byte length.' }
   const semanticViolation = semanticWordViolation(tokens)
   if (semanticViolation) {
     return {
@@ -451,7 +480,7 @@ export function checkIdentifierName(identifier, kind, options = {}) {
       return { code: predicateViolation, message: 'Booleans express a predicate or state such as isReady, canSave, visible, or busy.' }
   }
 
-  if (facets.collection) {
+  if (facets.collection && !facets.tuple) {
     const collectionViolation = checkCollectionTokens(tokens, clearingName)
     if (collectionViolation)
       return { code: collectionViolation, message: 'Collections use a plural name or a container suffix such as List, Map, Set, or Index.' }
@@ -528,7 +557,7 @@ export function checkFileName(relativePath) {
   let stem = basename.slice(0, basename.lastIndexOf('.'))
   const isVueComponent = extension === 'vue'
   if (!isVueComponent) {
-    stem = stem.replace(/(?:\.browser)?\.dom\.test$|\.browser\.test$|\.test$|\.spec$/, '')
+    stem = stem.replace(/(?:\.browser)?\.dom\.test$|(?:\.browser)?\.(?:test|bench)$|\.spec$/, '')
     if (stem === 'index' || stem === 'types')
       return null
   }
@@ -539,13 +568,11 @@ export function checkFileName(relativePath) {
       return { code: 'file-name', message: 'Vue component files use PascalCase domain names.' }
     if (tokens.length === 1 && (GENERIC_ROLE_WORDS.has(tokens[0]) || OPAQUE_FINAL_WORDS.has(tokens[0])))
       return { code: 'file-name', message: 'Component filenames include their domain and role, not only a generic role.' }
-    if (OPAQUE_ANYWHERE_WORDS.has(tokens[tokens.length - 1]))
+    if (OPAQUE_ANYWHERE_WORDS.has(tokens.at(-1)) && !(tokens.at(-1) === 'bar' && tokens.length > 1))
       return { code: 'file-name', message: 'Component filenames name the concrete domain object.' }
     return null
   }
 
-  if (!isCamelCase(stem) && !(extension === 'ts' || extension === 'mts' || extension === 'cts' || extension === 'tsx'))
-    return { code: 'file-name', message: 'TypeScript files use camelCase domain names.' }
   if (!isCamelCase(stem))
     return { code: 'file-name', message: 'TypeScript files use camelCase domain names.' }
   if (GENERIC_FILE_STEMS.has(tokens[0]) && tokens.length === 1)

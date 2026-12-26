@@ -3,16 +3,8 @@
 import numpy
 import pytest
 
-from astrophoto.nodes import (
-    BatchExecutionPolicy,
-    NodePreviewComponent,
-    SliderControlComponent,
-)
 from astrophoto_software.basic_nodes.nodes.stretch.asinh_stretch import (
-    ASINH_STRETCH_NODE_DEFINITION,
     ASINH_STRETCH_STRENGTH_PARAMETER,
-    ASINH_STRETCHED_IMAGE_OUTPUT,
-    SOURCE_IMAGE_INPUT,
     stretch_asinh_image,
 )
 
@@ -52,39 +44,3 @@ def test_rejects_invalid_strength(invalid_strength_value):
             numpy.array([0.5], dtype=numpy.float32),
             invalid_strength_value,
         )
-
-
-def test_declaration_uses_strength_and_linear_display():
-    """Declare one strength slider, linear preview, and normalized output range."""
-    assert (
-        ASINH_STRETCH_NODE_DEFINITION.node_type_identifier
-        == "AstroPhotoAsinhStretchV2"
-    )
-    assert (
-        ASINH_STRETCH_NODE_DEFINITION.category_label_text.english_text_value,
-        ASINH_STRETCH_NODE_DEFINITION.category_label_text.chinese_text_value,
-    ) == ("Stretch", "拉伸")
-    assert ASINH_STRETCH_NODE_DEFINITION.batch_execution_policy == BatchExecutionPolicy(
-        SOURCE_IMAGE_INPUT
-    )
-    assert tuple(
-        node_parameter_definition.declared_parameter_identifier
-        for node_parameter_definition in ASINH_STRETCH_NODE_DEFINITION.declared_parameter_descriptors
-    ) == ("strength",)
-    assert ASINH_STRETCH_STRENGTH_PARAMETER.default_parameter_value == 10.0
-    assert (
-        ASINH_STRETCH_NODE_DEFINITION.declared_component_descriptors[0].bound_parameter_descriptor
-        == ASINH_STRETCH_STRENGTH_PARAMETER
-    )
-    assert isinstance(
-        ASINH_STRETCH_NODE_DEFINITION.declared_component_descriptors[0],
-        SliderControlComponent,
-    )
-    stretch_preview_component = (
-        ASINH_STRETCH_NODE_DEFINITION.declared_component_descriptors[1]
-    )
-    assert (
-        isinstance(stretch_preview_component, NodePreviewComponent)
-        and stretch_preview_component.is_linear_display_enabled is True
-    )
-    assert ASINH_STRETCHED_IMAGE_OUTPUT.declared_display_range == (0.0, 1.0)

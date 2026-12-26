@@ -1,18 +1,20 @@
-"""Manifest for managed media."""
+"""Compare registered file identities with current storage before export, deletion or repair."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy.orm import Session
 
-from ...database.models.assets import ManagedFileRecord, MediaAssetRecord
+from ...database.models.assets import MediaAssetRecord
 from ...database.repositories.assets import list_asset_references
+from ...database.repositories.assets.files import build_asset_manifest_statement
 from ...domain.assets import AssetMediaType
 from ...schemas.assets import AssetReferenceRecord
-from ...storage.media import MediaFileIdentity
+from ...storage.media import MediaFileIdentity, MediaManifestSnapshot
 from ...storage.media import reading as media_file_reading
 from ..assets.occupancy import is_asset_operation_active
+from .operations import _encode_fingerprint_json
 from .runtime import MediaLibraryService
 
 
@@ -23,7 +25,7 @@ class _AssetFileState:
     managed_file_id: int
     managed_file_position: int
     managed_stored_filename: str
-    media_file_identity: MediaFileIdentity | None
+    registered_file_identity: MediaFileIdentity | None
     managed_file_size_bytes: int
     is_managed_file_excluded: bool
 
@@ -40,7 +42,7 @@ class _AssetManifestState:
     estimated_asset_bytes: int
     has_asset_directory: bool
     asset_file_states: tuple[_AssetFileState, ...]
-    actual_file_entry_pairs: tuple[tuple[str, MediaFileIdentity], ...]
+    observed_file_entries: MediaManifestSnapshot
     missing_file_ids: tuple[int, ...]
     changed_file_ids: tuple[int, ...]
     unregistered_file_names: tuple[str, ...]
@@ -48,101 +50,83 @@ class _AssetManifestState:
 
 
 @dataclass(frozen=True, slots=True)
-class _AssetDeletionState:
+class _AssetDeletionState(_AssetManifestState):
     """Storage manifest and blocking reference facts for an asset deletion."""
 
-    media_asset_id: int
-    media_asset_name: str
-    asset_media_type: AssetMediaType
-    asset_row_version: int
-    asset_file_count: int
-    estimated_asset_bytes: int
-    has_asset_directory: bool
-    asset_file_states: tuple[_AssetFileState, ...]
-    actual_file_entry_pairs: tuple[tuple[str, MediaFileIdentity], ...]
-    missing_file_ids: tuple[int, ...]
-    changed_file_ids: tuple[int, ...]
-    unregistered_file_names: tuple[str, ...]
     referenced_result_records: tuple[AssetReferenceRecord, ...]
     affected_result_ids: tuple[int, ...]
-    asset_manifest_blockers: tuple[str, ...]
 
 
 def _read_asset_manifest_state(
     media_runtime_service: MediaLibraryService,
-    database_access_session,
+    database_access_session: Session,
     media_asset_record: MediaAssetRecord,
 ) -> _AssetManifestState:
-    """Read the registered manifest and current storage entries for one Asset.
+    """Compare the registered files and directory entries without querying derived results.
 
     Args:
         media_runtime_service: Runtime owning the managed media paths.
-        database_access_session: Read session used for registered file rows.
+        database_access_session: Caller session including any proposed repair registration.
         media_asset_record: Asset whose files and directory are inspected.
 
     Returns:
         Registered file state, actual directory entries, and manifest blockers.
     """
-    managed_file_records = list(
-        database_access_session.scalars(
-            select(ManagedFileRecord)
-            .where(ManagedFileRecord.media_asset_id == media_asset_record.media_asset_id)
-            .order_by(ManagedFileRecord.managed_file_position, ManagedFileRecord.managed_file_id)
-        )
-    )
+    registered_file_rows = database_access_session.execute(build_asset_manifest_statement(media_asset_record.media_asset_id))
     asset_file_states: list[_AssetFileState] = []
-    expected_file_identities_by_name: dict[str, MediaFileIdentity] = {}
+    registered_file_names: set[str] = set()
+    estimated_asset_bytes = 0
     asset_manifest_blockers: list[str] = []
-    for managed_file_record in managed_file_records:
+    for (
+        managed_file_id,
+        managed_file_position,
+        managed_stored_filename,
+        registered_file_fingerprint,
+        managed_file_size_bytes,
+        is_file_excluded,
+    ) in registered_file_rows:
+        registered_file_names.add(managed_stored_filename)
+        estimated_asset_bytes += managed_file_size_bytes
         try:
-            media_file_identity = MediaFileIdentity.decode_file_identity(managed_file_record.managed_file_registered_fingerprint)
+            registered_file_identity = MediaFileIdentity.decode_file_identity(registered_file_fingerprint)
         except (TypeError, ValueError, KeyError):
-            media_file_identity = None
+            registered_file_identity = None
             asset_manifest_blockers.append("registered_file_identity_invalid")
         asset_file_states.append(
             _AssetFileState(
-                managed_file_record.managed_file_id,
-                managed_file_record.managed_file_position,
-                managed_file_record.managed_file_stored_filename,
-                media_file_identity,
-                managed_file_record.managed_file_size_bytes,
-                managed_file_record.is_file_excluded,
+                managed_file_id,
+                managed_file_position,
+                managed_stored_filename,
+                registered_file_identity,
+                managed_file_size_bytes,
+                is_file_excluded,
             )
         )
-        if media_file_identity is not None:
-            expected_file_identities_by_name[managed_file_record.managed_file_stored_filename] = media_file_identity
     has_asset_directory = False
-    is_asset_directory_available = False
-    actual_file_entries_by_name: dict[str, MediaFileIdentity] = {}
+    observed_identities_by_name: dict[str, MediaFileIdentity] = {}
+    missing_file_ids: list[int] = []
+    changed_file_ids: list[int] = []
     try:
         asset_file_entries = media_file_reading.inspect_asset_entries(
             media_runtime_service.managed_media_paths, media_asset_record.asset_media_type, media_asset_record.media_asset_name
         )
-        is_asset_directory_available = True
         has_asset_directory = asset_file_entries is not None
-        actual_file_entries_by_name = dict(asset_file_entries or ())
+        observed_identities_by_name = dict(asset_file_entries or ())
     except (OSError, ValueError):
         asset_manifest_blockers.append("storage_unavailable")
-    expected_file_names = {asset_file_state.managed_stored_filename for asset_file_state in asset_file_states}
-    missing_file_ids = (
-        tuple(
-            asset_file_state.managed_file_id
-            for asset_file_state in asset_file_states
-            if not has_asset_directory or asset_file_state.managed_stored_filename not in actual_file_entries_by_name
-        )
-        if is_asset_directory_available
-        else ()
-    )
-    changed_file_ids = tuple(
-        asset_file_state.managed_file_id
-        for asset_file_state in asset_file_states
-        if asset_file_state.media_file_identity is not None
-        and asset_file_state.managed_stored_filename in actual_file_entries_by_name
-        and actual_file_entries_by_name[asset_file_state.managed_stored_filename] != asset_file_state.media_file_identity
-    )
+    else:
+        for asset_file_state in asset_file_states:
+            observed_file_identity = observed_identities_by_name.get(asset_file_state.managed_stored_filename)
+            if observed_file_identity is None:
+                missing_file_ids.append(asset_file_state.managed_file_id)
+            elif (
+                asset_file_state.registered_file_identity is not None
+                and observed_file_identity != asset_file_state.registered_file_identity
+            ):
+                changed_file_ids.append(asset_file_state.managed_file_id)
     unregistered_file_names = tuple(
         sorted(
-            set(actual_file_entries_by_name) - expected_file_names,
+            observed_identities_by_name.keys() - registered_file_names,
             key=lambda unregistered_file_name: (
                 unregistered_file_name.casefold(),
                 unregistered_file_name,
@@ -159,12 +143,12 @@ def _read_asset_manifest_state(
         media_asset_record.asset_media_type,
         media_asset_record.asset_row_version,
         len(asset_file_states),
-        sum(asset_file_state.managed_file_size_bytes for asset_file_state in asset_file_states),
+        estimated_asset_bytes,
         has_asset_directory,
         tuple(asset_file_states),
-        tuple(sorted(actual_file_entries_by_name.items())),
-        missing_file_ids,
-        changed_file_ids,
+        tuple(sorted(observed_identities_by_name.items())),
+        tuple(missing_file_ids),
+        tuple(changed_file_ids),
         unregistered_file_names,
         tuple(dict.fromkeys(asset_manifest_blockers)),
     )
@@ -172,12 +156,12 @@ def _read_asset_manifest_state(
 
 def _read_asset_deletion_state(
     media_runtime_service: MediaLibraryService,
-    database_access_session,
+    database_access_session: Session,
     media_asset_record: MediaAssetRecord,
     *,
     exclude_operation_id: int | None = None,
 ) -> _AssetDeletionState:
-    """Read complete deletion facts for one Asset.
+    """Include derived references and activity blockers in the current manifest.
 
     Args:
         media_runtime_service: Runtime owning managed media paths.
@@ -195,9 +179,6 @@ def _read_asset_deletion_state(
         media_asset_record.media_asset_id,
         "derived_result",
         maximum_item_count=media_runtime_service.media_runtime_settings.max_plan_items,
-    )
-    affected_result_ids = tuple(
-        referenced_asset_record.media_asset_id for referenced_asset_record in reference_page_result.page_item_records
     )
     referenced_result_records = tuple(
         AssetReferenceRecord(
@@ -220,13 +201,13 @@ def _read_asset_deletion_state(
         asset_manifest_state.estimated_asset_bytes,
         asset_manifest_state.has_asset_directory,
         asset_manifest_state.asset_file_states,
-        asset_manifest_state.actual_file_entry_pairs,
+        asset_manifest_state.observed_file_entries,
         asset_manifest_state.missing_file_ids,
         asset_manifest_state.changed_file_ids,
         asset_manifest_state.unregistered_file_names,
-        referenced_result_records,
-        affected_result_ids,
-        tuple(dict.fromkeys(asset_manifest_blockers)),
+        asset_manifest_blockers=tuple(asset_manifest_blockers),
+        referenced_result_records=referenced_result_records,
+        affected_result_ids=tuple(asset_reference_entry.asset_record_identifier for asset_reference_entry in referenced_result_records),
     )
 
 
@@ -239,12 +220,12 @@ def _build_asset_deletion_scope(asset_deletion_state: _AssetDeletionState) -> tu
     Returns:
         Stable tuple included in the signed confirmation.
     """
-    asset_file_states = tuple(
+    signed_file_facts = tuple(
         (
             asset_file_state.managed_file_id,
             asset_file_state.managed_file_position,
             asset_file_state.managed_stored_filename,
-            asset_file_state.media_file_identity.encode_file_identity() if asset_file_state.media_file_identity else None,
+            _encode_fingerprint_json(asset_file_state.registered_file_identity),
             asset_file_state.managed_file_size_bytes,
             asset_file_state.is_managed_file_excluded,
         )
@@ -256,14 +237,11 @@ def _build_asset_deletion_scope(asset_deletion_state: _AssetDeletionState) -> tu
         asset_deletion_state.media_asset_name,
         asset_deletion_state.asset_row_version,
         asset_deletion_state.has_asset_directory,
-        asset_file_states,
+        signed_file_facts,
         asset_deletion_state.missing_file_ids,
         asset_deletion_state.changed_file_ids,
         asset_deletion_state.unregistered_file_names,
         asset_deletion_state.affected_result_ids,
-        [
-            asset_reference_entry.model_dump(by_alias=True)
-            for asset_reference_entry in asset_deletion_state.referenced_result_records
-        ],
+        [asset_reference_entry.model_dump(by_alias=True) for asset_reference_entry in asset_deletion_state.referenced_result_records],
         asset_deletion_state.asset_manifest_blockers,
     )

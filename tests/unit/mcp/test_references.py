@@ -6,6 +6,17 @@ from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.mcp.references import WireReferenceRegistry, mcp_session_scope
 
 
+def test_reference_collision_preserves_both_purposes(monkeypatch):
+    simulated_random_offsets = iter((0, 0, 99_999_998))
+    monkeypatch.setattr("astrophoto.mcp.references.randbelow", lambda _: next(simulated_random_offsets))
+    wire_reference_registry = WireReferenceRegistry()
+    original_reference_values = {"preview_id": "same", "confirmation": "same"}
+    encoded_wire_payload = wire_reference_registry.encode_output_references(original_reference_values.copy(), "db")
+    assert encoded_wire_payload == {"preview_id": 1, "confirmation": 99_999_999}
+    assert wire_reference_registry.decode_input_references(encoded_wire_payload, "db") == original_reference_values
+    assert wire_reference_registry.encode_output_references(original_reference_values.copy(), "db") == encoded_wire_payload
+
+
 def test_recent_lookup_preserves_the_active_preview(monkeypatch):
     monkeypatch.setattr("astrophoto.mcp.references.MAX_MCP_REFERENCES", 2)
     wire_reference_registry = WireReferenceRegistry()

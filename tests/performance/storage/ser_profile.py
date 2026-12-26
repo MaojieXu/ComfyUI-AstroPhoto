@@ -26,7 +26,7 @@ class VideoImportProfile(ImportBenchmarkProfile):
         """Initialize video-specific sampling counters and process state."""
         super().__init__()
         self.profiled_span_names = []
-        self.sampled_rss_peaks = Counter()
+        self.peak_rss_bytes_by_phase = Counter()
         self.sampled_phase_counts = Counter()
         self.profiled_process_handle = psutil.Process()
         self.process_rss_baseline_bytes = self.profiled_process_handle.memory_info().rss
@@ -71,8 +71,8 @@ class VideoImportProfile(ImportBenchmarkProfile):
     @contextmanager
     def activate_import_probes(self) -> Iterator[None]:
         """Activate import, video decoding and staging probes for one benchmark pass."""
-        original_video_frames = video._decode_video_frames
-        original_ser_frame_iterator = video.stream_ser_frame_views
+        original_video_frame_decoder = video._decode_video_frames
+        original_ser_frame_reader = video.stream_ser_frame_views
         original_source_open_function = reading.open_verified_source
 
         def measure_video_frames(source_video_container: Any, *positional_frame_arguments: Any) -> Iterator[Any]:
@@ -95,7 +95,7 @@ class VideoImportProfile(ImportBenchmarkProfile):
                 return self.measure_iterated_items(source_video_container.decode(encoded_video_track), "decode")
 
             return self.measure_iterated_items(
-                original_video_frames(
+                original_video_frame_decoder(
                     SimpleNamespace(decode=decode_video_track),
                     *positional_frame_arguments,
                 ),
@@ -112,7 +112,7 @@ class VideoImportProfile(ImportBenchmarkProfile):
                 An iterator yielding SER frames with measured read spans.
             """
             return self.measure_iterated_items(
-                original_ser_frame_iterator(*source_ser_arguments),
+                original_ser_frame_reader(*source_ser_arguments),
                 "ser_read",
             )
 
@@ -159,9 +159,9 @@ class VideoImportProfile(ImportBenchmarkProfile):
             while not sampler_stop_event.wait(0.002):
                 active_span_name = self.profiled_span_names[-1] if self.profiled_span_names else "between"
                 current_rss_bytes = self.profiled_process_handle.memory_info().rss
-                self.sampled_rss_peaks[active_span_name] = max(
+                self.peak_rss_bytes_by_phase[active_span_name] = max(
                     current_rss_bytes,
-                    self.sampled_rss_peaks[active_span_name],
+                    self.peak_rss_bytes_by_phase[active_span_name],
                 )
                 self.sampled_phase_counts[active_span_name] += 1
 
@@ -182,8 +182,8 @@ class VideoImportProfile(ImportBenchmarkProfile):
         """
         return {
             **self.build_profile_record(),
-            "rss": dict(self.sampled_rss_peaks),
+            "rss": dict(self.peak_rss_bytes_by_phase),
             "samples": dict(self.sampled_phase_counts),
             "rss_start": self.process_rss_baseline_bytes,
-            "peak": max(self.sampled_rss_peaks.values(), default=self.process_rss_baseline_bytes),
+            "peak": max(self.peak_rss_bytes_by_phase.values(), default=self.process_rss_baseline_bytes),
         }

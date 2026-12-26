@@ -6,7 +6,11 @@ from typing import Literal
 
 @dataclass(frozen=True, slots=True)
 class PixelFrameBuffer:
-    """Store packed eight-bit display pixels in top-down row order."""
+    """Carry packed grayscale or interleaved RGB rows in the route's display format.
+
+    Asset and matrix previews use uint8 samples. File-backed node previews
+    use little-endian uint16 samples. Both expose their payload as bytes.
+    """
 
     image_width_pixels: int
     image_height_pixels: int

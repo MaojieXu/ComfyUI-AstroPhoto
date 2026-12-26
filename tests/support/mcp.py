@@ -1,11 +1,40 @@
 """Small synthetic operations for catalog and protocol tests."""
 
 import json
+from types import SimpleNamespace
 
 from tests.support.probe import ProbeRecordOutput
 
 from astrophoto.mcp.discovery import PublicOperationDefinition
 from astrophoto.schemas.schema_models import EmptyInputModel
+
+
+def build_activity_context(client_display_name: str | None = "Example", client_version_text: str = "1") -> SimpleNamespace:
+    """Build a tool context with optional client metadata for activity tests.
+
+    Args:
+        client_display_name: Name reported by the client, or None to omit its parameters.
+        client_version_text: Client version ignored when grouping activity by name.
+    """
+    reported_client_parameters = (
+        SimpleNamespace(client_info=SimpleNamespace(name=client_display_name, version=client_version_text))
+        if client_display_name is not None
+        else None
+    )
+    return SimpleNamespace(
+        fastmcp_context=SimpleNamespace(
+            request_context=SimpleNamespace(session=SimpleNamespace(client_params=reported_client_parameters)),
+            session_id="not-public",
+        )
+    )
+
+
+async def complete_activity_request(tool_middleware_context: SimpleNamespace) -> None:
+    """Complete one synthetic tool call without blocking the activity tracker.
+
+    Args:
+        tool_middleware_context: Context passed through by the activity middleware.
+    """
 
 
 async def fetch_category_definitions(
@@ -23,13 +52,8 @@ async def fetch_category_definitions(
         {"category": operation_category_name},
     )
     declared_tool_items = category_summary_response.structured_content["tools"]
-    assert all(
-        set(declared_tool_item) == {"name", "description", "readOnly"}
-        for declared_tool_item in declared_tool_items
-    )
-    selected_tool_names = [
-        declared_tool_item["name"] for declared_tool_item in declared_tool_items
-    ]
+    assert all(set(declared_tool_item) == {"name", "description", "readOnly"} for declared_tool_item in declared_tool_items)
+    selected_tool_names = [declared_tool_item["name"] for declared_tool_item in declared_tool_items]
     detail_lookup_request = {
         "category": operation_category_name,
         "names": selected_tool_names,
@@ -48,14 +72,8 @@ async def fetch_category_definitions(
     ):
         assert declared_tool_item["name"] == tool_detail_item["name"]
         assert declared_tool_item["description"] == tool_detail_item["description"]
-        assert (
-            declared_tool_item["readOnly"]
-            == tool_detail_item["annotations"]["readOnlyHint"]
-        )
-        assert (
-            "inputSchema" in tool_detail_item
-            and "outputSchema" in tool_detail_item
-        )
+        assert declared_tool_item["readOnly"] == tool_detail_item["annotations"]["readOnlyHint"]
+        assert "inputSchema" in tool_detail_item and "outputSchema" in tool_detail_item
     return detailed_tool_items
 
 
@@ -106,9 +124,6 @@ async def verify_tool_failure_response(
     )
     assert tool_error_result.is_error
     decoded_error_payload = json.loads(tool_error_result.content[0].text)
-    assert (
-        decoded_error_payload["error"]["code"] == expected_error_code
-        and decoded_error_payload["request_id"]
-    )
+    assert decoded_error_payload["error"]["code"] == expected_error_code and decoded_error_payload["request_id"]
     assert "private-value" not in str(tool_error_result)
     return decoded_error_payload["error"]

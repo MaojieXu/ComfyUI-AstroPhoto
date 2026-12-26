@@ -40,11 +40,14 @@ VOCABULARY = json.loads(Path(__file__).with_name("vocabulary.json").read_text(en
 SNAKE = re.compile(r"_?[a-z][a-z0-9]*(?:_[a-z0-9]+)*")
 UPPER = re.compile(r"_?[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*")
 PASCAL = re.compile(r"_?[A-Z][A-Za-z0-9]*")
-DIRECTIONS = frozenset(
-    "source target input output current original previous destination expected actual selected active pending stored".split()
-)
+DIRECTIONS = tuple(tuple(pair) for pair in VOCABULARY["directions"].values())
+NUMERIC_PLACEHOLDERS = frozenset(VOCABULARY["numericPlaceholders"]) | {"data", "temp", "obj", "tmp", "value", "var", "item", "result"}
+UNIT_LOOKUP = {alias: unit for unit, aliases in VOCABULARY["units"].items() for alias in aliases}
 GENERIC = frozenset("data value object result logic stuff things task info items item values".split())
 PATH_ENDINGS = frozenset("path paths dir root directory".split())
+STREAM_ENDINGS = frozenset({"handle", "stream"})
+PATH_HINTS = frozenset({"Path", "PurePath", "WindowsPath", "PosixPath", "PathLike"})
+STREAM_HINTS = frozenset({"BinaryIO", "TextIO", "IO", "BufferedReader", "BufferedWriter"})
 UNIT_WORDS = frozenset("timeout duration elapsed latency delay interval".split())
 AMBIGUOUS = frozenset("handle process run execute do manage".split())
 TIME_UNITS = {"seconds", "ms", "ns"}
@@ -60,7 +63,7 @@ def check_word_quality(words: list[str]):
     """Reject filler, unexplained numeric suffixes and repeated roles."""
     if not words or not words[-1]:
         return "NAM023", "Missing object"
-    if set(words) & PLACEHOLDERS or any(re.fullmatch(r"(data|temp|obj|tmp|value|var|item|result)\d+", word) for word in words):
+    if set(words) & PLACEHOLDERS or any(word[-1:].isdigit() and word.rstrip("0123456789") in NUMERIC_PLACEHOLDERS for word in words):
         return "NAM025", "Replace placeholder with the actual subject or purpose"
     if any(a == b for a, b in zip(words, words[1:], strict=False)):
         return "NAM026", "Repeated domain or role"
@@ -195,19 +198,22 @@ def check_binding_name(name: str, kind: str, hint: str = ""):
         return "NAM041", "Specify constraint, subject and unit"
     if len(words) < 3:
         return rule, "Missing subject, purpose or object for " + kind
-    if (
-        words[0] in DIRECTIONS
-        and words[1] in DIRECTIONS
-        and words[0:2] in (["source", "destination"], ["input", "output"], ["previous", "current"])
-    ):
+    if tuple(words[:2]) in DIRECTIONS or tuple(reversed(words[:2])) in DIRECTIONS:
         return "NAM043", "Disambiguate the direction of this binding"
     if words[-1] in GENERIC and words[-2] in GENERIC:
         return "NAM025", "Specify the actual representation or operation"
     if hint == "bool" and words[0] not in PREDICATES:
+        if words[-1] in VOCABULARY["lifecycle"]:
+            return "NAM009", "Identify whose lifecycle stage this predicate describes"
         return "NAM009", "Use is/has/can/should + subject + condition"
-    if hint in {"Path", "PurePath", "WindowsPath", "PosixPath", "PathLike"} and words[-1] not in PATH_ENDINGS:
+    if hint == "path|stream" and not (
+        (words[-1] in PATH_ENDINGS and STREAM_ENDINGS.intersection(words[:-1]))
+        or (words[-1] in STREAM_ENDINGS and PATH_ENDINGS.intersection(words[:-1]))
+    ):
+        return "NAM040", "Identify both the filesystem path and the open stream or handle"
+    if hint in PATH_HINTS and words[-1] not in PATH_ENDINGS:
         return "NAM040", "Distinguish a filesystem path, dir or root from a relative key"
-    if hint in {"BinaryIO", "TextIO", "IO", "BufferedReader", "BufferedWriter"} and words[-1] not in {"handle", "stream"}:
+    if hint in STREAM_HINTS and words[-1] not in STREAM_ENDINGS:
         return "NAM040", "Identify the stream or handle"
     if hint in {"int", "float", "number"} or not hint:
         if "bytes" in words and words[-1] in {"seconds", "pixels", "ns", "ms"}:
@@ -277,8 +283,17 @@ def word_issues(name):
 
 def binding_issues(name, fact):
     """Report only explicit representation and unit contradictions."""
-    suffix = split_identifier_words(name)[-1]
+    words = split_identifier_words(name)
+    suffix = words[-1]
     role = fact.role
+    if role in {"array", "tensor", "zarr_array", "group"}:
+        representation = "array" if role == "zarr_array" else role
+        if suffix in {"tensor", "array", "group", "reference", "shape", "dtype"} and suffix != representation:
+            yield "ARR001", f"{fact.origin} supplies {role}, inconsistent with '{suffix}'", "E1"
+    if (role == "elements" and ({"pixel", "pixels", "frames", "bytes"} & set(words[-2:]))) or (
+        role in {"shape", "dtype"} and suffix in {"array", "tensor", "count", "pixels", "bytes", "shape", "dtype"} and suffix != role
+    ):
+        yield "ARR002", f"{fact.origin} describes {role}, not a pixel measurement or image buffer", "E1"
     if role in RESOURCES.values():
         conflict = suffix != role and not (role == "stream" and suffix == "handle")
     elif role.startswith("list:"):
@@ -289,6 +304,9 @@ def binding_issues(name, fact):
         )
     if conflict:
         yield "SEM003", f"{fact.origin} supplies {role}, inconsistent with '{suffix}'", "E1"
+    if suffix == role and len(words) > 1 and "_".join(words[-2:]) in VOCABULARY["conflictingRoles"]:
+        if role == "transaction" and fact.origin.startswith("connection."):
+            yield "SEM003", f"{fact.origin} creates a transaction, not a session transaction", "E1"
     units = VOCABULARY["units"]
-    if fact.unit in units and suffix in units and suffix != fact.unit:
+    if fact.unit in units and suffix in UNIT_LOOKUP and UNIT_LOOKUP[suffix] != fact.unit:
         yield "UNT001", f"{fact.origin} returns {fact.unit}, not {suffix}", "E1"

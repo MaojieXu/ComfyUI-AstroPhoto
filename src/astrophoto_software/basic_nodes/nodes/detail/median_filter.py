@@ -14,11 +14,7 @@ from astrophoto.nodes import (
     load_localized_node_catalog,
 )
 
-from ...environment import (
-    Float32ImageArray,
-    validate_debayered_header,
-    validate_finite_pixels,
-)
+from ...environment import Float32ImageArray, load_spatial_filter_input
 
 node_locale_catalog = load_localized_node_catalog(__file__)
 
@@ -37,7 +33,7 @@ MEDIAN_FILTER_KERNEL_SIZE_PIXELS_PARAMETER = NodeParameterDescriptor.create_choi
 )
 
 
-def filter_median_image(
+def apply_median_filter(
     source_image_pixels: Float32ImageArray,
     kernel_size_pixels: int,
 ) -> Float32ImageArray:
@@ -66,12 +62,8 @@ def run_median_filter_node(node_execution_context: NodeExecutionContext) -> None
     Args:
         node_execution_context: Active node execution context with resolved inputs and outputs.
     """
-    source_image_pixels, source_fits_header = node_execution_context.software_environment_context.load_working_image(
-        node_execution_context[SOURCE_IMAGE_INPUT]
-    )
-    validate_debayered_header(source_fits_header)
-    validate_finite_pixels(source_image_pixels)
-    filtered_image_pixels = filter_median_image(
+    source_image_pixels, source_fits_header = load_spatial_filter_input(node_execution_context, SOURCE_IMAGE_INPUT)
+    filtered_image_pixels = apply_median_filter(
         source_image_pixels,
         int(node_execution_context[MEDIAN_FILTER_KERNEL_SIZE_PIXELS_PARAMETER]),
     )

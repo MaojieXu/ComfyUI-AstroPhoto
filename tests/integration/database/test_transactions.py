@@ -189,9 +189,9 @@ def test_deferred_constraint_rejects_commit_and_releases_lock(isolated_transacti
     assert committed_change_scopes == []
 
 
-def test_driver_rejects_commit_while_transaction_is_still_open(isolated_transaction_manager, monkeypatch):
-    def rollback_pending_write_commit(write_transaction_connection):
-        """Reject the commit while the database transaction remains open.
+def test_commit_failure_after_driver_rollback_reports_database_busy(isolated_transaction_manager, monkeypatch):
+    def rollback_then_raise_lock_error(write_transaction_connection):
+        """Roll back the write before raising a lock error during commit.
 
         Args:
             write_transaction_connection: Driver connection passed to commit.
@@ -206,7 +206,7 @@ def test_driver_rejects_commit_while_transaction_is_still_open(isolated_transact
         monkeypatch.setattr(
             database_write_transaction.database_write_session.get_bind().dialect,
             "do_commit",
-            rollback_pending_write_commit,
+            rollback_then_raise_lock_error,
         )
         database_write_transaction.database_write_session.add(TransactionSampleRecord(sample_record_identifier=1))
     assert commit_rejection_failure.value.application_error_code is ApplicationErrorCode.DATABASE_BUSY

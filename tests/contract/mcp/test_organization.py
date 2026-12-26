@@ -3,6 +3,7 @@
 import asyncio
 from functools import partial
 
+import pytest
 from fastmcp import Client
 from tests.support.application import open_test_application
 from tests.support.mcp import verify_tool_failure_response
@@ -38,6 +39,7 @@ async def invoke_public_operation(
     return tool_call_response.structured_content
 
 
+@pytest.mark.usefixtures("runtime_without_database")
 def test_project_operations_are_retired(tmp_path):
     async def verify_retired_project_operations():
         """Verify that the agent catalog omits retired project operations."""

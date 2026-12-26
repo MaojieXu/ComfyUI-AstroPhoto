@@ -14,11 +14,7 @@ from astrophoto.nodes import (
     load_localized_node_catalog,
 )
 
-from ...environment import (
-    Float32ImageArray,
-    validate_debayered_header,
-    validate_finite_pixels,
-)
+from ...environment import Float32ImageArray, load_spatial_filter_input
 
 node_locale_catalog = load_localized_node_catalog(__file__)
 
@@ -38,7 +34,7 @@ TV_DENOISE_WEIGHT_PARAMETER = NodeParameterDescriptor.create_float_parameter(
 )
 
 
-def denoise_tv_image(
+def apply_tv_denoising(
     source_image_pixels: Float32ImageArray,
     tv_denoise_weight: float,
 ) -> Float32ImageArray:
@@ -46,14 +42,14 @@ def denoise_tv_image(
 
     Args:
         source_image_pixels: Float32 image samples to denoise.
-        tv_denoise_weight: Chambolle total variation regularization weight.
+        tv_denoise_weight: Chambolle regularization weight in working pixel value units.
 
     Returns:
         Float32 image samples after total variation denoising.
     """
     from skimage.restoration import denoise_tv_chambolle
 
-    denoised_image_pixels = denoise_tv_chambolle(  # type: ignore[no-untyped-call]
+    denoised_image_pixels = denoise_tv_chambolle(
         source_image_pixels,
         weight=tv_denoise_weight,
         channel_axis=0 if source_image_pixels.ndim == 3 else None,
@@ -67,12 +63,8 @@ def run_tv_denoise_node(node_execution_context: NodeExecutionContext) -> None:
     Args:
         node_execution_context: Active node execution context with resolved inputs and outputs.
     """
-    source_image_pixels, source_fits_header = node_execution_context.software_environment_context.load_working_image(
-        node_execution_context[SOURCE_IMAGE_INPUT]
-    )
-    validate_debayered_header(source_fits_header)
-    validate_finite_pixels(source_image_pixels)
-    denoised_image_pixels = denoise_tv_image(
+    source_image_pixels, source_fits_header = load_spatial_filter_input(node_execution_context, SOURCE_IMAGE_INPUT)
+    denoised_image_pixels = apply_tv_denoising(
         source_image_pixels,
         node_execution_context[TV_DENOISE_WEIGHT_PARAMETER],
     )

@@ -1,13 +1,25 @@
 """Verify managed media publication and staged Asset directory behavior."""
 
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
+
 import pytest
 from tests.support.media import create_test_asset_directory
 
-from astrophoto.storage.media import deletions, directories, publication, reading, staging
+from astrophoto.storage.media import (
+    ManagedMediaPaths,
+    MediaFileIdentity,
+    StagedAssetDirectoryRecord,
+    deletions,
+    directories,
+    publication,
+    reading,
+    staging,
+)
 
 
 def test_staged_file_publication_is_exclusive_and_preserves_identity(managed_media_paths, tmp_path):
-
     source_file_path = tmp_path / "input.fit"
     source_file_path.write_bytes(b"fits-payload")
     operation_stage_key = managed_media_paths.allocate_operation_stage_key(12, 0)
@@ -18,9 +30,8 @@ def test_staged_file_publication_is_exclusive_and_preserves_identity(managed_med
         stage_budget_bytes=100,
     )
     assert staged_media_file.storage_relative_key == operation_stage_key
-    assert (
-        staged_media_file.staged_file_fingerprint
-        == reading.read_source_fingerprint(managed_media_paths.library_storage_root / operation_stage_key).encode_file_identity()
+    assert staged_media_file.staged_file_identity == reading.read_source_fingerprint(
+        managed_media_paths.library_storage_root / operation_stage_key
     )
 
     create_test_asset_directory(managed_media_paths, "image", "M42")
@@ -32,11 +43,11 @@ def test_staged_file_publication_is_exclusive_and_preserves_identity(managed_med
         stored_media_filename="M42.fits",
     )
     assert published_media_file.published_relative_key == "storage/images/M42/M42.fits"
-    assert published_media_file.published_size_bytes == len(b"fits-payload")
+    assert published_media_file.published_file_identity.media_size_bytes == len(b"fits-payload")
     assert (
-        reading.read_managed_file_identity(managed_media_paths, published_media_file.published_relative_key).encode_file_identity()
-        == staged_media_file.staged_file_fingerprint
-        == published_media_file.published_file_fingerprint
+        reading.read_managed_file_identity(managed_media_paths, published_media_file.published_relative_key)
+        == staged_media_file.staged_file_identity
+        == published_media_file.published_file_identity
     )
     with reading.open_managed_file(
         managed_media_paths,
@@ -54,7 +65,6 @@ def test_staged_file_publication_is_exclusive_and_preserves_identity(managed_med
 
 
 def test_asset_directory_rename_requires_exact_registered_manifest(managed_media_paths):
-
     asset_directory_path = create_test_asset_directory(managed_media_paths, "sequence", "Ha")
     (asset_directory_path / "001.fits").write_bytes(b"frame")
     asset_file_key = managed_media_paths.build_asset_relative_key("sequence", "Ha", "001.fits")
@@ -64,6 +74,10 @@ def test_asset_directory_rename_requires_exact_registered_manifest(managed_media
         directories.rename_asset_directory(managed_media_paths, "sequence", "Ha", "Ha Renamed", expected_files_by_name={})
     assert asset_directory_path.is_dir()
     assert not managed_media_paths.resolve_asset_directory("sequence", "Ha Renamed").exists()
+
+    assert directories.rename_asset_directory(
+        managed_media_paths, "sequence", "Ha", "Ha", expected_files_by_name={"001.fits": registered_file_identity}
+    ) == ("storage/sequences/Ha", "storage/sequences/Ha")
 
     renamed_relative_keys = directories.rename_asset_directory(
         managed_media_paths,
@@ -76,40 +90,114 @@ def test_asset_directory_rename_requires_exact_registered_manifest(managed_media
     assert (managed_media_paths.resolve_asset_directory("sequence", "Ha Renamed") / "001.fits").read_bytes() == b"frame"
 
 
-def test_sequence_directory_publishes_complete_unit_and_removes_verified_manifest(managed_media_paths, tmp_path):
+def test_internal_file_publication_preserves_identity_without_serialization(managed_media_paths):
+    operation_stage_key = managed_media_paths.allocate_operation_stage_key(12, 1)
+    with patch.object(
+        MediaFileIdentity, "encode_file_identity", autospec=True, side_effect=MediaFileIdentity.encode_file_identity
+    ) as encode_file_probe:
+        staged_media_file = staging.write_image_payload(managed_media_paths, operation_stage_key, b"frame")
+        original_file_identity = reading.read_source_fingerprint(managed_media_paths.library_storage_root / operation_stage_key)
+        published_media_file = publication.publish_staged_file(
+            managed_media_paths,
+            staged_media_file,
+            asset_media_type="image",
+            media_asset_name="M42",
+            stored_media_filename="frame.fits",
+            should_create_asset_directory=True,
+        )
+    assert reading.read_managed_file_identity(managed_media_paths, published_media_file.published_relative_key) == original_file_identity
+    assert encode_file_probe.call_count == 0
 
-    first_source_path = tmp_path / "001.fit"
-    second_source_path = tmp_path / "002.fit"
-    first_source_path.write_bytes(b"frame-1")
-    second_source_path.write_bytes(b"frame-2")
+
+def test_publication_rejects_file_growth_after_stage_close(managed_media_paths):
+    operation_stage_key = managed_media_paths.allocate_operation_stage_key(13, 0)
+    staged_media_file = staging.write_image_payload(managed_media_paths, operation_stage_key, b"frame")
+    staged_file_path = managed_media_paths.resolve_operation_stage_path(operation_stage_key)
+    with staged_file_path.open("ab") as competing_file_stream:
+        competing_file_stream.write(b"extra")
+    destination_asset_dir = create_test_asset_directory(managed_media_paths, "image", "M42")
+    with pytest.raises(ValueError, match="Staged file identity changed"):
+        publication.publish_staged_file(
+            managed_media_paths, staged_media_file, asset_media_type="image", media_asset_name="M42", stored_media_filename="frame.fits"
+        )
+    assert staged_file_path.read_bytes() == b"frameextra"
+    assert not (destination_asset_dir / "frame.fits").exists()
+
+
+@pytest.mark.parametrize("has_competing_file", [False, True])
+def test_case_only_rename_rolls_back_only_an_unchanged_stage(managed_media_paths, monkeypatch, has_competing_file):
+    original_asset_dir = create_test_asset_directory(managed_media_paths, "sequence", "Ha")
+    (original_asset_dir / "001.fits").write_bytes(b"frame")
+    registered_files_by_name = dict(reading.list_asset_entries(managed_media_paths, "sequence", "Ha"))
+    temporary_asset_dir = original_asset_dir.with_name(".ap-rename-test")
+    rename_without_replacement = directories.rename_without_replacement
+
+    def stop_case_publication(source_asset_dir: Path, destination_asset_dir: Path) -> None:
+        """Fail the second hop while leaving the recovery hop available.
+
+        Args:
+            source_asset_dir: Original directory or the reserved sibling.
+            destination_asset_dir: Exact spelling requested for this hop.
+        """
+        if destination_asset_dir.name == "ha":
+            assert source_asset_dir == temporary_asset_dir
+            if has_competing_file:
+                (source_asset_dir / "foreign.fits").write_bytes(b"foreign")
+            raise PermissionError("Rename denied")
+        rename_without_replacement(source_asset_dir, destination_asset_dir)
+
+    monkeypatch.setattr(directories, "rename_without_replacement", stop_case_publication)
+    with pytest.raises(PermissionError, match="Rename denied") as publication_rename_error:
+        directories.rename_asset_directory(
+            managed_media_paths,
+            "sequence",
+            "Ha",
+            "ha",
+            expected_files_by_name=registered_files_by_name,
+            temporary_directory_name=temporary_asset_dir.name,
+        )
+
+    expected_asset_dir = temporary_asset_dir if has_competing_file else original_asset_dir
+    assert [asset_parent_entry.name for asset_parent_entry in original_asset_dir.parent.iterdir()] == [expected_asset_dir.name]
+    assert (expected_asset_dir / "001.fits").read_bytes() == b"frame"
+    if has_competing_file:
+        assert (expected_asset_dir / "foreign.fits").read_bytes() == b"foreign"
+        assert publication_rename_error.value.__notes__ == ["Case-only directory rename recovery failed (ValueError)"]
+
+
+def _stage_sequence_frames(
+    managed_media_paths: ManagedMediaPaths, source_directory_path: Path, source_frame_count: int
+) -> tuple[StagedAssetDirectoryRecord, dict[str, MediaFileIdentity]]:
+    """Copy each fixture frame directly into the reserved sequence directory.
+
+    Args:
+        managed_media_paths: Library bound to the current test.
+        source_directory_path: Location for original frames outside the library.
+        source_frame_count: Number of distinct frames required by the scenario.
+    """
     staged_asset_directory = publication.create_asset_stage(managed_media_paths, 31, 0, "sequence", "Ha")
-    first_staged_file = staging.stage_source_copy(
-        managed_media_paths,
-        first_source_path,
-        operation_stage_key=managed_media_paths.allocate_operation_stage_key(31, 0),
-        stage_budget_bytes=100,
-    )
-    staged_asset_directory = publication.add_staged_file(
-        managed_media_paths,
-        staged_asset_directory,
-        first_staged_file,
-        "001.fits",
-    )
-    second_staged_file = staging.stage_source_copy(
-        managed_media_paths,
-        second_source_path,
-        operation_stage_key=managed_media_paths.allocate_operation_stage_key(31, 1),
-        stage_budget_bytes=100,
-    )
-    staged_asset_directory = publication.add_staged_file(
-        managed_media_paths,
-        staged_asset_directory,
-        second_staged_file,
-        "002.fits",
-    )
-    expected_file_entry_map = dict(staged_asset_directory.staged_file_entries)
+    expected_file_entry_map = {}
+    for source_frame_number in range(1, source_frame_count + 1):
+        source_frame_path = source_directory_path / f"{source_frame_number:03}.fit"
+        source_frame_path.write_bytes(f"frame-{source_frame_number}".encode("ascii"))
+        stored_frame_name = source_frame_path.with_suffix(".fits").name
+        staged_frame_file = staging.stage_source_copy(
+            managed_media_paths,
+            source_frame_path,
+            operation_stage_key=f"{staged_asset_directory.directory_stage_key}/{stored_frame_name}",
+            stage_budget_bytes=100,
+            stage_directory_identity=staged_asset_directory.stage_directory_identity,
+        )
+        expected_file_entry_map[stored_frame_name] = staged_frame_file.staged_file_identity
+    return replace(staged_asset_directory, staged_file_entries=tuple(expected_file_entry_map.items())), expected_file_entry_map
+
+
+def test_sequence_directory_publishes_complete_unit_and_removes_verified_manifest(managed_media_paths, tmp_path):
+    staged_asset_directory, expected_file_entry_map = _stage_sequence_frames(managed_media_paths, tmp_path, 2)
     assert not managed_media_paths.resolve_asset_directory("sequence", "Ha").exists()
 
+    with pytest.raises(ValueError, match="stage manifest changed"):
+        publication.publish_asset_stage(managed_media_paths, staged_asset_directory, {})
     published_asset_record = publication.publish_asset_stage(
         managed_media_paths,
         staged_asset_directory,
@@ -117,6 +205,9 @@ def test_sequence_directory_publishes_complete_unit_and_removes_verified_manifes
     )
     published_asset_directory = managed_media_paths.resolve_asset_directory("sequence", "Ha")
     assert published_asset_record.published_relative_key == "storage/sequences/Ha"
+    assert published_asset_record.published_directory_identity == staged_asset_directory.stage_directory_identity
+    assert (published_asset_directory / "001.fits").read_bytes() == b"frame-1"
+    assert (published_asset_directory / "002.fits").read_bytes() == b"frame-2"
     assert {asset_entry_path.name for asset_entry_path in published_asset_directory.iterdir()} == set(expected_file_entry_map)
     assert all(
         reading.read_managed_file_identity(managed_media_paths, f"storage/sequences/Ha/{stored_media_filename}") == expected_file_identity
@@ -133,37 +224,21 @@ def test_sequence_directory_publishes_complete_unit_and_removes_verified_manifes
     assert not published_asset_directory.exists()
     deletions.restore_asset_removal(managed_media_paths, staged_asset_removal)
     assert published_asset_directory.is_dir()
-    removed_asset_record = deletions.stage_asset_removal(
+    staged_purge_record = deletions.stage_asset_removal(
         managed_media_paths,
         "sequence",
         "Ha",
         33,
         expected_file_entry_map,
     )
-    assert deletions.remove_staged_asset(managed_media_paths, removed_asset_record) == sum(
+    assert deletions.remove_staged_asset(managed_media_paths, staged_purge_record) == sum(
         expected_file_identity.media_size_bytes for expected_file_identity in expected_file_entry_map.values()
     )
     assert not published_asset_directory.exists()
 
 
 def test_asset_directory_publication_rejects_unknown_staged_entry(managed_media_paths, tmp_path):
-
-    source_media_path = tmp_path / "001.fit"
-    source_media_path.write_bytes(b"frame")
-    staged_asset_directory = publication.create_asset_stage(managed_media_paths, 41, 0, "sequence", "Ha")
-    staged_source_file = staging.stage_source_copy(
-        managed_media_paths,
-        source_media_path,
-        operation_stage_key=managed_media_paths.allocate_operation_stage_key(41, 0),
-        stage_budget_bytes=100,
-    )
-    staged_asset_directory = publication.add_staged_file(
-        managed_media_paths,
-        staged_asset_directory,
-        staged_source_file,
-        "001.fits",
-    )
-    expected_file_entry_map = dict(staged_asset_directory.staged_file_entries)
+    staged_asset_directory, expected_file_entry_map = _stage_sequence_frames(managed_media_paths, tmp_path, 1)
     staged_directory_path = managed_media_paths.library_storage_root / staged_asset_directory.directory_stage_key
     (staged_directory_path / "unknown.txt").write_bytes(b"unknown")
     with pytest.raises(ValueError, match="contents changed"):
@@ -173,6 +248,19 @@ def test_asset_directory_publication_rejects_unknown_staged_entry(managed_media_
             expected_file_entry_map,
         )
     assert not managed_media_paths.resolve_asset_directory("sequence", "Ha").exists()
+    with pytest.raises(ValueError, match="unknown file"):
+        publication.remove_interrupted_asset_stage(
+            managed_media_paths,
+            staged_asset_directory.directory_stage_key,
+            expected_file_entry_map,
+            expected_directory_identity=staged_asset_directory.stage_directory_identity,
+        )
+    with pytest.raises(ValueError, match="not empty"):
+        publication.remove_interrupted_asset_stage(
+            managed_media_paths, staged_asset_directory.directory_stage_key, expected_file_entry_map, expected_directory_identity=None
+        )
+    assert (staged_directory_path / "001.fits").read_bytes() == b"frame-1"
+    assert (staged_directory_path / "unknown.txt").read_bytes() == b"unknown"
 
     raw_asset_directory = create_test_asset_directory(managed_media_paths, "sequence", "Raw")
     (raw_asset_directory / "001.fits").write_bytes(b"registered")
@@ -190,3 +278,35 @@ def test_asset_directory_publication_rejects_unknown_staged_entry(managed_media_
             {"001.fits": registered_file_identity},
         )
     assert (raw_asset_directory / "unknown.txt").exists()
+
+
+def test_asset_stage_cleanup_requires_identity_before_removing_remaining_frames(managed_media_paths, tmp_path):
+    staged_asset_directory, expected_file_entry_map = _stage_sequence_frames(managed_media_paths, tmp_path, 2)
+    asset_stage_key = staged_asset_directory.directory_stage_key
+    staged_asset_dir = managed_media_paths.resolve_asset_stage_path(asset_stage_key)
+    (staged_asset_dir / "001.fits").unlink()
+    with pytest.raises(ValueError, match="contents changed"):
+        publication.remove_asset_stage(managed_media_paths, staged_asset_directory, expected_file_entry_map)
+    with pytest.raises(ValueError, match="not empty"):
+        publication.remove_interrupted_asset_stage(
+            managed_media_paths, asset_stage_key, expected_file_entry_map, expected_directory_identity=None
+        )
+    assert (staged_asset_dir / "002.fits").read_bytes() == b"frame-2"
+    assert publication.remove_interrupted_asset_stage(
+        managed_media_paths,
+        asset_stage_key,
+        expected_file_entry_map,
+        expected_directory_identity=staged_asset_directory.stage_directory_identity,
+    ) == len(b"frame-2")
+    assert not staged_asset_dir.exists()
+
+
+def test_recovery_without_directory_identity_can_discard_an_empty_stage(managed_media_paths):
+    empty_asset_stage = publication.create_asset_stage(managed_media_paths, 33, 0, "sequence", "Ha")
+    assert (
+        publication.remove_interrupted_asset_stage(
+            managed_media_paths, empty_asset_stage.directory_stage_key, {}, expected_directory_identity=None
+        )
+        == 0
+    )
+    assert not deletions.has_asset_directory_stage(managed_media_paths, empty_asset_stage.directory_stage_key)

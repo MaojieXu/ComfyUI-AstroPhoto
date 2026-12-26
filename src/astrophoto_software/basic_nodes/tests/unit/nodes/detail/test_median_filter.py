@@ -1,12 +1,11 @@
 """Check spatial median filtering, input parameters, and execution guards."""
 
 import numpy
-import pytest
 from scipy.ndimage import median_filter as reference_median_filter
 
-from astrophoto_software.basic_nodes.nodes.detail import median_filter
 from astrophoto_software.basic_nodes.nodes.detail.median_filter import (
-    filter_median_image,
+    MEDIAN_FILTER_NODE_DEFINITION,
+    apply_median_filter,
 )
 
 
@@ -28,7 +27,7 @@ def test_median_filter_matches_independent_spatial_windows():
         [base_pixel_values - 2.0, base_pixel_values, base_pixel_values + 4.0]
     )
 
-    actual_filtered_pixels = filter_median_image(source_image_pixels, 5)
+    actual_filtered_pixels = apply_median_filter(source_image_pixels, 5)
     expected_filtered_pixels = numpy.stack(
         [
             reference_median_filter(
@@ -46,52 +45,19 @@ def test_median_filter_matches_independent_spatial_windows():
     assert actual_filtered_pixels.max() > 1.0
 
 
-def test_execute_preserves_median_parameter(detail_node_runner):
-    """Pass the selected median kernel size through node execution.
-
-    Args:
-        detail_node_runner: Fixture that executes one detail node with overrides.
-    """
+def test_execute_preserves_median_parameter(run_image_filter):
+    """Pass the selected median kernel size through node execution."""
     source_image_pixels = numpy.random.default_rng(11).integers(
         -3, 10, size=(9, 9)
     ).astype(numpy.float32)
 
-    actual_filtered_pixels = detail_node_runner(
-        median_filter, source_image_pixels, size="7"
-    )
+    actual_filtered_pixels = run_image_filter(MEDIAN_FILTER_NODE_DEFINITION, source_image_pixels, size="7")
 
     numpy.testing.assert_array_equal(
         actual_filtered_pixels,
-        filter_median_image(source_image_pixels, 7),
+        apply_median_filter(source_image_pixels, 7),
     )
     assert not numpy.array_equal(
         actual_filtered_pixels,
-        filter_median_image(source_image_pixels, 5),
+        apply_median_filter(source_image_pixels, 5),
     )
-
-
-def test_execute_rejects_nonfinite_pixels(detail_node_runner):
-    """Reject NaN source pixels before median filtering.
-
-    Args:
-        detail_node_runner: Fixture that executes one detail node with overrides.
-    """
-    source_image_pixels = numpy.zeros((5, 5), dtype=numpy.float32)
-    source_image_pixels[2, 2] = numpy.nan
-
-    with pytest.raises(ValueError, match="finite"):
-        detail_node_runner(median_filter, source_image_pixels)
-
-
-def test_execute_rejects_bayer_mosaic(detail_node_runner):
-    """Reject an undebayered Bayer mosaic before median filtering.
-
-    Args:
-        detail_node_runner: Fixture that executes one detail node with overrides.
-    """
-    with pytest.raises(ValueError, match="Bayer"):
-        detail_node_runner(
-            median_filter,
-            numpy.zeros((5, 5), dtype=numpy.float32),
-            fits_header_values={"BAYERPAT": "RGGB"},
-        )

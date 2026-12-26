@@ -1,4 +1,4 @@
-"""Instance-bound keyset cursors and confirmations for Asset queries."""
+"""Instance-bound asset cursors and short-lived confirmations for deletion and repair."""
 
 import base64
 import hashlib
@@ -10,7 +10,7 @@ from time import monotonic_ns
 
 from pydantic import MISSING
 
-from ...core.constants import DELETE_CONFIRMATION_TTL_SECONDS
+from ...core.constants import DELETE_CONFIRMATION_TTL_NS, TOKEN_SIGNING_KEY_LENGTH_BYTES
 from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError
 from ...database.repositories.assets.projections import AssetPageKey
@@ -21,13 +21,13 @@ MAX_ASSET_TOKEN_LENGTH_BYTES = 4096
 
 @dataclass(frozen=True, slots=True)
 class AssetTokenManager:
-    """Sign and verify Asset continuations and deletion confirmations."""
+    """Sign and verify continuations and mutation confirmations for one live library."""
 
     business_runtime_identifier: str
     library_instance_identifier: str
-    signing_key_bytes: bytes = field(default_factory=lambda: secrets.token_bytes(32), repr=False)
+    signing_key_bytes: bytes = field(default_factory=lambda: secrets.token_bytes(TOKEN_SIGNING_KEY_LENGTH_BYTES), repr=False)
 
-    def _build_token_scope(
+    def _build_cursor_scope(
         self,
         token_purpose_name: str,
         asset_query_filters: AssetFilterInput,
@@ -41,16 +41,12 @@ class AssetTokenManager:
             additional_scope_coordinates: Target identifiers appended to the scope.
 
         Returns:
-            Hashable token-scope components used for signing and verification.
+            Ordered scope components used for signing and verification.
         """
-        query_field_names = (
-            AssetPageQueryInput.model_fields
-            if isinstance(asset_query_filters, AssetFilterInput)
-            else type(asset_query_filters).model_fields
-        )
+        # Only list filters and ordering affect row selection. MCP view fields do not.
         normalized_field_values = asset_query_filters.model_dump(
             mode="json",
-            include=set(query_field_names),
+            include=set(AssetPageQueryInput.model_fields),
             exclude={"after_page_cursor", "maximum_item_count"},
         )
         for canonical_field_name, canonical_field_value in normalized_field_values.items():
@@ -66,6 +62,36 @@ class AssetTokenManager:
             *additional_scope_coordinates,
         )
 
+    def _build_confirmation_scope(self, token_purpose_name: str, confirmation_target_scope: tuple[object, ...]) -> tuple[object, ...]:
+        """Bind a destructive operation to the caller's target facts and the live library.
+
+        Args:
+            token_purpose_name: Deletion or repair operation requiring confirmation.
+            confirmation_target_scope: Caller and target state supplied by the operation.
+        """
+        return (
+            "confirmation",
+            self.business_runtime_identifier,
+            self.library_instance_identifier,
+            token_purpose_name,
+            *confirmation_target_scope,
+        )
+
+    def _build_token_signature(self, validated_token_scope: tuple[object, ...], payload_body_text: str) -> str:
+        """Authenticate the ordered scope and exact public payload text.
+
+        Args:
+            validated_token_scope: Scope resolved independently of the public token.
+            payload_body_text: URL-safe payload without padding.
+
+        Returns:
+            Hexadecimal signature shared by token creation and verification.
+        """
+        signed_message_bytes = json.dumps((validated_token_scope, payload_body_text), separators=(",", ":"), ensure_ascii=True).encode(
+            "ascii"
+        )
+        return hmac.digest(self.signing_key_bytes, signed_message_bytes, "sha256").hex()
+
     def _build_signed_token(self, validated_token_scope: tuple[object, ...], encoded_payload_bytes: bytes) -> str:
         """Append an authenticated signature to an encoded token payload.
 
@@ -77,12 +103,9 @@ class AssetTokenManager:
             URL-safe payload text followed by its hexadecimal signature.
         """
         payload_body_text = base64.urlsafe_b64encode(encoded_payload_bytes).decode("ascii").rstrip("=")
-        signed_message_bytes = json.dumps((validated_token_scope, payload_body_text), separators=(",", ":"), ensure_ascii=True).encode(
-            "ascii"
-        )
-        return payload_body_text + "." + hmac.digest(self.signing_key_bytes, signed_message_bytes, "sha256").hex()
+        return payload_body_text + "." + self._build_token_signature(validated_token_scope, payload_body_text)
 
-    def _read_token_payload(self, validated_token_scope: tuple[object, ...], encoded_token_text: str) -> bytes:
+    def _verify_token_payload(self, validated_token_scope: tuple[object, ...], encoded_token_text: str) -> bytes:
         """Verify a bounded token and decode its payload bytes.
 
         Args:
@@ -98,11 +121,8 @@ class AssetTokenManager:
         if len(encoded_token_text) > MAX_ASSET_TOKEN_LENGTH_BYTES or not encoded_token_text.isascii():
             raise ValueError("invalid cursor")
         payload_body_text, separator_character_text, encoded_signature_text = encoded_token_text.partition(".")
-        signed_message_bytes = json.dumps((validated_token_scope, payload_body_text), separators=(",", ":"), ensure_ascii=True).encode(
-            "ascii"
-        )
         if not separator_character_text or not hmac.compare_digest(
-            encoded_signature_text, hmac.digest(self.signing_key_bytes, signed_message_bytes, "sha256").hex()
+            encoded_signature_text, self._build_token_signature(validated_token_scope, payload_body_text)
         ):
             raise ValueError("invalid cursor")
         return base64.urlsafe_b64decode(payload_body_text + "=" * (-len(payload_body_text) % 4))
@@ -110,7 +130,7 @@ class AssetTokenManager:
     def decode_list_cursor(
         self,
         asset_list_query: AssetPageQueryInput,
-        signed_cursor_token: OpaqueCursorTokenValue,
+        signed_cursor_token: OpaqueCursorTokenValue | MISSING,
         token_purpose_name: str = "list",
     ) -> AssetPageKey | None:
         """Decode a signed continuation into the last returned sort key and ID.
@@ -130,8 +150,8 @@ class AssetTokenManager:
             return None
         try:
             decoded_cursor_values = json.loads(
-                self._read_token_payload(
-                    self._build_token_scope(token_purpose_name, asset_list_query),
+                self._verify_token_payload(
+                    self._build_cursor_scope(token_purpose_name, asset_list_query),
                     signed_cursor_token,
                 )
             )
@@ -143,7 +163,7 @@ class AssetTokenManager:
             if isinstance(decoded_asset_identifier, bool) or not isinstance(decoded_asset_identifier, int) or decoded_asset_identifier <= 0:
                 raise ValueError("invalid cursor")
             return AssetPageKey(sort_key_value, decoded_asset_identifier)
-        except (ValueError, TypeError, json.JSONDecodeError):
+        except (ValueError, TypeError):
             raise AstroPhotoError(
                 ApplicationErrorCode.INVALID_REQUEST, public_error_details={"fields": {"after": "invalid_cursor"}}
             ) from None
@@ -151,31 +171,31 @@ class AssetTokenManager:
     def encode_list_cursor(
         self,
         asset_list_query: AssetPageQueryInput,
-        page_start_key: AssetPageKey | None,
+        last_asset_key: AssetPageKey | None,
         token_purpose_name: str = "list",
     ) -> str | None:
         """Encode the last returned sort key and ID as a scoped continuation.
 
         Args:
             asset_list_query: Current query bound to the continuation.
-            page_start_key: Last returned sort key and asset identifier.
+            last_asset_key: Last returned sort key and asset identifier.
             token_purpose_name: Operation category bound to the token.
 
         Returns:
             Signed continuation text, or ``None`` when no next page exists.
         """
-        if page_start_key is None:
+        if last_asset_key is None:
             return None
-        encoded_payload_bytes = json.dumps((page_start_key.asset_sort_value, page_start_key.asset_record_id), separators=(",", ":")).encode(
+        encoded_payload_bytes = json.dumps((last_asset_key.asset_sort_value, last_asset_key.asset_record_id), separators=(",", ":")).encode(
             "utf-8"
         )
-        return self._build_signed_token(self._build_token_scope(token_purpose_name, asset_list_query), encoded_payload_bytes)
+        return self._build_signed_token(self._build_cursor_scope(token_purpose_name, asset_list_query), encoded_payload_bytes)
 
     def decode_scoped_cursor(
         self,
         token_purpose_name: str,
         asset_query_filters: AssetFilterInput,
-        signed_cursor_token: OpaqueCursorTokenValue | object,
+        signed_cursor_token: OpaqueCursorTokenValue | MISSING,
         additional_scope_coordinates: tuple[object, ...] = (),
     ) -> int | None:
         """Decode a continuation bound to one object and coordinate tuple.
@@ -196,15 +216,15 @@ class AssetTokenManager:
             return None
         try:
             decoded_cursor_position = json.loads(
-                self._read_token_payload(
-                    self._build_token_scope(token_purpose_name, asset_query_filters, additional_scope_coordinates),
+                self._verify_token_payload(
+                    self._build_cursor_scope(token_purpose_name, asset_query_filters, additional_scope_coordinates),
                     signed_cursor_token,
                 )
             )
             if isinstance(decoded_cursor_position, bool) or not isinstance(decoded_cursor_position, int) or decoded_cursor_position < 0:
                 raise ValueError("invalid cursor")
             return decoded_cursor_position
-        except (ValueError, TypeError, json.JSONDecodeError):
+        except (ValueError, TypeError):
             raise AstroPhotoError(
                 ApplicationErrorCode.INVALID_REQUEST, public_error_details={"fields": {"after": "invalid_cursor"}}
             ) from None
@@ -213,7 +233,7 @@ class AssetTokenManager:
         self,
         token_purpose_name: str,
         asset_query_filters: AssetFilterInput,
-        next_item_offset: int | None,
+        last_item_position: int | None,
         additional_scope_coordinates: tuple[object, ...] = (),
     ) -> str | None:
         """Encode a continuation bound to one object and coordinate tuple.
@@ -221,17 +241,17 @@ class AssetTokenManager:
         Args:
             token_purpose_name: Operation category bound to the token.
             asset_query_filters: Current filters bound to the token.
-            next_item_offset: Non-negative position or identifier for the next page.
+            last_item_position: Last file or source position, or the last referenced asset ID.
             additional_scope_coordinates: Target identifiers bound to the token.
 
         Returns:
             Signed continuation text, or ``None`` when no next page exists.
         """
-        if next_item_offset is None:
+        if last_item_position is None:
             return None
         return self._build_signed_token(
-            self._build_token_scope(token_purpose_name, asset_query_filters, additional_scope_coordinates),
-            str(next_item_offset).encode("ascii"),
+            self._build_cursor_scope(token_purpose_name, asset_query_filters, additional_scope_coordinates),
+            str(last_item_position).encode("ascii"),
         )
 
     def create_confirmation_token(self, token_purpose_name: str, confirmation_target_scope: tuple[object, ...]) -> str:
@@ -244,16 +264,10 @@ class AssetTokenManager:
         Returns:
             Signed confirmation token with an embedded monotonic expiry.
         """
-        expiration_time_ns = monotonic_ns() + DELETE_CONFIRMATION_TTL_SECONDS * 1_000_000_000
+        expiry_monotonic_ns = monotonic_ns() + DELETE_CONFIRMATION_TTL_NS
         return self._build_signed_token(
-            (
-                "confirmation",
-                self.business_runtime_identifier,
-                self.library_instance_identifier,
-                token_purpose_name,
-                *confirmation_target_scope,
-            ),
-            str(expiration_time_ns).encode("ascii"),
+            self._build_confirmation_scope(token_purpose_name, confirmation_target_scope),
+            str(expiry_monotonic_ns).encode("ascii"),
         )
 
     def verify_confirmation_token(
@@ -273,21 +287,13 @@ class AssetTokenManager:
             AstroPhotoError: If the token is expired, malformed, or bound to other state.
         """
         try:
-            expiration_time_ns = int(
-                self._read_token_payload(
-                    (
-                        "confirmation",
-                        self.business_runtime_identifier,
-                        self.library_instance_identifier,
-                        token_purpose_name,
-                        *confirmation_target_scope,
-                    ),
+            expiry_monotonic_ns = int(
+                self._verify_token_payload(
+                    self._build_confirmation_scope(token_purpose_name, confirmation_target_scope),
                     encoded_token_text,
                 )
             )
-            if expiration_time_ns <= monotonic_ns():
+            if expiry_monotonic_ns <= monotonic_ns():
                 raise ValueError("expired confirmation")
         except (ValueError, TypeError):
-            raise AstroPhotoError(
-                ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "confirmation_invalid"}
-            ) from None
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "confirmation_invalid"}) from None

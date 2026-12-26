@@ -56,7 +56,8 @@ def list_setup_profile_page(
     """
     setup_select_statement = select(EquipmentSetupRecord)
     if exact_profile_name is not None:
-        setup_select_statement = setup_select_statement.where(EquipmentSetupRecord.equipment_name_key == normalize_search_name_key(exact_profile_name))
+        exact_setup_name_key = normalize_search_name_key(exact_profile_name)
+        setup_select_statement = setup_select_statement.where(EquipmentSetupRecord.equipment_name_key == exact_setup_name_key)
     elif folded_search_query := normalize_search_name_key(search_keyword_text):
         # Membership matches include inactive equipment. Status filters only the parent.
         has_matching_member = (

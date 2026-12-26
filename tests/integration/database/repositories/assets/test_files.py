@@ -9,11 +9,10 @@ from astrophoto.database.repositories.assets.files import load_asset_file_totals
 
 
 def test_file_reads_are_always_scoped_to_asset(
-    isolated_transaction_manager,
-    asset_database_catalog,
+    asset_query_manager,
 ):
     """Reject a managed file when requested through another asset."""
-    with isolated_transaction_manager.open_read_session() as database_read_session:
+    with asset_query_manager.open_read_session() as database_read_session:
         selected_file_record = get_asset_file(database_read_session, 1, 1)
         wrong_owner_file = get_asset_file(database_read_session, 2, 1)
         assert selected_file_record is not None
@@ -23,11 +22,10 @@ def test_file_reads_are_always_scoped_to_asset(
 
 
 def test_file_page_uses_original_sparse_positions_and_whole_asset_counts(
-    isolated_transaction_manager,
-    asset_database_catalog,
+    asset_query_manager,
 ):
     """Keep sparse positions while returning whole-asset file counts."""
-    with isolated_transaction_manager.open_read_session() as database_read_session:
+    with asset_query_manager.open_read_session() as database_read_session:
         selected_asset_record = get_asset_record(database_read_session, 1)
         assert selected_asset_record is not None
         file_page_result = list_asset_files(
@@ -46,11 +44,10 @@ def test_file_page_uses_original_sparse_positions_and_whole_asset_counts(
 
 
 def test_file_cursor_excludes_position_zero(
-    isolated_transaction_manager,
-    asset_database_catalog,
+    asset_query_manager,
 ):
     """Start a cursor page strictly after the supplied file position."""
-    with isolated_transaction_manager.open_read_session() as database_read_session:
+    with asset_query_manager.open_read_session() as database_read_session:
         selected_asset_record = get_asset_record(database_read_session, 1)
         assert selected_asset_record is not None
         file_page_result = list_asset_files(
@@ -66,11 +63,10 @@ def test_file_cursor_excludes_position_zero(
 
 
 def test_file_totals_match_file_page_counts(
-    isolated_transaction_manager,
-    asset_database_catalog,
+    asset_query_manager,
 ):
     """Use the shared file aggregates for totals and paged counts."""
-    with isolated_transaction_manager.open_read_session() as database_read_session:
+    with asset_query_manager.open_read_session() as database_read_session:
         selected_asset_record = get_asset_record(database_read_session, 1)
         assert selected_asset_record is not None
         file_page_result = list_asset_files(database_read_session, selected_asset_record)

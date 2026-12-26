@@ -106,9 +106,9 @@ def create_asset_fixture(managed_media_bundle, seed_asset_notifications: list[Da
         )
         database_write_transaction.database_write_session.add(managed_asset_record)
         database_write_transaction.database_write_session.flush()
-        measurement_row_records = []
+        managed_file_records = []
         for seed_asset_position in range(2):
-            measurement_row_record = ManagedFileRecord(
+            managed_file_record = ManagedFileRecord(
                 media_asset_id=managed_asset_record.media_asset_id,
                 managed_file_position=seed_asset_position,
                 managed_file_original_filename=f"frame_{seed_asset_position}.fits",
@@ -131,12 +131,12 @@ def create_asset_fixture(managed_media_bundle, seed_asset_notifications: list[Da
                 managed_file_media_properties={"array_shape": [16, 16]},
                 managed_file_conversion={"source_format": "fits", "conversion_method": "copy"},
             )
-            database_write_transaction.database_write_session.add(measurement_row_record)
-            measurement_row_records.append(measurement_row_record)
+            database_write_transaction.database_write_session.add(managed_file_record)
+            managed_file_records.append(managed_file_record)
         database_write_transaction.database_write_session.flush()
-        resource_identifier_values = managed_asset_record.media_asset_id, measurement_row_records[0].managed_file_id, measurement_row_records[1].managed_file_id
+        asset_and_file_ids = managed_asset_record.media_asset_id, managed_file_records[0].managed_file_id, managed_file_records[1].managed_file_id
     seed_asset_notifications.clear()
-    return resource_identifier_values
+    return asset_and_file_ids
 
 
 def run_service_variant(
@@ -307,7 +307,7 @@ def run_service_variant(
             return
 
         if declared_variant_label == "asset-edit":
-            variant_asset_id, variant_first_record, variant_second_record = create_asset_fixture(managed_media_bundle, published_database_scopes)
+            variant_asset_id, first_managed_file_id, second_managed_file_id = create_asset_fixture(managed_media_bundle, published_database_scopes)
             domain_service_instance = managed_media_bundle.media_runtime_service.asset_record_service
 
             def run_service_operation():
@@ -349,7 +349,7 @@ def run_service_variant(
             return
 
         if declared_variant_label == "asset-frame-exclusion":
-            variant_asset_id, variant_first_recorded_record, variant_second_recorded_record = create_asset_fixture(managed_media_bundle, published_database_scopes)
+            variant_asset_id, first_managed_file_id, second_managed_file_id = create_asset_fixture(managed_media_bundle, published_database_scopes)
             domain_service_instance = managed_media_bundle.media_runtime_service.asset_record_service
 
             def run_service_operation():
@@ -357,21 +357,21 @@ def run_service_variant(
                 """
                 with begin_benchmark_phase(benchmark_trial_record):
                     phase_start_timestamp = time.perf_counter()
-                    operation_changed_record = domain_service_instance.set_frame_excluded(
+                    first_exclusion_result = domain_service_instance.set_frame_excluded(
                         variant_asset_id,
-                        variant_first_recorded_record,
+                        first_managed_file_id,
                         AssetFramePatchInput(expected_version=1, excluded=True),
                     ).confirmed_write_result
                     variant_phases_record["exclude_ms"] = (time.perf_counter() - phase_start_timestamp) * 1000
-                    operation_restored_record = domain_service_instance.set_frame_excluded(
+                    second_exclusion_result = domain_service_instance.set_frame_excluded(
                         variant_asset_id,
-                        variant_second_recorded_record,
+                        second_managed_file_id,
                         AssetFramePatchInput(
-                            expected_version=operation_changed_record.asset_row_version,
+                            expected_version=first_exclusion_result.asset_row_version,
                             excluded=True,
                         ),
                     ).confirmed_write_result
-                    return operation_changed_record, operation_restored_record, list(published_database_scopes)
+                    return first_exclusion_result, second_exclusion_result, list(published_database_scopes)
 
             def validate_service_result(declared_outcome_record) -> None:
                 """Validate service result.
@@ -379,8 +379,8 @@ def run_service_variant(
                 Args:
                     declared_outcome_record: Two frame-change records and their published change scopes.
                 """
-                changed_frame_result, restored_frame_result, published_change_scopes = declared_outcome_record
-                assert changed_frame_result.excluded_file_count == 1 and restored_frame_result.excluded_file_count == 2
+                first_exclusion_result, second_exclusion_result, published_change_scopes = declared_outcome_record
+                assert first_exclusion_result.excluded_file_count == 1 and second_exclusion_result.excluded_file_count == 2
                 assert published_change_scopes.count(DatabaseChangeScope.LIBRARY) == 2
 
             benchmark_trial_record.measure_operation_call(run_service_operation, validate_record_value_callback=validate_service_result, declared_check_record="frame exclusion updates counts and versions", collected_metric_records=variant_phases_record)
@@ -399,8 +399,8 @@ def run_service_actions_benchmark(
     Args:
         execution_context_record: Scenario context supplying workload scale, trials and result collection.
     """
-    artifact_root_record = (Path(__file__).resolve().parents[3] / ".artifact").resolve()
-    artifact_root_record.mkdir(parents=True, exist_ok=True)
+    benchmark_artifact_root = (Path(__file__).resolve().parents[3] / ".artifact").resolve()
+    benchmark_artifact_root.mkdir(parents=True, exist_ok=True)
     selected_variant_labels = (
         "equipment-crud",
         "setup-crud",
@@ -417,7 +417,7 @@ def run_service_actions_benchmark(
             is_warmup_round = (
                 item_position_index < execution_context_record.warmup_trial_count
             )
-            with tempfile.TemporaryDirectory(prefix="service-bench-", dir=artifact_root_record) as temporary_directory_path:
+            with tempfile.TemporaryDirectory(prefix="service-bench-", dir=benchmark_artifact_root) as temporary_directory_path:
                 run_service_variant(execution_context_record, Path(temporary_directory_path), variant_label_text, item_position_index, is_warmup_round)
 
 

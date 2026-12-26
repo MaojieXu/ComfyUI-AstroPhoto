@@ -1,70 +1,13 @@
 """Check three-channel merge order, shape validation, and header output."""
 
-from pathlib import Path
-
 import numpy
 import pytest
+from astropy.io import fits
 
-from astrophoto.nodes import NodeExecutionContext
 from astrophoto_software.basic_nodes.nodes.pixel_math.merge_rgb import (
-    BLUE_CHANNEL_INPUT,
-    GREEN_CHANNEL_INPUT,
     MERGE_RGB_NODE_DEFINITION,
-    MERGED_RGB_IMAGE_OUTPUT,
-    RED_CHANNEL_INPUT,
     merge_rgb_channel_arrays,
-    run_merge_rgb_node,
 )
-
-
-class MergeRgbRecordingEnvironment:
-    """Record loaded channel images and generated results for merge RGB tests."""
-
-    def __init__(self, images_by_path, headers_by_path):
-        """Store prepared images and headers keyed by source path.
-
-        Args:
-            images_by_path: Float32 channel image samples keyed by source file path.
-            headers_by_path: FITS header mappings keyed by source file path.
-        """
-        self.images_by_path = images_by_path
-        self.headers_by_path = headers_by_path
-        self.saved_result_pixels = None
-        self.saved_header_values = None
-
-    def load_working_image(self, source_image_path):
-        """Return copied source pixels and header metadata for the given path."""
-        return (
-            self.images_by_path[source_image_path].copy(),
-            dict(self.headers_by_path[source_image_path]),
-        )
-
-    def save_float32_result(
-        self, result_image_pixels, fits_header_values, destination_file_path
-    ):
-        """Capture generated Float32 pixels and header metadata without writing a file.
-
-        Args:
-            result_image_pixels: Float32 pixel samples produced by the node.
-            fits_header_values: FITS header metadata forwarded to the backend.
-            destination_file_path: Requested result file path ignored by the recorder.
-        """
-        self.saved_result_pixels = result_image_pixels
-        self.saved_header_values = fits_header_values
-
-
-def _create_merge_rgb_context(merge_rgb_recording_environment):
-    """Create a node context wiring the three fixed channel inputs."""
-    return NodeExecutionContext(
-        declared_input_value_map={
-            RED_CHANNEL_INPUT: Path("red.fits"),
-            GREEN_CHANNEL_INPUT: Path("green.fits"),
-            BLUE_CHANNEL_INPUT: Path("blue.fits"),
-        },
-        output_paths_by_port={MERGED_RGB_IMAGE_OUTPUT: (Path("result.fits"),)},
-        software_environment_context=merge_rgb_recording_environment,
-        execution_checkpoint_callback=lambda: None,
-    )
 
 
 def test_merge_rgb_stacks_channels_in_order_and_preserves_values():
@@ -97,43 +40,23 @@ def test_merge_rgb_stacks_channels_in_order_and_preserves_values():
         )
 
 
-def test_merge_rgb_execute_sets_rgb_header_and_rejects_bayer():
+def test_merge_rgb_execute_sets_rgb_header_and_rejects_bayer(image_execution_callback):
     """Set the RGB color type and reject Bayer mosaic channel inputs."""
-    red_image_path, green_image_path, blue_image_path = (
-        Path("red.fits"),
-        Path("green.fits"),
-        Path("blue.fits"),
-    )
-    images_by_path = {
-        red_image_path: numpy.array([[1.0, 2.0]], dtype=numpy.float32),
-        green_image_path: numpy.array([[3.0, 4.0]], dtype=numpy.float32),
-        blue_image_path: numpy.array([[5.0, 6.0]], dtype=numpy.float32),
+    expected_rgb_pixels = numpy.arange(1, 7, dtype=numpy.float32).reshape(3, 1, 2)
+    source_images_by_port = {
+        "red": (expected_rgb_pixels[0], fits.Header({"FILTER": "R", "EXPTIME": 30, "XBAYROFF": 1})),
+        "green": (expected_rgb_pixels[1], fits.Header()),
+        "blue": (expected_rgb_pixels[2], fits.Header()),
     }
-    headers_by_path = {
-        red_image_path: {"FILTER": "R", "EXPTIME": 30},
-        green_image_path: {},
-        blue_image_path: {},
-    }
-    merge_rgb_recording_environment = MergeRgbRecordingEnvironment(
-        images_by_path, headers_by_path
-    )
-    run_merge_rgb_node(_create_merge_rgb_context(merge_rgb_recording_environment))
+    ((saved_rgb_pixels, saved_fits_header),) = image_execution_callback(MERGE_RGB_NODE_DEFINITION, source_images_by_port)
+    numpy.testing.assert_array_equal(saved_rgb_pixels, expected_rgb_pixels)
+    assert dict(saved_fits_header) == {"CTYPE3": "RGB", "EXPTIME": 30}
 
-    numpy.testing.assert_array_equal(
-        merge_rgb_recording_environment.saved_result_pixels,
-        numpy.stack(list(images_by_path.values())),
-    )
-    assert merge_rgb_recording_environment.saved_header_values["CTYPE3"] == "RGB"
-    assert "FILTER" not in merge_rgb_recording_environment.saved_header_values
-    assert merge_rgb_recording_environment.saved_header_values["EXPTIME"] == 30
-
-    headers_by_path[blue_image_path] = {"BAYERPAT": "RGGB"}
-    with pytest.raises(ValueError, match="Debayer"):
-        run_merge_rgb_node(
-            _create_merge_rgb_context(
-                MergeRgbRecordingEnvironment(images_by_path, headers_by_path)
-            )
-        )
+    for _, channel_fits_header in source_images_by_port.values():
+        channel_fits_header["BAYERPAT"] = "RGGB"
+        with pytest.raises(ValueError, match="Debayer"):
+            image_execution_callback(MERGE_RGB_NODE_DEFINITION, source_images_by_port)
+        del channel_fits_header["BAYERPAT"]
 
 
 def test_merge_rgb_declaration_has_no_parameters():
@@ -150,11 +73,5 @@ def test_merge_rgb_declaration_has_no_parameters():
         "green",
         "blue",
     )
-    assert (
-        tuple(
-            merge_rgb_parameter.declared_parameter_identifier
-            for merge_rgb_parameter in MERGE_RGB_NODE_DEFINITION.declared_parameter_descriptors
-        )
-        == ()
-    )
+    assert MERGE_RGB_NODE_DEFINITION.declared_parameter_descriptors == ()
     assert MERGE_RGB_NODE_DEFINITION.batch_execution_policy is None

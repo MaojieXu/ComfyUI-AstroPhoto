@@ -132,7 +132,7 @@ Siril 等外部软件的节点只验证本项目负责的适配行为。项目�
 同类节点复用正式注册表、SDK 上下文和软件专属夹具，不另建完整清单或逐节点复制测试文件。使用临时目录，退出时释放测试创建的资源。Siril 日常专项在项目根运行：
 
 ```powershell
-uv run --no-sync python -m pytest -q src/astrophoto_software/siril/tests/contract/test_nodes.py src/astrophoto_software/siril/tests/unit/test_parameters.py
+..\..\.venv\Scripts\python.exe -m pytest -q src/astrophoto_software/siril/tests/contract/test_nodes.py src/astrophoto_software/siril/tests/unit/test_parameters.py
 ```
 
 不复现第三方算法、像素公式或视觉效果，不重复测试公共层已保证的参数约束，不构造正常操作不可达的输入。不测试节点连线、工作流、Batch 派生、公共预览、浏览器、MCP、宿主或用户数据库。不锁定界面文案、控件排列、内部调用路径、注册总数或顺序。

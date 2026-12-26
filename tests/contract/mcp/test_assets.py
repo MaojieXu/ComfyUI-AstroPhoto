@@ -155,6 +155,20 @@ def test_asset_category_uses_shared_service_and_exposes_current_contract(tmp_pat
                 {"name": "asset_search", "arguments": {"limit": "10"}},
                 "INVALID_REQUEST",
             )
+            for invalid_read_arguments, expected_validation_type in (
+                ({}, "target_required"),
+                ({"asset_id": 1, "name": "private-value"}, "target_exclusive"),
+            ):
+                target_error_payload = await verify_tool_failure_response(
+                    mcp_protocol_client,
+                    "call_tool",
+                    {"name": "asset_get", "arguments": invalid_read_arguments},
+                    "INVALID_REQUEST",
+                )
+                assert target_error_payload["details"] == {
+                    "validation_type": expected_validation_type,
+                    "related_fields": ["asset_id", "name"],
+                }
             for asset_import_arguments in (
                 {"paths": []},
                 {"images": []},
@@ -201,32 +215,21 @@ def test_search_default_limit_and_sort_across_pages(tmp_path):
                 isolated_application_context.library_storage_manager.acquire_library_service_binding() as library_service_binding,
                 library_service_binding.active_library_services.library_media_runtime.database_transaction_manager.open_write_transaction() as database_write_transaction,
             ):
-                for asset_sequence_index in range(11):
-                    asset_display_name = f"frame-{asset_sequence_index:02}"
-                    database_write_transaction.database_write_session.add(
-                        MediaAssetRecord(
-                            media_asset_name=asset_display_name,
-                            asset_name_key=asset_display_name,
-                            asset_media_type="image",
-                            media_asset_role="capture",
-                            media_asset_origin="imported",
-                        )
+                for asset_fixture_index in range(11):
+                    asset_display_name = f"frame-{asset_fixture_index:02}"
+                    stored_asset_record = MediaAssetRecord(
+                        media_asset_name=asset_display_name,
+                        asset_name_key=asset_display_name,
+                        asset_media_type="image",
+                        media_asset_role="capture",
+                        media_asset_origin="imported",
                     )
-                database_write_transaction.database_write_session.flush()
-                stored_asset_record = (
-                    database_write_transaction.database_write_session.query(MediaAssetRecord).filter_by(media_asset_name="frame-00").one()
-                )
-                (
-                    stored_asset_record.asset_exposure_seconds,
-                    stored_asset_record.media_asset_gain,
-                    stored_asset_record.sensor_temperature_celsius,
-                    stored_asset_record.sensor_binning_factor,
-                ) = (
-                    0.05,
-                    0,
-                    -10,
-                    2,
-                )
+                    if asset_fixture_index == 0:
+                        stored_asset_record.asset_exposure_seconds = 0.05
+                        stored_asset_record.media_asset_gain = 0
+                        stored_asset_record.sensor_temperature_celsius = -10
+                        stored_asset_record.sensor_binning_factor = 2
+                    database_write_transaction.database_write_session.add(stored_asset_record)
             shared_filter_values = {
                 "gain": 0,
                 "temperature_c": -10,
@@ -261,6 +264,8 @@ def test_search_default_limit_and_sort_across_pages(tmp_path):
                 )
             ).structured_content
             assert len(first_search_payload["items"]) == 10
+            assert first_search_payload["total"] == 11
+            assert set(first_search_payload["items"][0]) == {"id", "name", "media_type", "file_count", "row_version", "match"}
             assert first_search_payload["next_cursor"]
             asset_query_arguments["after"] = first_search_payload["next_cursor"]
             asset_query_arguments["view"] = "summary"
@@ -274,6 +279,7 @@ def test_search_default_limit_and_sort_across_pages(tmp_path):
                 search_result_record["name"] for search_result_record in first_search_payload["items"] + last_search_payload["items"]
             ] == [f"frame-{frame_sequence_index:02}" for frame_sequence_index in range(11)]
             assert last_search_payload["next_cursor"] is None
+            assert last_search_payload["total"] == first_search_payload["total"]
             assert "captured_at" in last_search_payload["items"][0]
 
     asyncio.run(verify_search_pagination_contract())

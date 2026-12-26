@@ -1,7 +1,7 @@
 """Check a representative user selection at the Siril operation boundary."""
 
 from collections.abc import Sequence
-from unittest.mock import Mock
+from unittest.mock import Mock, create_autospec
 
 import pytest
 
@@ -12,11 +12,28 @@ from astrophoto_software.siril.nodes.geometry import pixel_binning
 from astrophoto_software.siril.nodes.stretch import asinh_stretch, linear_stretch, midtone_transfer
 
 
+@pytest.fixture
+def siril_operation_capture(tmp_path, monkeypatch):
+    """Use the real driver for shape checks and intercept the final operation.
+
+    Args:
+        tmp_path: Directory holding the unused executable path.
+        monkeypatch: Replace the call that would start Siril.
+
+    Returns:
+        Driver and signature-checked operation mock.
+    """
+    siril_command_driver = SirilCommandDriver(tmp_path / "unused.exe")
+    image_operation_mock = create_autospec(siril_command_driver.run_image_operation)
+    monkeypatch.setattr(siril_command_driver, "run_image_operation", image_operation_mock)
+    return siril_command_driver, image_operation_mock
+
+
 @pytest.mark.parametrize(
     (
         "siril_node_definition",
         "selected_parameter_values",
-        "expected_operation_tokens",
+        "expected_operation_command",
     ),
     [
         (asinh_stretch.ASINH_STRETCH_NODE_DEFINITION, dict(stretch=25.0, offset=0.1, human=True, clipmode="clip"), "asinh -human 25.0 0.1 -clipmode=clip"),
@@ -31,41 +48,27 @@ from astrophoto_software.siril.nodes.stretch import asinh_stretch, linear_stretc
 def test_selected_node_parameters_build_expected_siril_tokens(
     siril_node_definition,
     selected_parameter_values,
-    expected_operation_tokens,
+    expected_operation_command,
     execute_siril_node,
-    tmp_path,
-    monkeypatch,
+    siril_operation_capture,
 ):
     """Map representative node parameter values to expected Siril operation tokens."""
-    siril_driver_environment = SirilCommandDriver(tmp_path / "unused.exe")
-    operation_capture_mock = Mock()
-    monkeypatch.setattr(
-        siril_driver_environment, "run_image_operation", operation_capture_mock
-    )
+    siril_command_driver, image_operation_mock = siril_operation_capture
     execute_siril_node(
         siril_node_definition,
-        siril_driver_environment,
+        siril_command_driver,
         **selected_parameter_values,
     )
-    captured_operation_tokens = operation_capture_mock.call_args.kwargs[
-        "siril_operation_tokens"
-    ]
-    assert _split_operation_tokens(
-        captured_operation_tokens
-    ) == _split_operation_tokens(
-        expected_operation_tokens.split()
-    )
+    image_operation_mock.assert_called_once()
+    captured_operation_tokens = image_operation_mock.call_args.kwargs["siril_operation_tokens"]
+    assert _split_operation_tokens(captured_operation_tokens) == _split_operation_tokens(expected_operation_command.split())
 
 
-def test_autostretch_passes_unlinked_shadows_and_background(tmp_path, monkeypatch):
+def test_autostretch_passes_unlinked_shadows_and_background(tmp_path, siril_operation_capture):
     """Keep the driver mapping covered independently of the future node API."""
-    siril_driver_environment = SirilCommandDriver(tmp_path / "unused.exe")
-    operation_capture_mock = Mock()
-    monkeypatch.setattr(
-        siril_driver_environment, "run_image_operation", operation_capture_mock
-    )
+    siril_command_driver, image_operation_mock = siril_operation_capture
 
-    siril_driver_environment.run_autostretch_operation(
+    siril_command_driver.run_autostretch_operation(
         tmp_path / "in.fit",
         tmp_path / "out.fit",
         shadows_clipping_value=-1.5,
@@ -74,7 +77,8 @@ def test_autostretch_passes_unlinked_shadows_and_background(tmp_path, monkeypatc
         operation_cancellation_callback=lambda: None,
     )
 
-    assert operation_capture_mock.call_args.kwargs["siril_operation_tokens"] == (
+    image_operation_mock.assert_called_once()
+    assert image_operation_mock.call_args.kwargs["siril_operation_tokens"] == (
         "autostretch",
         "-1.5",
         "0.4",

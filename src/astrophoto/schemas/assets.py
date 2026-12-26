@@ -17,29 +17,7 @@ from .equipment_common import (
     RecordRowVersionValue,
     UtcTimestampValue,
 )
-from .schema_models import ProtocolInputModel, ProtocolOutputModel, ResourceIdentifierValue, SortDirectionValue
-
-
-def _validate_single_line_text(declared_text_value: str) -> str:
-    """Require one line of text without embedded line breaks.
-
-    Args:
-        declared_text_value: Text value supplied to the schema field.
-    """
-    if len(declared_text_value.splitlines()) != 1:
-        raise ValueError("Expected a single line")
-    return declared_text_value
-
-
-def _validate_optional_single_line_text(declared_text_value: str) -> str:
-    """Allow empty text or require exactly one line.
-
-    Args:
-        declared_text_value: Optional text value supplied to the schema field.
-    """
-    if declared_text_value and len(declared_text_value.splitlines()) != 1:
-        raise ValueError("Expected a single line")
-    return declared_text_value
+from .schema_models import ProtocolInputModel, ProtocolOutputModel, ResourceIdentifierValue, SortDirectionValue, validate_single_line_text
 
 
 def _normalize_offset_timestamp(declared_timestamp_text: str) -> str:
@@ -57,7 +35,7 @@ def _normalize_offset_timestamp(declared_timestamp_text: str) -> str:
     return parsed_datetime_value.astimezone(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
-def _validate_nonempty_unique_values(declared_value_collection: list[object]) -> list[object]:
+def _validate_nonempty_unique_values(declared_value_collection: list[object]) -> None:
     """Require at least one value and reject duplicates.
 
     Args:
@@ -67,7 +45,6 @@ def _validate_nonempty_unique_values(declared_value_collection: list[object]) ->
         raise ValueError("Expected at least one value")
     if len(set(declared_value_collection)) != len(declared_value_collection):
         raise ValueError("Duplicate values are not allowed")
-    return declared_value_collection
 
 
 type AssetCalibrationStateKind = Literal["calibrated", "uncalibrated", "undeclared"]
@@ -80,19 +57,18 @@ type PixelSampleTypeName = Annotated[str, StringConstraints(strip_whitespace=Tru
 type AssetDisplayNameValue = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=256),
-    AfterValidator(_validate_single_line_text),
+    AfterValidator(validate_single_line_text),
 ]
 type AssetSearchTextValue = Annotated[
     str,
     StringConstraints(strip_whitespace=True, max_length=256),
-    AfterValidator(_validate_optional_single_line_text),
+    AfterValidator(validate_single_line_text),
 ]
 type CaptureTargetNameValue = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=256),
-    AfterValidator(_validate_single_line_text),
+    AfterValidator(validate_single_line_text),
 ]
-type RecordVersionValue = Annotated[int, Field(strict=True, gt=0)]
 type NonNegativeIndexValue = Annotated[int, Field(strict=True, ge=0)]
 type PositiveCountValue = Annotated[int, Field(strict=True, gt=0)]
 type FiniteNumberValue = Annotated[float, Field(strict=True)]
@@ -251,11 +227,10 @@ class EquipmentAssociationBasisInput(ProtocolInputModel):
     @model_validator(mode="after")
     def validate_unique_devices(self) -> Self:
         """Reject duplicate equipment references in one basis snapshot."""
-        device_identifier_values = [
-            device_reference_item.equipment_profile_identifier
-            for device_reference_item in self.device_version_references
-        ]
-        if len(device_identifier_values) != len(set(device_identifier_values)):
+        unique_device_identifiers = {
+            device_reference_item.equipment_profile_identifier for device_reference_item in self.device_version_references
+        }
+        if len(unique_device_identifiers) != len(self.device_version_references):
             raise ValueError("Device references must be unique")
         return self
 
@@ -283,17 +258,12 @@ class AssetMetadataPatchInput(ProtocolInputModel):
     @model_validator(mode="after")
     def validate_asset_changes(self) -> Self:
         """Validate declared changes and equipment-basis requirements."""
-        declared_asset_change_fields = self.model_fields_set.intersection(
-            AssetMetadataPatchInput.model_fields
-        ) - {
+        declared_asset_change_fields = self.model_fields_set.intersection(AssetMetadataPatchInput.model_fields) - {
             "expected_asset_version",
             "equipment_association_basis",
             "is_historical_capture",
         }
-        if (
-            self.capture_metadata_fields is not MISSING
-            and not self.capture_metadata_fields.model_fields_set
-        ):
+        if self.capture_metadata_fields is not MISSING and not self.capture_metadata_fields.model_fields_set:
             declared_asset_change_fields.discard("capture_metadata_fields")
         if not declared_asset_change_fields:
             raise PydanticCustomError("empty_patch", "Provide an asset change")
@@ -303,15 +273,10 @@ class AssetMetadataPatchInput(ProtocolInputModel):
             "equipment_setup_id",
             "filter_profile_identifier",
         }
-        if (
-            declared_asset_change_fields.intersection(equipment_association_fields)
-            and self.equipment_association_basis is MISSING
-        ):
+        has_equipment_changes = not declared_asset_change_fields.isdisjoint(equipment_association_fields)
+        if has_equipment_changes and self.equipment_association_basis is MISSING:
             raise PydanticCustomError("equipment_basis_required", "Changing equipment associations requires equipment_basis")
-        if (
-            self.equipment_association_basis is not MISSING
-            and not declared_asset_change_fields.intersection(equipment_association_fields)
-        ):
+        if self.equipment_association_basis is not MISSING and not has_equipment_changes:
             raise PydanticCustomError("unexpected_equipment_basis", "equipment_basis requires an equipment change")
         if self.is_historical_capture and self.equipment_association_basis is MISSING:
             raise PydanticCustomError("equipment_basis_required", "Historical selection requires equipment_basis")

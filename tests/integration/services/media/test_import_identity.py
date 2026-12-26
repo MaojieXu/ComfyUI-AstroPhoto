@@ -40,7 +40,7 @@ def test_import_rejects_raster_open_identity_swap(media_runtime_factory, tmp_pat
         library_media_runtime, import_plan_snapshot.import_preview_identifier, "identity-swap"
     )
     original_path_open = Path.open
-    is_source_swapped = False
+    has_source_swap_occurred = False
 
     def open_replaced_source_path(opened_source_path, *open_positional_arguments, **open_keyword_arguments):
         """Swap the source during Path.open and restore its original path after use.
@@ -50,10 +50,10 @@ def test_import_rejects_raster_open_identity_swap(media_runtime_factory, tmp_pat
             *open_positional_arguments: Positional arguments forwarded to the wrapped path open.
             **open_keyword_arguments: Keyword arguments forwarded to the wrapped path open.
         """
-        nonlocal is_source_swapped
-        if is_source_swapped or opened_source_path != source_media_path:
+        nonlocal has_source_swap_occurred
+        if has_source_swap_occurred or opened_source_path != source_media_path:
             return original_path_open(opened_source_path, *open_positional_arguments, **open_keyword_arguments)
-        is_source_swapped = True
+        has_source_swap_occurred = True
         opened_source_path.replace(source_backup_path)
         replacement_media_path.replace(opened_source_path)
         try:
@@ -64,7 +64,7 @@ def test_import_rejects_raster_open_identity_swap(media_runtime_factory, tmp_pat
             raise
 
         @contextmanager
-        def restore_after_open():
+        def restore_source_after_close():
             """Close the opened replacement stream and restore the original source path."""
             try:
                 yield opened_source_stream
@@ -73,7 +73,7 @@ def test_import_rejects_raster_open_identity_swap(media_runtime_factory, tmp_pat
                 opened_source_path.replace(replacement_media_path)
                 source_backup_path.replace(opened_source_path)
 
-        return restore_after_open()
+        return restore_source_after_close()
 
     monkeypatch.setattr(Path, "open", open_replaced_source_path)
     # Act: run the admission-bound converter while the opened path and its final path disagree.
@@ -84,8 +84,8 @@ def test_import_rejects_raster_open_identity_swap(media_runtime_factory, tmp_pat
         library_media_runtime, accepted_operation_receipt.media_operation_identifier
     )
 
-    # Assert: the replacement file remains intact and the unverified conversion never commits.
-    assert is_source_swapped
+    # Assert: the original pixels are restored and the unverified conversion never commits.
+    assert has_source_swap_occurred
     with original_path_open(source_media_path, "rb") as source_image_stream:
         with Image.open(source_image_stream) as restored_source_image:
             numpy.testing.assert_array_equal(numpy.asarray(restored_source_image), expected_image_pixels)

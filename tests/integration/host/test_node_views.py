@@ -100,15 +100,15 @@ def test_component_projection_preserves_directions_and_field_names():
 def test_receipt_has_original_frame_id_and_exact_parent(tmp_path: Path):
     source_node_registration, _, batch_node_registration = register_software_bundles(SDK_EXAMPLE_BUNDLE)
     node_result_store = NodeResultStore(RuntimeCacheSettings(minimum_free_bytes=0))
-    for node_position_index, registered_node_entry in enumerate(
+    for canvas_node_id, registered_node_entry in enumerate(
         (source_node_registration, batch_node_registration),
         1,
     ):
-        node_cache_directory = tmp_path / str(node_position_index)
+        node_cache_directory = tmp_path / str(canvas_node_id)
         node_cache_directory.mkdir()
         node_result_store.attach_node_cache(
             1,
-            str(node_position_index),
+            str(canvas_node_id),
             node_cache_directory,
             registered_node_entry.declared_node_definition.node_type_identifier,
         )
@@ -161,6 +161,13 @@ def test_receipt_has_original_frame_id_and_exact_parent(tmp_path: Path):
         ]
     }
     assert execution_receipt_payload["parameters"] == {"factor": 4}
+    default_parameter_receipt = build_execution_receipt(
+        batch_node_registration,
+        node_result_store,
+        batch_execution_result,
+        {"astrophoto_preview": True},
+    )
+    assert default_parameter_receipt["parameters"] == {"factor": 2.0}
     assert execution_receipt_payload["trial"] and execution_receipt_payload["kind"] == "preview"
     assert execution_receipt_payload["generation"] == batch_execution_result.execution_result_references[0].result_publication_generation
     assert batch_execution_result.execution_result_references[0].output_port_identifier == "result.1"

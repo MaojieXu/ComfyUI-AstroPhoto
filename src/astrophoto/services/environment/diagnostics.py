@@ -7,7 +7,7 @@ from ...database.postgres.platform import resolve_postgres_tools
 from ...schemas.environment import LibraryStorageDiagnosticsRecord, RuntimeDependencyStatus
 from ...storage.library.layout import LibraryStorageLayout
 
-_dependency_versions_by_name = {
+_REQUIRED_VERSIONS_BY_PACKAGE = {
     "embedded-postgres": "18.6.3",
     "psycopg": "3.3.11",
     "psycopg-binary": "3.3.11",
@@ -73,21 +73,29 @@ def _check_runtime_dependency(dependency_package_name: str, expected_dependency_
 
 
 def inspect_storage_dependencies(
-    library_storage_layout: LibraryStorageLayout | None, *, postgres_server_metrics=None
+    library_storage_layout: LibraryStorageLayout | None, *, postgres_server_metrics: tuple[str, int] | None = None
 ) -> LibraryStorageDiagnosticsRecord:
-    """Keep active library health independent of the staged backend dependencies."""
+    """Report the current library separately from installed package health.
+
+    Args:
+        library_storage_layout: Active library location, if a library is bound.
+        postgres_server_metrics: Server version and database size in bytes from the same read session.
+
+    Returns:
+        Connection status, storage paths and dependency status without loader exceptions.
+    """
+    is_postgres_connected = postgres_server_metrics is not None
+    postgres_server_version, database_size_bytes = postgres_server_metrics or (None, None)
     return LibraryStorageDiagnosticsRecord(
         database_engine_name="PostgreSQL",
-        is_postgres_connected=postgres_server_metrics is not None,
+        is_postgres_connected=is_postgres_connected,
         is_zarr_connected=False,
-        is_database_available=postgres_server_metrics is not None,
-        postgres_server_version=postgres_server_metrics[0] if postgres_server_metrics else None,
-        database_size_bytes=postgres_server_metrics[1] if postgres_server_metrics else None,
-        managed_media_directory_path=(
-            str(library_storage_layout.library_root_path / "storage") if library_storage_layout else None
-        ),
+        is_database_available=is_postgres_connected,
+        postgres_server_version=postgres_server_version,
+        database_size_bytes=database_size_bytes,
+        managed_media_directory_path=(str(library_storage_layout.library_root_path / "storage") if library_storage_layout else None),
         runtime_dependency_statuses=[
             _check_runtime_dependency(dependency_package_name, expected_dependency_version)
-            for dependency_package_name, expected_dependency_version in _dependency_versions_by_name.items()
+            for dependency_package_name, expected_dependency_version in _REQUIRED_VERSIONS_BY_PACKAGE.items()
         ],
     )

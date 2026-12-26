@@ -8,7 +8,7 @@
 
 - [connection](../../src/astrophoto/database/connection/) 管理连接池、建表、结构校验、错误翻译与事务。服务持有事务管理器，单次操作内借用会话，禁止仓储自行提交。
 - [postgres](../../src/astrophoto/database/postgres/) 负责本机进程、凭据和备份。平台相关程序名、子进程选项与凭据保护集中在适配入口，当前正式支持 Windows。
-- [models](../../src/astrophoto/database/models/) 定义持久化字段及完整性约束。第 2 版结构中 PostgreSQL 列名和 Python 映射属性相同，例如素材表的 media_asset_id、media_asset_name、asset_row_version。服务投影继续返回 id、name、row_version，HTTP 与 MCP 共用该契约。旧开发库不迁移，也不在开库失败时自动删除。
+- [models](../../src/astrophoto/database/models/) 定义持久化字段及完整性约束。表、列、ORM 映射、约束和索引遵循[数据库命名规范](../standards/database-naming.md)。第 2 版结构中 PostgreSQL 列名和 Python 映射属性相同，例如素材表的 `media_asset_id`、`media_asset_name`、`asset_row_version`。服务投影继续返回 `id`、`name`、`row_version`，HTTP 与 MCP 共用该契约。旧开发库不迁移，也不在开库失败时自动删除。
 - [repositories](../../src/astrophoto/database/repositories/) 管理查询与行写入。素材与设备共享分页结果，任务在独立的 [media_operations.py](../../src/astrophoto/database/repositories/media_operations.py) 中管理。活动视图复用已统计的总数，删除预检只加载引用数，执行删除时在写锁内重查。
 
 ### 建库和打开

@@ -200,7 +200,7 @@ def test_port_collision_and_isolation(isolated_home_root, monkeypatch):
     first_database_runtime.open_library_database()
     try:
         original_port_selector = postgres_cluster_module._select_postgres_listener_port
-        available_listener_ports = [first_database_runtime.postgres_server_controller.postgres_process_handle.postgres_listener_port]
+        occupied_listener_ports = [first_database_runtime.postgres_server_controller.postgres_process_handle.postgres_listener_port]
 
         def select_candidate_port(postgres_listener_host):
             """Force one real bind conflict before asking Windows again.
@@ -208,7 +208,7 @@ def test_port_collision_and_isolation(isolated_home_root, monkeypatch):
             Args:
                 postgres_listener_host: Loopback host requested by the cluster.
             """
-            return available_listener_ports.pop() if available_listener_ports else original_port_selector(postgres_listener_host)
+            return occupied_listener_ports.pop() if occupied_listener_ports else original_port_selector(postgres_listener_host)
 
         monkeypatch.setattr(
             postgres_cluster_module,
@@ -217,7 +217,7 @@ def test_port_collision_and_isolation(isolated_home_root, monkeypatch):
         )
         second_database_runtime.open_library_database()
         try:
-            assert not available_listener_ports
+            assert not occupied_listener_ports
             assert (
                 second_database_runtime.postgres_server_controller.postgres_process_handle.postgres_listener_port
                 != first_database_runtime.postgres_server_controller.postgres_process_handle.postgres_listener_port
@@ -248,7 +248,7 @@ def test_orphan_recovery_and_foreign_identity(isolated_home_root):
     try:
         orphan_server_controller.postgres_process_handle = replace(
             started_process_handle,
-            process_creation_time=started_process_handle.process_creation_time + 1,
+            process_creation_time_seconds=started_process_handle.process_creation_time_seconds + 1,
         )
         with pytest.raises(RuntimeError, match="ownership"):
             postgres_database_runtime.close_library_database()

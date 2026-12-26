@@ -49,9 +49,9 @@ def test_resource_nodes_keep_trial_and_formal_paths_and_http(tmp_path):
     standalone_frame_path = write_constant_fits_frame(tmp_path / "A.fit", 1)
     first_frame_path = write_constant_fits_frame(source_folder_path / "A.fit", 2)
     reserve_frame_path = write_constant_fits_frame(source_folder_path / "A_2.fit", 3)
-    hidden_subfolder_path = source_folder_path / "nested"
-    hidden_subfolder_path.mkdir()
-    write_constant_fits_frame(hidden_subfolder_path / "ignore.fit", 4)
+    nested_subfolder_path = source_folder_path / "nested"
+    nested_subfolder_path.mkdir()
+    write_constant_fits_frame(nested_subfolder_path / "ignore.fit", 4)
 
     async def run_resource_http_scenario():
         """Compare resource execution in trial and formal runs through the HTTP boundary."""
@@ -94,6 +94,12 @@ def test_resource_nodes_keep_trial_and_formal_paths_and_http(tmp_path):
                 with pytest.raises(RuntimeError, match="incompatible|output"):
                     with node_result_store.acquire_result_path(trial_aggregate_result.execution_result_references[0]):
                         pytest.fail("Trial reference used formally")
+                with pytest.raises(ValueError, match="Formal execution requires formal input"):
+                    run_fixture_node(
+                        "TestExtractFiles",
+                        folder_path=trial_aggregate_result.execution_result_references,
+                        selection='["A.fit"]',
+                    )
                 selected_extract_result = run_fixture_node(
                     "TestExtractFiles",
                     True,
@@ -129,14 +135,14 @@ def test_resource_nodes_keep_trial_and_formal_paths_and_http(tmp_path):
                     application_runtime_context=resource_host_application.application_runtime_context,
                 ) as test_http_client:
                     selected_node_reference_payload = build_node_reference_payload(selected_extract_result.execution_result_references[0])
-                    listed_member_names = await send_http_test_request(
+                    member_listing_payload = await send_http_test_request(
                         test_http_client,
                         request_header_values,
                         "POST",
                         "/nodes/members",
                         json=selected_node_reference_payload,
                     )
-                    assert listed_member_names["names"] == ["A_2.fit", "A.fit"]
+                    assert member_listing_payload["names"] == ["A_2.fit", "A.fit"]
                     async with test_http_client.post(
                         "/astrophoto/v1/nodes/render",
                         headers=request_header_values,
@@ -178,9 +184,7 @@ def test_resource_nodes_keep_trial_and_formal_paths_and_http(tmp_path):
                     selection='["A_3.fit"]',
                 )
                 assert (
-                    single_member_result.resolve_output_port(
-                        resource_node_entries["TestExtractFiles"].registered_output_ports[0]
-                    )
+                    single_member_result.resolve_output_port(resource_node_entries["TestExtractFiles"].registered_output_ports[0])
                     == single_member_result.execution_result_references
                 )
                 with node_result_store.acquire_result_path(single_member_result.execution_result_references[0]) as leased_result_path:
@@ -223,8 +227,7 @@ def test_sources_and_copied_directories_keep_preview_and_formal_in_sync(tmp_path
     multiplier_node_registration = next(
         registered_node_entry
         for registered_node_entry in register_software_bundles(SDK_EXAMPLE_BUNDLE)
-        if registered_node_entry.declared_node_definition is SDK_TRANSFORM_DEFINITION
-        and not registered_node_entry.is_batch_variant
+        if registered_node_entry.declared_node_definition is SDK_TRANSFORM_DEFINITION and not registered_node_entry.is_batch_variant
     )
 
     async def run_source_sync_scenario():

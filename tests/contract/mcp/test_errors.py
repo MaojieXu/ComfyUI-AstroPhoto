@@ -12,7 +12,27 @@ from astrophoto.core.errors.exceptions import OperationFailureEvidence, WriteUnc
 from astrophoto.core.receipts import CommittedWriteReceipt
 from astrophoto.mcp import server
 from astrophoto.mcp.discovery import PublicOperationCatalog, PublicOperationDefinition
+from astrophoto.mcp.recovery import format_tool_error
 from astrophoto.schemas.schema_models import EmptyInputModel
+
+
+@pytest.mark.parametrize(
+    "public_operation_name, expected_lookup_instruction",
+    [
+        ("equipment_update", "Use equipment_get with resource_id as id"),
+        ("equipment_setup_update", "Use equipment_setup_get with resource_id as id"),
+        ("asset_update", "Verify using available references"),
+    ],
+)
+def test_uncertain_write_names_the_correct_read_operation(public_operation_name, expected_lookup_instruction):
+    uncertain_write_error = WriteUnconfirmedError(
+        public_error_details={"resource_id": 7},
+        failure_diagnostic_evidence=OperationFailureEvidence("commit_database", "commit_outcome_unknown"),
+    )
+    public_error_payload = format_tool_error(uncertain_write_error, frozenset(), public_operation_name)
+    assert public_error_payload["details"] == {"resource_id": 7}
+    assert expected_lookup_instruction in public_error_payload["message"]
+    assert "Do not replay" in public_error_payload["message"]
 
 
 def test_uncertain_commit_and_internal_failure_are_not_replayed(caplog, capsys):

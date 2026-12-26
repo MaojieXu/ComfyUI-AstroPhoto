@@ -8,15 +8,15 @@ from pathlib import Path
 
 import tifffile
 from astropy.io.fits.verify import VerifyError
-from PIL import Image, UnidentifiedImageError
+from PIL import Image
 
 from ....core.filesystem.paths import resolve_checked_path
 from ....domain.assets import AssetMediaType
 from .fits import estimate_fits_output_bytes, inspect_fits_structure
 from .formats import (
-    CAMERA_RAW_EXTENSIONS,
     CAMERA_RAW_FORMATS,
     HEIF_MEDIA_FORMATS,
+    PNG_IHDR_PROBE_BYTES,
     STATIC_RASTER_FORMATS,
     collect_extension_warnings,
     detect_media_format,
@@ -25,9 +25,11 @@ from .models import MediaDecodeError, MediaDecoderCapabilityRecord, MediaProbeRe
 from .raster import probe_raster_input, probe_raw_input
 from .video import probe_video_input
 
+_IMAGE_ASSET_TYPES: tuple[AssetMediaType, ...] = ("image", "sequence")
+
 
 def list_decoder_capabilities() -> list[MediaDecoderCapabilityRecord]:
-    """Return real decoder/copy capability, independent of file extensions alone."""
+    """List supported, conditional and unavailable imports in presentation order."""
     decoder_capability_records = [
         MediaDecoderCapabilityRecord(
             "fits",
@@ -38,7 +40,7 @@ def list_decoder_capabilities() -> list[MediaDecoderCapabilityRecord]:
             ("mono", "other", "unknown"),
             (),
         )
-        for asset_media_type in ("image", "sequence")
+        for asset_media_type in _IMAGE_ASSET_TYPES
     ]
     for source_file_format in sorted(STATIC_RASTER_FORMATS):
         decoder_capability_records.extend(
@@ -51,11 +53,11 @@ def list_decoder_capabilities() -> list[MediaDecoderCapabilityRecord]:
                 ("mono", "rgb", "other"),
                 ("checked_per_file_for_frames_channels_alpha_and_precision",),
             )
-            for asset_media_type in ("image", "sequence")
+            for asset_media_type in _IMAGE_ASSET_TYPES
         )
     decoder_capability_records.extend(
         MediaDecoderCapabilityRecord(
-            camera_raw_extension[1:],
+            camera_raw_format,
             asset_media_type,
             True,
             "conditional",
@@ -63,8 +65,8 @@ def list_decoder_capabilities() -> list[MediaDecoderCapabilityRecord]:
             ("mono",),
             ("camera_and_encoding_dependent",),
         )
-        for camera_raw_extension in sorted(CAMERA_RAW_EXTENSIONS)
-        for asset_media_type in ("image", "sequence")
+        for camera_raw_format in sorted(CAMERA_RAW_FORMATS)
+        for asset_media_type in _IMAGE_ASSET_TYPES
     )
     decoder_capability_records.extend(
         MediaDecoderCapabilityRecord(
@@ -76,8 +78,8 @@ def list_decoder_capabilities() -> list[MediaDecoderCapabilityRecord]:
             (),
             ("heif_decoder_not_installed",),
         )
-        for source_file_format in ("heic", "heif", "avif")
-        for asset_media_type in ("image", "sequence")
+        for source_file_format in HEIF_MEDIA_FORMATS
+        for asset_media_type in _IMAGE_ASSET_TYPES
     )
     decoder_capability_records.extend(
         MediaDecoderCapabilityRecord(
@@ -111,29 +113,29 @@ def probe_media_input(
         Supported or blocked media probe result.
     """
     source_file_path = resolve_checked_path(media_file_path)
-    preview_filename_path = Path(original_file_name or source_file_path.name)
+    original_filename_path = Path(original_file_name or source_file_path.name)
     source_file_format = "unknown"
     try:
-        source_file_metadata = source_file_path.stat()
-        if not stat.S_ISREG(source_file_metadata.st_mode):
+        source_file_stat = source_file_path.stat()
+        if not stat.S_ISREG(source_file_stat.st_mode):
             return create_blocked_probe("unknown", "unreadable")
-        file_size_bytes = source_file_metadata.st_size
+        file_size_bytes = source_file_stat.st_size
         with source_file_path.open("rb") as source_stream_handle:
-            file_header_bytes = source_stream_handle.read(26)
+            file_header_bytes = source_stream_handle.read(PNG_IHDR_PROBE_BYTES)
         if not file_header_bytes:
             return create_blocked_probe("unknown", "empty_file")
         source_file_format = detect_media_format(
             file_header_bytes,
-            preview_filename_path.suffix.lower(),
+            original_filename_path.suffix.lower(),
         )
         if source_file_format in HEIF_MEDIA_FORMATS:
             return create_blocked_probe(source_file_format, "heif_decoder_not_installed")
         probe_warning_codes = collect_extension_warnings(
-            preview_filename_path,
+            original_filename_path,
             source_file_format,
         )
         if source_file_format in STATIC_RASTER_FORMATS or source_file_format in CAMERA_RAW_FORMATS or source_file_format == "fits":
-            if expected_media_type not in ("image", "sequence"):
+            if expected_media_type not in _IMAGE_ASSET_TYPES:
                 return create_blocked_probe(source_file_format, "wrong_media_type")
             can_copy_primary_fits = False
             if source_file_format == "fits":
@@ -172,7 +174,7 @@ def probe_media_input(
                 source_sample_bit_depth,
                 "unknown",
                 media_probe_facts.media_format_properties,
-                estimate_fits_output_bytes(media_probe_facts),
+                estimate_fits_output_bytes(media_probe_facts.estimated_decoded_bytes),
                 probe_warning_codes,
                 (),
                 media_probe_facts,
@@ -204,7 +206,6 @@ def probe_media_input(
         struct.error,
         VerifyError,
         tifffile.TiffFileError,
-        UnidentifiedImageError,
         Image.DecompressionBombError,
     ):
         return create_blocked_probe(source_file_format, "unreadable")

@@ -5,21 +5,36 @@ from collections.abc import Sequence
 from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError
 from ...database.models import EquipmentProfileRecord, EquipmentSetupRecord
+from ...database.models.assets import MediaAssetRecord
 from ...database.repositories.equipment.references import SetupReferenceRecord
 from ...database.repositories.equipment.setups import EquipmentSetupMemberRecord
+from ...domain.equipment import EQUIPMENT_TYPE_KINDS, EquipmentTypeKind
 from ...schemas.equipment import (
     EquipmentProfileDetailRecord,
     EquipmentProfileSummaryRecord,
     EquipmentSpecificationsRecord,
 )
-from ...schemas.equipment_common import NamedProfileReference
+from ...schemas.equipment_common import EquipmentUsageRecord, NamedProfileReference
 from ...schemas.equipment_setup import (
     EquipmentSetupComponentRecord,
     EquipmentSetupDetailRecord,
     EquipmentSetupMemberNamesRecord,
     EquipmentSetupSummaryRecord,
 )
-from .rules import calculate_setup_availability, is_type_change_allowed
+from .rules import calculate_setup_availability, is_setup_member_count_valid, is_type_change_allowed
+
+
+def project_asset_usage(referencing_asset_record: MediaAssetRecord) -> EquipmentUsageRecord:
+    """Identify an asset referencing a device or setup in the current library.
+
+    Args:
+        referencing_asset_record: Asset matched by a direct link or capture snapshot.
+    """
+    return EquipmentUsageRecord(
+        usage_relationship_kind="asset",
+        referencing_resource_identifier=referencing_asset_record.media_asset_id,
+        referencing_resource_name=referencing_asset_record.media_asset_name,
+    )
 
 
 def project_equipment_summary(
@@ -103,7 +118,7 @@ def project_setup_summary(
         The detached setup summary with current availability.
     """
     # Do not advertise an incomplete setup as available when membership is inconsistent.
-    member_names_by_role: dict[str, list[str]] = {}
+    member_names_by_role: dict[EquipmentTypeKind, list[str]] = {}
     for setup_member_record in setup_member_rows:
         member_name_group = member_names_by_role.setdefault(setup_member_record.member_equipment_role, [])
         if (
@@ -112,8 +127,9 @@ def project_setup_summary(
         ):
             raise AstroPhotoError(ApplicationErrorCode.DATABASE_INVALID)
         member_name_group.append(setup_member_record.member_display_name)
-    if len(member_names_by_role.get("camera", [])) != 1 or len(member_names_by_role.get("primary_optics", [])) > 1:
-        raise AstroPhotoError(ApplicationErrorCode.DATABASE_INVALID)
+    for member_equipment_role in EQUIPMENT_TYPE_KINDS:
+        if not is_setup_member_count_valid(member_equipment_role, len(member_names_by_role.get(member_equipment_role, ()))):
+            raise AstroPhotoError(ApplicationErrorCode.DATABASE_INVALID)
     return EquipmentSetupSummaryRecord(
         equipment_profile_identifier=setup_profile_record.equipment_profile_id,
         profile_display_name=setup_profile_record.equipment_profile_name,
@@ -121,9 +137,7 @@ def project_setup_summary(
         profile_row_version=setup_profile_record.profile_row_version,
         member_name_summary=EquipmentSetupMemberNamesRecord(
             camera_profile_name=member_names_by_role["camera"][0],
-            primary_optics_profile_name=(
-                member_names_by_role["primary_optics"][0] if "primary_optics" in member_names_by_role else None
-            ),
+            primary_optics_profile_name=(member_names_by_role["primary_optics"][0] if "primary_optics" in member_names_by_role else None),
             optical_accessory_profile_names=member_names_by_role.get("optical_accessory", []),
             filter_profile_names=member_names_by_role.get("filter", []),
             other_profile_names=member_names_by_role.get("other", []),

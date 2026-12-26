@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ctypes
-import math
 import os
 import re
 import shutil
@@ -11,13 +10,13 @@ import stat
 import subprocess
 import tempfile
 from collections.abc import Callable, Iterator
-from numbers import Real
 from pathlib import Path
 from typing import Any, Literal
 
 from astropy.io import fits
 
 from . import session
+from .arguments import ensure_boolean_value, validate_finite_number
 from .workspace import remove_workspace_directory
 
 type SirilProgramStatus = Literal["ready", "not_found", "invalid", "unsupported"]
@@ -27,7 +26,6 @@ WINDOWS_DRIVE_PATTERN = re.compile(r"[A-Za-z]:")
 SIRIL_VERSION_LINE_PATTERN = re.compile(r"(?im)^[ \t]*siril[ \t]+v?(\d+)\.(\d+)\.(\d+)[^\r\n]*\r?$")
 SIRIL_OPERATION_NAME_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9_]*\Z")
 SIRIL_OPERATION_ARGUMENT_PATTERN = re.compile(r"[^\s\"\x00-\x1f]+\Z")
-WINDOWS_PROCESS_CREATION_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 
 EXECUTABLE_SEARCH_PATH_ENVIRONMENT_KEY = "PATH"
 PROGRAM_FILES_ENVIRONMENT_KEY = "ProgramFiles"
@@ -35,8 +33,9 @@ PROGRAM_FILES_X86_ENVIRONMENT_KEY = "ProgramFiles(x86)"
 PROGRAM_FILES_W6432_ENVIRONMENT_KEY = "ProgramW6432"
 LOCAL_APP_DATA_ENVIRONMENT_KEY = "LOCALAPPDATA"
 
-VERSION_TIMEOUT_SECONDS = 5.0
-PROCESS_TIMEOUT_SECONDS = 120.0
+VERSION_PROBE_TIMEOUT_SECONDS = 5.0
+IMAGE_OPERATION_TIMEOUT_SECONDS = 120.0
+RESULT_COPY_BUFFER_BYTES = 1024 * 1024
 MINIMUM_SUPPORTED_SIRIL_VERSION = (1, 4, 5)
 FITS_FLOAT32_BITPIX = -32
 FITS_FLOAT32_DTYPE_KIND = "f"
@@ -59,6 +58,18 @@ def _is_local_absolute(candidate_filesystem_path: Path) -> bool:
     return not candidate_filesystem_path.as_posix().startswith("//")
 
 
+def _is_local_siril_path(candidate_executable_path: Path) -> bool:
+    """Check the local path and filename before and after resolution.
+
+    Args:
+        candidate_executable_path: Candidate spelling or resolved path of the CLI.
+
+    Returns:
+        Whether the local absolute path names the expected executable.
+    """
+    return _is_local_absolute(candidate_executable_path) and candidate_executable_path.name.casefold() == SIRIL_EXECUTABLE_FILENAME
+
+
 def _inspect_trusted_executable(
     candidate_executable_path: Path,
 ) -> tuple[SirilProgramStatus, Path | None]:
@@ -70,10 +81,7 @@ def _inspect_trusted_executable(
     Returns:
         Trust status paired with the resolved executable path when it is ready.
     """
-    if (
-        not _is_local_absolute(candidate_executable_path)
-        or candidate_executable_path.name.casefold() != SIRIL_EXECUTABLE_FILENAME
-    ):
+    if not _is_local_siril_path(candidate_executable_path):
         return "invalid", None
     try:
         executable_stat_result = candidate_executable_path.lstat()
@@ -97,10 +105,7 @@ def _inspect_trusted_executable(
         return "not_found", None
     except (OSError, RuntimeError):
         return "invalid", None
-    if (
-        not _is_local_absolute(resolved_executable_path)
-        or resolved_executable_path.name.casefold() != SIRIL_EXECUTABLE_FILENAME
-    ):
+    if not _is_local_siril_path(resolved_executable_path):
         return "invalid", None
     return "ready", resolved_executable_path
 
@@ -121,20 +126,20 @@ def _read_version_resource_string(
         The requested resource string, or an empty string when it is unavailable.
     """
     version_value_pointer = ctypes.c_void_p()
-    version_value_length = ctypes.c_uint32()
+    version_string_character_count = ctypes.c_uint32()
     version_value_query = windows_version_library.VerQueryValueW
     if (
         not version_value_query(
             version_resource_block,
             resource_query_path,
             ctypes.byref(version_value_pointer),
-            ctypes.byref(version_value_length),
+            ctypes.byref(version_string_character_count),
         )
         or not version_value_pointer.value
-        or not version_value_length.value
+        or not version_string_character_count.value
     ):
         return ""
-    return ctypes.wstring_at(version_value_pointer.value, version_value_length.value).split("\0", 1)[0]
+    return ctypes.wstring_at(version_value_pointer.value, version_string_character_count.value).split("\0", 1)[0]
 
 
 def _read_windows_product_name(candidate_executable_path: Path) -> str | None:
@@ -184,26 +189,26 @@ def _read_windows_product_name(candidate_executable_path: Path) -> str | None:
         ):
             return None
         translation_data_pointer = ctypes.c_void_p()
-        translation_data_length = ctypes.c_uint32()
+        translation_table_bytes = ctypes.c_uint32()
         if (
             not windows_version_library.VerQueryValueW(
                 version_resource_block,
                 r"\VarFileInfo\Translation",
                 ctypes.byref(translation_data_pointer),
-                ctypes.byref(translation_data_length),
+                ctypes.byref(translation_table_bytes),
             )
             or not translation_data_pointer.value
         ):
             return None
-        translation_pair_count = translation_data_length.value // 4
+        translation_pair_count = translation_table_bytes.value // (2 * ctypes.sizeof(ctypes.c_uint16))
         translation_word_pairs = ctypes.cast(
             translation_data_pointer, ctypes.POINTER(ctypes.c_uint16)
         )
         for translation_pair_index in range(translation_pair_count):
             translation_language_identifier = int(translation_word_pairs[translation_pair_index * 2])
-            translation_codepage_value = int(translation_word_pairs[translation_pair_index * 2 + 1])
+            translation_codepage_identifier = int(translation_word_pairs[translation_pair_index * 2 + 1])
             language_resource_prefix = (
-                rf"\StringFileInfo\{translation_language_identifier:04x}{translation_codepage_value:04x}"
+                rf"\StringFileInfo\{translation_language_identifier:04x}{translation_codepage_identifier:04x}"
             )
             product_display_name = _read_version_resource_string(
                 windows_version_library,
@@ -260,10 +265,10 @@ def validate_siril_executable(
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=VERSION_TIMEOUT_SECONDS,
+                timeout=VERSION_PROBE_TIMEOUT_SECONDS,
                 check=False,
                 shell=False,
-                creationflags=WINDOWS_PROCESS_CREATION_FLAGS,
+                creationflags=session.WINDOWS_PROCESS_CREATION_FLAGS,
             )
         except (OSError, subprocess.TimeoutExpired):
             return "invalid", None
@@ -274,17 +279,9 @@ def validate_siril_executable(
     )
     if version_pattern_match is None:
         return "invalid", None
-    major_version_number, minor_version_number, patch_version_number = (
-        int(version_component_text) for version_component_text in version_pattern_match.groups()
-    )
-    reported_version_text = (
-        f"{major_version_number}.{minor_version_number}.{patch_version_number}"
-    )
-    if (
-        major_version_number,
-        minor_version_number,
-        patch_version_number,
-    ) < MINIMUM_SUPPORTED_SIRIL_VERSION:
+    reported_version_numbers = tuple(map(int, version_pattern_match.groups()))
+    reported_version_text = ".".join(map(str, reported_version_numbers))
+    if reported_version_numbers < MINIMUM_SUPPORTED_SIRIL_VERSION:
         return "unsupported", reported_version_text
     return "ready", reported_version_text
 
@@ -340,30 +337,6 @@ def detect_siril_executable() -> Path | None:
     return None
 
 
-def _validate_finite_float(
-    command_parameter_name: str, command_parameter_value: object
-) -> float:
-    """Reject non-finite values before command serialization.
-
-    Args:
-        command_parameter_name: Node parameter label included in validation errors.
-        command_parameter_value: Node value expected to be a non-boolean real number.
-
-    Returns:
-        Finite floating-point command argument converted from the node value.
-
-    Raises:
-        TypeError: The node value is boolean or not a real number.
-        ValueError: The converted number is not finite.
-    """
-    if isinstance(command_parameter_value, bool) or not isinstance(command_parameter_value, Real):
-        raise TypeError(f"{command_parameter_name} must be a finite number")
-    finite_command_number = float(command_parameter_value)
-    if not math.isfinite(finite_command_number):
-        raise ValueError(f"{command_parameter_name} must be finite")
-    return finite_command_number
-
-
 def _resolve_local_input_path(candidate_source_path: Path) -> Path:
     """Resolve and validate the working input before starting Siril.
 
@@ -416,19 +389,31 @@ def _resolve_local_destination_path(
     resolved_target_path = resolved_parent_directory_path / candidate_target_path.name
     if resolved_target_path == resolved_source_path:
         raise ValueError("Target must differ from source")
-    if resolved_target_path.exists() or resolved_target_path.is_symlink():
-        raise FileExistsError("Target already exists")
+    _ensure_target_available(resolved_target_path)
     return resolved_target_path
+
+
+def _ensure_target_available(result_target_path: Path) -> None:
+    """Reject occupied names, including dangling links, before each publication attempt.
+
+    Args:
+        result_target_path: Resolved destination for the generated image.
+
+    Raises:
+        FileExistsError: The destination name is already taken.
+    """
+    if result_target_path.exists() or result_target_path.is_symlink():
+        raise FileExistsError("Target already exists")
 
 
 def _read_file_identity(inspected_filesystem_path: Path) -> tuple[int, int, int, int]:
     """Capture file metadata for comparison before publication.
 
     Args:
-        inspected_filesystem_path: Filesystem entry whose metadata identifies its contents.
+        inspected_filesystem_path: Source image whose metadata is compared across the Siril run.
 
     Returns:
-        Device, inode, byte size, and modification timestamp used for before-and-after comparison.
+        Device, inode, byte size, and modification time in nanoseconds.
     """
     file_stat_result = inspected_filesystem_path.stat()
     return (
@@ -488,21 +473,21 @@ def _render_operation_command(siril_operation_tokens: tuple[str, ...]) -> str:
 def _build_image_command_sequence(
     source_filesystem_path: Path,
     result_base_filesystem_path: Path,
-    siril_operation_tokens: tuple[str, ...],
+    validated_operation_command: str,
 ) -> tuple[str, str, str, str]:
     """Assemble a bounded sequence of commands for a single image.
 
     Args:
         source_filesystem_path: Local image path loaded by the Siril session.
         result_base_filesystem_path: Workspace result base path where Siril writes the output image.
-        siril_operation_tokens: Validated Siril operation name and positional arguments.
+        validated_operation_command: Immutable command rendered from the validated tokens.
 
     Returns:
         Load, operation, save, and close commands in execution order.
     """
     return (
         f'load "{_encode_script_path(source_filesystem_path)}"',
-        _render_operation_command(siril_operation_tokens),
+        validated_operation_command,
         f'save "{_encode_script_path(result_base_filesystem_path)}"',
         "close",
     )
@@ -560,11 +545,7 @@ def _validate_fits_output_path(output_filesystem_path: Path) -> None:
             del primary_hdu_data
     except Exception as fits_read_error:
         raise RuntimeError("Siril produced invalid FITS output") from fits_read_error
-    if (
-        len(output_image_shape) not in (2, 3)
-        or not output_image_shape
-        or min(output_image_shape) <= 0
-    ):
+    if len(output_image_shape) not in (2, 3) or min(output_image_shape) <= 0:
         raise RuntimeError("Siril output must be a non-empty image")
     if (
         fits_bitpix_value != FITS_FLOAT32_BITPIX
@@ -574,7 +555,7 @@ def _validate_fits_output_path(output_filesystem_path: Path) -> None:
         raise RuntimeError("Siril output must be 32-bit float FITS")
 
 
-def select_primary_image_hdu(fits_hdu_sequence: Any) -> Any:
+def _select_supported_image_hdu(fits_hdu_sequence: fits.HDUList) -> fits.PrimaryHDU | fits.ImageHDU | fits.CompImageHDU:
     """Select the first supported non-empty FITS image HDU.
 
     Args:
@@ -582,6 +563,9 @@ def select_primary_image_hdu(fits_hdu_sequence: Any) -> Any:
 
     Returns:
         First mono or RGB image HDU.
+
+    Raises:
+        ValueError: No non-empty mono or RGB image is present.
     """
     for opened_image_hdu in fits_hdu_sequence:
         if isinstance(opened_image_hdu, (fits.PrimaryHDU, fits.ImageHDU, fits.CompImageHDU)):
@@ -606,11 +590,7 @@ def _publish_no_overwrite(
     Raises:
         FileExistsError: The destination exists before publication or appears during the copy.
     """
-    if (
-        published_target_filesystem_path.exists()
-        or published_target_filesystem_path.is_symlink()
-    ):
-        raise FileExistsError("Target already exists")
+    _ensure_target_available(published_target_filesystem_path)
     try:
         os.link(staged_result_filesystem_path, published_target_filesystem_path)
         return
@@ -618,11 +598,7 @@ def _publish_no_overwrite(
         raise FileExistsError("Target already exists") from existing_target_error
     except OSError:
         pass
-    if (
-        published_target_filesystem_path.exists()
-        or published_target_filesystem_path.is_symlink()
-    ):
-        raise FileExistsError("Target already exists")
+    _ensure_target_available(published_target_filesystem_path)
     try:
         published_target_stream = published_target_filesystem_path.open("xb")
     except FileExistsError as concurrent_target_error:
@@ -633,7 +609,7 @@ def _publish_no_overwrite(
             published_target_stream,
             staged_result_filesystem_path.open("rb") as staged_result_stream,
         ):
-            shutil.copyfileobj(staged_result_stream, published_target_stream, 1024 * 1024)
+            shutil.copyfileobj(staged_result_stream, published_target_stream, RESULT_COPY_BUFFER_BYTES)
             published_target_stream.flush()
             os.fsync(published_target_stream.fileno())
     except BaseException as original_publication_failure:
@@ -662,14 +638,14 @@ class SirilCommandDriver:
         """
         self.executable_filesystem_path = executable_filesystem_path
 
-    def inspect_image_shape(self, source_filesystem_path: Path) -> tuple[int, ...]:
-        """Read one working FITS image shape without scaling stored samples.
+    def is_rgb_image(self, source_filesystem_path: Path) -> bool:
+        """Identify a channel-first RGB image without scaling stored samples.
 
         Args:
             source_filesystem_path: Local working image file to inspect.
 
         Returns:
-            Shape of the first supported FITS image HDU.
+            Whether the first supported image HDU is RGB. Mono images have two axes.
         """
         with fits.open(
             source_filesystem_path,
@@ -677,7 +653,7 @@ class SirilCommandDriver:
             memmap=True,
             do_not_scale_image_data=True,
         ) as opened_fits_hdus:
-            return tuple(select_primary_image_hdu(opened_fits_hdus).shape)
+            return len(_select_supported_image_hdu(opened_fits_hdus).shape) == 3
 
     def run_image_operation(
         self,
@@ -701,12 +677,12 @@ class SirilCommandDriver:
         """
         if not callable(operation_cancellation_callback):
             raise TypeError("cancel must be callable")
-        _render_operation_command(siril_operation_tokens)
+        validated_operation_command = _render_operation_command(siril_operation_tokens)
         resolved_source_filesystem_path = _resolve_local_input_path(source_filesystem_path)
         resolved_target_filesystem_path = _resolve_local_destination_path(
             target_filesystem_path, resolved_source_filesystem_path
         )
-        source_file_identity = _read_file_identity(resolved_source_filesystem_path)
+        original_source_identity = _read_file_identity(resolved_source_filesystem_path)
         operation_cancellation_callback()
 
         isolated_workspace_path = Path(tempfile.mkdtemp(prefix="astrophoto-siril-")).resolve()
@@ -714,16 +690,16 @@ class SirilCommandDriver:
             siril_command_sequence = _build_image_command_sequence(
                 resolved_source_filesystem_path,
                 isolated_workspace_path / "result",
-                siril_operation_tokens,
+                validated_operation_command,
             )
             session.run_siril_commands(
                 self.executable_filesystem_path,
                 siril_command_sequence,
                 cancellation_check_callback=operation_cancellation_callback,
-                operation_timeout_seconds=PROCESS_TIMEOUT_SECONDS,
+                operation_timeout_seconds=IMAGE_OPERATION_TIMEOUT_SECONDS,
             )
             operation_cancellation_callback()
-            if _read_file_identity(resolved_source_filesystem_path) != source_file_identity:
+            if _read_file_identity(resolved_source_filesystem_path) != original_source_identity:
                 raise RuntimeError("Source image changed during Siril processing")
             generated_result_path = _locate_siril_output_path(isolated_workspace_path)
             _validate_fits_output_path(generated_result_path)
@@ -755,20 +731,20 @@ class SirilCommandDriver:
             TypeError: The link flag or cancellation callback has the wrong type.
             ValueError: A numeric argument is non-finite or the target background is out of range.
         """
-        shadows_clipping_value = _validate_finite_float(
-            "shadowsclip", shadows_clipping_value
+        shadows_clip_sigma = validate_finite_number(
+            "shadowsclip", shadows_clipping_value, expected_type_description="a finite number"
         )
-        target_background_value = _validate_finite_float("targetbg", target_background_value)
-        if not 0.0 <= target_background_value <= 1.0:
+        target_background_level = validate_finite_number(
+            "targetbg", target_background_value, expected_type_description="a finite number"
+        )
+        if not 0.0 <= target_background_level <= 1.0:
             raise ValueError("targetbg must be between 0 and 1")
-        if type(is_linked_channels) is not bool:
-            raise TypeError("linked must be a boolean")
         siril_operation_tokens: tuple[str, ...] = ("autostretch",)
-        if is_linked_channels:
+        if ensure_boolean_value("linked", is_linked_channels):
             siril_operation_tokens += ("-linked",)
         siril_operation_tokens += (
-            repr(shadows_clipping_value),
-            repr(target_background_value),
+            repr(shadows_clip_sigma),
+            repr(target_background_level),
         )
         self.run_image_operation(
             source_filesystem_path,

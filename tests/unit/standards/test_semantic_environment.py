@@ -22,10 +22,15 @@ import pytest
     ],
 )
 def test_unsafe_rename_environment_stops_without_rebuilding(tmp_path, override_variable_name, expected_block_reason):
-    guard_script_path = tmp_path / "scripts" / "check_semantic_rename.ps1"
-    guard_script_path.parent.mkdir()
+    host_root_path = tmp_path / "ComfyUI"
+    project_root_path = host_root_path / "custom_nodes" / "AstroPhoto"
+    guard_script_path = project_root_path / "scripts" / "check_semantic_rename.ps1"
+    guard_script_path.parent.mkdir(parents=True)
     shutil.copyfile(Path(__file__).resolve().parents[3] / "scripts" / guard_script_path.name, guard_script_path)
-    existing_marker_path = tmp_path / ".venv" / "Scripts" / "preserve.txt"
+    (host_root_path / "main.py").touch()
+    for project_file_name in ("pyproject.toml", "uv.lock", "scripts/check_standards.py"):
+        (project_root_path / project_file_name).touch()
+    existing_marker_path = project_root_path / ".venv" / "Scripts" / "preserve.txt"
     existing_marker_path.parent.mkdir(parents=True)
     existing_marker_path.write_bytes(b"original")
     process_values_by_name = {
@@ -33,11 +38,13 @@ def test_unsafe_rename_environment_stops_without_rebuilding(tmp_path, override_v
     }
     if override_variable_name:
         process_values_by_name[override_variable_name] = "other-environment"
+    else:
+        process_values_by_name["VIRTUAL_ENV"] = str(host_root_path / ".venv")
     powershell_executable_path = Path(process_values_by_name["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
 
     preflight_process_result = subprocess.run(
         [powershell_executable_path, "-NoProfile", "-NonInteractive", "-File", guard_script_path, "-Check", "Environment"],
-        cwd=tmp_path,
+        cwd=project_root_path,
         env=process_values_by_name,
         capture_output=True,
         timeout=20,
@@ -46,5 +53,8 @@ def test_unsafe_rename_environment_stops_without_rebuilding(tmp_path, override_v
     assert preflight_process_result.returncode == 2, preflight_process_result.stderr
     assert b"ENV_BLOCKED" in preflight_process_result.stderr
     assert expected_block_reason.encode() in preflight_process_result.stderr
+    if not override_variable_name:
+        assert rb"ComfyUI\.venv" in preflight_process_result.stderr
     assert existing_marker_path.read_bytes() == b"original"
-    assert not (tmp_path / ".venv" / "Lib").exists()
+    assert not (project_root_path / ".venv" / "Lib").exists()
+    assert not (host_root_path / ".venv").exists()

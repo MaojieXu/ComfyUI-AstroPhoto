@@ -7,13 +7,42 @@ from astrophoto.schemas.equipment_setup import (
     EquipmentSetupAvailabilityRecord,
     EquipmentSetupComponentRecord,
     EquipmentSetupCreateInput,
+    EquipmentSetupCreateSelectionInput,
     EquipmentSetupDetailRecord,
     EquipmentSetupPatchInput,
+    EquipmentSetupPatchSelectionInput,
 )
 
 CAMERA_PROFILE_IDENTIFIER = 1
 FIRST_ACCESSORY_IDENTIFIER = 2
 SECOND_ACCESSORY_IDENTIFIER = 3
+FILTER_PROFILE_IDENTIFIER = 3
+
+
+@pytest.mark.parametrize(
+    "setup_request_model, required_setup_fields",
+    [
+        (EquipmentSetupCreateSelectionInput, {"name": "Night", "camera_id": CAMERA_PROFILE_IDENTIFIER}),
+        (EquipmentSetupPatchSelectionInput, {"expected_version": 1}),
+    ],
+)
+def test_setup_selector_schema_matches_runtime_errors(setup_request_model, required_setup_fields):
+    conflicting_member_selectors = (
+        {"camera_id": CAMERA_PROFILE_IDENTIFIER, "camera": "Main"},
+        {"primary_optics_id": None, "primary_optics": None},
+        {"optical_accessory_ids": [], "optical_accessories": []},
+        {"filter_ids": [], "filters": []},
+        {"other_ids": [], "others": []},
+    )
+    assert setup_request_model.model_json_schema()["allOf"] == [
+        {"not": {"required": list(member_selector_fields)}} for member_selector_fields in conflicting_member_selectors
+    ]
+    for member_selector_fields in conflicting_member_selectors:
+        with pytest.raises(ValidationError) as selector_validation_error:
+            setup_request_model.model_validate(required_setup_fields | member_selector_fields)
+        selector_error_details = selector_validation_error.value.errors()[0]
+        assert selector_error_details["type"] == "selector_exclusive"
+        assert selector_error_details["ctx"]["related_fields"] == tuple(member_selector_fields)
 
 
 def test_camera_only_setup_and_explicit_clears():
@@ -95,7 +124,7 @@ def test_invalid_setup_patch(invalid_setup_fields):
 def test_availability_separates_warnings_from_blockers():
     inactive_filter_warning_payload = {
         "code": "filter_inactive",
-        "equipment_id": SECOND_ACCESSORY_IDENTIFIER,
+        "equipment_id": FILTER_PROFILE_IDENTIFIER,
     }
     inactive_setup_blocker_payload = {
         "code": "setup_inactive",
@@ -119,8 +148,8 @@ def test_availability_separates_warnings_from_blockers():
         warnings=[inactive_filter_warning_payload],
     )
     assert [
-        declared_blocker_payload.blocking_equipment_identifier
-        for declared_blocker_payload in validated_unavailable_setup.equipment_setup_blockers
+        setup_blocker_record.blocking_equipment_identifier
+        for setup_blocker_record in validated_unavailable_setup.equipment_setup_blockers
     ] == [None, CAMERA_PROFILE_IDENTIFIER]
     for invalid_blocker_payload in (
         inactive_filter_warning_payload,
@@ -190,8 +219,8 @@ def test_detail_has_ordered_component_ids_and_no_internal_member_fields():
         components=setup_component_payloads,
     )
     assert [
-        resolved_component_summary.equipment_profile_summary.equipment_profile_identifier
-        for resolved_component_summary in validated_setup_detail.ordered_setup_components
+        setup_component_record.equipment_profile_summary.equipment_profile_identifier
+        for setup_component_record in validated_setup_detail.ordered_setup_components
     ] == [
         CAMERA_PROFILE_IDENTIFIER,
         SECOND_ACCESSORY_IDENTIFIER,
@@ -199,6 +228,4 @@ def test_detail_has_ordered_component_ids_and_no_internal_member_fields():
     ]
     assert "name_key" not in validated_setup_detail.model_dump(by_alias=True)["components"][0]["equipment"]
     with pytest.raises(ValidationError):
-        EquipmentSetupComponentRecord.model_validate(
-            {**setup_component_payloads[0], "position": -1}
-        )
+        EquipmentSetupComponentRecord.model_validate({**setup_component_payloads[0], "position": -1})

@@ -53,9 +53,12 @@ def test_concurrent_async_requests_do_not_share_context(runtime_log_session):
         await asyncio.gather(*(log_request_context(request_sequence_index) for request_sequence_index in range(8)))
 
     asyncio.run(run_parallel_requests())
-    rendered_log_rows = read_rendered_attributes(runtime_log_session)
-    assert len(rendered_log_rows) == 8
-    assert all(rendered_log_record["request_id"] == str(rendered_log_record["file_count"]) for rendered_log_record in rendered_log_rows)
+    request_attribute_records = read_rendered_attributes(runtime_log_session)
+    assert len(request_attribute_records) == 8
+    assert all(
+        request_log_attributes["request_id"] == str(request_log_attributes["file_count"])
+        for request_log_attributes in request_attribute_records
+    )
 
 
 def test_explicit_context_copy_is_scoped_to_one_worker_call(runtime_log_session):

@@ -14,6 +14,7 @@ from ...core.filesystem.paths import validate_storage_filename
 from .paths import validate_media_directory
 
 MEDIA_COPY_CHUNK_BYTES = 1024 * 1024
+_STAGED_FILE_MISMATCH = "Staged file identity changed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +70,10 @@ class MediaDirectoryIdentity:
             raise TypeError("Invalid directory identity fields")
         return cls(stored_directory_fields["device"], stored_directory_fields["inode"])
 
+    def encode_directory_identity(self) -> dict[str, int]:
+        """Preserve the directory coordinates shared by staging receipts and rename markers."""
+        return {"device": self.storage_device_id, "inode": self.storage_file_number}
+
 
 type MediaManifestSnapshot = tuple[tuple[str, MediaFileIdentity], ...]
 
@@ -79,11 +84,8 @@ def read_media_directory_identity(media_directory_path: Path) -> MediaDirectoryI
     Args:
         media_directory_path: Path to inspect without following links.
     """
-    validate_media_directory(media_directory_path)
-    media_file_stat = media_directory_path.lstat()
-    if local_filesystem_driver.is_reparse_point(media_file_stat):
-        raise ValueError("Links and reparse points are unsupported")
-    return MediaDirectoryIdentity(media_file_stat.st_dev, media_file_stat.st_ino)
+    _, media_directory_stat = validate_media_directory(media_directory_path)
+    return MediaDirectoryIdentity(media_directory_stat.st_dev, media_directory_stat.st_ino)
 
 
 def assert_directory_identity(media_directory_path: Path, expected_directory_identity: MediaDirectoryIdentity) -> None:
@@ -116,9 +118,8 @@ def list_directory_entries(
         media_directory_entries.append(
             (media_directory_item.name, read_media_file_identity(media_directory_item, is_single_link_required=True))
         )
-    return sorted(
-        media_directory_entries, key=lambda media_directory_entry: (media_directory_entry[0].casefold(), media_directory_entry[0])
-    )
+    media_directory_entries.sort(key=lambda media_directory_entry: (media_directory_entry[0].casefold(), media_directory_entry[0]))
+    return media_directory_entries
 
 
 def verify_directory_manifest(
@@ -188,10 +189,26 @@ def read_regular_file_stat(media_file_path: Path, *, is_single_link_required: bo
     return media_file_stat
 
 
+def assert_file_destination_available(destination_file_path: Path) -> None:
+    """Distinguish an occupied file from an unsafe destination before an exclusive move.
+
+    Args:
+        destination_file_path: Checked path to be created without replacing an existing entry.
+
+    Raises:
+        ValueError: An existing entry is not an ordinary single-link file.
+        FileExistsError: An ordinary file already occupies the destination.
+    """
+    if destination_file_path.exists():
+        read_regular_file_stat(destination_file_path, is_single_link_required=True)
+        raise FileExistsError(destination_file_path.name)
+
+
 def verify_source_after_read(media_file_path: Path, expected_file_identity: MediaFileIdentity) -> None:
-    # Full ancestry was checked at admission to this read. Detect direct parent redirection
-    # even when the link still resolves to the original file.
     """Detect a redirected parent or changed source after a sequential copy.
+
+    Admission checked the full path. A redirected parent can still point to
+    the original file, so the file identity alone is insufficient.
 
     Args:
         media_file_path: Path to inspect without following links.
@@ -204,37 +221,40 @@ def verify_source_after_read(media_file_path: Path, expected_file_identity: Medi
         raise ValueError("Source changed during read")
 
 
-def verify_open_identity(initial_file_stat: os.stat_result, current_file_stat: os.stat_result) -> None:
+def verify_open_identity(initial_file_identity: MediaFileIdentity, current_file_stat: os.stat_result) -> None:
     """Reject a change in physical identity, size or modification time.
 
     Args:
-        initial_file_stat: Metadata captured before the operation.
-        current_file_stat: Metadata captured after opening or reading.
+        initial_file_identity: File coordinates, size and timestamp observed before opening.
+        current_file_stat: Live handle or path metadata captured after opening or reading.
     """
-    if build_file_identity(initial_file_stat) != build_file_identity(current_file_stat):
+    if initial_file_identity != build_file_identity(current_file_stat):
         raise ValueError("File identity changed during operation")
 
 
-def assert_file_identity(media_file_path: Path, expected_file_identity: MediaFileIdentity) -> None:
+def assert_file_identity(
+    media_file_path: Path, expected_file_identity: MediaFileIdentity, *, identity_mismatch_message: str = _STAGED_FILE_MISMATCH
+) -> None:
     """Require the expected single-link file before a destructive operation.
 
     Args:
         media_file_path: Path to inspect without following links.
         expected_file_identity: Recorded identity to compare with the current entry.
+        identity_mismatch_message: Diagnostic distinguishing an original file from a staging entry.
     """
     observed_file_identity = read_media_file_identity(media_file_path, is_single_link_required=True)
     if observed_file_identity != expected_file_identity:
-        raise ValueError("Staged file identity changed")
+        raise ValueError(identity_mismatch_message)
 
 
-def assert_path_matches(media_file_path: Path, opened_file_stat: os.stat_result) -> None:
+def assert_path_matches(media_file_path: Path, opened_file_identity: MediaFileIdentity) -> None:
     """Verify that the managed path still refers to the opened file.
 
     Args:
         media_file_path: Path to inspect without following links.
-        opened_file_stat: Identity captured from the original handle.
+        opened_file_identity: File identity confirmed against the open handle.
     """
-    verify_open_identity(opened_file_stat, read_regular_file_stat(media_file_path, is_single_link_required=True))
+    verify_open_identity(opened_file_identity, read_regular_file_stat(media_file_path, is_single_link_required=True))
 
 
 def delete_owned_file(media_file_path: Path, expected_file_identity: MediaFileIdentity, *, is_absence_allowed: bool = False) -> None:
@@ -270,8 +290,9 @@ def remove_partial_file(media_file_path: Path, opened_file_stat: os.stat_result)
 
 
 def verify_written_file(media_file_path: Path, opened_file_stat: os.stat_result, expected_file_bytes: int) -> MediaFileIdentity:
-    # Windows finalizes modification time when the last writer closes.
     """Confirm the final size and capture the timestamp after the writer closes.
+
+    Windows finalizes modification time when the last writer closes.
 
     Args:
         media_file_path: Path to inspect without following links.
@@ -285,18 +306,25 @@ def verify_written_file(media_file_path: Path, opened_file_stat: os.stat_result,
     return build_file_identity(media_file_stat)
 
 
-def move_owned_file(source_file_path: Path, destination_file_path: Path, expected_file_identity: MediaFileIdentity) -> None:
+def move_owned_file(
+    source_file_path: Path,
+    destination_file_path: Path,
+    expected_file_identity: MediaFileIdentity,
+    *,
+    source_mismatch_message: str = _STAGED_FILE_MISMATCH,
+) -> None:
     """Recheck ownership on each move attempt and verify the destination.
 
     Args:
         source_file_path: Authorized input to read or move.
         destination_file_path: Destination that must not be overwritten.
         expected_file_identity: Recorded identity to compare with the current entry.
+        source_mismatch_message: Diagnostic for a source replaced before a move attempt.
     """
 
     def move_verified_file() -> None:
         """Move the original file without replacing a destination."""
-        assert_file_identity(source_file_path, expected_file_identity)
+        assert_file_identity(source_file_path, expected_file_identity, identity_mismatch_message=source_mismatch_message)
         rename_without_replacement(source_file_path, destination_file_path)
 
     retry_file_operation(move_verified_file)

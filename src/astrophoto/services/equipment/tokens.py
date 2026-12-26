@@ -11,7 +11,7 @@ from typing import Literal, NamedTuple
 
 from pydantic import MISSING, TypeAdapter
 
-from ...core.constants import DELETE_CONFIRMATION_TTL_SECONDS
+from ...core.constants import DELETE_CONFIRMATION_TTL_NS, TOKEN_SIGNING_KEY_LENGTH_BYTES
 from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError
 from ...database.repositories.equipment.queries import EquipmentPageCursor
@@ -23,6 +23,10 @@ from ...schemas.schema_models import ResourceIdentifierValue
 # Covers a case-folded 128-character name, integer ID, encoding and signature.
 MAX_EQUIPMENT_TOKEN_CHARACTERS = 4096
 
+# Plain IDs continue setup references or setup assets. Only mixed device pages
+# need to distinguish an asset ID from a setup ID with the same value.
+type EquipmentUsageCursor = ResourceIdentifierValue | tuple[Literal["asset"], ResourceIdentifierValue]
+
 
 class EquipmentDeletionScope(NamedTuple):
     """Rebuild from current facts in the write transaction, never from client claims."""
@@ -30,18 +34,16 @@ class EquipmentDeletionScope(NamedTuple):
     deletion_resource_kind: Literal["equipment", "equipment_setups"]
     deletion_resource_id: int
     profile_row_version: int
-    # IDs of owned links in stable order. Member status does not change deletion scope.
+    # Linked device IDs in member order. Status does not change deletion scope.
     setup_member_ids: tuple[int, ...] = ()
 
 
-_EQUIPMENT_PAGE_ADAPTER = TypeAdapter(tuple[str, ResourceIdentifierValue])
-_EQUIPMENT_USAGE_ADAPTER = TypeAdapter(
-    ResourceIdentifierValue | tuple[Literal["asset"], ResourceIdentifierValue]
-)
+_LIST_CURSOR_ADAPTER = TypeAdapter(tuple[str, ResourceIdentifierValue])
+_USAGE_CURSOR_ADAPTER = TypeAdapter(EquipmentUsageCursor)
 
 
 def _build_list_scope(equipment_list_query: EquipmentListQueryInput) -> tuple[str, ...]:
-    """Authenticate the normalized list filters and sorting scope.
+    """Collect normalized list filters and sorting for signing or verification.
 
     Args:
         equipment_list_query: Equipment or setup list filters and sorting.
@@ -51,18 +53,14 @@ def _build_list_scope(equipment_list_query: EquipmentListQueryInput) -> tuple[st
     """
     if isinstance(equipment_list_query, EquipmentListInput):
         list_resource_kind = "equipment"
-        filter_equipment_type = (
-            "" if equipment_list_query.equipment_type_filter is MISSING else equipment_list_query.equipment_type_filter
-        )
+        filter_equipment_type = "" if equipment_list_query.equipment_type_filter is MISSING else equipment_list_query.equipment_type_filter
     else:
         list_resource_kind, filter_equipment_type = "equipment_setups", ""
     return (
         list_resource_kind,
         filter_equipment_type,
         normalize_search_name_key(equipment_list_query.search_query_text),
-        ""
-        if equipment_list_query.exact_profile_name is MISSING
-        else normalize_search_name_key(equipment_list_query.exact_profile_name),
+        "" if equipment_list_query.exact_profile_name is MISSING else normalize_search_name_key(equipment_list_query.exact_profile_name),
         equipment_list_query.profile_status_filter,
         equipment_list_query.sort_field_name,
         equipment_list_query.sort_direction_value,
@@ -70,7 +68,7 @@ def _build_list_scope(equipment_list_query: EquipmentListQueryInput) -> tuple[st
 
 
 def _build_usage_scope(target_resource_identifier: int, usage_page_query: CursorPageInput) -> tuple[int, str]:
-    """Authenticate one usage target and its optional equipment relation.
+    """Collect one usage target and its relation for signing or verification.
 
     Args:
         target_resource_identifier: Device or setup identifier being queried.
@@ -93,20 +91,20 @@ class EquipmentTokenCodec:
 
     runtime_instance_identifier: str
     library_instance_identifier: str
-    _signing_key_bytes: bytes = field(default_factory=lambda: secrets.token_bytes(32), repr=False)
-    monotonic_clock_callback: Callable[[], int] = field(default=monotonic_ns, repr=False)
+    _signing_key_bytes: bytes = field(default_factory=lambda: secrets.token_bytes(TOKEN_SIGNING_KEY_LENGTH_BYTES), repr=False)
+    monotonic_ns_callback: Callable[[], int] = field(default=monotonic_ns, repr=False)
 
     def _build_token_signature(
         self,
         token_purpose_name: str,
-        token_scope_values: tuple,
+        token_scope_values: tuple[object, ...],
         signed_payload_text: str,
     ) -> str:
         """Create an HMAC signature over purpose, binding context, and payload.
 
         Args:
             token_purpose_name: Operation family separating lists, usage, and delete.
-            token_scope_values: Authenticated runtime and query scope values.
+            token_scope_values: Current filters, usage target, or deletion facts.
             signed_payload_text: Encoded public payload covered by the signature.
 
         Returns:
@@ -132,7 +130,7 @@ class EquipmentTokenCodec:
     def _encode_signed_token(
         self,
         token_purpose_name: str,
-        token_scope_values: tuple,
+        token_scope_values: tuple[object, ...],
         signed_payload_text: str,
     ) -> str:
         """Append the authenticated signature to one encoded payload."""
@@ -141,7 +139,7 @@ class EquipmentTokenCodec:
     def _verify_token_payload(
         self,
         token_purpose_name: str,
-        token_scope_values: tuple,
+        token_scope_values: tuple[object, ...],
         signed_token_text: str,
     ) -> str:
         """Check bounded ASCII input and return the authenticated payload.
@@ -167,15 +165,15 @@ class EquipmentTokenCodec:
     def _encode_page_cursor(
         self,
         token_purpose_name: str,
-        token_scope_values: tuple,
-        next_page_key: EquipmentPageCursor | int | tuple[Literal["asset"], int] | None,
+        token_scope_values: tuple[object, ...],
+        next_page_key: EquipmentPageCursor | EquipmentUsageCursor | None,
     ) -> str | None:
         """Encode and sign one non-empty page continuation position.
 
         Args:
             token_purpose_name: Operation family for the page continuation.
             token_scope_values: Query or target scope bound to the cursor.
-            next_page_key: Repository continuation key or None at the end.
+            next_page_key: Last returned position or None when the page has no successor.
 
         Returns:
             A signed cursor token, or None when no continuation exists.
@@ -188,7 +186,7 @@ class EquipmentTokenCodec:
     def _decode_page_cursor[TCursorValue](
         self,
         token_purpose_name: str,
-        token_scope_values: tuple,
+        token_scope_values: tuple[object, ...],
         encoded_cursor_token: str,
         cursor_value_adapter: TypeAdapter[TCursorValue],
     ) -> TCursorValue:
@@ -238,14 +236,14 @@ class EquipmentTokenCodec:
             "list",
             _build_list_scope(equipment_list_query),
             equipment_list_query.after_page_cursor,
-            _EQUIPMENT_PAGE_ADAPTER,
+            _LIST_CURSOR_ADAPTER,
         )
 
     def encode_usage_cursor(
         self,
         target_resource_identifier: int,
         usage_page_query: CursorPageInput,
-        next_page_key: int | tuple[Literal["asset"], int] | None,
+        next_page_key: EquipmentUsageCursor | None,
     ) -> str | None:
         """Encode a usage cursor bound to one target and relation scope."""
         return self._encode_page_cursor(
@@ -258,7 +256,7 @@ class EquipmentTokenCodec:
         self,
         target_resource_identifier: int,
         usage_page_query: CursorPageInput,
-    ) -> int | tuple[Literal["asset"], int] | None:
+    ) -> EquipmentUsageCursor | None:
         """Verify and decode a usage cursor for the exact target and relation.
 
         Args:
@@ -274,7 +272,7 @@ class EquipmentTokenCodec:
             "usage",
             _build_usage_scope(target_resource_identifier, usage_page_query),
             usage_page_query.after_page_cursor,
-            _EQUIPMENT_USAGE_ADAPTER,
+            _USAGE_CURSOR_ADAPTER,
         )
 
     def create_deletion_confirmation(self, equipment_deletion_scope: EquipmentDeletionScope) -> str:
@@ -286,7 +284,7 @@ class EquipmentTokenCodec:
         Returns:
             A signed confirmation token with a monotonic expiry.
         """
-        expiry_monotonic_ns = self.monotonic_clock_callback() + DELETE_CONFIRMATION_TTL_SECONDS * 1_000_000_000
+        expiry_monotonic_ns = self.monotonic_ns_callback() + DELETE_CONFIRMATION_TTL_NS
         return self._encode_signed_token("delete", equipment_deletion_scope, str(expiry_monotonic_ns))
 
     def verify_deletion_confirmation(
@@ -308,7 +306,7 @@ class EquipmentTokenCodec:
                     deletion_confirmation_token,
                 )
             )
-            if expiry_monotonic_ns <= self.monotonic_clock_callback():
+            if expiry_monotonic_ns <= self.monotonic_ns_callback():
                 raise ValueError("Expired confirmation")
         except ValueError:
             raise AstroPhotoError(

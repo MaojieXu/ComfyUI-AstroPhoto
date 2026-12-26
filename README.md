@@ -18,13 +18,15 @@ AstroPhoto 是面向天文摄影的本地 ComfyUI 工作台。在侧栏管理素
 
 仓库包含构建好的 `js/`。直接克隆后只需在 ComfyUI 的 Python 环境安装[运行依赖](requirements.txt)。修改前端源码时才需要 Node.js 与 pnpm，见[开发指南](docs/development.md#发行与安装)。
 
-以下 Windows PowerShell 命令适用于已安装 uv、使用 `.venv` 的 ComfyUI。先将包含 `src/astrophoto/` 和 `src/frontend/` 的项目工作树放入 `custom_nodes/ComfyUI_AstroPhoto/`，再在包含 `main.py` 的宿主目录执行。
+以下 Windows PowerShell 命令适用于已安装 uv、使用 `.venv` 的 ComfyUI。将仓库放在宿主的 `custom_nodes/` 下，进入包含 `requirements.txt` 的扩展根目录执行。
 
 ```powershell
-uv pip install --python .venv -r custom_nodes/ComfyUI_AstroPhoto/requirements.txt
+uv pip install --python ..\..\.venv\Scripts\python.exe -r requirements.txt
 ```
 
-如果 ComfyUI 使用其他 Python 环境，将 `.venv` 替换为该环境的 Python 可执行文件路径。
+如果 ComfyUI 使用其他 Python 环境，将 `--python` 后的路径替换为该环境的 Python 可执行文件路径。
+
+参与开发时，Windows 本地运行和测试共用 ComfyUI 的 uv 环境。按[环境初始化](docs/development.md#环境初始化)补齐开发工具，扩展目录无需创建虚拟环境。
 
 ## 快速开始
 
@@ -41,6 +43,7 @@ AstroPhoto 默认将数据库、配置和缓存保存在运行 ComfyUI 的用户
 - [节点开发指南](docs/modules/software.md)与[当前宿主接入范围](docs/architecture.md#开发宿主边界)
 - [MCP 接入指南](docs/modules/mcp.md)
 - [开发与验证指南](docs/development.md)涵盖开发环境、前端构建和测试。开发基准用于复现环境，不限定用户必须安装的宿主版本。
+- [本地测试入口](docs/testing/execution.md#本地分级入口)支持快速验证、模块选择和双进程回归。加 `--plan` 可只预览范围。性能、压力和实机测试单独运行。
 - [完整文档索引](docs/README.md)
 
 ## 许可证

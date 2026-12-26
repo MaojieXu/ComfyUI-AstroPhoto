@@ -21,7 +21,7 @@ async def open_isolated_runtime(
     monkeypatch_fixture_object,
     host_event_sender,
     *,
-    is_isolated_runtime=False,
+    should_enable_probe_extension=False,
 ):
     """Open real HTTP, Streamable HTTP MCP and isolated PostgreSQL for host tests.
 
@@ -29,7 +29,7 @@ async def open_isolated_runtime(
         library_root_path: Temporary data home owned by the isolated host test.
         monkeypatch_fixture_object: Monkeypatch fixture installing host module doubles.
         host_event_sender: Callback receiving host events emitted by the extension.
-        is_isolated_runtime: Whether to load the probe extension and listener configuration.
+        should_enable_probe_extension: Whether to load the probe service, HTTP routes and MCP catalog.
 
     Yields:
         The HTTP test client, MCP protocol client, and validated protocol headers.
@@ -56,7 +56,7 @@ async def open_isolated_runtime(
     monkeypatch_fixture_object.setenv("ASTROPHOTO_DATA_HOME", str(library_root_path))
     mcp_listener_port = find_available_loopback_port()
     monkeypatch_fixture_object.setenv("ASTROPHOTO_MCP_PORT", str(mcp_listener_port))
-    if is_isolated_runtime:
+    if should_enable_probe_extension:
         from tests.support.probe_adapters import build_probe_http_routes, build_probe_operation_catalog
 
         running_application_instance = load_host_extension(

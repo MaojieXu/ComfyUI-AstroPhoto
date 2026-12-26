@@ -1,6 +1,5 @@
 """Convert trusted event names and selected diagnostic facts into JSONL."""
 
-import math
 import re
 import sys
 from collections.abc import Iterator
@@ -142,9 +141,10 @@ def _select_safe_attributes(log_event_fields: dict[str, object], application_run
         log_field_value = combined_log_fields.get(log_field_name)
         if type(log_field_value) is int and 0 < log_field_value <= _MAX_JSON_SAFE_INTEGER:
             public_log_attributes[log_field_name] = log_field_value
-    for log_field_name in _DIAGNOSTIC_METRIC_FIELDS:
-        log_field_value = combined_log_fields.get(log_field_name)
-        if type(log_field_value) in (int, float) and 0 <= log_field_value <= _MAX_JSON_SAFE_INTEGER and math.isfinite(log_field_value):
-            public_log_attributes[log_field_name] = log_field_value
+    for metric_field_name in _DIAGNOSTIC_METRIC_FIELDS:
+        log_metric_value = combined_log_fields.get(metric_field_name)
+        # The closed interval also excludes NaN and both infinities.
+        if type(log_metric_value) in (int, float) and 0 <= log_metric_value <= _MAX_JSON_SAFE_INTEGER:
+            public_log_attributes[metric_field_name] = log_metric_value
 
     return public_log_attributes

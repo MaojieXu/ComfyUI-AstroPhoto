@@ -3,7 +3,6 @@
 import json
 import os
 import shutil
-import stat
 import tempfile
 import time
 from collections.abc import Callable, Mapping
@@ -12,6 +11,7 @@ from typing import BinaryIO, Final
 
 from ..json_codec import decode_json_object
 from . import local_filesystem_driver
+from .paths import ensure_non_link_entry
 
 FILE_RETRY_DELAYS_SECONDS: Final = (0.05, 0.1, 0.2, 0.4)
 rename_without_replacement = local_filesystem_driver.rename_without_replacement
@@ -51,9 +51,7 @@ def remove_directory_tree_without_links(directory_tree_root: Path) -> None:
     for walked_directory_path, child_directory_names, child_file_names in os.walk(directory_tree_root, onerror=raise_directory_scan_error):
         for storage_entry_name in (*child_directory_names, *child_file_names):
             storage_entry_path = Path(walked_directory_path) / storage_entry_name
-            storage_entry_stat = storage_entry_path.lstat()
-            if stat.S_ISLNK(storage_entry_stat.st_mode) or local_filesystem_driver.is_reparse_point(storage_entry_stat):
-                raise ValueError("Links and reparse points are unsupported")
+            ensure_non_link_entry(storage_entry_path.lstat())
     shutil.rmtree(directory_tree_root)
 
 

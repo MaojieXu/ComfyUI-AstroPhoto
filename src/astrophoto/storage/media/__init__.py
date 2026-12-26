@@ -4,13 +4,13 @@ from .deletions import StagedAssetRemovalRecord, StagedFileDeletionRecord
 from .identity import MediaDirectoryIdentity, MediaFileIdentity, MediaManifestSnapshot
 from .paths import ManagedMediaPaths
 from .publication import PublishedAssetDirectoryRecord, PublishedMediaFile, StagedAssetDirectoryRecord
-from .reading import CopiedOutFile
+from .reading import ExportedMediaFile
 from .staging import StagedMediaFile
 from .uploads import BoundedUploadWriter, UploadedMediaFile
 
 __all__ = [
     "StagedAssetDirectoryRecord",
-    "CopiedOutFile",
+    "ExportedMediaFile",
     "MediaDirectoryIdentity",
     "MediaFileIdentity",
     "MediaManifestSnapshot",

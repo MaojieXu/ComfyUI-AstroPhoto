@@ -157,12 +157,12 @@ def test_device_crud_and_usage(tmp_path):
 
 
 @pytest.mark.parametrize("resource_collection_path", ["/equipment", "/equipment-setups"])
-def test_storage_identity_and_input_boundary(tmp_path, resource_collection_path):
+def test_storage_identity_and_input_boundary(equipment_query_root, resource_collection_path):
     """Validate storage identity headers and public query/path input boundaries."""
 
     async def verify_storage_identity_and_inputs():
         """Exercise unauthorized, mismatched, and invalid equipment requests."""
-        async with open_http_test_application(tmp_path) as (
+        async with open_http_test_application(equipment_query_root) as (
             http_test_client,
             authorized_request_headers,
         ):
@@ -314,13 +314,13 @@ def test_storage_identity_and_input_boundary(tmp_path, resource_collection_path)
         ("equipment", "equipment_setups"),
     ],
 )
-def test_capabilities_follow_installed_groups(tmp_path, installed_capability_groups):
+def test_capabilities_follow_installed_groups(equipment_query_root, installed_capability_groups):
     """Advertise and register capabilities only for installed route groups."""
 
     async def verify_capability_group_visibility():
         """Compare advertised capabilities with reachable equipment paths."""
         async with open_http_test_application(
-            tmp_path,
+            equipment_query_root,
             installed_capability_groups,
         ) as (http_test_client, authorized_request_headers):
             application_status_payload = await send_http_test_request(

@@ -46,7 +46,7 @@ class ProfiledDescriptorAdapter:
             benchmark_profiler_instance: Profiler recording descriptor access spans.
             descriptive_name_text: Stable span name recorded for descriptor access.
         """
-        self._descriptor_original_callable = declared_init_original
+        self._original_data_descriptor = declared_init_original
         self._active_profile_recorder = benchmark_profiler_instance
         self._attribute_descriptor_name = descriptive_name_text
 
@@ -62,7 +62,7 @@ class ProfiledDescriptorAdapter:
         with self._active_profile_recorder.record_profile_span(
             self._attribute_descriptor_name, declared_span_category="media"
         ):
-            return self._descriptor_original_callable.__get__(declared_instance_record, resource_owner_record)
+            return self._original_data_descriptor.__get__(declared_instance_record, resource_owner_record)
 
     def __set__(self, declared_instance_record: Any, recorded_measurement_value: Any) -> None:
         """Assign through the original descriptor and its optional setter.
@@ -71,7 +71,7 @@ class ProfiledDescriptorAdapter:
             declared_instance_record: Instance receiving the attribute assignment.
             recorded_measurement_value: Value assigned to the descriptor attribute.
         """
-        attribute_setter_callable = getattr(self._descriptor_original_callable, "__set__", None)
+        attribute_setter_callable = getattr(self._original_data_descriptor, "__set__", None)
         if attribute_setter_callable is None:
             raise AttributeError(f"Attribute {self._attribute_descriptor_name} is read-only")
         attribute_setter_callable(declared_instance_record, recorded_measurement_value)
@@ -82,7 +82,7 @@ class ProfiledDescriptorAdapter:
         Args:
             declared_instance_record: Instance receiving the attribute deletion.
         """
-        attribute_deleter_callable = getattr(self._descriptor_original_callable, "__delete__", None)
+        attribute_deleter_callable = getattr(self._original_data_descriptor, "__delete__", None)
         if attribute_deleter_callable is None:
             raise AttributeError(f"Attribute {self._attribute_descriptor_name} cannot be deleted")
         attribute_deleter_callable(declared_instance_record)
@@ -134,19 +134,27 @@ class RawPyImageAdapter:
         return getattr(self._raw_py_handle, descriptive_name_text)
 
 
-def measure_file_byte_count(recorded_measurement_value: Any, recorded_profile_span: Any) -> None:
+def measure_file_byte_count(
+    recorded_measurement_value: publication.PublishedMediaFile
+    | staging.StagedMediaFile
+    | reading.ExportedMediaFile
+    | measurement_uploads_module.UploadedMediaFile,
+    recorded_profile_span: Any,
+) -> None:
     """Record the observed file byte count on one finished span.
 
     Args:
-        recorded_measurement_value: Published or uploaded file result whose byte count is reported.
+        recorded_measurement_value: Staged, published, exported or uploaded file whose byte count is reported.
         recorded_profile_span: Span receiving the logical byte count attribute.
     """
     if isinstance(recorded_measurement_value, publication.PublishedMediaFile):
-        observed_file_bytes = recorded_measurement_value.published_size_bytes
+        observed_file_bytes = recorded_measurement_value.published_file_identity.media_size_bytes
+    elif isinstance(recorded_measurement_value, staging.StagedMediaFile):
+        observed_file_bytes = recorded_measurement_value.staged_file_identity.media_size_bytes
     elif isinstance(recorded_measurement_value, measurement_uploads_module.UploadedMediaFile):
-        observed_file_bytes = recorded_measurement_value.uploaded_size_bytes
+        observed_file_bytes = recorded_measurement_value.uploaded_file_identity.media_size_bytes
     else:
-        observed_file_bytes = recorded_measurement_value.media_size_bytes
+        observed_file_bytes = recorded_measurement_value.exported_file_identity.media_size_bytes
     if isinstance(observed_file_bytes, int):
         recorded_profile_span.span_attribute_mapping["logical_bytes"] = observed_file_bytes
 
@@ -210,7 +218,7 @@ def collect_storage_file_operations(benchmark_profiler_instance: Any, file_opera
         patch_callable_category="file",
         patch_callable_static_attributes={"stage": "final"},
     )
-    for descriptive_name_text, file_operation_callback, workflow_stage_name, file_operations_after in (
+    for descriptive_name_text, file_operation_callback, workflow_stage_name, file_result_callback in (
         ("write_stage", staging.write_staged_file, "staging", measure_file_byte_count),
         ("write_image_payload", staging.write_image_payload, "staging", measure_file_byte_count),
         ("stage_copy", staging.stage_source_copy, "staging", measure_file_byte_count),
@@ -222,7 +230,7 @@ def collect_storage_file_operations(benchmark_profiler_instance: Any, file_opera
             f"file.{descriptive_name_text}",
             patch_callable_category="file",
             patch_callable_static_attributes={"stage": workflow_stage_name},
-            patch_callable_after_callback=file_operations_after,
+            patch_callable_after_callback=file_result_callback,
         )
     benchmark_profiler_instance.install_attribute_patch(
         file_operations_stack,
@@ -233,7 +241,7 @@ def collect_storage_file_operations(benchmark_profiler_instance: Any, file_opera
         patch_attribute_static_attributes={"stage": "staging", "operation": "write"},
         patch_attribute_attributes_callback=lambda parsed_argument_values, file_operations_kwargs: {"logical_bytes": len(parsed_argument_values[1]) if len(parsed_argument_values) > 1 else None},
     )
-    for descriptive_name_text, file_operation_callback, workflow_stage_name, file_operations_after, file_operations_contextmanager in (
+    for descriptive_name_text, file_operation_callback, workflow_stage_name, file_result_callback, is_file_context_manager in (
         ("source_fingerprint", reading.read_source_fingerprint, "source", None, False),
         ("open_source", reading.open_verified_source, "source", None, True),
         ("inspect", reading.read_managed_file_identity, None, None, False),
@@ -247,9 +255,9 @@ def collect_storage_file_operations(benchmark_profiler_instance: Any, file_opera
             file_operation_callback,
             f"file.{descriptive_name_text}",
             patch_callable_category="file",
-            is_patch_callable_contextmanager=file_operations_contextmanager,
+            is_patch_callable_contextmanager=is_file_context_manager,
             patch_callable_static_attributes={"stage": workflow_stage_name} if workflow_stage_name else None,
-            patch_callable_after_callback=file_operations_after,
+            patch_callable_after_callback=file_result_callback,
         )
     benchmark_profiler_instance.install_callable_patch(
         file_operations_stack,
@@ -258,9 +266,8 @@ def collect_storage_file_operations(benchmark_profiler_instance: Any, file_opera
         patch_callable_category="file",
         patch_callable_static_attributes={"stage": "source"},
     )
-    for descriptive_name_text, file_operation_callback, workflow_stage_name, file_operations_after in (
+    for descriptive_name_text, file_operation_callback, workflow_stage_name, file_result_callback in (
         ("create_asset_stage", publication.create_asset_stage, "staging", None),
-        ("add_staged_file", publication.add_staged_file, "final", None),
         ("publish_asset_stage", publication.publish_asset_stage, "final", None),
         ("publish", publication.publish_staged_file, "final", measure_file_byte_count),
         ("discard_asset_stage", publication.remove_asset_stage, "cleanup", None),
@@ -271,7 +278,7 @@ def collect_storage_file_operations(benchmark_profiler_instance: Any, file_opera
             f"file.{descriptive_name_text}",
             patch_callable_category="file",
             patch_callable_static_attributes={"stage": workflow_stage_name},
-            patch_callable_after_callback=file_operations_after,
+            patch_callable_after_callback=file_result_callback,
         )
     for descriptive_name_text, file_operation_callback, workflow_stage_name in (
         ("stage_asset_removal", measurement_storage_deletions.stage_asset_removal, "cleanup"),
@@ -353,8 +360,8 @@ def collect_decoder_boundaries(benchmark_profiler_instance: Any, decoder_boundar
     benchmark_profiler_instance.install_attribute_patch(decoder_boundaries_stack, tifffile.TiffPage, "asarray", "media.tifffile_asarray", patch_attribute_category="media")
     decoder_boundaries_open_raw = benchmark_profiler_instance.wrap_callable_function(rawpy.imread, "media.rawpy_open", declared_wrap_category="media")
     decoder_boundaries_stack.enter_context(patch.object(rawpy, "imread", lambda *parsed_argument_values, **decoder_boundaries_kwargs: RawPyImageAdapter(decoder_boundaries_open_raw(*parsed_argument_values, **decoder_boundaries_kwargs), benchmark_profiler_instance)))
-    for destination_target_path in (measurement_astropy_fits.PrimaryHDU, measurement_astropy_fits.ImageHDU):
-        decoder_boundaries_stack.enter_context(patch.object(destination_target_path, "data", ProfiledDescriptorAdapter(destination_target_path.data, benchmark_profiler_instance, "media.astropy_hdu_data")))
+    for fits_hdu_class in (measurement_astropy_fits.PrimaryHDU, measurement_astropy_fits.ImageHDU):
+        decoder_boundaries_stack.enter_context(patch.object(fits_hdu_class, "data", ProfiledDescriptorAdapter(fits_hdu_class.data, benchmark_profiler_instance, "media.astropy_hdu_data")))
     try:
         import imagecodecs
     except ImportError:
@@ -403,11 +410,11 @@ def collect_media_workflow_probes(benchmark_profiler_instance: Any, media_workfl
         measurement_import_preview.build_import_preview,
         "workflow.import.preview",
         patch_callable_category="workflow",
-        patch_callable_after_callback=lambda recorded_measurement_value, recorded_profile_span: recorded_profile_span.span_attribute_mapping.update(
+        patch_callable_after_callback=lambda import_preview_plan, recorded_profile_span: recorded_profile_span.span_attribute_mapping.update(
             {
-                "allowed": getattr(recorded_measurement_value, "allowed", None),
-                "items": getattr(recorded_measurement_value, "total", None),
-                "planned_assets": getattr(recorded_measurement_value, "planned_asset_count", None),
+                "allowed": getattr(import_preview_plan, "is_import_allowed", None),
+                "items": getattr(import_preview_plan, "total_item_count", None),
+                "planned_assets": getattr(import_preview_plan, "planned_asset_count", None),
             }
         ),
     )
@@ -528,20 +535,20 @@ def install_astrophoto_instrumentation(
     benchmark_profiler_instance: Any,
     instrument_astrophoto_stack: ExitStack,
     *,
-    is_instrument_astrophoto_include_services: bool,
+    should_instrument_services: bool,
 ) -> None:
     """Install all AstroPhoto instrumentation targets for one profiler.
 
     Args:
         benchmark_profiler_instance: Profiler receiving spans and trace events.
         instrument_astrophoto_stack: Exit stack owning reversible patch contexts.
-        is_instrument_astrophoto_include_services: Whether service methods are also instrumented.
+        should_instrument_services: Whether service methods are also instrumented.
     """
     collect_identity_file_operations(benchmark_profiler_instance, instrument_astrophoto_stack)
     collect_storage_file_operations(benchmark_profiler_instance, instrument_astrophoto_stack)
     collect_media_workflow_probes(benchmark_profiler_instance, instrument_astrophoto_stack)
     collect_entrypoint_probes(benchmark_profiler_instance, instrument_astrophoto_stack)
-    if is_instrument_astrophoto_include_services:
+    if should_instrument_services:
         for instrument_astrophoto_class in (
             EquipmentProfileService,
             EquipmentSetupService,

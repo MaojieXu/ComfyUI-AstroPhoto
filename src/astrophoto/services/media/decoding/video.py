@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import BinaryIO
 
@@ -17,7 +17,6 @@ from .models import (
     create_blocked_probe,
 )
 from .ser import (
-    SER_HEADER_FORMAT,
     SerFrameLayout,
     read_ser_header_layout,
     stream_ser_frame_views,
@@ -25,29 +24,29 @@ from .ser import (
 )
 
 
-def _open_video_stream(media_stream_handle: BinaryIO, media_format_name: str):
+def _open_video_container(media_stream_handle: BinaryIO, source_container_format: str) -> av.container.InputContainer:
     """Open one video container from an already verified binary stream."""
     return av.open(
         media_stream_handle,
-        format="avi" if media_format_name == "avi" else "mov",
+        format="avi" if source_container_format == "avi" else "mov",
         options={"protocol_whitelist": "file", "enable_drefs": "0"},
     )
 
 
-def _select_video_track(media_container_reader):
+def _select_video_track(media_container_reader: av.container.InputContainer) -> av.VideoStream:
     """Select the sole non-cover video track or reject ambiguous input.
 
     Args:
         media_container_reader: Open video container to inspect.
     """
-    video_track_streams = [
-        decoded_video_track
-        for decoded_video_track in media_container_reader.streams.video
-        if not av.stream.Disposition.attached_pic & decoded_video_track.disposition
+    candidate_video_tracks = [
+        container_video_track
+        for container_video_track in media_container_reader.streams.video
+        if not av.stream.Disposition.attached_pic & container_video_track.disposition
     ]
-    if len(video_track_streams) != 1:
+    if len(candidate_video_tracks) != 1:
         raise MediaDecodeError("video_track_and_codec_not_verified")
-    return video_track_streams[0]
+    return candidate_video_tracks[0]
 
 
 def _inspect_video_layout(
@@ -58,25 +57,25 @@ def _inspect_video_layout(
 
     Args:
         decoded_video_frame: Decoded video frame whose format is verified.
-        ser_frame_count: Expected frame count reported by the container.
+        ser_frame_count: Container frame count for estimation, or zero during streaming.
 
     Returns:
         Standardized frame layout for conversion and output sizing.
     """
-    media_format_name = decoded_video_frame.format
-    video_format_parts = media_format_name.components
+    source_pixel_format = decoded_video_frame.format
+    pixel_format_components = source_pixel_format.components
     if (
-        not video_format_parts
-        or any(video_format_component.is_alpha for video_format_component in video_format_parts)
+        not pixel_format_components
+        or any(pixel_format_component.is_alpha for pixel_format_component in pixel_format_components)
         or decoded_video_frame.is_corrupt
     ):
         raise MediaDecodeError("pixel_mode_not_supported")
-    sample_bit_depth = max(video_format_component.bits for video_format_component in video_format_parts)
-    if media_format_name.name.startswith("gray") and sample_bit_depth in (8, 16):
+    sample_bit_depth = max(pixel_format_component.bits for pixel_format_component in pixel_format_components)
+    if source_pixel_format.name.startswith("gray") and sample_bit_depth in (8, 16):
         image_channel_count = 1
     elif (
-        media_format_name.name.startswith(("rgb", "bgr", "gbrp", "yuv", "nv12", "nv21", "p010", "p016"))
-        and len(video_format_parts) == 3
+        source_pixel_format.name.startswith(("rgb", "bgr", "gbrp", "yuv", "nv12", "nv21", "p010", "p016"))
+        and len(pixel_format_components) == 3
         and 8 <= sample_bit_depth <= 16
     ):
         image_channel_count = 3
@@ -99,7 +98,7 @@ def _build_video_facts(
     """Summarize the standardized SER stream produced from a video source."""
     return MediaProbeFactsRecord(
         "ser",
-        SER_HEADER_FORMAT.size + ser_frame_count * (ser_frame_layout.frame_stride_bytes + 8 * has_timestamp_trailer),
+        ser_frame_layout.calculate_stream_size_bytes(ser_frame_count, has_timestamp_trailer),
         ser_frame_layout.frame_width_pixels,
         ser_frame_layout.frame_height_pixels,
         ser_frame_layout.frame_channel_count,
@@ -120,7 +119,7 @@ def probe_video_input(
     file_size_bytes: int,
     probe_warning_codes: tuple[str, ...],
 ) -> MediaProbeResult:
-    """Probe a video or SER file and verify its first decodable frame.
+    """Check a SER header and payload size or decode the first container frame.
 
     Args:
         source_file_path: Source video path to inspect.
@@ -139,14 +138,14 @@ def probe_video_input(
                     file_size_bytes,
                 )
             else:
-                with _open_video_stream(
+                with _open_video_container(
                     source_stream_handle,
                     media_format_name,
                 ) as media_container_reader:
                     selected_video_track = _select_video_track(media_container_reader)
-                    first_preview_frame = next(media_container_reader.decode(selected_video_track))
+                    first_decoded_frame = next(media_container_reader.decode(selected_video_track))
                     ser_frame_layout = _inspect_video_layout(
-                        first_preview_frame,
+                        first_decoded_frame,
                         selected_video_track.frames,
                     )
     except MediaDecodeError as video_decode_failure:
@@ -172,7 +171,7 @@ def probe_video_input(
         ser_frame_layout.sample_bit_depth,
         "unknown",
         media_probe_facts.media_format_properties,
-        ser_frame_layout.output_size_bytes if ser_frame_layout.ser_frame_count else None,
+        media_probe_facts.media_file_size_bytes if ser_frame_layout.ser_frame_count else None,
         probe_warning_codes,
         (),
         media_probe_facts,
@@ -180,15 +179,15 @@ def probe_video_input(
 
 
 def _decode_video_frames(
-    media_container_reader,
-    selected_video_track,
+    media_container_reader: av.container.InputContainer,
+    selected_video_track: av.VideoStream,
     ser_frame_layout: SerFrameLayout,
     operation_control_callback: Callable[[], None],
-):
+) -> Iterator[memoryview]:
     """Decode video frames into contiguous target-format byte views.
 
     Args:
-        media_container_reader: Open decoded video container.
+        media_container_reader: Open source container owned by the converter.
         selected_video_track: Sole admitted video track.
         ser_frame_layout: Required output frame layout.
         operation_control_callback: Cancellation and stop callback between frames.
@@ -202,8 +201,8 @@ def _decode_video_frames(
         operation_control_callback()
         if _inspect_video_layout(decoded_video_frame, 0) != ser_frame_layout:
             raise MediaDecodeError("video_frame_changed")
-        source_pixel_array = numpy.ascontiguousarray(decoded_video_frame.to_ndarray(format=pixel_export_format))
-        yield memoryview(source_pixel_array).cast("B")
+        standardized_pixel_array = numpy.ascontiguousarray(decoded_video_frame.to_ndarray(format=pixel_export_format))
+        yield memoryview(standardized_pixel_array).cast("B")
 
 
 def convert_to_ser(
@@ -248,7 +247,7 @@ def convert_to_ser(
             media_probe_facts.sample_bit_depth,
             0,
         )
-        with _open_video_stream(
+        with _open_video_container(
             source_stream_handle,
             media_probe_result.source_file_format,
         ) as media_container_reader:

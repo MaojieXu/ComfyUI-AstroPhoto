@@ -10,7 +10,7 @@ from comfy_api.latest import io
 from ...app import AstroPhotoApplication
 from ...nodes import NodeInputPort, NodeParameterDescriptor, NodeRegistrationRecord
 from ...services import LibraryServiceRegistry
-from ...services.nodes.execution import run_node_operation
+from ...services.nodes.execution import ALL_BATCH_FRAMES, run_node_operation
 from ...services.nodes.resources import run_resource_operation
 from .identifiers import convert_execution_to_cache_node_identifier
 from .views import RESOURCE_CONTROL_KINDS, build_execution_receipt, build_view_schema
@@ -31,11 +31,9 @@ def _build_parameter_widget(declared_node_parameter: NodeParameterDescriptor[Any
         "default": declared_node_parameter.default_parameter_value,
         "socketless": True,
     }
-    if declared_node_parameter.parameter_summary_text or declared_node_parameter.parameter_description_text:
-        parameter_widget_options["tooltip"] = (
-            declared_node_parameter.parameter_summary_text
-            or declared_node_parameter.parameter_description_text
-        ).english_text_value
+    parameter_tooltip_text = declared_node_parameter.parameter_summary_text or declared_node_parameter.parameter_description_text
+    if parameter_tooltip_text:
+        parameter_widget_options["tooltip"] = parameter_tooltip_text.english_text_value
     if parameter_control_kind in ("rect", "points", "regions"):
         parameter_widget_options["default"] = json.dumps(
             declared_node_parameter.default_parameter_value,
@@ -124,27 +122,15 @@ def build_host_node_adapter(
     component_layout_schema = build_view_schema(node_registration_entry)
     is_resource_node = declared_node_definition.resource_action_kind is not None
     is_native_image_node = (
-        declared_node_definition.resource_action_kind == "matrix"
-        or declared_node_definition.image_backend_callback is not None
+        declared_node_definition.resource_action_kind == "matrix" or declared_node_definition.image_backend_callback is not None
     )
 
-    # ComfyUI skips native widget checks for every argument accepted by **kwargs.
-    def is_software_execution_available(node_class_type: type[io.ComfyNode], astrophoto_canvas_id: int = 0) -> bool | str:
-        """Check whether software is enabled for one native node execution.
-
-        Args:
-            node_class_type: Native ComfyUI node class performing the validation.
-            astrophoto_canvas_id: Canvas identifier supplied by the host widget.
-
-        Returns:
-            True when enabled, or a user-facing disabled reason.
-        """
-        return (
-            bound_application_instance.software_registry_service.is_software_enabled(
-                node_registration_entry.software_bundle_definition
-            )
-            or f"Software disabled or unavailable: {node_registration_entry.software_bundle_definition.registered_software_identifier}. Check Settings > Software."
-        )
+    def get_software_block_reason() -> str | None:
+        """Recheck mutable software settings and executable identity on every call."""
+        registered_software_bundle = node_registration_entry.software_bundle_definition
+        if bound_application_instance.software_registry_service.is_software_enabled(registered_software_bundle):
+            return None
+        return f"Software disabled or unavailable: {registered_software_bundle.registered_software_identifier}. Check Settings > Software."
 
     class DeclaredHostNode(io.ComfyNode):
         """Native ComfyUI node adapter for one AstroPhoto declaration."""
@@ -187,7 +173,9 @@ def build_host_node_adapter(
                 ]
             )
             if node_registration_entry.is_batch_variant:
-                schema_input_descriptors.append(io.Int.Input("astrophoto_frame", default=-1, min=-1, optional=True, socketless=True))
+                schema_input_descriptors.append(
+                    io.Int.Input("astrophoto_frame", default=ALL_BATCH_FRAMES, min=ALL_BATCH_FRAMES, optional=True, socketless=True)
+                )
             if not is_resource_node:
                 schema_input_descriptors.append(io.Boolean.Input("astrophoto_readonly", default=False, optional=True, socketless=True))
             return io.Schema(
@@ -225,6 +213,7 @@ def build_host_node_adapter(
                 ],
             )
 
+        # ComfyUI skips native widget checks for every argument accepted by **kwargs.
         @classmethod
         def validate_inputs(cls, astrophoto_canvas_id: int = 0) -> bool | str:
             """Check whether the registered software is enabled for this node.
@@ -235,7 +224,7 @@ def build_host_node_adapter(
             Returns:
                 True when enabled, or a user-facing disabled reason.
             """
-            return is_software_execution_available(cls, astrophoto_canvas_id)
+            return get_software_block_reason() or True
 
         @classmethod
         def fingerprint_inputs(cls, **node_input_values: Any) -> int | str | None:
@@ -283,7 +272,7 @@ def build_host_node_adapter(
             if node_input_values.get("astrophoto_readonly"):
                 cache_input_parameters += ("readonly",)
             if node_input_values.get("astrophoto_preview") and node_registration_entry.is_batch_variant:
-                cache_input_parameters += (node_input_values.get("astrophoto_frame", -1),)
+                cache_input_parameters += (node_input_values.get("astrophoto_frame", ALL_BATCH_FRAMES),)
             execution_node_identifier = cls.hidden.unique_id
             cache_node_identifier = convert_execution_to_cache_node_identifier(execution_node_identifier)
             return bound_application_instance.canvas_result_cache.node_result_store.calculate_input_fingerprint(
@@ -306,12 +295,8 @@ def build_host_node_adapter(
             """
             from comfy.model_management import throw_exception_if_processing_interrupted
 
-            if not bound_application_instance.software_registry_service.is_software_enabled(
-                node_registration_entry.software_bundle_definition
-            ):
-                raise RuntimeError(
-                    f"Software disabled or unavailable: {node_registration_entry.software_bundle_definition.registered_software_identifier}. Check Settings > Software."
-                )
+            if software_block_reason := get_software_block_reason():
+                raise RuntimeError(software_block_reason)
             execution_node_identifier = cls.hidden.unique_id
             cache_node_identifier = convert_execution_to_cache_node_identifier(execution_node_identifier)
             target_canvas_identifier = node_input_values["astrophoto_canvas_id"]

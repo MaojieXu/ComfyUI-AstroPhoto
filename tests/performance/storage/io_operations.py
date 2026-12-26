@@ -178,7 +178,7 @@ def run_io_operation_benchmark(
                         benchmark_measurement_trial: Trial context providing the optional profiler.
 
                     Returns:
-                        The target or source path produced by the selected I/O operation.
+                        The target path, unused by the read-only variant's validator.
                     """
                     measurement_span_profiler = benchmark_measurement_trial.benchmark_profiler_engine
                     if io_variant_label.startswith("write-"):
@@ -192,7 +192,7 @@ def run_io_operation_benchmark(
                             )
                         return target_payload_path
                     if io_variant_label == "read-warm":
-                        read_file_digest = hashlib.sha256()
+                        read_digest_builder = hashlib.sha256()
                         read_start_seconds = time.perf_counter()
                         read_total_bytes = 0
                         with source_payload_path.open("rb") as source_file_stream:
@@ -203,12 +203,12 @@ def run_io_operation_benchmark(
                             ):
                                 while streamed_payload_chunk := source_file_stream.read(STREAM_CHUNK_BYTES):
                                     read_total_bytes += len(streamed_payload_chunk)
-                                    read_file_digest.update(streamed_payload_chunk)
+                                    read_digest_builder.update(streamed_payload_chunk)
                         measured_phase_metrics["read_ms"] = (time.perf_counter() - read_start_seconds) * 1000
                         measured_phase_metrics["read_bytes"] = read_total_bytes
-                        measured_phase_metrics["observed_sha256"] = read_file_digest.hexdigest()
+                        measured_phase_metrics["observed_sha256"] = read_digest_builder.hexdigest()
                         return target_payload_path
-                    copied_file_digest = hashlib.sha256()
+                    copy_digest_builder = hashlib.sha256()
                     measured_phase_metrics["read_bytes"] = 0
                     measured_phase_metrics["write_bytes"] = 0
                     with (
@@ -223,7 +223,7 @@ def run_io_operation_benchmark(
                         ):
                             while streamed_payload_chunk := source_copy_stream.read(STREAM_CHUNK_BYTES):
                                 measured_phase_metrics["read_bytes"] += len(streamed_payload_chunk)
-                                copied_file_digest.update(streamed_payload_chunk)
+                                copy_digest_builder.update(streamed_payload_chunk)
                                 chunk_write_start_seconds = time.perf_counter()
                                 with _measure_io_span(
                                     measurement_span_profiler,
@@ -244,7 +244,7 @@ def run_io_operation_benchmark(
                         with _measure_io_span(measurement_span_profiler, "io.fsync"):
                             os.fsync(target_copy_stream.fileno())
                         measured_phase_metrics["fsync_ms"] = (time.perf_counter() - copy_fsync_start_seconds) * 1000
-                    measured_phase_metrics["observed_sha256"] = copied_file_digest.hexdigest()
+                    measured_phase_metrics["observed_sha256"] = copy_digest_builder.hexdigest()
                     return target_payload_path
 
                 def validate_io_round(
@@ -256,7 +256,7 @@ def run_io_operation_benchmark(
                     """Check the output size, digest and read counter for one I/O round.
 
                     Args:
-                        output_payload_path: File path written or read by the timed operation.
+                        output_payload_path: Target path inspected for write and copy operations.
                         io_variant_label: Variant selector identifying which checks apply.
                         measured_phase_metrics: Measured phase metrics and digest values for the round.
                     """

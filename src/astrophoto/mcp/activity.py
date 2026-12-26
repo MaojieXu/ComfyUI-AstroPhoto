@@ -6,7 +6,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from threading import Lock
 
-from fastmcp.server.middleware import Middleware
+from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
+from fastmcp.tools import ToolResult
+from mcp_types import CallToolRequestParams
 
 from ..core.logging import write_fallback_message
 from ..schemas.status import McpClientActivityRecord
@@ -119,7 +121,9 @@ class ClientActivityRegistry(Middleware):
             )
         return True
 
-    async def on_call_tool(self, context, call_next):
+    async def on_call_tool(
+        self, context: MiddlewareContext[CallToolRequestParams], call_next: CallNext[CallToolRequestParams, ToolResult]
+    ) -> ToolResult:
         """Record one middleware-managed tool call while preserving its result.
 
         Args:
@@ -130,7 +134,7 @@ class ClientActivityRegistry(Middleware):
         request_context_record = fastmcp_request_context.request_context if fastmcp_request_context is not None else None
         client_parameters_record = request_context_record.session.client_params if request_context_record is not None else None
         # Names are display groups only, never identities for authorization.
-        client_display_name = client_parameters_record.client_info.name.strip() or None if client_parameters_record else None
+        client_display_name = (client_parameters_record.client_info.name.strip() or None) if client_parameters_record else None
         was_activity_recorded = self._update_activity_count(client_display_name, 1)
         try:
             return await call_next(context)

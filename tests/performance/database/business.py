@@ -75,18 +75,18 @@ def _open_scenario_profiler_span(benchmark_trial_context):
 
 def _create_benchmark_database(
     *,
-    transaction_timeout_seconds: float = 3.0,
+    lock_timeout_seconds: float = 3.0,
 ) -> tuple[BenchmarkDatabaseManager, PostgresConnectionSettings]:
     """Open a private benchmark library and return its connection settings.
 
     Args:
-        transaction_timeout_seconds: Lock wait policy applied to application transactions.
+        lock_timeout_seconds: Maximum lock wait in seconds for application transactions.
 
     Returns:
         The owning benchmark database manager and its active connection settings.
     """
     benchmark_database_manager = BenchmarkDatabaseManager(
-        database_runtime_settings=RuntimeDatabaseSettings(lock_timeout_seconds=transaction_timeout_seconds),
+        database_runtime_settings=RuntimeDatabaseSettings(lock_timeout_seconds=lock_timeout_seconds),
     )
     return benchmark_database_manager, benchmark_database_manager.database_connection_settings
 
@@ -290,12 +290,12 @@ def run_database_transactions(
                             database_to_close.close_benchmark_database()
                     continue
 
-                transaction_timeout_seconds = 0.01 if transaction_case_label == "lock-timeout-busy" else 3.0
+                lock_timeout_seconds = 0.01 if transaction_case_label == "lock-timeout-busy" else 3.0
                 (
                     benchmark_database_manager,
                     database_connection_settings,
                 ) = _create_benchmark_database(
-                    transaction_timeout_seconds=transaction_timeout_seconds,
+                    lock_timeout_seconds=lock_timeout_seconds,
                 )
                 equipment_device_service = existing_equipment_profile = None
                 contending_database_manager: DatabaseTransactionManager | None = None
@@ -326,7 +326,7 @@ def run_database_transactions(
                         contending_database_manager = DatabaseTransactionManager(
                             database_connection_settings,
                             library_instance_id=benchmark_database_manager.library_instance_id,
-                            database_runtime_settings=RuntimeDatabaseSettings(lock_timeout_seconds=transaction_timeout_seconds),
+                            database_runtime_settings=RuntimeDatabaseSettings(lock_timeout_seconds=lock_timeout_seconds),
                         )
                     benchmark_trial_context = benchmark_scenario_context.create_trial_context(
                         transaction_case_label,

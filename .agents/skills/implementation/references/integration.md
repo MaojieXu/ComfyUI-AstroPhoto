@@ -35,7 +35,7 @@ HTTP 与 MCP 的输入形状可不同。不要为了共用测试强迫两个协�
 >
 > 对照[反双曲正弦节点](../../../../src/astrophoto_software/basic_nodes/nodes/stretch/asinh_stretch.py)与[拉伸执行测试](../../../../src/astrophoto_software/basic_nodes/tests/unit/nodes/stretch/test_execute.py)。调用 `normalization.image_range(ctx, IMAGE, pixels)` 获取范围。已知范围为 0～100，输入 [0, 25, 100]、Gamma 为 2 时输出 [0, 0.5, 1]，不得先把 25 截为 1。画布和检查器共用参数。
 >
-> 如果范围提供方尚未用正式导入路径验证样板，先写纯曲线和反例，暂缓接线及依赖该导入的测试。收到可加载证据后连接 execute。获准时从仓库根用 PowerShell 7 执行 `uv run --no-sync pytest -q src/astrophoto_software/basic_nodes/tests/unit/nodes/stretch/test_gamma_stretch.py`。若收集时报缺包，按[共享环境故障](../../../../docs/testing/execution.md#共享环境故障)交接。回报改动、最后检查结果和未测项后停止写入。
+> 如果范围提供方尚未用正式导入路径验证样板，先写纯曲线和反例，暂缓接线及依赖该导入的测试。收到可加载证据后连接 execute。获准时从仓库根用 PowerShell 7 执行 `..\..\.venv\Scripts\python.exe -m pytest -q src/astrophoto_software/basic_nodes/tests/unit/nodes/stretch/test_gamma_stretch.py`。若收集时报缺包，按[共享环境故障](../../../../docs/testing/execution.md#共享环境故障)交接。回报改动、最后检查结果和未测项后停止写入。
 
 ## 最小反例
 

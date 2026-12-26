@@ -13,7 +13,16 @@ from tests.support.equipment import (
     invoke_equipment_operation as equipment_mcp_caller,
 )
 from tests.support.host.environment import END_TO_END_ARTIFACT_ROOT, REPOSITORY_ROOT_PATH, prepare_isolated_host_fixture
-from tests.support.host.verify_isolation import LOCAL_AUTHENTICATION_HEADERS, database, endpoint, host, owner, production, target, url
+from tests.support.host.verify_isolation import (
+    LOCAL_AUTHENTICATION_HEADERS,
+    build_http_endpoint_url,
+    build_mcp_endpoint_url,
+    build_target_headers,
+    open_isolated_host,
+    read_database_identity,
+    resolve_port_owner_process,
+    run_production_isolation_check,
+)
 from tests.support.postgres import open_postgres_connection
 
 
@@ -31,10 +40,10 @@ async def inspect_isolated_equipment_instance(
         isolated_host_data: Identity and port data of the running host.
         host_verification_evidence: Report mapping receiving checked observations.
     """
-    api_base_url = endpoint(isolated_host_data)
-    assert owner(isolated_host_data["ports"]) == isolated_host_data["pid"]
+    api_base_url = build_http_endpoint_url(isolated_host_data)
+    assert resolve_port_owner_process(isolated_host_data["ports"]) == isolated_host_data["pid"]
     assert (
-        database(Path(isolated_host_data["root"]), is_declared_database_formal=True)
+        read_database_identity(Path(isolated_host_data["root"]), is_declared_database_formal=True)
         == isolated_host_data["instance"]
     )
     with open_postgres_connection(
@@ -79,7 +88,7 @@ async def inspect_isolated_equipment_instance(
     assert (
         await http_client_session.get(
             api_base_url + "/test/probe",
-            headers=target(isolated_host_data),
+            headers=build_target_headers(isolated_host_data),
         )
     ).status_code == 404
     public_tool_names = sorted(
@@ -121,7 +130,7 @@ async def inspect_isolated_equipment_instance(
         equipment_page_payload = (
             await http_client_session.get(
                 api_base_url + http_route_path,
-                headers=target(isolated_host_data),
+                headers=build_target_headers(isolated_host_data),
             )
         ).raise_for_status().json()
         response_request_identifier = equipment_page_payload.pop("request_id")
@@ -169,10 +178,10 @@ async def update_isolated_equipment_fixture(
         expected_empty_page["total"] == 0
         for expected_empty_page in host_verification_evidence["pages"].values()
     )
-    api_base_url = endpoint(isolated_host_data)
-    protocol_request_headers = target(isolated_host_data)
+    api_base_url = build_http_endpoint_url(isolated_host_data)
+    protocol_request_headers = build_target_headers(isolated_host_data)
     equipment_identifiers_by_name = {}
-    for equipment_type_kind_value, sample_profile_names in (
+    for fixture_equipment_type, sample_profile_names in (
         ("camera", ["Main", "Backup"]),
         ("primary_optics", ["P"]),
         ("optical_accessory", ["A", "B"]),
@@ -185,10 +194,10 @@ async def update_isolated_equipment_fixture(
                 headers=protocol_request_headers,
                 json={
                     "name": declared_profile_name,
-                    "equipment_type": equipment_type_kind_value,
+                    "equipment_type": fixture_equipment_type,
                     "product_name": (
                         "ASI2600"
-                        if equipment_type_kind_value == "camera"
+                        if fixture_equipment_type == "camera"
                         else declared_profile_name
                     ),
                 },
@@ -398,13 +407,13 @@ async def verify_isolated_equipment_modes(
         timeout=10,
     ) as http_client_session:
         if verification_mode_name == "production":
-            await production(verification_report_payload)
+            await run_production_isolation_check(verification_report_payload)
             isolated_host_data = {
                 **verification_report_payload,
                 "ports": [8188, 8765],
                 "root": REPOSITORY_ROOT_PATH / ".artifact/dev-home/.astrophoto",
             }
-            async with Client(url(isolated_host_data)) as mcp_protocol_client:
+            async with Client(build_mcp_endpoint_url(isolated_host_data)) as mcp_protocol_client:
                 await inspect_isolated_equipment_instance(
                     http_client_session,
                     mcp_protocol_client,
@@ -413,13 +422,13 @@ async def verify_isolated_equipment_modes(
                 )
             return
         prepared_host_fixture = prepare_isolated_host_fixture(artifact_run_directory, "equipment")
-        with host(
+        with open_isolated_host(
             artifact_run_directory,
             "equipment",
             prepared_host_fixture,
             verification_report_payload,
         ) as isolated_host_data:
-            async with Client(url(isolated_host_data)) as mcp_protocol_client:
+            async with Client(build_mcp_endpoint_url(isolated_host_data)) as mcp_protocol_client:
                 await inspect_isolated_equipment_instance(
                     http_client_session,
                     mcp_protocol_client,
@@ -432,7 +441,7 @@ async def verify_isolated_equipment_modes(
                     isolated_host_data,
                     verification_report_payload,
                 )
-        with host(
+        with open_isolated_host(
             artifact_run_directory,
             "equipment-reopen",
             prepared_host_fixture,
@@ -442,7 +451,7 @@ async def verify_isolated_equipment_modes(
                 reopened_host_data["instance"] == isolated_host_data["instance"]
                 and reopened_host_data["runtime"] != isolated_host_data["runtime"]
             )
-            async with Client(url(reopened_host_data)) as mcp_protocol_client:
+            async with Client(build_mcp_endpoint_url(reopened_host_data)) as mcp_protocol_client:
                 await inspect_isolated_equipment_instance(
                     http_client_session,
                     mcp_protocol_client,
@@ -452,10 +461,10 @@ async def verify_isolated_equipment_modes(
                 reloaded_setup_payload = (
                     (
                         await http_client_session.get(
-                            endpoint(reopened_host_data)
+                            build_http_endpoint_url(reopened_host_data)
                             + "/equipment-setups/"
                             + str(saved_setup_payload["id"]),
-                            headers=target(reopened_host_data),
+                            headers=build_target_headers(reopened_host_data),
                         )
                     )
                     .raise_for_status()

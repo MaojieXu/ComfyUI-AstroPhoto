@@ -27,15 +27,15 @@ INSTANCE_IDENTIFIER_HEADER = "X-AstroPhoto-Instance-ID"
 
 def test_caller_restrictions_narrow_domain_policies_before_storage_or_body():
     """Apply caller restrictions before storage or JSON body access."""
-    active_storage_leases = []
-    recorded_action_values = []
+    storage_lease_acquisitions = []
+    recorded_agent_flags = []
 
     def open_storage_lease():
         """Expose one active storage lease and record its acquisition."""
-        active_storage_leases.append(True)
+        storage_lease_acquisitions.append(True)
         return nullcontext(LibraryServiceBinding("instance", object()))
 
-    def save_checked_value(http_request_context, validated_http_input):
+    def record_whether_caller_is_agent(http_request_context, validated_http_input):
         """Record the authenticated caller kind and return one count.
 
         Args:
@@ -45,7 +45,7 @@ def test_caller_restrictions_narrow_domain_policies_before_storage_or_body():
         Returns:
             Aggregate count response returned only for an authorized request.
         """
-        recorded_action_values.append(http_request_context.request_caller_identity.is_agent_caller)
+        recorded_agent_flags.append(http_request_context.request_caller_identity.is_agent_caller)
         return AggregateCountResponse(count=1)
 
     async def verify_caller_policy_narrowing():
@@ -118,7 +118,7 @@ def test_caller_restrictions_narrow_domain_policies_before_storage_or_body():
                 route_path_template="/" + route_name_text,
                 request_access_policy=request_access_policy,
                 caller_access_kind=caller_access_kind,
-                route_action_callback=save_checked_value,
+                route_action_callback=record_whether_caller_is_agent,
                 response_output_model=AggregateCountResponse,
             )
             for (
@@ -151,8 +151,8 @@ def test_caller_restrictions_narrow_domain_policies_before_storage_or_body():
                 denied_request_header_values.append([("X-AstroPhoto-Local", "1")] * 2)
                 for request_header_values in denied_request_header_values:
                     before_request_counts = (
-                        len(active_storage_leases),
-                        len(recorded_action_values),
+                        len(storage_lease_acquisitions),
+                        len(recorded_agent_flags),
                     )
                     denied_http_response = await http_test_client.post(
                         protected_request_path,
@@ -162,16 +162,16 @@ def test_caller_restrictions_narrow_domain_policies_before_storage_or_body():
                     assert denied_http_response.status == 403
                     assert (await denied_http_response.json())["error"]["code"] == expected_error_code
                     assert (
-                        len(active_storage_leases),
-                        len(recorded_action_values),
+                        len(storage_lease_acquisitions),
+                        len(recorded_agent_flags),
                     ) == before_request_counts
                 allowed_http_response = await http_test_client.post(
                     protected_request_path,
                     headers=allowed_request_headers,
                 )
                 assert allowed_http_response.status == 200
-        assert len(active_storage_leases) == 4
-        assert recorded_action_values == [True, False, False, False]
+        assert len(storage_lease_acquisitions) == 4
+        assert recorded_agent_flags == [True, False, False, False]
 
     asyncio.run(verify_caller_policy_narrowing())
 
@@ -179,11 +179,11 @@ def test_caller_restrictions_narrow_domain_policies_before_storage_or_body():
 def test_authorized_request_denied_by_action_never_echoes_runtime():
     """Never echo the runtime identifier when an authorized action returns 403."""
 
-    def report_library_authorization_error(http_request_context, validated_http_input):
+    def raise_library_authorization_error(http_request_context, validated_http_input):
         """Raise a library authorization failure after request authorization."""
         raise AstroPhotoError(ApplicationErrorCode.UNAUTHORIZED_LIBRARY_OPERATION)
 
-    async def report_native_denial_response(
+    async def build_native_denial_response(
         incoming_http_request,
         http_request_context,
         native_http_response,
@@ -198,14 +198,14 @@ def test_authorized_request_denied_by_action_never_echoes_runtime():
                 http_method_name="GET",
                 route_path_template="/json",
                 request_access_policy=RequestAccessPolicy.LOCAL,
-                route_action_callback=report_library_authorization_error,
+                route_action_callback=raise_library_authorization_error,
                 response_output_model=AggregateCountResponse,
             ),
             NativeHttpRouteDefinition(
                 http_method_name="GET",
                 route_path_template="/native",
                 request_access_policy=RequestAccessPolicy.LOCAL,
-                route_action_callback=report_native_denial_response,
+                route_action_callback=build_native_denial_response,
             ),
         ]
         async with create_route_test_client(*http_route_definitions) as http_test_client:

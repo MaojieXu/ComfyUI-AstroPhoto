@@ -4,8 +4,10 @@ from typing import Annotated, Literal, Self
 
 from pydantic import Field, model_validator
 
-from .schema_models import ProtocolInputModel, ProtocolOutputModel, ResourceIdentifierValue
+from .schema_models import MAX_JAVASCRIPT_SAFE_INTEGER, ProtocolInputModel, ProtocolOutputModel, ResourceIdentifierValue
 from .workflow import PortSlotIndex, WorkflowCallResult, WorkflowCanvasReference, WorkflowNodeId
+
+SEARCH_ROUND_CANDIDATE_COUNT = 10
 
 type NormalizedCoordinateValue = Annotated[float, Field(ge=0, le=1)]
 type PreviewPixelExtentValue = Annotated[int, Field(ge=1, le=2048)]
@@ -46,13 +48,13 @@ class FullPreviewRequest(RefreshPreviewRequest, PreviewDisplaySettings):
 class ParameterSearchOptions(ProtocolInputModel):
     """Select candidate parameter indices for a guided comparison."""
 
-    leader_candidate_indices: list[Annotated[int, Field(ge=1, le=10)]] | None = Field(
+    leader_candidate_indices: list[Annotated[int, Field(ge=1, le=SEARCH_ROUND_CANDIDATE_COUNT)]] | None = Field(
         default=None,
         min_length=2,
         max_length=2,
         alias="leaders",
     )
-    finalist_candidate_indices: list[Annotated[int, Field(ge=1, le=20)]] | None = Field(
+    finalist_candidate_indices: list[Annotated[int, Field(ge=1, le=2 * SEARCH_ROUND_CANDIDATE_COUNT)]] | None = Field(
         default=None,
         min_length=2,
         max_length=2,
@@ -169,7 +171,7 @@ class PublishedResultReference(ProtocolInputModel):
     target_output_port_name: str = Field(min_length=1, alias="port")
 
 
-type PixelCoordinateIndexValue = Annotated[int, Field(ge=0, le=9_007_199_254_740_991)]
+type PixelCoordinateIndexValue = Annotated[int, Field(ge=0, le=MAX_JAVASCRIPT_SAFE_INTEGER)]
 
 
 class NodeResultRenderRequest(ProtocolInputModel):

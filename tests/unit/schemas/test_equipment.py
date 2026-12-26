@@ -34,16 +34,16 @@ def test_equipment_patch_rejects_non_integer_versions(invalid_profile_version):
     ["camera", "filter", "optical_accessory", "primary_optics", "other"],
 )
 def test_minimal_profile_and_camera_only_specs(declared_equipment_kind):
-    validated_equipment_fields = {
+    equipment_create_payload = {
         **MINIMAL_EQUIPMENT_PAYLOAD,
         "equipment_type": declared_equipment_kind,
     }
-    assert EquipmentProfileCreateInput.model_validate(validated_equipment_fields).camera_specifications_input is MISSING
+    assert EquipmentProfileCreateInput.model_validate(equipment_create_payload).camera_specifications_input is MISSING
     if declared_equipment_kind != "camera":
         for optional_specifications_payload in ({}, {"cfa_pattern": "Mono"}):
             with pytest.raises(ValidationError):
                 EquipmentProfileCreateInput(
-                    **validated_equipment_fields,
+                    **equipment_create_payload,
                     specifications=optional_specifications_payload,
                 )
 

@@ -3,15 +3,17 @@
 import sys
 from contextlib import nullcontext
 from contextvars import ContextVar
+from dataclasses import replace
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from unittest.mock import patch
 
 import numpy
 import pytest
 from pydantic import ValidationError
-from tests.support.nodes.examples import SDK_EXAMPLE_BUNDLE, SDK_FRAMES_OUTPUT
+from tests.support.nodes.examples import SDK_EXAMPLE_BUNDLE, SDK_FRAMES_OUTPUT, SDK_IMAGE_OUTPUT
 
-from astrophoto.core.config.system import RuntimeCacheSettings
+from astrophoto.core.config.system import RuntimeCacheSettings, RuntimeSystemSettings
 from astrophoto.host.nodes.identifiers import (
     convert_cache_to_execution_node_identifier,
     convert_execution_to_cache_node_identifier,
@@ -28,11 +30,10 @@ from astrophoto.nodes import (
 )
 from astrophoto.schemas.node_preview import PublishedResultReference
 from astrophoto.services.nodes.execution import run_node_operation
-from astrophoto.services.nodes.results import NodeResultStore, PublishedResultMetadata
+from astrophoto.services.nodes.results import AuthorizedSourceFile, NodeResultStore, PublishedResultMetadata
+from astrophoto.storage.media.reading import read_source_fingerprint
 
-IMPORT_TEST_OUTPUT = NodeOutputPort.create_image_output(
-    "file_path", port_display_label=LocalizedTextValue("File", "文件")
-)
+IMPORT_TEST_OUTPUT = NodeOutputPort.create_image_output("file_path", port_display_label=LocalizedTextValue("File", "文件"))
 IMPORT_TEST_DEFINITION = HostNodeDefinition(
     "AstroPhotoSdkImportFixture",
     LocalizedTextValue("Import", "导入"),
@@ -40,6 +41,15 @@ IMPORT_TEST_DEFINITION = HostNodeDefinition(
     None,
     declared_component_descriptors=(NodePreviewComponent(IMPORT_TEST_OUTPUT),),
     resource_action_kind="file",
+)
+
+
+MATRIX_SOURCE_DEFINITION = replace(
+    IMPORT_TEST_DEFINITION,
+    node_type_identifier="AstroPhotoSdkMatrixSource",
+    resource_action_kind="matrix",
+    declared_output_ports=(SDK_IMAGE_OUTPUT,),
+    declared_component_descriptors=(NodePreviewComponent(SDK_IMAGE_OUTPUT),),
 )
 
 
@@ -154,11 +164,11 @@ def attach_test_node_cache(
     )
 
 
-def build_native_test_registration(node_identifier_text, display_title_text):
+def build_native_test_registration(node_type_identifier, display_title_text):
     """Build a registered native IMAGE node fixture.
 
     Args:
-        node_identifier_text: Stable registered node identifier.
+        node_type_identifier: Registered type of the native IMAGE node.
         display_title_text: Bilingual display title text.
 
     Returns:
@@ -177,12 +187,12 @@ def build_native_test_registration(node_identifier_text, display_title_text):
 
     return register_software_bundles(
         SoftwareBundleDefinition(
-            f"bundle-{node_identifier_text}",
+            f"bundle-{node_type_identifier}",
             LocalizedTextValue(display_title_text, display_title_text),
             LocalizedTextValue(display_title_text, display_title_text),
             (
                 HostNodeDefinition(
-                    node_identifier_text,
+                    node_type_identifier,
                     LocalizedTextValue(display_title_text, display_title_text),
                     (
                         NodeOutputPort.create_image_output(
@@ -346,10 +356,7 @@ def test_non_native_host_execution_separates_prompt_and_cache_identifiers(
     execution_receipt_payload = executed_node_output.ui["astrophoto_result"][0]
 
     assert execution_receipt_payload["node_id"] == execution_node_identifier
-    assert (
-        execution_receipt_payload["type"]
-        == source_node_registration.declared_node_definition.node_type_identifier
-    )
+    assert execution_receipt_payload["type"] == source_node_registration.declared_node_definition.node_type_identifier
     assert (1, cache_node_identifier) in node_result_store.node_states_by_identifier
     if cache_node_identifier != execution_node_identifier:
         assert (1, execution_node_identifier) not in node_result_store.node_states_by_identifier
@@ -489,9 +496,7 @@ def test_native_image_execution_uses_execution_prompt_and_cache_storage(
             "class_type": target_node_registration.declared_node_definition.node_type_identifier,
             "inputs": {"image": [source_execution_node_identifier, 0]},
         },
-        source_execution_node_identifier: {
-            "class_type": source_node_registration.declared_node_definition.node_type_identifier
-        },
+        source_execution_node_identifier: {"class_type": source_node_registration.declared_node_definition.node_type_identifier},
     }
     native_node_output = run_native_image_operation(
         bound_application_instance,
@@ -519,6 +524,56 @@ def test_native_image_execution_uses_execution_prompt_and_cache_storage(
     assert (1, cache_node_identifier) in node_result_store.node_states_by_identifier
     if cache_node_identifier != execution_node_identifier:
         assert (1, execution_node_identifier) not in node_result_store.node_states_by_identifier
+
+
+def test_native_matrix_uses_registered_file_and_rechecks_revision(tmp_path, provide_fake_comfy_modules):
+    """Read an authorized NPY through the native adapter and reject a revision change during the read."""
+    from astrophoto.host.nodes.image import run_native_image_operation
+
+    matrix_source_registration = register_software_bundles(
+        replace(SDK_EXAMPLE_BUNDLE, declared_node_definitions=(MATRIX_SOURCE_DEFINITION,))
+    )[0]
+    node_result_store = NodeResultStore(RuntimeCacheSettings(minimum_free_bytes=0))
+    attach_test_node_cache(node_result_store, 1, "1", tmp_path, MATRIX_SOURCE_DEFINITION.node_type_identifier)
+    source_matrix_path = tmp_path / "source.npy"
+    unsigned_pixel_codes = numpy.array([[[[0], [32768], [65535]]]], dtype=numpy.uint16)
+    numpy.save(source_matrix_path, unsigned_pixel_codes, allow_pickle=False)
+    authorized_source_file = AuthorizedSourceFile(source_matrix_path, read_source_fingerprint(source_matrix_path), is_managed_source=True)
+    bound_application_instance = SimpleNamespace(
+        effective_runtime_settings=SimpleNamespace(runtime_system_settings=RuntimeSystemSettings())
+    )
+    active_library_services = SimpleNamespace(
+        canvas_result_cache=SimpleNamespace(node_result_store=node_result_store), library_media_runtime=object()
+    )
+
+    def run_matrix_source():
+        """Execute the same matrix selection through the host publication boundary."""
+        return run_native_image_operation(
+            bound_application_instance,
+            active_library_services,
+            matrix_source_registration,
+            1,
+            "1",
+            "1",
+            False,
+            {"source": "asset:test:3"},
+            {},
+            lambda: None,
+        )
+
+    original_source_record = (1, 7, authorized_source_file)
+    changed_source_record = (2, 7, authorized_source_file)
+    with patch(
+        "astrophoto.host.nodes.image.resolve_matrix_source_record",
+        side_effect=[original_source_record, original_source_record, original_source_record, changed_source_record],
+    ):
+        published_image_output = run_matrix_source()
+        with pytest.raises(RuntimeError, match="Source changed"):
+            run_matrix_source()
+    published_image_pixels = published_image_output.values[0].numpy()
+    assert published_image_pixels.dtype == numpy.float32
+    numpy.testing.assert_array_equal(published_image_pixels, (unsigned_pixel_codes / 65535).astype(numpy.float32))
+    numpy.testing.assert_array_equal(numpy.load(source_matrix_path, allow_pickle=False), unsigned_pixel_codes)
 
 
 @pytest.mark.parametrize(
@@ -590,9 +645,7 @@ def test_http_node_result_reference_accepts_cache_node_identifier(
         "generation": 1,
         "port": "image",
     }
-    node_result_reference_model = PublishedResultReference.model_validate(
-        node_result_reference_payload
-    )
+    node_result_reference_model = PublishedResultReference.model_validate(node_result_reference_payload)
     assert node_result_reference_model.canvas_node_identifier == cache_node_identifier
     if cache_node_identifier != execution_node_identifier:
         with pytest.raises(ValidationError):
@@ -625,11 +678,11 @@ def test_import_task_event_uses_frontend_cache_node_identifier(
         )
     )[0]
 
-    def return_import_task(*resource_operation_arguments):
+    def return_import_task_id(*resource_operation_arguments):
         """Return one import task identifier for the mocked resource operation."""
         return 77
 
-    monkeypatch.setattr(host_factory_module, "run_resource_operation", return_import_task)
+    monkeypatch.setattr(host_factory_module, "run_resource_operation", return_import_task_id)
     service_binding_stub = SimpleNamespace(
         active_library_services=SimpleNamespace(
             canvas_result_cache=SimpleNamespace(node_result_store=object()),

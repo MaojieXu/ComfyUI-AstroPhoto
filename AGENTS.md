@@ -53,7 +53,8 @@ AstroPhoto 是单用户、本地运行的 ComfyUI 天文摄影工作台。围绕
 - Python 命名和 Docstring 本地与 CI 全量检查，任一违规即失败。禁止历史抵扣、项目符号豁免、批量脚本改名或借改名调整检查器。逐文件核实语义、魔法值和副作用。主 Chat 对照源码和测试复核，包括无需修改的文件。
 
 - 存量治理临时入口为[业务命名整改](.agents/skills/semantic-rename/SKILL.md#执行模式)。默认 Serial，明确授权后使用 Parallel。移除临时 Skill 时一并删除本条。
-- 源码命名、类型和职责说明按[命名规范](docs/standards/naming.md)执行，并用 `uv run --no-sync python scripts/check_standards.py` 检查。需要调用关系或 AST 非行数指标时使用[代码结构分析](.agents/skills/code-structure-analysis/SKILL.md)，不以行数或词数门槛裁决。
+- 源码命名、类型和职责说明按[命名规范](docs/standards/naming.md)执行，并用 `..\..\.venv\Scripts\python.exe scripts/check_standards.py` 检查。需要调用关系或 AST 非行数指标时使用[代码结构分析](.agents/skills/code-structure-analysis/SKILL.md)，不以行数或词数门槛裁决。
+- PostgreSQL 表、列、约束、索引及 ORM 映射遵循[数据库命名规范](docs/standards/database-naming.md)。改名前核对依赖名称的业务逻辑和结构快照。
 - 按[增量探查](docs/development.md#增量探查)读完整相关上下文。局部改动读目标、依赖和调用方，整体重构读完整目标，高风险追完整业务与失败链。共享文件写前重核差异，未变证据复用。用户指定范围优先。
 - 合并独立查询与同文件改动。先返回命中、差异或失败断言，信息充分即停。状态未变不重复输出日志。源码和测试英文，界面中英文，文档中文，代码与提交不用表情。遵循[开发规范](docs/development.md)。
 - 类型反映实际输入。仅能恢复的层补偿或重试，释放资源、传播原错，诊断脱敏。按[命名规范](docs/standards/naming.md)组织代码，按[文案归属](docs/development.md#文案归属)维护翻译。
@@ -63,7 +64,7 @@ AstroPhoto 是单用户、本地运行的 ComfyUI 天文摄影工作台。围绕
 - 项目已停用 mypy。开发、测试、评审和交付均不运行或要求 mypy，未经用户明确要求不重新引入。保留 Python 类型注解、Ruff、pytest 和前端类型检查。
 
 - 日常启动走 Fast，在可见宿主进程和端口的同一环境直接运行[统一入口](docs/development.md#日常开发启动) `.\scripts\start_astrophoto_dev_host.ps1 -Cpu`。脚本负责复用、补启动和就绪检查，成功即返回 URL。仅失败时再定位原因，不重复预查、跨环境轮询或附加业务验收。
-- Windows 工作区用原生 PowerShell 和[独立 uv](docs/development.md#环境初始化)。宿主、扩展各用自己的 Python 3.12 环境。项目根用 `uv run --no-sync` 执行开发工具，测试用 `uv run --no-sync python -m pytest`。环境异常时停止相关验证并报告，不用 WSL、Anaconda、系统 Python、临时依赖或绕过项目配置补跑。宿主只装运行依赖，不对宿主执行项目同步。
+- Windows 本地运行、开发和测试共用 [ComfyUI 宿主的 uv 环境](docs/development.md#环境初始化)（Python 3.12）。不创建扩展 `.venv`，不设置 `UV_PROJECT_ENVIRONMENT` 指向宿主，不在本地执行项目级 `uv run`、`uv sync` 或 `uv pip sync`。CI 在独立检出中按 `uv.lock` 验证干净安装、多版本和发行。测试继续隔离数据根、数据库和端口。
 - 日常仅用原 8188、MCP 8765，不另建日常宿主、不重定向日志、不抢端口。Probe 和破坏性测试仅在独立实例。宿主仅在明确要求时升级到最新稳定版。
 - 按[宿主验证](docs/development.md#宿主验证)核实进程、端口、入口和数据根。同一环境不能证明归属、释放或路径安全时停止破坏性操作。删除回滚用此前身份，现场值仅比较。不得越过链接、删除原件、其他实例数据或未提交源码。
 - 已授权按任务清理核实过的 .artifact 产物。仅确认结构替换需重建时，停对应宿主并确认锁释放后直接清理旧开发根，保留 .artifact/dev-home/ 中当前 .astrophoto/ 和同级锁，不备份、不迁移。开库失败不自动删库，自动化不得清空日常库。
@@ -77,7 +78,7 @@ AstroPhoto 是单用户、本地运行的 ComfyUI 天文摄影工作台。围绕
 - 检索优先 `rg`：内容用 `rg -n`（固定串加 `-F`），枚举文件用 `rg --files`；包含隐藏文件或被忽略项时加 `--hidden --no-ignore`。读取用 `Get-Content -LiteralPath`（行范围 `Select-Object -Skip/-First`，末尾 `-Tail`）；属性和目录用 `Get-Item`、`Get-ChildItem`。
 - 修改既有代码或文档优先宿主直接提供的 `apply_patch` 等专用补丁工具；工具列表没有时，再用 PowerShell 的 `Set-Content -LiteralPath` 或 `[IO.File]::ReadAllText/WriteAllText` 精确改写并保留 UTF-8/LF。不要在 Shell 中嵌入多行补丁或整段脚本。
 - 文件操作用完整 cmdlet 名和字面路径：目录用 `New-Item -ItemType Directory -Path`（`New-Item` 不接受 `-LiteralPath`），复制/移动/重命名/判断用 `Copy-Item`、`Move-Item`、`Rename-Item`、`Test-Path`，并优先传 `-LiteralPath`。本执行器会拦截 `Remove-Item` 的 `-Force` 和 `-Recurse`；确认目标在授权临时目录后，逐个 `Remove-Item -LiteralPath` 删除文件再删空目录，或停止报告，不得绕过。
-- Python 命令统一 `uv run --no-sync`：脚本用 `uv run --no-sync python ...`，测试用 `uv run --no-sync python -m pytest ...`，Ruff 用 `uv run --no-sync python -m ruff ...`。不安装、同步、重建或删除 `.venv`，不切换 Anaconda、WSL 或系统 Python。前端在 `src/frontend` 按 `package.json` 用 `pnpm` 执行脚本，不擅自运行 `install`/`ci`。
+- 从扩展根显式调用 `..\..\.venv\Scripts\python.exe`，后接脚本路径、`-m pytest` 或 `-m ruff`。用原生 PowerShell 和独立 uv，缺包或解释器异常时停止相关验证并报告，不切换 Anaconda、WSL、系统 Python 或临时环境。安装须单独获准，先预检对宿主的影响，不擅自替换既有包或重建、删除宿主环境。前端在 `src/frontend` 按 `package.json` 用 `pnpm` 执行脚本，不擅自运行 `install`/`ci`。
 - 按命令行工具的实际输出和退出码判断：PowerShell 原生命令看 `$LASTEXITCODE`，cmdlet 看 `$?`。失败先定位原因，不无依据重试；连续失败改为更简单的单步命令，不通过换解释器、改配置或换 Shell 规避。
 
 ## 架构与业务边界
@@ -105,6 +106,9 @@ MCP 操作按[工具设计规范](docs/backend/mcp.md#mcp-tool-设计规范)核�
 
 ## 命令与验证
 
+- 本地按[测试分级 C](docs/testing.md#本地测试分级)和[执行入口](docs/testing/execution.md#本地分级入口)选范围。C1 快速验证，C2 由开发者按实际影响选模块，C3 仅在明确要求全面回归时执行，C4 性能、压力、实机等分别授权。用户限定范围优先，不能因风险升高、命令失败或范围未知自动升级到全量。
+- C3 默认使用[双进程 B](docs/testing/execution.md#公共回归并行与核对)。两个公共 Python 进程复用宿主解释器，独立管理数据库、缓存和报告，核对用例 ID 无重复且无遗漏。这里的进程并行不涉及 Agent 派工。不要再串行补跑一次全量。
+- [治理 A](docs/testing/design.md#维护现有用例)随每个业务模块更新同步开展。用当前需求和失败场景核对原有断言，保留必要的真实边界，在授权范围内精简重复准备。仅治理本批涉及的测试，不按耗时批量删改。
 - 公共性能测试按[模块归属](tests/performance/README.md#分层与入口)维护，逐轮分析复用性能 Skill。具体 Software 的全部测试、样本和夹具仅放 src/astrophoto_software/<软件名>/tests/，独立运行。节点按[效果验收](docs/modules/software.md#测试结构)交付。公共 tests/ 不依赖具体 Software。Basic Nodes 与 Siril 运行代码随扩展发行，各自运行独立 CI。
 - Siril 等[外部软件适配节点](docs/modules/software.md#外部软件适配节点)只测默认执行、代表性参数传递和特殊输出。扩大范围前先说明具体风险并取得用户授权。
 - 新增、修改或清理测试时用 [test-design](.agents/skills/test-design/SKILL.md) 判断已有证据与缺口。按[验证分级](docs/testing.md#选择验证范围)和[执行指南](docs/testing/execution.md)集中检查、复测和报告。交付给出相关命令，闭环列全量及必需检查命令，不据此执行。

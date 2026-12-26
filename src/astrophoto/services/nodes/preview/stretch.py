@@ -1,4 +1,4 @@
-"""8- and 16-bit node preview curves and finite-weight linear resampling."""
+"""Render display-only curves in 8 or 16 bits, mapping non-finite samples to black."""
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -21,46 +21,52 @@ class ChannelStretchParameters:
     midtone_display_level: float
 
 
-EXTREME_STRETCH_TARGET = 0.45
+STRONG_STRETCH_TARGET = 0.45
 LINEAR_CHANNEL_STRETCH = ChannelStretchParameters(0.0, 1.0, 0.5)
+_CURVE_SAMPLES_PER_AXIS = 256
+_MAD_TO_NORMAL_SIGMA = 1.4826
+_CURVE_HIGHLIGHT_QUANTILE = 0.999
+_PANEL_PARALLEL_MIN_SAMPLES = 8_000_000
+_PANEL_MAX_WORKERS = 4
+_BYTE_BLOCK_ROWS = 8
+_SCALED_BLOCK_ROWS = 64
+_BYTE_MAXIMUM_CODE = 255
+_UINT16_MAXIMUM_CODE = 65535
 
 
-def _calculate_display_curve(finite_pixel_values: NDArray[numpy.float64], target_midtone_level: float) -> ChannelStretchParameters:
+def _calculate_display_curve(sampled_pixel_values: NDArray[numpy.float64], target_midtone_level: float) -> ChannelStretchParameters:
     """Calculate robust black, white, and midpoint levels from sampled pixel values.
 
     Args:
-        finite_pixel_values: Floating-point pixel samples before display mapping.
+        sampled_pixel_values: Scaled samples which may still include non-finite values.
         target_midtone_level: Requested nonlinear midpoint level.
 
     Returns:
         Display-only channel curve parameters.
+
+    Raises:
+        ValueError: No finite sample is available for this curve.
     """
-    finite_sample_values = finite_pixel_values[numpy.isfinite(finite_pixel_values)]
+    finite_sample_values = sampled_pixel_values[numpy.isfinite(sampled_pixel_values)]
     if not finite_sample_values.size:
         raise ValueError("No finite FITS samples for display stretch")
     if finite_sample_values.min() == finite_sample_values.max():
         return LINEAR_CHANNEL_STRETCH
-    median_sample_value, highlight_sample_value = numpy.quantile(finite_sample_values, (0.5, 0.999))
+    median_sample_value, highlight_sample_value = numpy.quantile(finite_sample_values, (0.5, _CURVE_HIGHLIGHT_QUANTILE))
     median_absolute_deviation = numpy.median(numpy.abs(finite_sample_values - median_sample_value))
+    minimum_sigma_spacing = abs(numpy.spacing(median_sample_value)) * 8
     robust_sigma_value = (
-        max(1.4826 * median_absolute_deviation, abs(numpy.spacing(median_sample_value)) * 8, 1e-12)
+        max(_MAD_TO_NORMAL_SIGMA * median_absolute_deviation, minimum_sigma_spacing, 1e-12)
         if median_absolute_deviation
-        else max(1 / 255, abs(numpy.spacing(median_sample_value)) * 8)
+        else max(1 / _BYTE_MAXIMUM_CODE, minimum_sigma_spacing)
     )
-    if target_midtone_level == EXTREME_STRETCH_TARGET:
+    white_display_level = max(1.0, highlight_sample_value, median_sample_value + robust_sigma_value)
+    if target_midtone_level == STRONG_STRETCH_TARGET:
         # Sacrifice highlight detail only in the diagnostic display.
-        black_display_level, white_display_level = (
-            median_sample_value - 3 * robust_sigma_value,
-            min(
-                median_sample_value + 5 * robust_sigma_value,
-                max(1.0, highlight_sample_value, median_sample_value + robust_sigma_value),
-            ),
-        )
+        black_display_level = median_sample_value - 3 * robust_sigma_value
+        white_display_level = min(median_sample_value + 5 * robust_sigma_value, white_display_level)
     else:
-        black_display_level, white_display_level = (
-            median_sample_value - 2.8 * robust_sigma_value,
-            max(1.0, highlight_sample_value, median_sample_value + robust_sigma_value),
-        )
+        black_display_level = median_sample_value - 2.8 * robust_sigma_value
     background_fraction_value = numpy.clip(
         (median_sample_value - black_display_level) / (white_display_level - black_display_level), 0.0, 1.0
     )
@@ -77,15 +83,14 @@ def _calculate_display_curve(finite_pixel_values: NDArray[numpy.float64], target
     )
 
 
-def _calculate_sample_stride_pixels(pixel_extent_count: int) -> int:
+def _calculate_sample_stride_pixels(axis_length_pixels: int) -> int:
     """Choose an odd sample stride that preserves both CFA phases."""
-    # An odd stride samples both phases of a 2x2 CFA.
-    return max(1, round(pixel_extent_count / 256)) | 1
+    return max(1, round(axis_length_pixels / _CURVE_SAMPLES_PER_AXIS)) | 1
 
 
 def calculate_channel_statistics(
     source_pixel_planes: PixelArrayAlias,
-    sample_scale_value: FitsSampleScaleProcessor,
+    display_sample_scale: FitsSampleScaleProcessor,
     is_channel_linked: bool,
     target_midtone_level: float,
 ) -> tuple[ChannelStretchParameters, ...]:
@@ -93,7 +98,7 @@ def calculate_channel_statistics(
 
     Args:
         source_pixel_planes: Channel, height, and width pixel planes.
-        sample_scale_value: Conversion from stored samples to display values.
+        display_sample_scale: Conversion from stored samples to display values.
         is_channel_linked: Whether all channels share one curve.
         target_midtone_level: Requested nonlinear midpoint level.
 
@@ -101,7 +106,7 @@ def calculate_channel_statistics(
         One shared curve or one curve per image channel.
     """
     image_height_pixels, image_width_pixels = source_pixel_planes.shape[-2:]
-    sampled_pixel_values = sample_scale_value.apply_sample_scale(
+    sampled_pixel_values = display_sample_scale.apply_sample_scale(
         source_pixel_planes[
             :,
             :: _calculate_sample_stride_pixels(image_height_pixels),
@@ -118,11 +123,11 @@ def calculate_channel_statistics(
 
 
 def _apply_display_curve(
-    working_pixel_values: NDArray[numpy.generic],
+    working_pixel_values: NDArray[numpy.float64],
     selected_channel_curve: ChannelStretchParameters,
     curve_value_span: float,
-    denominator_row_buffer: NDArray[numpy.generic],
-    output_maximum_code: int = 65535,
+    denominator_row_buffer: NDArray[numpy.float64],
+    output_maximum_code: int,
 ) -> None:
     """Apply one display curve in place using a reusable denominator buffer.
 
@@ -156,11 +161,11 @@ def _encode_linear_pixel_bytes(source_pixel_values: PixelArrayAlias, target_pixe
     """
     # The identity midtone cancels the denominator. Keep float64 through
     # rounding, including values adjacent to half-code boundaries.
-    row_block_size_rows = 8
-    scratch_pixel_values = numpy.empty_like(source_pixel_values[:row_block_size_rows], dtype=numpy.float64, order="C")
+    scratch_pixel_values = numpy.empty_like(source_pixel_values[:_BYTE_BLOCK_ROWS], dtype=numpy.float64, order="C")
     finite_sample_masks = numpy.empty_like(scratch_pixel_values, dtype=bool)
-    for row_start_index in range(0, len(source_pixel_values), row_block_size_rows):
-        source_row_values = source_pixel_values[row_start_index : row_start_index + row_block_size_rows]
+    for row_start_index in range(0, len(source_pixel_values), _BYTE_BLOCK_ROWS):
+        block_row_slice = slice(row_start_index, row_start_index + _BYTE_BLOCK_ROWS)
+        source_row_values = source_pixel_values[block_row_slice]
         clamped_sample_values = scratch_pixel_values[: len(source_row_values)]
         row_finite_masks = finite_sample_masks[: len(source_row_values)]
         numpy.isfinite(source_row_values, out=row_finite_masks)
@@ -168,14 +173,14 @@ def _encode_linear_pixel_bytes(source_pixel_values: PixelArrayAlias, target_pixe
         if not row_finite_masks.all():
             numpy.logical_not(row_finite_masks, out=row_finite_masks)
             clamped_sample_values[row_finite_masks] = 0
-        clamped_sample_values *= 255
+        clamped_sample_values *= _BYTE_MAXIMUM_CODE
         numpy.rint(clamped_sample_values, out=clamped_sample_values)
-        target_pixel_bytes[row_start_index : row_start_index + row_block_size_rows] = clamped_sample_values
+        target_pixel_bytes[block_row_slice] = clamped_sample_values
 
 
 def _encode_stretched_pixel_rows(
     source_pixel_values: PixelArrayAlias,
-    output_pixel_bytes: PixelArrayAlias,
+    output_pixel_bytes: NDArray[numpy.uint8],
     selected_channel_curve: ChannelStretchParameters,
 ) -> None:
     """Encode stretched source rows into a byte-pixel output plane.
@@ -185,28 +190,24 @@ def _encode_stretched_pixel_rows(
         output_pixel_bytes: Destination byte plane for encoded pixels.
         selected_channel_curve: Display curve applied to each row.
     """
-    scratch_pixel_values = numpy.empty_like(source_pixel_values[:8], dtype=numpy.float64, order="C")
+    scratch_pixel_values = numpy.empty_like(source_pixel_values[:_BYTE_BLOCK_ROWS], dtype=numpy.float64, order="C")
     denominator_row_buffer = numpy.empty_like(scratch_pixel_values)
-    for row_start_index in range(0, len(source_pixel_values), 8):
-        source_row_values = source_pixel_values[row_start_index : row_start_index + 8]
+    curve_value_span = selected_channel_curve.white_display_level - selected_channel_curve.black_display_level
+    for row_start_index in range(0, len(source_pixel_values), _BYTE_BLOCK_ROWS):
+        block_row_slice = slice(row_start_index, row_start_index + _BYTE_BLOCK_ROWS)
+        source_row_values = source_pixel_values[block_row_slice]
         stretched_row_values = scratch_pixel_values[: len(source_row_values)]
         stretched_row_values[:] = source_row_values
-        _apply_display_curve(
-            stretched_row_values,
-            selected_channel_curve,
-            selected_channel_curve.white_display_level - selected_channel_curve.black_display_level,
-            denominator_row_buffer,
-            255,
-        )
+        _apply_display_curve(stretched_row_values, selected_channel_curve, curve_value_span, denominator_row_buffer, _BYTE_MAXIMUM_CODE)
         numpy.rint(stretched_row_values, out=stretched_row_values)
-        output_pixel_bytes[row_start_index : row_start_index + 8] = stretched_row_values
+        output_pixel_bytes[block_row_slice] = stretched_row_values
 
 
 def render_preview_panel(
     source_pixel_planes: PixelArrayAlias,
     display_channel_stretches: tuple[ChannelStretchParameters, ...],
     is_top_down: bool,
-    sample_scale_value: FitsSampleScaleProcessor,
+    display_sample_scale: FitsSampleScaleProcessor,
     target_pixel_dimensions: tuple[int, int],
     *,
     is_byte_output: bool = False,
@@ -217,7 +218,7 @@ def render_preview_panel(
         source_pixel_planes: Channel, height, and width pixel planes.
         display_channel_stretches: Curves applied to the display planes.
         is_top_down: Whether rows are already ordered top down.
-        sample_scale_value: Conversion from stored samples to display values.
+        display_sample_scale: Conversion from stored samples to display values.
         target_pixel_dimensions: Output width and height in pixels.
         is_byte_output: Whether to encode 8-bit rather than 16-bit pixels.
 
@@ -229,69 +230,60 @@ def render_preview_panel(
         (target_pixel_dimensions[1], target_pixel_dimensions[0], image_channel_count),
         dtype=numpy.uint8 if is_byte_output else numpy.uint16,
     )
-    is_full_size_image = target_pixel_dimensions == (image_width_pixels, image_height_pixels)
+    is_resize_required = target_pixel_dimensions != (image_width_pixels, image_height_pixels)
     is_identity_linear_curve = display_channel_stretches == (LINEAR_CHANNEL_STRETCH,)
-    is_identity_sample_scale = sample_scale_value == FitsSampleScaleProcessor(1, 0, None)
-    if is_byte_output and is_top_down and is_full_size_image and is_identity_linear_curve and is_identity_sample_scale:
+    can_pack_bytes = is_byte_output and is_top_down and not is_resize_required and display_sample_scale.is_identity_scale
+    should_parallelize_encoding = source_pixel_planes.size >= _PANEL_PARALLEL_MIN_SAMPLES
+    if can_pack_bytes and (is_identity_linear_curve or should_parallelize_encoding):
         packed_channel_pixels = source_pixel_planes.transpose(1, 2, 0)
-        if packed_channel_pixels.size >= 8_000_000:
-            # Disjoint row views share only the read-only input.
-            with ThreadPoolExecutor(max_workers=4) as panel_render_executor:
-                list(
-                    panel_render_executor.map(
-                        _encode_linear_pixel_bytes,
-                        numpy.array_split(packed_channel_pixels, 4),
-                        numpy.array_split(rendered_pixel_values, 4),
+        if should_parallelize_encoding:
+            # Each worker owns disjoint rows or a separate output channel.
+            with ThreadPoolExecutor(max_workers=_PANEL_MAX_WORKERS) as panel_render_executor:
+                if len(display_channel_stretches) == 1:
+                    input_row_blocks = numpy.array_split(packed_channel_pixels, _PANEL_MAX_WORKERS)
+                    output_row_blocks = numpy.array_split(rendered_pixel_values, _PANEL_MAX_WORKERS)
+                    if is_identity_linear_curve:
+                        list(panel_render_executor.map(_encode_linear_pixel_bytes, input_row_blocks, output_row_blocks))
+                    else:
+                        list(
+                            panel_render_executor.map(
+                                _encode_stretched_pixel_rows,
+                                input_row_blocks,
+                                output_row_blocks,
+                                display_channel_stretches * _PANEL_MAX_WORKERS,
+                            )
+                        )
+                else:
+                    list(
+                        panel_render_executor.map(
+                            _encode_stretched_pixel_rows,
+                            source_pixel_planes,
+                            rendered_pixel_values.transpose(2, 0, 1),
+                            display_channel_stretches,
+                        )
                     )
-                )
         else:
             _encode_linear_pixel_bytes(packed_channel_pixels, rendered_pixel_values)
         return rendered_pixel_values[:, :, 0] if image_channel_count == 1 else rendered_pixel_values
-    if is_byte_output and is_top_down and is_full_size_image and is_identity_sample_scale and source_pixel_planes.size >= 8_000_000:
-        packed_channel_pixels = source_pixel_planes.transpose(1, 2, 0)
-        with ThreadPoolExecutor(4) as panel_render_executor:
-            if len(display_channel_stretches) == 1:
-                list(
-                    panel_render_executor.map(
-                        _encode_stretched_pixel_rows,
-                        numpy.array_split(packed_channel_pixels, 4),
-                        numpy.array_split(rendered_pixel_values, 4),
-                        display_channel_stretches * 4,
-                    )
-                )
-            else:
-                list(
-                    panel_render_executor.map(
-                        _encode_stretched_pixel_rows,
-                        source_pixel_planes,
-                        rendered_pixel_values.transpose(2, 0, 1),
-                        display_channel_stretches,
-                    )
-                )
-        return rendered_pixel_values[:, :, 0] if image_channel_count == 1 else rendered_pixel_values
-    denominator_row_buffer = numpy.empty((min(image_height_pixels, 64), image_width_pixels), dtype=numpy.float64)
+    output_maximum_code = _BYTE_MAXIMUM_CODE if is_byte_output else _UINT16_MAXIMUM_CODE
+    denominator_row_buffer = numpy.empty((min(image_height_pixels, _SCALED_BLOCK_ROWS), image_width_pixels), dtype=numpy.float64)
     for channel_ordinal_index, input_channel_plane in enumerate(source_pixel_planes):
         selected_channel_curve = display_channel_stretches[min(channel_ordinal_index, len(display_channel_stretches) - 1)]
         target_channel_values = rendered_pixel_values[:, :, channel_ordinal_index]
-        is_resize_required = target_pixel_dimensions != (image_width_pixels, image_height_pixels)
+        curve_value_span = selected_channel_curve.white_display_level - selected_channel_curve.black_display_level
         mapped_channel_values = (
-            numpy.empty((image_height_pixels, image_width_pixels), dtype=numpy.float32)
-            if is_resize_required
-            else target_channel_values
+            numpy.empty((image_height_pixels, image_width_pixels), dtype=numpy.float32) if is_resize_required else target_channel_values
         )
         oriented_output_rows = mapped_channel_values if is_top_down else mapped_channel_values[::-1]
-        for row_start_index in range(0, image_height_pixels, 64):
-            sampled_window_values = sample_scale_value.apply_sample_scale(input_channel_plane[row_start_index : row_start_index + 64])
+        for row_start_index in range(0, image_height_pixels, _SCALED_BLOCK_ROWS):
+            block_row_slice = slice(row_start_index, row_start_index + _SCALED_BLOCK_ROWS)
+            sampled_window_values = display_sample_scale.apply_sample_scale(input_channel_plane[block_row_slice])
             _apply_display_curve(
-                sampled_window_values,
-                selected_channel_curve,
-                selected_channel_curve.white_display_level - selected_channel_curve.black_display_level,
-                denominator_row_buffer,
-                255 if is_byte_output else 65535,
+                sampled_window_values, selected_channel_curve, curve_value_span, denominator_row_buffer, output_maximum_code
             )
             if not is_resize_required:
                 numpy.rint(sampled_window_values, out=sampled_window_values)
-            oriented_output_rows[row_start_index : row_start_index + 64] = sampled_window_values
+            oriented_output_rows[block_row_slice] = sampled_window_values
         if is_resize_required:
             resized_display_image = Image.fromarray(mapped_channel_values).resize(target_pixel_dimensions, Image.Resampling.BILINEAR)
             target_channel_values[:] = numpy.rint(numpy.asarray(resized_display_image))

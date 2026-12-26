@@ -6,7 +6,7 @@ from astrophoto.nodes import HostNodeDefinition, NodeInputPort, NodeOutputPort, 
 
 node_locale_catalog = load_localized_node_catalog(__file__)
 
-COLLECTED_FOLDER_OUTPUT = NodeOutputPort(
+AGGREGATED_SEQUENCE_OUTPUT = NodeOutputPort(
     "folder_path", node_locale_catalog.outputs.folder_path, "folder"
 )
 SOURCE_FILES_INPUT = NodeInputPort[tuple[Path, ...]](
@@ -19,11 +19,11 @@ SOURCE_FOLDERS_INPUT = NodeInputPort[tuple[Path, ...]](
 AGGREGATE_RESOURCE_NODE_DEFINITION = HostNodeDefinition(
     "AstroPhotoAggregate",
     node_locale_catalog.title,
-    (COLLECTED_FOLDER_OUTPUT,),
+    (AGGREGATED_SEQUENCE_OUTPUT,),
     None,
     node_locale_catalog.description,
     declared_input_ports=(SOURCE_FILES_INPUT, SOURCE_FOLDERS_INPUT),
-    declared_component_descriptors=(NodePreviewComponent(COLLECTED_FOLDER_OUTPUT),),
+    declared_component_descriptors=(NodePreviewComponent(AGGREGATED_SEQUENCE_OUTPUT),),
     resource_action_kind="aggregate",
     is_terminal_node=True,
 )

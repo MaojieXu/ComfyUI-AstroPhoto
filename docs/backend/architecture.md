@@ -101,7 +101,7 @@ ComfyUI → 节点入口 ────────────┘           └�
 
 ## 架构检查
 
-运行 `uv run --no-sync python scripts/check_architecture.py`。按输出文件、行号、规则和导入目标排查。先纠正职责归属，再处理导入。新边界在[反例测试](../../tests/unit/architecture/)同时加入应通过和应拒绝的最小样本。
+运行 `..\..\.venv\Scripts\python.exe scripts/check_architecture.py`。按输出文件、行号、规则和导入目标排查。先纠正职责归属，再处理导入。新边界在[反例测试](../../tests/unit/architecture/)同时加入应通过和应拒绝的最小样本。
 
 - ARCH001～004 分别限制 Core 反向导入、领域规则依赖协议、Repository 调用服务、服务依赖协议或宿主。
 - ARCH005～007 限制软件直接访问数据库、具体节点调用宿主、公共节点框架反向依赖软件。依赖由 `host/` 装配，具体声明读取 `astrophoto.nodes` 公开接口。

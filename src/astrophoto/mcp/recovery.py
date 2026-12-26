@@ -38,6 +38,9 @@ def format_tool_error(
     public_error_payload = build_public_error(application_failure_error, public_field_names)
     public_error_details = public_error_payload.get("details")
     public_error_facts = public_error_details if isinstance(public_error_details, dict) else {}
+    equipment_operation_family = None
+    if public_operation_name.startswith("equipment_"):
+        equipment_operation_family = "equipment_setup" if public_operation_name.startswith("equipment_setup_") else "equipment"
     if application_failure_error.application_error_code == ApplicationErrorCode.INVALID_REQUEST:
         public_error_payload["message"] = INPUT_FAILURE_RECOVERY_HINTS.get(
             public_error_facts.get("validation_type", ""),
@@ -50,9 +53,8 @@ def format_tool_error(
             else "Outcome unknown."
         )
         write_verification_instruction = "Verify using available references"
-        if public_operation_name.startswith("equipment_") and "resource_id" in public_error_facts:
-            lookup_operation_name = "equipment_setup_get" if public_operation_name.startswith("equipment_setup_") else "equipment_get"
-            write_verification_instruction = f"Use {lookup_operation_name} with resource_id as id"
+        if equipment_operation_family and "resource_id" in public_error_facts:
+            write_verification_instruction = f"Use {equipment_operation_family}_get with resource_id as id"
         public_error_payload["message"] = (
             f"{write_outcome_message} {write_verification_instruction} on the original instance. Do not replay the write."
         )
@@ -63,8 +65,7 @@ def format_tool_error(
     elif application_failure_error.application_error_code == ApplicationErrorCode.REVISION_CONFLICT:
         public_error_payload["message"] = "Read the latest version and reconcile the user's edits before writing."
 
-    if public_operation_name.startswith("equipment_"):
-        equipment_operation_family = "equipment_setup" if public_operation_name.startswith("equipment_setup_") else "equipment"
+    if equipment_operation_family:
         recovery_hint_text = build_equipment_recovery_hint(
             application_failure_error.application_error_code,
             equipment_operation_family,

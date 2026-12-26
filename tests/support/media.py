@@ -2,13 +2,15 @@
 
 from uuid import uuid4
 
+import numpy
 from sqlalchemy import select
 
-from astrophoto.database.models.assets import ManagedFileRecord, MediaAssetRecord
+from astrophoto.database.connection.transactions import DatabaseTransactionManager
+from astrophoto.database.models.assets import AssetSourceRecord, ManagedFileRecord, MediaAssetRecord
 from astrophoto.domain.equipment import normalize_search_name_key
 from astrophoto.schemas.media import MediaImportInput, UploadedFileSource, UploadSourceItem
 from astrophoto.services.media.imports.uploads import begin_media_upload, finish_media_upload
-from astrophoto.services.media.operations import _update_operation_state
+from astrophoto.services.media.operations import _mark_commit_unconfirmed
 from astrophoto.services.media.receipts import read_operation_detail
 from astrophoto.storage.media import ManagedMediaPaths
 from astrophoto.storage.media import reading as media_file_reading_service
@@ -29,14 +31,15 @@ def create_test_asset_directory(managed_media_paths: ManagedMediaPaths, asset_me
 
 
 def create_asset_file(
-    database_transaction_manager,
+    database_transaction_manager: DatabaseTransactionManager,
     managed_media_paths: ManagedMediaPaths,
     *,
-    asset_media_type="image",
-    asset_display_name="Source",
-    managed_file_name="source.fit",
-):
-    """Seed a managed file and matching database records in an isolated library.
+    asset_media_type: str = "image",
+    asset_display_name: str = "Source",
+    managed_file_name: str = "source.fit",
+    source_fits_array: numpy.ndarray | None = None,
+) -> tuple[int, int, int]:
+    """Register the fixture's actual file identity with synthetic image metadata.
 
     Args:
         database_transaction_manager: Database transaction manager for the isolated library.
@@ -44,13 +47,23 @@ def create_asset_file(
         asset_media_type: Asset media type stored in the fixture record.
         asset_display_name: Asset display name used for its managed directory.
         managed_file_name: Managed FITS filename created inside the asset directory.
+        source_fits_array: Pixels for real decoding tests. Omit to write placeholder bytes.
+
+    Returns:
+        Asset ID, managed file ID and initial asset version.
     """
     managed_asset_directory = create_test_asset_directory(
         managed_media_paths,
         asset_media_type,
         asset_display_name,
     )
-    (managed_asset_directory / managed_file_name).write_bytes(b"FITS-CONTENT")
+    managed_file_path = managed_asset_directory / managed_file_name
+    if source_fits_array is None:
+        managed_file_path.write_bytes(b"FITS-CONTENT")
+    else:
+        from astropy.io import fits
+
+        fits.writeto(managed_file_path, source_fits_array)
     managed_file_identity_record = (
         media_file_reading_service.read_managed_file_identity(
             managed_media_paths,
@@ -192,6 +205,47 @@ def create_two_frame_sequence(
     )
 
 
+def create_derived_result_reference(
+    database_transaction_manager: DatabaseTransactionManager, source_asset_id: int, source_file_id: int, result_asset_name: str
+) -> int:
+    """Commit a result asset referencing a specific registered source file.
+
+    Args:
+        database_transaction_manager: Transaction manager owning the isolated library.
+        source_asset_id: Asset containing the referenced file.
+        source_file_id: File recorded as the result's source.
+        result_asset_name: Unique fixture name for the new result.
+
+    Returns:
+        Identifier of the result whose reference is now visible to other sessions.
+    """
+    with database_transaction_manager.open_write_transaction() as database_write_transaction:
+        database_write_session = database_write_transaction.database_write_session
+        derived_result_asset = MediaAssetRecord(
+            asset_media_type="image",
+            media_asset_origin="imported",
+            media_asset_name=result_asset_name,
+            asset_name_key=normalize_search_name_key(result_asset_name),
+            asset_frame_type="light",
+            media_asset_role="capture",
+            is_asset_calibrated=False,
+        )
+        database_write_session.add(derived_result_asset)
+        database_write_session.flush()
+        derived_result_asset_id = derived_result_asset.media_asset_id
+        database_write_session.add(
+            AssetSourceRecord(
+                result_asset_id=derived_result_asset_id,
+                asset_source_position=0,
+                source_asset_id=source_asset_id,
+                asset_source_summary={},
+                is_source_deleted=False,
+                source_file_id=source_file_id,
+            )
+        )
+    return derived_result_asset_id
+
+
 def mark_media_operation_unconfirmed(
     media_library_service,
     media_operation_identifier,
@@ -202,17 +256,13 @@ def mark_media_operation_unconfirmed(
         media_library_service: Media operation service containing the operation.
         media_operation_identifier: Identifier of the operation to mark unconfirmed.
     """
-    _update_operation_state(
-        media_library_service,
-        media_operation_identifier,
-        media_operation_status="unconfirmed",
-        media_operation_phase="committing",
-    )
+    _mark_commit_unconfirmed(media_library_service, media_operation_identifier)
     operation_detail_record = read_operation_detail(
         media_library_service,
         media_operation_identifier,
     )
     assert operation_detail_record.operation_status_kind == "unconfirmed"
+    assert operation_detail_record.operation_phase_kind == "committing"
     assert not operation_detail_record.is_cleanup_pending
 
 

@@ -36,7 +36,7 @@ def build_invalid_request_error(validation_location_name: str, validation_reason
 
 
 async def read_json_body(incoming_http_request: web.Request, maximum_body_byte_count: int) -> bytes:
-    """Read a bounded JSON body while respecting any stricter host byte limit.
+    """Read a bounded JSON body, giving the host priority for equal byte limits.
 
     Args:
         incoming_http_request: Incoming aiohttp request whose body is read once.
@@ -46,7 +46,7 @@ async def read_json_body(incoming_http_request: web.Request, maximum_body_byte_c
         Complete request body bytes within the effective byte budget.
 
     Raises:
-        web.HTTPRequestEntityTooLarge: When a stricter host limit is exceeded.
+        web.HTTPRequestEntityTooLarge: When the effective host limit is exceeded.
         AstroPhotoError: When the route limit or content type is invalid.
     """
     # An upstream middleware may have cached the entire body via Request.read().
@@ -56,9 +56,8 @@ async def read_json_body(incoming_http_request: web.Request, maximum_body_byte_c
     if incoming_http_request.content_type != "application/json":
         raise build_invalid_request_error("body", "content_type")
     host_maximum_body_bytes = incoming_http_request.client_max_size
-    is_host_limit_stricter = 0 < host_maximum_body_bytes <= maximum_body_byte_count
-    if is_host_limit_stricter:
-        maximum_body_byte_count = host_maximum_body_bytes
+    is_host_limit_effective = 0 < host_maximum_body_bytes <= maximum_body_byte_count
+    effective_body_limit_bytes = host_maximum_body_bytes if is_host_limit_effective else maximum_body_byte_count
 
     def build_too_large_error(observed_body_size_bytes: int) -> Exception:
         """Report the error through the owner of the effective limit.
@@ -69,23 +68,25 @@ async def read_json_body(incoming_http_request: web.Request, maximum_body_byte_c
         Returns:
             Client error matching the owner of the effective byte budget.
         """
-        if is_host_limit_stricter:
-            return web.HTTPRequestEntityTooLarge(max_size=maximum_body_byte_count, actual_size=observed_body_size_bytes)
+        if is_host_limit_effective:
+            return web.HTTPRequestEntityTooLarge(max_size=effective_body_limit_bytes, actual_size=observed_body_size_bytes)
         return build_invalid_request_error("body", "body_too_large")
 
     declared_content_length_bytes = incoming_http_request.content_length
-    if declared_content_length_bytes is not None and declared_content_length_bytes > maximum_body_byte_count:
+    if declared_content_length_bytes is not None and declared_content_length_bytes > effective_body_limit_bytes:
         raise build_too_large_error(declared_content_length_bytes)
     if cached_body_bytes is not None:
-        if len(cached_body_bytes) > maximum_body_byte_count:
-            raise build_too_large_error(len(cached_body_bytes))
+        cached_body_size_bytes = len(cached_body_bytes)
+        if cached_body_size_bytes > effective_body_limit_bytes:
+            raise build_too_large_error(cached_body_size_bytes)
         return cached_body_bytes
 
     # Request.read() accumulates all buffered bytes before checking its limit.
     received_body_buffer = bytearray()
-    async for body_chunk_bytes in incoming_http_request.content.iter_chunked(min(HTTP_BODY_CHUNK_BYTES, maximum_body_byte_count + 1)):
-        if len(received_body_buffer) + len(body_chunk_bytes) > maximum_body_byte_count:
-            raise build_too_large_error(len(received_body_buffer) + len(body_chunk_bytes))
+    async for body_chunk_bytes in incoming_http_request.content.iter_chunked(min(HTTP_BODY_CHUNK_BYTES, effective_body_limit_bytes + 1)):
+        observed_body_size_bytes = len(received_body_buffer) + len(body_chunk_bytes)
+        if observed_body_size_bytes > effective_body_limit_bytes:
+            raise build_too_large_error(observed_body_size_bytes)
         received_body_buffer.extend(body_chunk_bytes)
     return bytes(received_body_buffer)
 

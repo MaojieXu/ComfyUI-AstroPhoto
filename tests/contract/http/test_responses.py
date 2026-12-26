@@ -32,7 +32,7 @@ from astrophoto.storage.library.runtime import LibraryServiceBinding
 class PublicResultOutput(ProtocolOutputModel):
     """Declare one aliased public result with an optional detail field."""
 
-    public_result_name: str = Field(serialization_alias="displayName")
+    public_result_name: str = Field(serialization_alias="display_name")
     optional_result_detail: str | None = None
 
 
@@ -110,7 +110,7 @@ def test_success_models_status_and_request_id():
             assert UUID(created_request_identifier)
             assert created_http_response.headers["Cache-Control"] == "no-store"
             assert await created_http_response.json() == {
-                "displayName": "M31",
+                "display_name": "M31",
                 "request_id": created_request_identifier,
             }
             start_http_response = await http_test_client.post(HTTP_API_BASE_PATH + "/start")

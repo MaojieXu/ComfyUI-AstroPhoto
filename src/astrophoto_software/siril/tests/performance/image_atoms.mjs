@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { writeFile } from 'node:fs/promises'
-import { execFileSync } from 'node:child_process'
+import { runImageMcpClient } from './image_mcp.mjs'
 
 const require = createRequire(new URL('../../../../frontend/package.json', import.meta.url))
 const { chromium } = require('playwright')
@@ -131,9 +131,7 @@ try {
     app.canvas.ds.offset[0] = app.canvas.ds.offset[1] = 0
   })
   if (agent) {
-    execFileSync(resolve(process.env.USERPROFILE, '.local/bin/uv.exe'),
-      ['run', '--no-sync', 'python', 'src/astrophoto_software/siril/tests/performance/image_agent.py', work],
-      { stdio: 'inherit', env: { ...process.env, UV_CACHE_DIR: resolve('.artifact/image-uv') } })
+    runImageMcpClient('image_agent.py', work)
   } else {
     // Let any independent thumbnail request finish before the canvas interaction.
     await row.hover()

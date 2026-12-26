@@ -39,14 +39,25 @@ class _RenameIntentDocument(ProtocolInputModel):
     previous_asset_name: str = Field(alias="old_name")
     requested_asset_name: str = Field(alias="new_name")
     temporary_directory_name: str | None = Field(alias="temporary_name", pattern=r"^\.ap-rename-[0-9a-f]{32}$")
-    directory_storage_device: int = Field(alias="device")
+    directory_storage_device_id: int = Field(alias="device")
     directory_file_number: int = Field(alias="inode")
     registered_manifest_digest: str = Field(alias="manifest_digest")
 
     @property
     def recorded_directory_identity(self) -> MediaDirectoryIdentity:
         """Build the recorded directory identity for manifest verification."""
-        return MediaDirectoryIdentity(self.directory_storage_device, self.directory_file_number)
+        return MediaDirectoryIdentity(self.directory_storage_device_id, self.directory_file_number)
+
+
+def _read_rename_intent(marker_document_path: Path) -> _RenameIntentDocument:
+    """Read the bounded marker anew at discovery or before acting on its contents.
+
+    Args:
+        marker_document_path: Checked marker path in the active library's staging directory.
+    """
+    return _RenameIntentDocument.model_validate(
+        read_json_document(marker_document_path, maximum_document_bytes=MAX_RENAME_INTENT_DOCUMENT_BYTES)
+    )
 
 
 def _load_registered_manifest(database_read_session: Session, target_asset_identifier: int) -> tuple[dict[str, MediaFileIdentity], str]:
@@ -111,7 +122,7 @@ class AssetRenameTransaction:
 
         Args:
             database_write_session: Caller-owned write session for the asset update.
-            database_transaction_manager: Transaction manager recorded in the intent.
+            database_transaction_manager: Supplies the library instance ID recorded in the intent.
             managed_media_paths: Verified paths for the active library root.
             managed_asset_record: Current asset row whose directory will move.
             requested_asset_name: Validated destination name for the directory.
@@ -148,15 +159,13 @@ class AssetRenameTransaction:
             target_directory_path = managed_media_paths.resolve_asset_directory(managed_asset_record.asset_media_type, requested_asset_name)
             is_case_only_rename = managed_asset_record.media_asset_name.casefold() == requested_asset_name.casefold()
             if target_directory_path.exists() and not is_case_only_rename:
-                raise AstroPhotoError(
-                    ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "asset_name_conflict"}
-                )
-            actual_files_by_name = managed_file_reader.inspect_asset_entries(
+                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "asset_name_conflict"})
+            observed_file_entries = managed_file_reader.inspect_asset_entries(
                 managed_media_paths,
                 managed_asset_record.asset_media_type,
                 managed_asset_record.media_asset_name,
             )
-            if actual_files_by_name is None or dict(actual_files_by_name) != expected_registered_files_by_name:
+            if observed_file_entries is None or dict(observed_file_entries) != expected_registered_files_by_name:
                 raise ValueError("Asset manifest changed")
         except (ValueError, OSError) as rename_check_error:
             raise AstroPhotoError(
@@ -172,8 +181,7 @@ class AssetRenameTransaction:
                 "old_name": managed_asset_record.media_asset_name,
                 "new_name": requested_asset_name,
                 "temporary_name": (f".ap-rename-{uuid.uuid4().hex}" if is_case_only_rename else None),
-                "device": source_directory_identity.storage_device_id,
-                "inode": source_directory_identity.storage_file_number,
+                **source_directory_identity.encode_directory_identity(),
                 "manifest_digest": registered_manifest_digest,
             }
         )
@@ -184,14 +192,14 @@ class AssetRenameTransaction:
             should_replace_destination=False,
             maximum_document_bytes=MAX_RENAME_INTENT_DOCUMENT_BYTES,
         )
-        rename_transaction_record = cls(
+        prepared_rename_transaction = cls(
             managed_media_paths,
             rename_intent_document,
             marker_document_path,
             managed_file_reader.read_source_fingerprint(marker_document_path),
         )
-        rename_transaction_record._check_rename_marker()
-        return rename_transaction_record
+        prepared_rename_transaction._check_rename_marker()
+        return prepared_rename_transaction
 
     def _check_rename_marker(self) -> None:
         """Require the owned marker file to retain its identity and recorded intent."""
@@ -200,13 +208,7 @@ class AssetRenameTransaction:
             or self.marker_document_path.stat().st_nlink != 1
         ):
             raise ValueError("Rename intent was replaced")
-        current_marker_document = _RenameIntentDocument.model_validate(
-            read_json_document(
-                self.marker_document_path,
-                maximum_document_bytes=MAX_RENAME_INTENT_DOCUMENT_BYTES,
-            )
-        )
-        if current_marker_document != self.rename_intent_document:
+        if _read_rename_intent(self.marker_document_path) != self.rename_intent_document:
             raise ValueError("Rename intent changed")
 
     def move_asset_directory(self, database_write_session: Session) -> None:
@@ -383,12 +385,7 @@ def recover_asset_renames(
         target_asset_identifier = None
         try:
             marker_file_identity = managed_file_reader.read_source_fingerprint(marker_entry_path)
-            rename_intent_document = _RenameIntentDocument.model_validate(
-                read_json_document(
-                    marker_entry_path,
-                    maximum_document_bytes=MAX_RENAME_INTENT_DOCUMENT_BYTES,
-                )
-            )
+            rename_intent_document = _read_rename_intent(marker_entry_path)
             if marker_entry_path.name != f"{rename_intent_document.target_asset_identifier}.json":
                 raise ValueError("Unexpected rename intent key")
             target_asset_identifier = rename_intent_document.target_asset_identifier

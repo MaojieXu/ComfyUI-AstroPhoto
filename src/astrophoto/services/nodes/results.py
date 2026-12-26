@@ -77,7 +77,7 @@ class PublishedResultMetadata:
     output_placement_rect: tuple[int, int, int, int] | None = None
     member_frame_count: int = 1
     display_file_name: str | None = None
-    source_origin_reference_path: Path | PublishedNodeReference | None = None
+    source_origin_reference_or_path: Path | PublishedNodeReference | None = None
     is_unscaled_source: bool = False
     measured_region_reports: tuple[RegionStatisticsRecord, ...] = ()
     sampling_pixel_dimensions: tuple[int, int] | None = None
@@ -109,7 +109,7 @@ class CachedResultVersionRecord:
     """Owned files, metadata, and leases for one published result generation."""
 
     result_publication_generation: int
-    published_filenames_by_port: dict[str, str]
+    published_file_keys_by_port: dict[str, str]
     stored_output_bytes: int
     cache_input_key: object
     result_metadata_by_port: dict[str, PublishedResultMetadata]
@@ -123,6 +123,10 @@ class CachedResultVersionRecord:
         """Return total bytes held by converted working files for this version."""
         return sum(converted_working_record.converted_output_bytes for converted_working_record in self.converted_files_by_port.values())
 
+    def get_port_metadata(self, output_port_identifier: str) -> PublishedResultMetadata:
+        """Read optional display metadata, creating defaults only for ports without it."""
+        return self.result_metadata_by_port.get(output_port_identifier) or PublishedResultMetadata()
+
 
 @dataclass
 class ConvertedWorkingFileRecord:
@@ -133,17 +137,29 @@ class ConvertedWorkingFileRecord:
     is_stale_working_file: bool = False
 
 
-@dataclass(frozen=True)
-class PinnedSourceLeaseRecord:
-    """Pinned reference chain and resolved source path held by one reader."""
+@dataclass(frozen=True, slots=True)
+class _FileReferenceRecord:
+    """One resolved port in a file chain, before reader counts are incremented."""
 
-    source_filesystem_path: Path
-    result_publication_kind: NodePublicationKind
-    leaf_publication_kind: NodePublicationKind
-    published_result_metadata: PublishedResultMetadata
     node_cache_state: CanvasNodeCacheState
+    result_publication_kind: NodePublicationKind
     cached_version_record: CachedResultVersionRecord
     node_result_reference: PublishedNodeReference
+
+    @property
+    def published_port_metadata(self) -> PublishedResultMetadata:
+        """Read metadata for this exact generation and port."""
+        return self.cached_version_record.get_port_metadata(self.node_result_reference.output_port_identifier)
+
+
+@dataclass(frozen=True)
+class PinnedSourceLeaseRecord:
+    """Expose the requested publication's metadata and the leaf that owns the working file."""
+
+    source_filesystem_path: Path
+    requested_publication_kind: NodePublicationKind
+    published_result_metadata: PublishedResultMetadata
+    leaf_cache_entry: _FileReferenceRecord
     leaf_source_file: AuthorizedSourceFile | None
 
 
@@ -166,6 +182,19 @@ class CanvasNodeCacheState:
         """Return the owned directory for one result kind and generation."""
         return self.node_cache_directory_path / result_publication_kind / str(cached_version_record.result_publication_generation)
 
+    def has_all_output_files(self, result_publication_kind: NodePublicationKind, cached_version_record: CachedResultVersionRecord) -> bool:
+        """Check each registered file on disk when considering a cache hit.
+
+        Args:
+            result_publication_kind: Directory containing the publication.
+            cached_version_record: Generation whose output paths must still resolve to files.
+        """
+        version_directory_path = self.resolve_version_directory(result_publication_kind, cached_version_record)
+        return all(
+            resolve_checked_path(version_directory_path / relative_output_key).is_file()
+            for relative_output_key in cached_version_record.published_file_keys_by_port.values()
+        )
+
     @property
     def node_working_file_store(self) -> NodeWorkingFileStore:
         """Return the storage helper bound to this node's cache directory."""
@@ -175,7 +204,7 @@ class CanvasNodeCacheState:
 class NodeResultStore:
     """Own bounded node outputs, working conversions, and result leases in memory."""
 
-    def __init__(self, runtime_cache_settings: RuntimeCacheSettings):
+    def __init__(self, runtime_cache_settings: RuntimeCacheSettings) -> None:
         """Create an empty result store using the configured cache limits.
 
         Args:
@@ -186,7 +215,8 @@ class NodeResultStore:
         self.preview_display_cache = PreviewDisplayCache()
         self.runtime_cache_settings = runtime_cache_settings
         self.state_condition_lock = Condition()
-        self._publication_index_counter = count(1)
+        # Fingerprints, result generations and conversion stages share one sequence for the session.
+        self._cache_sequence_counter = count(1)
         self.node_states_by_identifier: dict[tuple[int, str], CanvasNodeCacheState] = {}
         self.used_cache_bytes = 0
         self._reserved_cache_bytes = 0
@@ -206,39 +236,48 @@ class NodeResultStore:
             node_cache_directory_path: Owned directory for published files.
             registered_node_type: Registered node type expected at this identifier.
         """
-        node_cache_state = self.node_states_by_identifier.setdefault(
-            (target_canvas_identifier, canvas_node_identifier),
-            CanvasNodeCacheState(node_cache_directory_path, registered_node_type),
-        )
-        node_cache_state.node_cache_directory_path = node_cache_directory_path
+        canvas_node_key = (target_canvas_identifier, canvas_node_identifier)
+        node_cache_state = self.node_states_by_identifier.get(canvas_node_key)
+        if node_cache_state is None:
+            self.node_states_by_identifier[canvas_node_key] = CanvasNodeCacheState(node_cache_directory_path, registered_node_type)
+        else:
+            node_cache_state.node_cache_directory_path = node_cache_directory_path
 
     def update_canvas_nodes(
         self,
         target_canvas_identifier: int,
         active_node_types_by_identifier: dict[str, str],
         moving_node_identifiers: set[str],
-    ) -> None:
-        """Wait for readers and retire removed, replaced, or moving nodes.
+    ) -> set[str]:
+        """Drain moving nodes and retire removed or replaced nodes before directory changes.
 
         Args:
             target_canvas_identifier: Canvas identifier being reconciled.
             active_node_types_by_identifier: Expected registered types at destination identifiers.
             moving_node_identifiers: Node identifiers whose directories are moving.
+
+        Returns:
+            Retained identifiers whose type changed and whose old directory must be discarded.
         """
         waiting_node_states = []
         retired_node_states = []
-        for cache_identifier_key, node_cache_state in list(self.node_states_by_identifier.items()):
-            if cache_identifier_key[0] != target_canvas_identifier:
+        replaced_node_identifiers: set[str] = set()
+        for canvas_node_key, node_cache_state in list(self.node_states_by_identifier.items()):
+            canvas_scope_id, canvas_node_identifier = canvas_node_key
+            if canvas_scope_id != target_canvas_identifier:
                 continue
-            if active_node_types_by_identifier.get(cache_identifier_key[1]) != node_cache_state.registered_node_type:
-                node_cache_state.is_retiring_node = True
+            target_node_type = active_node_types_by_identifier.get(canvas_node_identifier)
+            should_retire_node = target_node_type != node_cache_state.registered_node_type
+            if not should_retire_node and canvas_node_identifier not in moving_node_identifiers:
+                continue
+            node_cache_state.is_retiring_node = True
+            waiting_node_states.append(node_cache_state)
+            if should_retire_node:
+                if target_node_type is not None:
+                    replaced_node_identifiers.add(canvas_node_identifier)
                 node_cache_state.node_cancellation_event.set()
-                del self.node_states_by_identifier[cache_identifier_key]
+                del self.node_states_by_identifier[canvas_node_key]
                 retired_node_states.append(node_cache_state)
-                waiting_node_states.append(node_cache_state)
-            elif cache_identifier_key[1] in moving_node_identifiers:
-                node_cache_state.is_retiring_node = True
-                waiting_node_states.append(node_cache_state)
         self.state_condition_lock.wait_for(
             lambda: all(not waiting_node_state.active_user_count for waiting_node_state in waiting_node_states)
         )
@@ -252,6 +291,7 @@ class NodeResultStore:
             )
         for node_cache_state in waiting_node_states:
             node_cache_state.is_retiring_node = False
+        return replaced_node_identifiers
 
     def _get_node_state(
         self,
@@ -290,7 +330,7 @@ class NodeResultStore:
             cached_version_record: Retired version record to release.
         """
         try:
-            if cached_version_record.published_filenames_by_port:
+            if cached_version_record.published_file_keys_by_port:
                 remove_cache_tree(
                     node_cache_state.node_cache_directory_path,
                     node_cache_state.resolve_version_directory(result_publication_kind, cached_version_record),
@@ -306,6 +346,23 @@ class NodeResultStore:
             node_cache_state.input_fingerprints_by_kind.pop(result_publication_kind, None)
         self._mark_working_files_stale(node_cache_state, cached_version_record)
 
+    def _release_replaced_version(
+        self,
+        node_cache_state: CanvasNodeCacheState,
+        result_publication_kind: NodePublicationKind,
+        previous_version_record: CachedResultVersionRecord,
+    ) -> None:
+        """Invalidate conversions now and keep the replaced files until all readers leave.
+
+        Args:
+            node_cache_state: Node holding the new publication.
+            result_publication_kind: Kind shared by the old and new versions.
+            previous_version_record: Version no longer available to new readers.
+        """
+        self._mark_working_files_stale(node_cache_state, previous_version_record)
+        if not previous_version_record.active_reader_count:
+            self._drop_version_record(node_cache_state, result_publication_kind, previous_version_record)
+
     def _mark_working_files_stale(
         self,
         node_cache_state: CanvasNodeCacheState,
@@ -319,13 +376,7 @@ class NodeResultStore:
         """
         for output_port_identifier, converted_working_record in list(cached_version_record.converted_files_by_port.items()):
             converted_working_record.is_stale_working_file = True
-            if not converted_working_record.active_reader_count:
-                self._remove_working_file(
-                    node_cache_state,
-                    cached_version_record,
-                    output_port_identifier,
-                    converted_working_record,
-                )
+            self._remove_working_file(node_cache_state, cached_version_record, output_port_identifier, converted_working_record)
 
     def _remove_working_file(
         self,
@@ -384,7 +435,7 @@ class NodeResultStore:
         *,
         has_staged_output: bool = False,
     ) -> None:
-        """Reserve capacity or evict idle cache entries until required bytes fit.
+        """Check capacity and evict idle cache entries before the caller records a reservation.
 
         Args:
             node_cache_state: Cache node state whose directory will receive the bytes.
@@ -451,22 +502,16 @@ class NodeResultStore:
             )
             for candidate_publication_kind in candidate_publication_kinds:
                 cached_version_record = node_cache_state.current_versions_by_kind.get(candidate_publication_kind)
-                if cached_version_record and not all(
-                    resolve_checked_path(
-                        node_cache_state.resolve_version_directory(candidate_publication_kind, cached_version_record)
-                        / relative_output_filename
-                    ).is_file()
-                    for relative_output_filename in cached_version_record.published_filenames_by_port.values()
-                ):
+                if cached_version_record and not node_cache_state.has_all_output_files(candidate_publication_kind, cached_version_record):
                     node_cache_state.input_fingerprints_by_kind.pop(result_publication_kind, None)
                     break
-            cached_fingerprint_stamp = node_cache_state.input_fingerprints_by_kind.get(result_publication_kind)
-            if cached_fingerprint_stamp is None or cached_fingerprint_stamp[0] != cache_input_key:
-                cached_fingerprint_stamp = node_cache_state.input_fingerprints_by_kind[result_publication_kind] = (
+            input_fingerprint_entry = node_cache_state.input_fingerprints_by_kind.get(result_publication_kind)
+            if input_fingerprint_entry is None or input_fingerprint_entry[0] != cache_input_key:
+                input_fingerprint_entry = node_cache_state.input_fingerprints_by_kind[result_publication_kind] = (
                     cache_input_key,
-                    next(self._publication_index_counter),
+                    next(self._cache_sequence_counter),
                 )
-            return cached_fingerprint_stamp[1]
+            return input_fingerprint_entry[1]
 
     @contextmanager
     def begin_result_stage(
@@ -497,10 +542,10 @@ class NodeResultStore:
             if result_publication_kind in node_cache_state.active_writer_kinds:
                 raise RuntimeError("Node already running")
             self._ensure_cache_capacity(node_cache_state, expected_stage_bytes)
-            result_publication_generation = next(self._publication_index_counter)
+            result_publication_generation = next(self._cache_sequence_counter)
             staged_result_store = NodeResultStageStore(
                 node_cache_state.node_cache_directory_path,
-                resolve_checked_path(node_cache_state.node_cache_directory_path / "temp" / str(result_publication_generation)),
+                node_cache_state.node_cache_directory_path / "temp" / str(result_publication_generation),
             )
             staged_result_store.stage_directory_path.mkdir(parents=True)
             node_cache_state.active_writer_kinds.add(result_publication_kind)
@@ -524,7 +569,7 @@ class NodeResultStore:
                 self._ensure_cache_capacity(node_cache_state, stored_output_bytes, has_staged_output=True)
                 cached_version_record = CachedResultVersionRecord(
                     result_publication_generation,
-                    staged_result_store.port_relative_file_keys.copy(),
+                    staged_result_store.relative_file_keys_by_port.copy(),
                     stored_output_bytes,
                     cache_input_key,
                     result_execution_session.result_metadata_by_port.copy(),
@@ -538,13 +583,7 @@ class NodeResultStore:
                     node_cache_state.input_fingerprints_by_kind.pop("preview", None)
                 self.used_cache_bytes += stored_output_bytes
                 if previous_version_record:
-                    self._mark_working_files_stale(node_cache_state, previous_version_record)
-                    if not previous_version_record.active_reader_count:
-                        self._drop_version_record(
-                            node_cache_state,
-                            result_publication_kind,
-                            previous_version_record,
-                        )
+                    self._release_replaced_version(node_cache_state, result_publication_kind, previous_version_record)
         finally:
             with self.state_condition_lock:
                 self._reserved_cache_bytes -= expected_stage_bytes
@@ -621,12 +660,12 @@ class NodeResultStore:
                         parent_result_reference,
                         is_formal_publication=result_publication_kind == "output",
                     )
-                publication_generation_value = next(self._publication_index_counter)
+                result_publication_generation = next(self._cache_sequence_counter)
                 previous_version_record = node_cache_state.current_versions_by_kind.get(result_publication_kind)
                 if previous_version_record is not None and previous_version_record.published_native_tensor is not None:
                     self.preview_display_cache.remove_generation_pixels(previous_version_record.result_publication_generation)
                 node_cache_state.current_versions_by_kind[result_publication_kind] = CachedResultVersionRecord(
-                    publication_generation_value,
+                    result_publication_generation,
                     {},
                     0,
                     image_trial_record,
@@ -638,7 +677,7 @@ class NodeResultStore:
                 return PublishedNodeReference(
                     target_canvas_identifier,
                     canvas_node_identifier,
-                    publication_generation_value,
+                    result_publication_generation,
                     output_port_identifier,
                 )
 
@@ -650,7 +689,7 @@ class NodeResultStore:
                 self._release_node_user(node_cache_state)
 
     def resolve_image_trial_record(self, node_result_reference: PublishedNodeReference) -> ImageParameterTrialRecord:
-        """Resolve and pin the native trial recipe attached to a published preview.
+        """Check both generations and return the native trial recipe without acquiring a reader lease.
 
         Args:
             node_result_reference: Published preview reference carrying a trial recipe.
@@ -755,56 +794,31 @@ class NodeResultStore:
             for candidate_publication_kind in ("output", "preview") if result_publication_kind == "preview" else ("output",):
                 saved_version_record = node_cache_state.current_versions_by_kind.get(candidate_publication_kind)
                 if saved_version_record and saved_version_record.source_references_by_port == source_references_by_port:
-                    return candidate_publication_kind, tuple(
-                        PublishedNodeReference(
-                            target_canvas_identifier,
-                            canvas_node_identifier,
-                            saved_version_record.result_publication_generation,
-                            output_port_identifier,
-                        )
-                        for output_port_identifier in source_references_by_port
-                    )
-            publication_generation_value = next(self._publication_index_counter)
-            previous_version_record = node_cache_state.current_versions_by_kind.get(result_publication_kind)
-            node_cache_state.current_versions_by_kind[result_publication_kind] = CachedResultVersionRecord(
-                publication_generation_value,
-                {},
-                0,
-                None,
-                result_metadata_by_port,
-                source_references_by_port=source_references_by_port.copy(),
-            )
-            if previous_version_record:
-                self._mark_working_files_stale(node_cache_state, previous_version_record)
-                if not previous_version_record.active_reader_count:
-                    self._drop_version_record(node_cache_state, result_publication_kind, previous_version_record)
-            return result_publication_kind, tuple(
+                    effective_publication_kind = candidate_publication_kind
+                    result_publication_generation = saved_version_record.result_publication_generation
+                    break
+            else:
+                effective_publication_kind = result_publication_kind
+                result_publication_generation = next(self._cache_sequence_counter)
+                previous_version_record = node_cache_state.current_versions_by_kind.get(result_publication_kind)
+                node_cache_state.current_versions_by_kind[result_publication_kind] = CachedResultVersionRecord(
+                    result_publication_generation,
+                    {},
+                    0,
+                    None,
+                    result_metadata_by_port,
+                    source_references_by_port=source_references_by_port.copy(),
+                )
+                if previous_version_record:
+                    self._release_replaced_version(node_cache_state, result_publication_kind, previous_version_record)
+            return effective_publication_kind, tuple(
                 PublishedNodeReference(
                     target_canvas_identifier,
                     canvas_node_identifier,
-                    publication_generation_value,
+                    result_publication_generation,
                     output_port_identifier,
                 )
                 for output_port_identifier in source_references_by_port
-            )
-
-    def is_formal_publication(self, node_result_reference: PublishedNodeReference) -> bool:
-        """Return whether a reference names the node's current formal output.
-
-        Args:
-            node_result_reference: Reference to test against current formal output.
-
-        Returns:
-            True when the reference matches the current output generation.
-        """
-        with self.state_condition_lock:
-            cached_version_record = self._get_node_state(
-                node_result_reference.target_canvas_identifier,
-                node_result_reference.canvas_node_identifier,
-            ).current_versions_by_kind.get("output")
-            return (
-                cached_version_record is not None
-                and cached_version_record.result_publication_generation == node_result_reference.result_publication_generation
             )
 
     @staticmethod
@@ -846,41 +860,41 @@ class NodeResultStore:
                         cached_version_record,
                         cached_version_record.source_references_by_port[node_result_reference.output_port_identifier],
                     )
-                relative_output_filename = cached_version_record.published_filenames_by_port.get(
-                    node_result_reference.output_port_identifier
-                )
-                if relative_output_filename is None:
+                relative_output_key = cached_version_record.published_file_keys_by_port.get(node_result_reference.output_port_identifier)
+                if relative_output_key is None:
                     raise KeyError(node_result_reference.output_port_identifier)
                 return (
                     result_publication_kind,
                     cached_version_record,
                     resolve_checked_path(
-                        node_cache_state.resolve_version_directory(result_publication_kind, cached_version_record)
-                        / relative_output_filename
+                        node_cache_state.resolve_version_directory(result_publication_kind, cached_version_record) / relative_output_key
                     ),
                 )
         raise RuntimeError("Stale or incompatible result")
 
-    def read_result_metadata(self, node_result_reference: PublishedNodeReference) -> PublishedResultMetadata:
+    def read_result_metadata(
+        self, node_result_reference: PublishedNodeReference, *, is_formal_required: bool = False
+    ) -> PublishedResultMetadata:
         """Read display metadata for one published result port.
 
         Args:
             node_result_reference: Published result reference to inspect.
+            is_formal_required: Reject a preview selected for a formal resource action.
 
         Returns:
             Stored metadata or default metadata when the port has none.
         """
         with self.state_condition_lock:
-            _, cached_version_record, _ = self._resolve_published_record(
+            result_publication_kind, cached_version_record, _ = self._resolve_published_record(
                 self._get_node_state(
                     node_result_reference.target_canvas_identifier,
                     node_result_reference.canvas_node_identifier,
                 ),
                 node_result_reference,
             )
-            return cached_version_record.result_metadata_by_port.get(
-                node_result_reference.output_port_identifier, PublishedResultMetadata()
-            )
+            if is_formal_required and result_publication_kind != "output":
+                raise ValueError("Formal execution requires formal input")
+            return cached_version_record.get_port_metadata(node_result_reference.output_port_identifier)
 
     def resolve_source_origin(self, node_result_reference: PublishedNodeReference) -> Path | PublishedNodeReference:
         """Resolve the original filesystem path or upstream reference of a result.
@@ -900,8 +914,8 @@ class NodeResultStore:
                 node_result_reference,
             )
             published_result_metadata = cached_version_record.result_metadata_by_port.get(node_result_reference.output_port_identifier)
-            if published_result_metadata and published_result_metadata.source_origin_reference_path is not None:
-                return published_result_metadata.source_origin_reference_path
+            if published_result_metadata and published_result_metadata.source_origin_reference_or_path is not None:
+                return published_result_metadata.source_origin_reference_or_path
             if isinstance(source_reference_value, AuthorizedSourceFile):
                 return source_reference_value.source_filesystem_path
             return (
@@ -976,16 +990,13 @@ class NodeResultStore:
             port_stem_text, sequence_separator_text, _ = node_result_reference.output_port_identifier.rpartition(".")
             if not sequence_separator_text:
                 return [
-                    cached_version_record.result_metadata_by_port.get(
-                        node_result_reference.output_port_identifier,
-                        PublishedResultMetadata(),
-                    ).display_file_name
+                    cached_version_record.get_port_metadata(node_result_reference.output_port_identifier).display_file_name
                     or node_result_reference.output_port_identifier
                 ]
             return [
-                published_result_metadata.display_file_name or cache_identifier_key + ".fits"
-                for cache_identifier_key, published_result_metadata in cached_version_record.result_metadata_by_port.items()
-                if cache_identifier_key.startswith(port_stem_text + ".")
+                published_result_metadata.display_file_name or member_port_identifier + ".fits"
+                for member_port_identifier, published_result_metadata in cached_version_record.result_metadata_by_port.items()
+                if member_port_identifier.startswith(port_stem_text + ".")
             ]
 
     def lookup_published_results(
@@ -1017,13 +1028,7 @@ class NodeResultStore:
                 if (
                     cached_version_record
                     and cached_version_record.cache_input_key == cache_input_key
-                    and all(
-                        resolve_checked_path(
-                            node_cache_state.resolve_version_directory(result_publication_kind, cached_version_record)
-                            / relative_output_filename
-                        ).is_file()
-                        for relative_output_filename in cached_version_record.published_filenames_by_port.values()
-                    )
+                    and node_cache_state.has_all_output_files(result_publication_kind, cached_version_record)
                 ):
                     return result_publication_kind, tuple(
                         PublishedNodeReference(
@@ -1032,7 +1037,7 @@ class NodeResultStore:
                             cached_version_record.result_publication_generation,
                             output_port_identifier,
                         )
-                        for output_port_identifier in cached_version_record.published_filenames_by_port
+                        for output_port_identifier in cached_version_record.published_file_keys_by_port
                     )
             return None
 
@@ -1050,27 +1055,22 @@ class NodeResultStore:
         with self.acquire_result_with_metadata(node_result_reference, is_formal_lease=is_formal_lease) as (cached_filesystem_path, _, _):
             yield cached_filesystem_path
 
-    def _resolve_leaf_reference(
+    def _resolve_file_reference_chain(
         self,
         node_result_reference: PublishedNodeReference,
         *,
         is_formal_publication: bool = False,
-    ) -> tuple[
-        CanvasNodeCacheState,
-        NodePublicationKind,
-        CachedResultVersionRecord,
-        PublishedNodeReference,
-        AuthorizedSourceFile | None,
-    ]:
-        """Follow upstream references to the leaf file or source publication.
+    ) -> tuple[list[_FileReferenceRecord], Path | AuthorizedSourceFile]:
+        """Follow file references under the cache lock without pinning or opening the leaf.
 
         Args:
             node_result_reference: Starting published reference.
             is_formal_publication: Whether only formal outputs may match.
 
         Returns:
-            Leaf cache state, publication kind, version, reference, and source file.
+            Ordered ports from the request to the leaf, plus its file or authorization.
         """
+        file_reference_entries = []
         visited_result_references: set[PublishedNodeReference] = set()
         while True:
             if node_result_reference in visited_result_references:
@@ -1087,14 +1087,11 @@ class NodeResultStore:
             )
             if cached_version_record.published_native_tensor is not None:
                 raise ValueError("Native IMAGE has no file path")
+            file_reference_entries.append(
+                _FileReferenceRecord(node_cache_state, result_publication_kind, cached_version_record, node_result_reference)
+            )
             if not isinstance(published_reference_value, PublishedNodeReference):
-                return (
-                    node_cache_state,
-                    result_publication_kind,
-                    cached_version_record,
-                    node_result_reference,
-                    published_reference_value if isinstance(published_reference_value, AuthorizedSourceFile) else None,
-                )
+                return file_reference_entries, published_reference_value
             node_result_reference = published_reference_value
 
     @contextmanager
@@ -1110,112 +1107,47 @@ class NodeResultStore:
         Yields:
             Resolved leaf path, metadata, and pinned reference-chain lease.
         """
-        pinned_source_leases: list[tuple[CanvasNodeCacheState, NodePublicationKind, CachedResultVersionRecord]] = []
         with self.state_condition_lock:
-            source_reference_chain_entries: list[
-                tuple[
-                    CanvasNodeCacheState,
-                    NodePublicationKind,
-                    CachedResultVersionRecord,
-                    PublishedNodeReference,
-                    PublishedResultMetadata,
-                ]
-            ] = []
-            current_result_reference = node_result_reference
-            visited_result_references: set[PublishedNodeReference] = set()
-            while True:
-                if current_result_reference in visited_result_references:
-                    raise RuntimeError("Node reference cycle")
-                visited_result_references.add(current_result_reference)
-                node_cache_state = self._get_node_state(
-                    current_result_reference.target_canvas_identifier,
-                    current_result_reference.canvas_node_identifier,
-                )
-                (
-                    result_publication_kind,
-                    cached_version_record,
-                    published_reference_value,
-                ) = self._resolve_published_record(
-                    node_cache_state,
-                    current_result_reference,
-                    is_formal_publication=is_formal_publication,
-                )
-                if cached_version_record.published_native_tensor is not None:
-                    raise ValueError("Native IMAGE has no file path")
-                local_result_metadata = cached_version_record.result_metadata_by_port.get(
-                    current_result_reference.output_port_identifier,
-                    PublishedResultMetadata(),
-                )
-                source_reference_chain_entries.append(
-                    (
-                        node_cache_state,
-                        result_publication_kind,
-                        cached_version_record,
-                        current_result_reference,
-                        local_result_metadata,
-                    )
-                )
-                if isinstance(published_reference_value, PublishedNodeReference):
-                    current_result_reference = published_reference_value
-                    continue
-                if isinstance(published_reference_value, AuthorizedSourceFile):
-                    verified_source_path = published_reference_value.read_verified_source_path()
-                    published_result_metadata = replace(local_result_metadata, is_unscaled_source=True)
-                    leaf_source_file = published_reference_value
-                else:
-                    verified_source_path = published_reference_value
-                    if not verified_source_path.is_file():
-                        raise FileNotFoundError("Missing node output")
-                    published_result_metadata = local_result_metadata
-                    leaf_source_file = None
-                break
-            for _, _, _, _, outer_result_metadata in reversed(source_reference_chain_entries[:-1]):
+            file_reference_entries, leaf_file_source = self._resolve_file_reference_chain(
+                node_result_reference, is_formal_publication=is_formal_publication
+            )
+            requested_cache_entry = file_reference_entries[0]
+            leaf_cache_entry = file_reference_entries[-1]
+            published_result_metadata = leaf_cache_entry.published_port_metadata
+            if isinstance(leaf_file_source, AuthorizedSourceFile):
+                verified_source_path = leaf_file_source.read_verified_source_path()
+                published_result_metadata = replace(published_result_metadata, is_unscaled_source=True)
+                leaf_source_file = leaf_file_source
+            else:
+                verified_source_path = leaf_file_source
+                if not verified_source_path.is_file():
+                    raise FileNotFoundError("Missing node output")
+                leaf_source_file = None
+            # A wrapper replaces both member fields. Only the outermost pair survives.
+            if requested_cache_entry is not leaf_cache_entry:
+                outer_result_metadata = requested_cache_entry.published_port_metadata
                 published_result_metadata = replace(
                     published_result_metadata,
                     member_frame_count=outer_result_metadata.member_frame_count,
                     display_file_name=outer_result_metadata.display_file_name,
                 )
-            for (
-                node_cache_state,
-                result_publication_kind,
-                cached_version_record,
-                _,
-                _,
-            ) in source_reference_chain_entries:
-                cached_version_record.active_reader_count += 1
-                node_cache_state.active_user_count += 1
-                pinned_source_leases.append(
-                    (
-                        node_cache_state,
-                        result_publication_kind,
-                        cached_version_record,
-                    )
-                )
-            (
-                leaf_node_cache_state,
-                leaf_result_publication_kind,
-                leaf_cached_version_record,
-                leaf_node_result_reference,
-                _,
-            ) = source_reference_chain_entries[-1]
+            for file_reference_entry in file_reference_entries:
+                file_reference_entry.cached_version_record.active_reader_count += 1
+                file_reference_entry.node_cache_state.active_user_count += 1
         try:
             yield PinnedSourceLeaseRecord(
                 source_filesystem_path=verified_source_path,
-                result_publication_kind=source_reference_chain_entries[0][1],
-                leaf_publication_kind=leaf_result_publication_kind,
+                requested_publication_kind=requested_cache_entry.result_publication_kind,
                 published_result_metadata=published_result_metadata,
-                node_cache_state=leaf_node_cache_state,
-                cached_version_record=leaf_cached_version_record,
-                node_result_reference=leaf_node_result_reference,
+                leaf_cache_entry=leaf_cache_entry,
                 leaf_source_file=leaf_source_file,
             )
         finally:
             with self.state_condition_lock:
-                for (
-                    node_cache_state,
-                    result_publication_kind,
-                    cached_version_record,
-                ) in reversed(pinned_source_leases):
+                for file_reference_entry in reversed(file_reference_entries):
+                    node_cache_state = file_reference_entry.node_cache_state
+                    result_publication_kind = file_reference_entry.result_publication_kind
+                    cached_version_record = file_reference_entry.cached_version_record
                     cached_version_record.active_reader_count -= 1
                     if (
                         not cached_version_record.active_reader_count
@@ -1244,27 +1176,25 @@ class NodeResultStore:
         with self._acquire_source_lease(node_result_reference, is_formal_publication=is_formal_lease) as source_lease_record:
             yield (
                 source_lease_record.source_filesystem_path,
-                source_lease_record.result_publication_kind,
+                source_lease_record.requested_publication_kind,
                 source_lease_record.published_result_metadata,
             )
 
-    def _acquire_working_record(
-        self, pinned_source_lease_record: PinnedSourceLeaseRecord
-    ) -> tuple[Path, ConvertedWorkingFileRecord] | None:
+    def _acquire_working_record(self, leaf_cache_entry: _FileReferenceRecord) -> tuple[Path, ConvertedWorkingFileRecord] | None:
         """Check and pin a converted working file under the cache condition.
 
         Args:
-            pinned_source_lease_record: Pinned source lease owning the conversion.
+            leaf_cache_entry: Pinned publication and port owning the conversion.
 
         Returns:
             Resolved working path and record, or None when no usable conversion exists.
         """
-        output_port_identifier = pinned_source_lease_record.node_result_reference.output_port_identifier
-        converted_working_record = pinned_source_lease_record.cached_version_record.converted_files_by_port.get(output_port_identifier)
+        output_port_identifier = leaf_cache_entry.node_result_reference.output_port_identifier
+        converted_working_record = leaf_cache_entry.cached_version_record.converted_files_by_port.get(output_port_identifier)
         if converted_working_record is None:
             return None
-        cached_filesystem_path = pinned_source_lease_record.node_cache_state.node_working_file_store.resolve_working_file_path(
-            pinned_source_lease_record.cached_version_record.result_publication_generation,
+        cached_filesystem_path = leaf_cache_entry.node_cache_state.node_working_file_store.resolve_working_file_path(
+            leaf_cache_entry.cached_version_record.result_publication_generation,
             output_port_identifier,
         )
         if not converted_working_record.is_stale_working_file and cached_filesystem_path.is_file():
@@ -1273,8 +1203,8 @@ class NodeResultStore:
         if converted_working_record.active_reader_count:
             raise RuntimeError("Working file unavailable during read")
         self._remove_working_file(
-            pinned_source_lease_record.node_cache_state,
-            pinned_source_lease_record.cached_version_record,
+            leaf_cache_entry.node_cache_state,
+            leaf_cache_entry.cached_version_record,
             output_port_identifier,
             converted_working_record,
         )
@@ -1318,26 +1248,22 @@ class NodeResultStore:
             if not estimated_stage_bytes:
                 yield inspected_working_frame
                 return
-            output_port_identifier = source_lease_record.node_result_reference.output_port_identifier
+            leaf_cache_entry = source_lease_record.leaf_cache_entry
+            leaf_node_reference = leaf_cache_entry.node_result_reference
+            leaf_node_state = leaf_cache_entry.node_cache_state
+            leaf_version_record = leaf_cache_entry.cached_version_record
+            output_port_identifier = leaf_node_reference.output_port_identifier
             with self.state_condition_lock:
-                cached_working_record = self._acquire_working_record(source_lease_record)
-                if not cached_working_record:
-                    self._ensure_cache_capacity(source_lease_record.node_cache_state, estimated_stage_bytes)
-                    working_stage_path = source_lease_record.node_cache_state.node_working_file_store.allocate_working_stage_path(
-                        next(self._publication_index_counter)
+                cached_working_entry = self._acquire_working_record(leaf_cache_entry)
+                if cached_working_entry is None:
+                    self._ensure_cache_capacity(leaf_node_state, estimated_stage_bytes)
+                    working_stage_path = leaf_node_state.node_working_file_store.allocate_working_stage_path(
+                        next(self._cache_sequence_counter)
                     )
                     self._reserved_cache_bytes += estimated_stage_bytes
-            if cached_working_record:
-                (
-                    cached_filesystem_path,
-                    converted_working_record,
-                ) = cached_working_record
-                resource_lease_stack.callback(
-                    self._release_working_record,
-                    source_lease_record,
-                    output_port_identifier,
-                    converted_working_record,
-                )
+            if cached_working_entry is not None:
+                cached_filesystem_path, converted_working_record = cached_working_entry
+                resource_lease_stack.callback(self._release_working_record, leaf_cache_entry, converted_working_record)
                 yield inspected_working_frame._replace(working_filesystem_path=cached_filesystem_path)
                 return
 
@@ -1351,50 +1277,31 @@ class NodeResultStore:
                 with self.state_condition_lock:
                     self._reserved_cache_bytes -= estimated_stage_bytes
                     estimated_stage_bytes = 0
-                    if (
-                        self.node_states_by_identifier.get(
-                            (
-                                source_lease_record.node_result_reference.target_canvas_identifier,
-                                source_lease_record.node_result_reference.canvas_node_identifier,
-                            )
-                        )
-                        is not source_lease_record.node_cache_state
-                    ):
+                    leaf_node_key = (leaf_node_reference.target_canvas_identifier, leaf_node_reference.canvas_node_identifier)
+                    if self.node_states_by_identifier.get(leaf_node_key) is not leaf_node_state:
                         raise RuntimeError("Node removed during calculation")
-                    cached_working_record = self._acquire_working_record(source_lease_record)
-                    if cached_working_record:
-                        (
-                            cached_filesystem_path,
-                            converted_working_record,
-                        ) = cached_working_record
+                    cached_working_entry = self._acquire_working_record(leaf_cache_entry)
+                    if cached_working_entry is not None:
+                        cached_filesystem_path, converted_working_record = cached_working_entry
                     else:
-                        self._ensure_cache_capacity(
-                            source_lease_record.node_cache_state,
-                            stored_output_bytes,
-                            has_staged_output=True,
-                        )
-                        cached_filesystem_path = source_lease_record.node_cache_state.node_working_file_store.publish_working_file(
+                        self._ensure_cache_capacity(leaf_node_state, stored_output_bytes, has_staged_output=True)
+                        cached_filesystem_path = leaf_node_state.node_working_file_store.publish_working_file(
                             working_stage_path,
-                            source_lease_record.cached_version_record.result_publication_generation,
+                            leaf_version_record.result_publication_generation,
                             output_port_identifier,
                         )
                         converted_working_record = ConvertedWorkingFileRecord(stored_output_bytes, active_reader_count=1)
-                        source_lease_record.cached_version_record.converted_files_by_port[output_port_identifier] = converted_working_record
+                        leaf_version_record.converted_files_by_port[output_port_identifier] = converted_working_record
                         converted_working_record.is_stale_working_file = (
-                            source_lease_record.node_cache_state.current_versions_by_kind.get(source_lease_record.leaf_publication_kind)
-                            is not source_lease_record.cached_version_record
+                            leaf_node_state.current_versions_by_kind.get(leaf_cache_entry.result_publication_kind)
+                            is not leaf_version_record
                         )
                         self.used_cache_bytes += stored_output_bytes
-                    resource_lease_stack.callback(
-                        self._release_working_record,
-                        source_lease_record,
-                        output_port_identifier,
-                        converted_working_record,
-                    )
+                    resource_lease_stack.callback(self._release_working_record, leaf_cache_entry, converted_working_record)
             finally:
                 with self.state_condition_lock:
                     self._reserved_cache_bytes -= estimated_stage_bytes
-                    source_lease_record.node_cache_state.node_working_file_store.remove_working_stage(working_stage_path)
+                    leaf_node_state.node_working_file_store.remove_working_stage(working_stage_path)
             yield inspected_working_frame._replace(working_filesystem_path=cached_filesystem_path)
 
     def _mark_working_reference_stale(self, node_result_reference: PublishedNodeReference) -> None:
@@ -1405,45 +1312,38 @@ class NodeResultStore:
         """
         with self.state_condition_lock:
             try:
-                (
-                    node_cache_state,
-                    _,
-                    cached_version_record,
-                    leaf_node_result_reference,
-                    _,
-                ) = self._resolve_leaf_reference(node_result_reference, is_formal_publication=False)
+                file_reference_entries, _ = self._resolve_file_reference_chain(node_result_reference)
             except (KeyError, OSError, RuntimeError, ValueError):
                 return
-            converted_working_record = cached_version_record.converted_files_by_port.get(leaf_node_result_reference.output_port_identifier)
+            leaf_cache_entry = file_reference_entries[-1]
+            output_port_identifier = leaf_cache_entry.node_result_reference.output_port_identifier
+            converted_working_record = leaf_cache_entry.cached_version_record.converted_files_by_port.get(output_port_identifier)
             if converted_working_record is not None:
                 converted_working_record.is_stale_working_file = True
-                if not converted_working_record.active_reader_count:
-                    self._remove_working_file(
-                        node_cache_state,
-                        cached_version_record,
-                        leaf_node_result_reference.output_port_identifier,
-                        converted_working_record,
-                    )
+                self._remove_working_file(
+                    leaf_cache_entry.node_cache_state,
+                    leaf_cache_entry.cached_version_record,
+                    output_port_identifier,
+                    converted_working_record,
+                )
 
     def _release_working_record(
         self,
-        pinned_source_lease_record: PinnedSourceLeaseRecord,
-        output_port_identifier: str,
+        leaf_cache_entry: _FileReferenceRecord,
         converted_working_record: ConvertedWorkingFileRecord,
     ) -> None:
         """Release one working-file reader and remove the file after its last lease.
 
         Args:
-            pinned_source_lease_record: Pinned source lease owning the conversion.
-            output_port_identifier: Port name identifying the working file.
+            leaf_cache_entry: Pinned publication and port owning the conversion.
             converted_working_record: Working-file record whose reader is released.
         """
         with self.state_condition_lock:
             converted_working_record.active_reader_count -= 1
-            if converted_working_record.is_stale_working_file and not converted_working_record.active_reader_count:
+            if converted_working_record.is_stale_working_file:
                 self._remove_working_file(
-                    pinned_source_lease_record.node_cache_state,
-                    pinned_source_lease_record.cached_version_record,
-                    output_port_identifier,
+                    leaf_cache_entry.node_cache_state,
+                    leaf_cache_entry.cached_version_record,
+                    leaf_cache_entry.node_result_reference.output_port_identifier,
                     converted_working_record,
                 )

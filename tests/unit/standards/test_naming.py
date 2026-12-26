@@ -102,6 +102,154 @@ def test_valid_identifier_passes_rules(python_source_text):
 
 
 @pytest.mark.parametrize(
+    ("python_source_text", "expected_rule_codes"),
+    [
+        ("asset_image_input = NodeInputPort('image')", ["NAM005"]),
+        ("ASSET_IMAGE_INPUT = NodeInputPort('image')", []),
+        ("class AssetImageReader:\n    asset_image_output = NodeOutputPort('image')", ["NAM005"]),
+        ("class AssetImageReader:\n    ASSET_IMAGE_OUTPUT = NodeOutputPort('image')", []),
+        (
+            "class AssetImageReader:\n    @classmethod\n    def create_asset_image(cls): cls.asset_image_input = NodeInputPort('image')",
+            ["NAM005"],
+        ),
+        ("class AssetImageReader:\n    @classmethod\n    def create_asset_image(cls): cls.ASSET_IMAGE_INPUT = NodeInputPort('image')", []),
+        ("def create_asset_image():\n    asset_image_input = NodeInputPort.create_image_input('image')", []),
+        ("async def create_asset_image():\n    asset_image_output = NodeOutputPort.create_image_output('image')", []),
+        ("def create_asset_image():\n    stretch_clip_parameter = NodeParameterDescriptor.create_float_parameter('clip')", []),
+        ("def create_asset_image():\n    asset_image_definition = HostNodeDefinition()", []),
+        ("def create_asset_image():\n    ASSET_IMAGE_INPUT = NodeInputPort('image')", ["NAM037"]),
+        ("def create_asset_image():\n    Asset_Image_Output = NodeOutputPort('image')", ["NAM037"]),
+        ("def create_asset_image():\n    image_input = NodeInputPort('image')", ["NAM037"]),
+        ("def create_asset_image():\n    asset_image_label = NodeInputPort('image')", ["NAM037"]),
+        ("class AssetImageReader:\n    def __init__(self): self.asset_image_input = NodeInputPort('image')", []),
+        ("class AssetImageReader:\n    def __init__(self): self.ASSET_IMAGE_INPUT = NodeInputPort('image')", ["NAM037"]),
+    ],
+)
+def test_node_declarations_distinguish_constants_from_runtime_bindings(python_source_text, expected_rule_codes):
+    """Check node roles in both scopes without requiring uppercase local variables."""
+    assert collect_naming_codes(python_source_text) == expected_rule_codes
+
+
+@pytest.mark.parametrize(
+    ("python_source_text", "expected_rule_codes"),
+    [
+        ("try: pass\nexcept ValueError as image_interval_error: pass", []),
+        ("try: pass\nexcept* Exception as read_timeout_errors: pass", []),
+        ("import pytest\nwith pytest.raises(ValueError) as image_interval_error: pass", []),
+        ("import pytest as test_framework_module\nwith test_framework_module.raises(IndexError) as image_interval_error: pass", []),
+        ("from pytest import raises as expect_value_error\nwith expect_value_error(ValueError) as image_interval_error: pass", []),
+        ("import pytest\nwith pytest.RaisesGroup(ValueError) as read_timeout_errors: pass", []),
+        ("from pytest import RaisesExc\nwith RaisesExc(TimeoutError) as read_timeout_error: pass", []),
+        ("from .pytest import raises\nwith raises(ValueError) as read_timeout_error: pass", ["NAM041"]),
+        ("import pytest\nwith pytest.raises(ValueError) as exc: pass", ["NAM027"]),
+        ("import pytest\nwith pytest.raises(ValueError) as failure: pass", ["NAM003"]),
+        ("with pytest.raises(ValueError) as image_interval_error: pass", ["NAM041"]),
+        ("with unrelated.raises(ValueError) as image_interval_error: pass", ["NAM041"]),
+        (
+            "import pytest as test_framework_module\ndef read_asset_image(test_framework_module):\n"
+            "    with test_framework_module.raises(ValueError) as image_interval_error: pass",
+            ["NAM041"],
+        ),
+        ("def read_asset_image():\n    image_interval_error = 1.5", ["NAM041"]),
+        ("def read_asset_image():\n    request_timeout_seconds = 1.5", []),
+        ("with poll_timer() as request_poll_interval: pass", ["NAM041"]),
+    ],
+)
+def test_exception_bindings_are_not_measured_intervals(python_source_text, expected_rule_codes):
+    """Keep ordinary binding checks while separating exception information from elapsed time."""
+    assert collect_naming_codes(python_source_text) == expected_rule_codes
+
+
+@pytest.mark.parametrize(
+    ("augmented_assignment_source", "expected_rule_code"),
+    [
+        ("|= asset_record is None", None),
+        ("&= asset_record is not None", None),
+        ("^= asset_record in candidates", None),
+        ("|= not candidates", None),
+        ("&= True", None),
+        ("|= is_source_missing", None),
+        ("|= 1", "NAM041"),
+        ("+= True", "NAM041"),
+        ("|= unknown_mask", "NAM041"),
+        ("|= source_pixel_array > 0", "NAM041"),
+    ],
+)
+def test_boolean_update_preserves_only_proven_predicates(augmented_assignment_source, expected_rule_code):
+    """Bitwise updates keep a boolean role only when both operands are boolean."""
+    function_source_text = (
+        "import numpy\n"
+        "def read_asset_image(is_source_missing: bool, source_pixel_array: numpy.ndarray):\n"
+        "    has_unknown_file_size = False\n"
+        f"    has_unknown_file_size {augmented_assignment_source}\n"
+    )
+    source_rule_diagnostics = inspect_python_source("src/library/assets.py", ast.parse(function_source_text))
+    assert [
+        (rule_diagnostic_record.rule, rule_diagnostic_record.line, rule_diagnostic_record.symbol, rule_diagnostic_record.evidence)
+        for rule_diagnostic_record in source_rule_diagnostics
+    ] == ([(expected_rule_code, 4, "read_asset_image.has_unknown_file_size", "E0")] if expected_rule_code else [])
+
+
+@pytest.mark.parametrize(
+    ("bitwise_predicate_expression", "expected_rule_codes"),
+    [
+        ("False | (source is None)", ["NAM009"]),
+        ("(source not in items) & True", ["NAM009"]),
+        ("False ^ 1", []),
+        ("False | unknown_mask", []),
+    ],
+)
+def test_bitwise_predicate_requires_boolean_name(bitwise_predicate_expression, expected_rule_codes):
+    """Reject a missing predicate on known boolean combinations without assuming mask types."""
+    function_source_text = f"def read_asset_image():\n    asset_import_state = {bitwise_predicate_expression}"
+    assert collect_naming_codes(function_source_text) == expected_rule_codes
+
+
+@pytest.mark.parametrize(
+    "file_input_annotation,file_parameter_name,expected_rule_codes",
+    [
+        ("Path | BinaryIO", "media_path_or_stream", []),
+        ("BinaryIO | Path", "source_stream_or_path", []),
+        ("Path | BinaryIO", "media_source_path", ["NAM040"]),
+        ("BinaryIO | Path", "media_source_stream", ["NAM040"]),
+        ("Union[Path, BinaryIO]", "media_source_key", ["NAM040"]),
+        ("Path | BinaryIO | None", "media_source_path", ["NAM040"]),
+        ("Optional[BinaryIO | Path]", "media_path_or_stream", []),
+        ("Annotated[Path | BinaryIO, 'upload']", "media_source_stream", ["NAM040"]),
+        ("'Path | BinaryIO'", "media_source_path", ["NAM040"]),
+        ("'Path | BinaryIO'", "media_stream_or_path", []),
+        ("'Path |'", "media_source_path", []),
+        ("pathlib.Path | typing.IO[bytes]", "media_source_stream", ["NAM040"]),
+        ("BinaryIO | 'Path'", "media_source_stream", ["NAM040"]),
+        ("Optional[Path]", "media_source_stream", ["NAM040", "SEM003"]),
+        ("BinaryIO | None", "media_source_path", ["NAM040"]),
+        ("list[Path | BinaryIO]", "media_input_sources", []),
+    ],
+)
+def test_file_input_union_checks_both_resource_roles(file_input_annotation, file_parameter_name, expected_rule_codes):
+    """Recognize both resource roles regardless of their order in a union."""
+    function_source_text = f"def read_asset_image({file_parameter_name}: {file_input_annotation}): pass"
+    assert sorted(collect_naming_codes(function_source_text)) == expected_rule_codes
+
+
+def test_file_input_union_resolves_imports_and_shadowing():
+    """Inspect aliases only while they still designate filesystem and stream types."""
+    function_source_text = (
+        "from pathlib import Path as MediaFilePath\n"
+        "from typing import BinaryIO as MediaInputStream\n"
+        "def read_asset_image(media_source_path: MediaFilePath | MediaInputStream): pass\n"
+    )
+    assert collect_naming_codes(function_source_text) == ["NAM040"]
+    shadowed_type_source = (
+        "from pathlib import Path\n"
+        "from typing import BinaryIO as MediaInputStream\n"
+        "class MediaInputStream: pass\n"
+        "def read_asset_image(media_source_path: Path | MediaInputStream): pass\n"
+    )
+    assert collect_naming_codes(shadowed_type_source) == []
+
+
+@pytest.mark.parametrize(
     "python_source_text",
     [
         (
@@ -199,3 +347,26 @@ def test_file_domain_requires_responsibility():
 def test_two_terms_always_rejected(registered_action_name, asset_object_name, is_private_binding):
     function_source_text = f"def {'_' if is_private_binding else ''}{registered_action_name}_{asset_object_name}(): pass"
     assert collect_naming_codes(function_source_text) == ["NAM028" if is_private_binding else "NAM022"]
+
+
+@pytest.mark.parametrize(
+    "python_source_text,module_relative_path,expected_rule_code,expected_symbol_name,expected_line_number",
+    [
+        ("def loadAsset(): pass", "src/library/assets.py", "NAM001", "loadAsset", 1),
+        ("class AssetImageReader:\n    def loadAsset(self): pass", "src/library/assets.py", "NAM002", "AssetImageReader.loadAsset", 2),
+        ("asset_file_limit = 5", "src/library/assets.py", "NAM005", "asset_file_limit", 1),
+        ("asset_image_input = NodeInputPort.create_image_input('image')", "src/library/assets.py", "NAM005", "asset_image_input", 1),
+        ("class _bad_reader: pass", "src/library/assets.py", "NAM008", "_bad_reader", 1),
+        ("", "src/BadPackage/assets.py", "NAM016", "BadPackage", 1),
+        ("def test_assets(): pass", "tests/unit/test_assets.py", "NAM018", "test_assets", 1),
+        ("source_destination_path: str", "src/library/assets.py", "NAM043", "source_destination_path", 1),
+    ],
+)
+def test_declaration_diagnostic_identifies_invalid_symbol(
+    python_source_text, module_relative_path, expected_rule_code, expected_symbol_name, expected_line_number
+):
+    naming_rule_diagnostics = inspect_python_source(module_relative_path, ast.parse(python_source_text))
+    assert [
+        (reported_rule_diagnostic.rule, reported_rule_diagnostic.symbol, reported_rule_diagnostic.line, reported_rule_diagnostic.evidence)
+        for reported_rule_diagnostic in naming_rule_diagnostics
+    ] == [(expected_rule_code, expected_symbol_name, expected_line_number, "E0")]

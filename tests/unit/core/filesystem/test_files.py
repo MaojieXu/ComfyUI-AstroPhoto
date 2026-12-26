@@ -214,10 +214,10 @@ def test_retry_is_bounded_and_propagates_last_failure(windows_sharing_platform, 
     ],
 )
 def test_permanent_errors_are_not_retried(windows_sharing_platform, permanent_operation_error):
-    retried_file_operation = Mock(side_effect=permanent_operation_error)
+    failing_file_operation = Mock(side_effect=permanent_operation_error)
     with pytest.raises(type(permanent_operation_error)):
-        local_filesystem_operations.retry_file_operation(retried_file_operation)
-    retried_file_operation.assert_called_once()
+        local_filesystem_operations.retry_file_operation(failing_file_operation)
+    failing_file_operation.assert_called_once()
 
 
 def test_cancellation_stops_retry(windows_sharing_platform, monkeypatch):

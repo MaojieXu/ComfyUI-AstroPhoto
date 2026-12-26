@@ -4,7 +4,6 @@ import pytest
 
 from astrophoto.core.errors.catalog import ApplicationErrorCode
 from astrophoto.core.errors.exceptions import AstroPhotoError
-from astrophoto.database.connection.engine import create_database_engine
 from astrophoto.database.models import EquipmentProfileRecord, EquipmentSetupRecord
 from astrophoto.database.repositories.equipment.references import (
     get_setup_reference_count,
@@ -14,9 +13,10 @@ from astrophoto.database.repositories.equipment.references import (
 from astrophoto.database.repositories.equipment.setups import replace_setup_members
 
 
-def test_reference_orders_include_inactive_setups(isolated_transaction_manager, equipment_catalog_records):
+def test_reference_orders_include_inactive_setups(equipment_query_catalog):
+    equipment_query_manager, equipment_catalog_records = equipment_query_catalog
     target_equipment_id = equipment_catalog_records["Main"]
-    with isolated_transaction_manager.open_read_session() as database_read_session:
+    with equipment_query_manager.open_read_session() as database_read_session:
         setup_reference_names = [
             setup_reference_record.referenced_setup_name
             for setup_reference_record in list_setup_references(database_read_session, target_equipment_id)
@@ -95,13 +95,9 @@ def test_delete_and_remove_only_affect_current_membership(isolated_transaction_m
         assert empty_reference_page.next_page_cursor is None
 
 
-def test_broken_reference_query_is_not_an_empty_result(isolated_transaction_manager, empty_database_endpoint):
-    admin_database_engine = create_database_engine(empty_database_endpoint)
-    try:
-        with admin_database_engine.begin() as admin_database_connection:
-            admin_database_connection.exec_driver_sql("DROP TABLE equipment_setup_members")
-    finally:
-        admin_database_engine.dispose()
+def test_broken_reference_query_is_not_an_empty_result(isolated_transaction_manager, admin_database_engine):
+    with admin_database_engine.begin() as admin_database_connection:
+        admin_database_connection.exec_driver_sql("DROP TABLE equipment_setup_members")
     with (
         pytest.raises(AstroPhotoError) as raised_application_error,
         isolated_transaction_manager.open_read_session() as database_read_session,

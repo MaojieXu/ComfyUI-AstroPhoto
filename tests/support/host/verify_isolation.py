@@ -57,13 +57,13 @@ def read_database_identity(project_root_path, *, is_declared_database_formal=Fal
         Instance identifier and, for non-formal databases, the persisted probe record.
     """
     with open_postgres_connection(project_root_path) as postgres_connection_object:
-        database_identity_record = postgres_connection_object.execute("SELECT library_instance_id FROM storage_identity WHERE library_identity_id=1").fetchone()[0]
-        assert database_identity_record == read_json_artifact(project_root_path / "database/identity.json")["instance_id"]
+        library_instance_id = postgres_connection_object.execute("SELECT library_instance_id FROM storage_identity WHERE library_identity_id=1").fetchone()[0]
+        assert library_instance_id == read_json_artifact(project_root_path / "database/identity.json")["instance_id"]
         if is_declared_database_formal:
             assert postgres_connection_object.execute("SELECT count(*) FROM pg_tables WHERE tablename='probe'").fetchone()[0] == 0
-            return database_identity_record
-        recorded_measurement_value, database_version_record = postgres_connection_object.execute("SELECT value,row_version FROM harness.probe WHERE id=1").fetchone()
-        return database_identity_record, {"value": recorded_measurement_value, "row_version": database_version_record}
+            return library_instance_id
+        stored_probe_value, probe_row_version = postgres_connection_object.execute("SELECT value,row_version FROM harness.probe WHERE id=1").fetchone()
+        return library_instance_id, {"value": stored_probe_value, "row_version": probe_row_version}
 
 
 def resolve_port_owner_process(declared_owner_ports):
@@ -75,13 +75,13 @@ def resolve_port_owner_process(declared_owner_ports):
     Returns:
         Process identifier owning every declared listener port.
     """
-    owner_listeners_record_mapping = {
-        recorded_entry_measurement.laddr.port: recorded_entry_measurement.pid
-        for recorded_entry_measurement in psutil.net_connections(kind="tcp")
-        if recorded_entry_measurement.status == psutil.CONN_LISTEN and recorded_entry_measurement.laddr.ip == LOOPBACK_HOST_ADDRESS and recorded_entry_measurement.laddr.port in declared_owner_ports
+    process_ids_by_port = {
+        socket_connection_record.laddr.port: socket_connection_record.pid
+        for socket_connection_record in psutil.net_connections(kind="tcp")
+        if socket_connection_record.status == psutil.CONN_LISTEN and socket_connection_record.laddr.ip == LOOPBACK_HOST_ADDRESS and socket_connection_record.laddr.port in declared_owner_ports
     }
-    assert set(owner_listeners_record_mapping) == set(declared_owner_ports) and len(set(owner_listeners_record_mapping.values())) == 1, owner_listeners_record_mapping
-    return owner_listeners_record_mapping[declared_owner_ports[0]]
+    assert set(process_ids_by_port) == set(declared_owner_ports) and len(set(process_ids_by_port.values())) == 1, process_ids_by_port
+    return process_ids_by_port[declared_owner_ports[0]]
 
 
 @contextmanager
@@ -94,54 +94,54 @@ def open_isolated_host(benchmark_run_record, benchmark_mode_name, declared_host_
         declared_host_prepared: Prepared repository root and child environment.
         benchmark_report_payload: Shared report mapping receiving host results.
     """
-    base_reference_record, child_process_environment = declared_host_prepared
-    host_ports_record = MANAGED_HOST_PORT_MAPPING[benchmark_mode_name]
-    for host_port_record in host_ports_record:
-        validate_loopback_port_available((LOOPBACK_HOST_ADDRESS, host_port_record))
-    with (benchmark_run_record / f"{benchmark_mode_name}.log").open("wb") as host_log_record:
-        worker_process_record_process = subprocess.Popen(
-            build_lifecycle_child_command(benchmark_mode_name), cwd=base_reference_record, env=child_process_environment, stdout=host_log_record, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW
+    host_base_path, child_process_environment = declared_host_prepared
+    host_listener_ports = MANAGED_HOST_PORT_MAPPING[benchmark_mode_name]
+    for host_listener_port in host_listener_ports:
+        validate_loopback_port_available((LOOPBACK_HOST_ADDRESS, host_listener_port))
+    with (benchmark_run_record / f"{benchmark_mode_name}.log").open("wb") as host_log_stream:
+        isolated_host_process = subprocess.Popen(
+            build_lifecycle_child_command(benchmark_mode_name), cwd=host_base_path, env=child_process_environment, stdout=host_log_stream, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW
         )
         try:
-            is_readiness_success_state = benchmark_run_record / f"{benchmark_mode_name}-ready.json"
-            host_deadline_record = time.monotonic() + 90
-            while not is_readiness_success_state.exists():
-                if worker_process_record_process.poll() is not None or time.monotonic() > host_deadline_record:
-                    raise RuntimeError(f"Startup failed, inspect {host_log_record.name}")
+            host_readiness_path = benchmark_run_record / f"{benchmark_mode_name}-ready.json"
+            startup_deadline_seconds = time.monotonic() + 90
+            while not host_readiness_path.exists():
+                if isolated_host_process.poll() is not None or time.monotonic() > startup_deadline_seconds:
+                    raise RuntimeError(f"Startup failed, inspect {host_log_stream.name}")
                 time.sleep(0.15)
-            serialized_payload_data = read_json_artifact(is_readiness_success_state)
-            assert serialized_payload_data["pid"] == resolve_port_owner_process(host_ports_record)
-            assert Path(serialized_payload_data["root"]) == benchmark_run_record / ".astrophoto"
-            assert serialized_payload_data["ports"] == list(host_ports_record)
-            yield serialized_payload_data
+            host_readiness_payload = read_json_artifact(host_readiness_path)
+            assert host_readiness_payload["pid"] == resolve_port_owner_process(host_listener_ports)
+            assert Path(host_readiness_payload["root"]) == benchmark_run_record / ".astrophoto"
+            assert host_readiness_payload["ports"] == list(host_listener_ports)
+            yield host_readiness_payload
         finally:
             (benchmark_run_record / f"{benchmark_mode_name}-stop").touch()
             try:
-                worker_process_record_process.wait(timeout=45)
+                isolated_host_process.wait(timeout=45)
             except subprocess.TimeoutExpired:
-                host_child_record = psutil.Process(worker_process_record_process.pid)
-                for host_descendant_record in host_child_record.children(recursive=True):
-                    host_descendant_record.terminate()
-                worker_process_record_process.terminate()
-                worker_process_record_process.wait(timeout=10)
+                host_process_handle = psutil.Process(isolated_host_process.pid)
+                for host_descendant_process in host_process_handle.children(recursive=True):
+                    host_descendant_process.terminate()
+                isolated_host_process.terminate()
+                isolated_host_process.wait(timeout=10)
                 raise
-    assert worker_process_record_process.returncode == 0, host_log_record.name
-    for host_port_record in host_ports_record:
-        validate_loopback_port_available((LOOPBACK_HOST_ADDRESS, host_port_record))
+    assert isolated_host_process.returncode == 0, host_log_stream.name
+    for host_listener_port in host_listener_ports:
+        validate_loopback_port_available((LOOPBACK_HOST_ADDRESS, host_listener_port))
     with FileLock(benchmark_run_record / ".astrophoto.lock", timeout=0):
         host_final_record = read_json_artifact(benchmark_run_record / f"{benchmark_mode_name}.json")
         if benchmark_mode_name in EQUIPMENT_HOST_SCENARIOS or benchmark_mode_name in MEDIA_IMPORT_HOST_SCENARIOS:
-            host_current_record, persisted_probe_record = read_database_identity(benchmark_run_record / ".astrophoto", is_declared_database_formal=True), None
+            library_instance_id, persisted_probe_record = read_database_identity(benchmark_run_record / ".astrophoto", is_declared_database_formal=True), None
         else:
-            host_current_record, persisted_probe_record = read_database_identity(benchmark_run_record / ".astrophoto")
-        assert host_current_record == host_final_record["instance"]
+            library_instance_id, persisted_probe_record = read_database_identity(benchmark_run_record / ".astrophoto")
+        assert library_instance_id == host_final_record["instance"]
     benchmark_report_payload[benchmark_mode_name] = {
         "storage": host_final_record["after_main"],
         "listener": host_final_record["listener_after_main"],
         "runtime": host_final_record["runtime"],
-        "instance": host_current_record,
+        "instance": library_instance_id,
         "record": persisted_probe_record,
-        "ports_rebound": list(host_ports_record),
+        "ports_rebound": list(host_listener_ports),
         "lock_reacquired": True,
     }
     if benchmark_mode_name == "pair-a":
@@ -196,14 +196,14 @@ async def verify_host_record_contract(http_client_session, serialized_payload_da
     assert resolve_port_owner_process(serialized_payload_data["ports"]) == serialized_payload_data["pid"]
     operation_status_value = (await http_client_session.get(build_http_endpoint_url(serialized_payload_data) + "/status", headers=LOCAL_AUTHENTICATION_HEADERS)).raise_for_status().json()
     assert operation_status_value["runtime_id"] == serialized_payload_data["runtime"] and operation_status_value["storage"]["instance_id"] == serialized_payload_data["instance"]
-    record_details_record = (await http_client_session.get(build_http_endpoint_url(serialized_payload_data) + "/mcp", headers=build_target_headers(serialized_payload_data))).raise_for_status().json()
-    assert record_details_record["url"] == build_mcp_endpoint_url(serialized_payload_data)
+    listener_details_payload = (await http_client_session.get(build_http_endpoint_url(serialized_payload_data) + "/mcp", headers=build_target_headers(serialized_payload_data))).raise_for_status().json()
+    assert listener_details_payload["url"] == build_mcp_endpoint_url(serialized_payload_data)
     http_response_payload = (await http_client_session.get(build_http_endpoint_url(serialized_payload_data) + "/test/probe", headers=build_target_headers(serialized_payload_data))).raise_for_status().json()
     http_response_payload.pop("request_id")
     async with Client(build_mcp_endpoint_url(serialized_payload_data)) as mcp_protocol_client:
         assert "probe" in (await mcp_protocol_client.call_tool("usage_guide", {})).content[0].text
-        record_categories_record = (await mcp_protocol_client.call_tool("list_tool_categories", {})).structured_content
-        assert [recorded_entry_measurement["name"] for recorded_entry_measurement in record_categories_record["categories"]] == ["probe"]
+        tool_categories_payload = (await mcp_protocol_client.call_tool("list_tool_categories", {})).structured_content
+        assert [tool_category_record["name"] for tool_category_record in tool_categories_payload["categories"]] == ["probe"]
         operation_result_record = await mcp_protocol_client.call_tool("call_tool", {"name": "probe_get"})
     assert read_database_identity(Path(serialized_payload_data["root"])) == (serialized_payload_data["instance"], expected_outcome_value)
     assert http_response_payload == operation_result_record.structured_content == expected_outcome_value
@@ -237,18 +237,18 @@ async def run_isolated_pair_scenario(benchmark_run_record, benchmark_report_payl
         benchmark_run_record: Artifact directory hosting paired project roots.
         benchmark_report_payload: Shared report mapping receiving isolation evidence.
     """
-    pair_aroot_record, pair_broot_record = benchmark_run_record.with_name(benchmark_run_record.name + "-a"), benchmark_run_record.with_name(benchmark_run_record.name + "-b")
+    first_host_root, second_host_root = benchmark_run_record.with_name(benchmark_run_record.name + "-a"), benchmark_run_record.with_name(benchmark_run_record.name + "-b")
     pair_before_record = {"value": "before", "row_version": 1}
     pair_left_record = {"value": "only-a", "row_version": 2}
     pair_right_record = {"value": "only-b", "row_version": 2}
     for pair_port_record in (*PAIRED_HOST_PORT_MAPPING["pair-a"], *PAIRED_HOST_PORT_MAPPING["pair-b"]):
         validate_loopback_port_available((LOOPBACK_HOST_ADDRESS, pair_port_record))
-    for project_root_path in (pair_aroot_record, pair_broot_record):
+    for project_root_path in (first_host_root, second_host_root):
         project_root_path.mkdir()
     async with httpx.AsyncClient(trust_env=False, timeout=10) as http_client_session:
-        with open_isolated_host(pair_aroot_record, "pair-a", prepare_isolated_host_fixture(pair_aroot_record, "pair-a"), benchmark_report_payload) as pair_activation_state_record:
-            pair_prepared_record = prepare_isolated_host_fixture(pair_broot_record, "pair-b")
-            with open_isolated_host(pair_broot_record, "pair-b", pair_prepared_record, benchmark_report_payload) as pair_b_record:
+        with open_isolated_host(first_host_root, "pair-a", prepare_isolated_host_fixture(first_host_root, "pair-a"), benchmark_report_payload) as pair_activation_state_record:
+            second_host_fixture = prepare_isolated_host_fixture(second_host_root, "pair-b")
+            with open_isolated_host(second_host_root, "pair-b", second_host_fixture, benchmark_report_payload) as pair_b_record:
                 assert pair_activation_state_record["instance"] != pair_b_record["instance"] and pair_activation_state_record["runtime"] != pair_b_record["runtime"]
                 await asyncio.gather(verify_host_record_contract(http_client_session, pair_activation_state_record, pair_before_record), verify_host_record_contract(http_client_session, pair_b_record, pair_before_record))
                 benchmark_report_payload["rejects"] = [
@@ -268,7 +268,7 @@ async def run_isolated_pair_scenario(benchmark_run_record, benchmark_report_payl
                 await asyncio.gather(verify_host_record_contract(http_client_session, pair_activation_state_record, pair_left_record), verify_host_record_contract(http_client_session, pair_b_record, pair_right_record))
                 benchmark_report_payload["concurrent_hosts"] = {"a": pair_left_record, "b": pair_right_record}
             assert benchmark_report_payload["pair-b"]["record"] == pair_right_record
-            with open_isolated_host(pair_broot_record, "pair-reopen", pair_prepared_record, benchmark_report_payload) as pair_reopened_record:
+            with open_isolated_host(second_host_root, "pair-reopen", second_host_fixture, benchmark_report_payload) as pair_reopened_record:
                 assert pair_reopened_record["instance"] == pair_b_record["instance"] and pair_reopened_record["runtime"] != pair_b_record["runtime"]
                 benchmark_report_payload["rejects"].append(await verify_rejected_target_request(http_client_session, pair_reopened_record, build_target_headers(pair_b_record), "check_runtime", declared_reject_version=2))
                 await asyncio.gather(verify_host_record_contract(http_client_session, pair_activation_state_record, pair_left_record), verify_host_record_contract(http_client_session, pair_reopened_record, pair_right_record))
@@ -281,47 +281,47 @@ async def run_production_isolation_check(benchmark_report_payload):
         benchmark_report_payload: Shared report mapping receiving production evidence.
     """
     # Never send a valid mutation, even if a test route was accidentally exposed.
-    production_ports_record = (8188, 8765)
-    production_pid_record = resolve_port_owner_process(production_ports_record)
-    production_identity_record = read_database_identity(REPOSITORY_ROOT_PATH / ".artifact/dev-home/.astrophoto", is_declared_database_formal=True)
+    production_listener_ports = (8188, 8765)
+    production_process_id = resolve_port_owner_process(production_listener_ports)
+    production_instance_id = read_database_identity(REPOSITORY_ROOT_PATH / ".artifact/dev-home/.astrophoto", is_declared_database_formal=True)
     async with httpx.AsyncClient(trust_env=False, timeout=10) as http_client_session:
-        base_reference_record = f"http://{LOOPBACK_HOST_ADDRESS}:8188{HTTP_API_PREFIX}"
-        operation_status_value = (await http_client_session.get(base_reference_record + "/status", headers=LOCAL_AUTHENTICATION_HEADERS)).raise_for_status().json()
-        assert operation_status_value["storage"]["instance_id"] == production_identity_record
-        production_headers_record = {**LOCAL_AUTHENTICATION_HEADERS, RUNTIME_IDENTIFIER_HEADER: operation_status_value["runtime_id"], INSTANCE_IDENTIFIER_HEADER: production_identity_record}
-        production_details_record = (await http_client_session.get(base_reference_record + "/mcp", headers=production_headers_record)).raise_for_status().json()
-        assert production_details_record["url"] == f"http://{LOOPBACK_HOST_ADDRESS}:8765/mcp"
-        benchmark_report_payload.update(pid=production_pid_record, instance=production_identity_record, runtime=operation_status_value["runtime_id"])
-        for production_prefix_record in (HTTP_API_PREFIX, "/astrophoto/v1"):
-            for production_method_record in ("GET", "PATCH"):
-                http_response_payload = await http_client_session.request(production_method_record, f"http://{LOOPBACK_HOST_ADDRESS}:8188{production_prefix_record}/test/probe", headers=production_headers_record)
+        production_api_url = f"http://{LOOPBACK_HOST_ADDRESS}:8188{HTTP_API_PREFIX}"
+        status_response_payload = (await http_client_session.get(production_api_url + "/status", headers=LOCAL_AUTHENTICATION_HEADERS)).raise_for_status().json()
+        assert status_response_payload["storage"]["instance_id"] == production_instance_id
+        production_request_headers = {**LOCAL_AUTHENTICATION_HEADERS, RUNTIME_IDENTIFIER_HEADER: status_response_payload["runtime_id"], INSTANCE_IDENTIFIER_HEADER: production_instance_id}
+        listener_details_payload = (await http_client_session.get(production_api_url + "/mcp", headers=production_request_headers)).raise_for_status().json()
+        assert listener_details_payload["url"] == f"http://{LOOPBACK_HOST_ADDRESS}:8765/mcp"
+        benchmark_report_payload.update(pid=production_process_id, instance=production_instance_id, runtime=status_response_payload["runtime_id"])
+        for production_api_prefix in (HTTP_API_PREFIX, "/astrophoto/v1"):
+            for probe_http_method in ("GET", "PATCH"):
+                probe_http_response = await http_client_session.request(probe_http_method, f"http://{LOOPBACK_HOST_ADDRESS}:8188{production_api_prefix}/test/probe", headers=production_request_headers)
                 # ComfyUI's catch-all static resource can return 405 for unknown PATCH paths.
-                production_control_record = await http_client_session.request(production_method_record, f"http://{LOOPBACK_HOST_ADDRESS}:8188{production_prefix_record}/test/{uuid4().hex}", headers=production_headers_record)
-                is_operation_allowed_state = sorted(recorded_entry_measurement.strip() for recorded_entry_measurement in http_response_payload.headers.get("allow", "").split(",") if recorded_entry_measurement)
-                benchmark_report_payload[production_method_record + " " + production_prefix_record] = {"status": http_response_payload.status_code, "control": production_control_record.status_code, "allow": is_operation_allowed_state}
-                assert http_response_payload.status_code == production_control_record.status_code
-                assert http_response_payload.status_code in ((404,) if production_method_record == "GET" else (404, 405))
-                assert is_operation_allowed_state == sorted(recorded_entry_measurement.strip() for recorded_entry_measurement in production_control_record.headers.get("allow", "").split(",") if recorded_entry_measurement)
-                assert "PATCH" not in is_operation_allowed_state and "X-Request-ID" not in http_response_payload.headers
-    assert resolve_port_owner_process(production_ports_record) == production_pid_record
-    async with Client(production_details_record["url"]) as protocol_client_session:
-        production_guide_record = (await protocol_client_session.call_tool("usage_guide", {})).content[0].text
-        production_categories_record = (await protocol_client_session.call_tool("list_tool_categories", {})).structured_content["categories"]
-        production_tool_names = [production_timestamp_value_record.name for production_timestamp_value_record in await protocol_client_session.list_tools()]
-        assert "probe" not in production_guide_record.lower() and all(production_configuration_record["name"] != "probe" for production_configuration_record in production_categories_record)
+                control_http_response = await http_client_session.request(probe_http_method, f"http://{LOOPBACK_HOST_ADDRESS}:8188{production_api_prefix}/test/{uuid4().hex}", headers=production_request_headers)
+                allowed_http_methods = sorted(http_method_name.strip() for http_method_name in probe_http_response.headers.get("allow", "").split(",") if http_method_name)
+                benchmark_report_payload[probe_http_method + " " + production_api_prefix] = {"status": probe_http_response.status_code, "control": control_http_response.status_code, "allow": allowed_http_methods}
+                assert probe_http_response.status_code == control_http_response.status_code
+                assert probe_http_response.status_code in ((404,) if probe_http_method == "GET" else (404, 405))
+                assert allowed_http_methods == sorted(http_method_name.strip() for http_method_name in control_http_response.headers.get("allow", "").split(",") if http_method_name)
+                assert "PATCH" not in allowed_http_methods and "X-Request-ID" not in probe_http_response.headers
+    assert resolve_port_owner_process(production_listener_ports) == production_process_id
+    async with Client(listener_details_payload["url"]) as protocol_client_session:
+        production_guide_text = (await protocol_client_session.call_tool("usage_guide", {})).content[0].text
+        production_tool_categories = (await protocol_client_session.call_tool("list_tool_categories", {})).structured_content["categories"]
+        production_tool_names = [public_tool_definition.name for public_tool_definition in await protocol_client_session.list_tools()]
+        assert "probe" not in production_guide_text.lower() and all(tool_category_record["name"] != "probe" for tool_category_record in production_tool_categories)
         assert not {"probe_set", "probe_get"}.intersection(production_tool_names)
-        benchmark_report_payload.update(tools=production_tool_names, categories=production_categories_record)
-        for descriptive_name_text, parsed_argument_values in (
+        benchmark_report_payload.update(tools=production_tool_names, categories=production_tool_categories)
+        for requested_tool_name, requested_tool_arguments in (
             ("list_category_tools", {"category": "probe"}),
             ("probe_get", {}),
             ("probe_set", {}),
             ("call_tool", {"name": "probe_get"}),
             ("call_tool", {"name": "probe_set"}),
         ):
-            operation_result_record = await protocol_client_session.call_tool(descriptive_name_text, parsed_argument_values, raise_on_error=False)
-            diagnostic_code_value = json.loads(operation_result_record.content[0].text)["error"]["code"]
-            assert operation_result_record.is_error and diagnostic_code_value == ("UNKNOWN_CATEGORY" if descriptive_name_text == "list_category_tools" else "UNKNOWN_TOOL")
-            benchmark_report_payload[descriptive_name_text + ":" + parsed_argument_values.get("name", "")] = diagnostic_code_value
+            rejected_tool_result = await protocol_client_session.call_tool(requested_tool_name, requested_tool_arguments, raise_on_error=False)
+            rejection_error_code = json.loads(rejected_tool_result.content[0].text)["error"]["code"]
+            assert rejected_tool_result.is_error and rejection_error_code == ("UNKNOWN_CATEGORY" if requested_tool_name == "list_category_tools" else "UNKNOWN_TOOL")
+            benchmark_report_payload[requested_tool_name + ":" + requested_tool_arguments.get("name", "")] = rejection_error_code
 
 
 if __name__ == "__main__":

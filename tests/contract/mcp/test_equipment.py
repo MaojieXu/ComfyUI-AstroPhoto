@@ -3,6 +3,7 @@
 import asyncio
 import json
 
+import pytest
 from fastmcp import Client
 from tests.support.application import open_test_application
 from tests.support.equipment import CAMERA_PROFILE_PAYLOAD, invoke_equipment_operation
@@ -59,11 +60,11 @@ async def request_equipment_call_error(
     )
 
 
-def test_official_discovery_and_strict_arguments(tmp_path):
+def test_official_discovery_and_strict_arguments(equipment_query_root):
     async def verify_equipment_discovery_contract():
         """Verify equipment tool discovery and strict MCP input validation."""
         async with (
-            open_test_application(tmp_path) as isolated_application_context,
+            open_test_application(equipment_query_root) as isolated_application_context,
             Client(create_mcp_server(build_operation_catalog(isolated_application_context))) as mcp_protocol_client,
         ):
             assert {listed_public_tool.name for listed_public_tool in await mcp_protocol_client.list_tools()} == {
@@ -302,7 +303,7 @@ def test_crud_error_details_and_no_sensitive_logging(tmp_path, caplog):
                     delete_operation_prefix + "deletion_impact",
                     id=target_record_identifier,
                 )
-                confirmed_delete_arguments = {
+                base_delete_arguments = {
                     "id": target_record_identifier,
                     "expected_version": deletion_impact_payload["row_version"],
                 }
@@ -311,7 +312,7 @@ def test_crud_error_details_and_no_sensitive_logging(tmp_path, caplog):
                     mcp_protocol_client,
                     delete_operation_prefix + "delete",
                     {
-                        **confirmed_delete_arguments,
+                        **base_delete_arguments,
                         "confirmation": "private-value",
                     },
                     "INVALID_REQUEST",
@@ -320,7 +321,7 @@ def test_crud_error_details_and_no_sensitive_logging(tmp_path, caplog):
                     mcp_protocol_client,
                     delete_operation_prefix + "delete",
                     {
-                        **confirmed_delete_arguments,
+                        **base_delete_arguments,
                         "confirmation": other_camera_impact["confirmation"],
                     },
                     "EQUIPMENT_CONFLICT",
@@ -331,7 +332,7 @@ def test_crud_error_details_and_no_sensitive_logging(tmp_path, caplog):
                     mcp_protocol_client,
                     delete_operation_prefix + "delete",
                     confirmation=deletion_impact_payload["confirmation"],
-                    **confirmed_delete_arguments,
+                    **base_delete_arguments,
                 ) == {"id": target_record_identifier}
                 await request_equipment_call_error(
                     mcp_protocol_client,
@@ -346,6 +347,7 @@ def test_crud_error_details_and_no_sensitive_logging(tmp_path, caplog):
     )
 
 
+@pytest.mark.usefixtures("runtime_without_database")
 def test_model_error_recovery_uses_only_declared_fields(tmp_path):
     async def verify_model_error_recovery_fields():
         """Verify recovery messages and details use only declared input fields."""
@@ -425,10 +427,10 @@ def test_model_error_recovery_uses_only_declared_fields(tmp_path):
     asyncio.run(verify_model_error_recovery_fields())
 
 
-def test_permissions_rechecked_after_discovery(tmp_path):
+def test_permissions_rechecked_after_discovery(equipment_query_root):
     async def verify_permission_rechecks():
         """Verify visibility and read/write permissions are rechecked on calls."""
-        async with open_test_application(tmp_path) as isolated_application_context:
+        async with open_test_application(equipment_query_root) as isolated_application_context:
             runtime_permission_state = {
                 "visible": True,
                 "read": True,
@@ -548,15 +550,15 @@ def test_natural_names_only_select_read_targets(tmp_path):
                 target_record_identifier = target_resource_record["id"]
                 assert type(target_record_identifier) is int and target_record_identifier > 0
                 for operation_suffix_name in ("get", "usage", "deletion_impact"):
-                    public_operation_name = equipment_operation_prefix + operation_suffix_name
+                    equipment_operation_suffix = equipment_operation_prefix + operation_suffix_name
                     name_lookup_payload = await invoke_equipment_operation(
                         mcp_protocol_client,
-                        public_operation_name,
+                        equipment_operation_suffix,
                         name=" STRASSE ",
                     )
                     identifier_lookup_payload = await invoke_equipment_operation(
                         mcp_protocol_client,
-                        public_operation_name,
+                        equipment_operation_suffix,
                         id=target_record_identifier,
                     )
                     if name_lookup_payload.get("allowed"):

@@ -31,26 +31,26 @@ from ...schemas.equipment_common import (
     EquipmentUsageRecord,
 )
 from .persistence import flush_equipment_profile, load_required_profile
-from .projections import project_equipment_detail, project_equipment_summary
+from .projections import project_asset_usage, project_equipment_detail, project_equipment_summary
 from .rules import is_type_change_allowed, resolve_equipment_specifications
 from .tokens import EquipmentDeletionScope, EquipmentTokenCodec
 
 
 def _collect_deletion_dependencies(
-    database_read_session: Session, equipment_profile_record: EquipmentProfileRecord
+    database_access_session: Session, equipment_profile_record: EquipmentProfileRecord
 ) -> tuple[int, int, list[DeletionBlockerKind]]:
     """Count current setup and asset references that block device deletion.
 
     Args:
-        database_read_session: Active session holding the current facts.
+        database_access_session: Read snapshot or locked write session for the current check.
         equipment_profile_record: Device profile whose dependencies are counted.
 
     Returns:
         Setup count, asset count, and ordered deletion blocker kinds.
     """
-    setup_reference_count = get_setup_reference_count(database_read_session, equipment_profile_record.equipment_profile_id)
+    setup_reference_count = get_setup_reference_count(database_access_session, equipment_profile_record.equipment_profile_id)
     asset_reference_count = get_equipment_asset_reference_count(
-        database_read_session,
+        database_access_session,
         equipment_profile_record.equipment_profile_equipment_type,
         equipment_profile_record.equipment_profile_id,
     )
@@ -60,6 +60,19 @@ def _collect_deletion_dependencies(
     if asset_reference_count:
         deletion_blocker_kinds.append("asset")
     return setup_reference_count, asset_reference_count, deletion_blocker_kinds
+
+
+def _build_device_deletion_scope(equipment_profile_record: EquipmentProfileRecord) -> EquipmentDeletionScope:
+    """Bind a deletion confirmation to the device revision seen in this transaction.
+
+    Args:
+        equipment_profile_record: Device loaded for preflight or reloaded under the write lock.
+    """
+    return EquipmentDeletionScope(
+        deletion_resource_kind="equipment",
+        deletion_resource_id=equipment_profile_record.equipment_profile_id,
+        profile_row_version=equipment_profile_record.profile_row_version,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,8 +112,7 @@ class EquipmentProfileService:
             )
             return EquipmentPageResponse(
                 page_item_records=[
-                    project_equipment_summary(listed_profile_record)
-                    for listed_profile_record in device_profile_page.page_item_records
+                    project_equipment_summary(listed_profile_record) for listed_profile_record in device_profile_page.page_item_records
                 ],
                 total_item_count=device_profile_page.matched_record_count,
                 next_page_cursor=self.equipment_token_codec.encode_list_cursor(
@@ -109,11 +121,11 @@ class EquipmentProfileService:
                 ),
             )
 
-    def get_equipment_profile(self, equipment_lookup_identifier: int | str) -> EquipmentProfileDetailRecord:
+    def get_equipment_profile(self, target_equipment_selector: int | str) -> EquipmentProfileDetailRecord:
         """Return one device profile with its current setup references.
 
         Args:
-            equipment_lookup_identifier: Integer ID or exact profile name.
+            target_equipment_selector: Integer ID or exact profile name.
 
         Returns:
             The complete detached device details.
@@ -122,7 +134,7 @@ class EquipmentProfileService:
             equipment_profile_record = load_required_profile(
                 database_read_session,
                 EquipmentProfileRecord,
-                equipment_lookup_identifier,
+                target_equipment_selector,
             )
             return project_equipment_detail(
                 equipment_profile_record,
@@ -167,7 +179,7 @@ class EquipmentProfileService:
         equipment_resource_id: int,
         equipment_patch_input: EquipmentProfilePatchInput,
     ) -> EquipmentProfileDetailRecord | CommittedWriteReceipt:
-        """Update one device revisionally and publish only effective changes.
+        """Check the expected device revision and publish only effective changes.
 
         Args:
             equipment_resource_id: Device profile identifier to update.
@@ -198,9 +210,7 @@ class EquipmentProfileService:
                 has_setup_reference=bool(setup_reference_records),
                 has_capture_history=equipment_profile_record.first_used_at_utc is not None,
             ):
-                raise AstroPhotoError(
-                    ApplicationErrorCode.EQUIPMENT_CONFLICT, public_error_details={"reason": "type_locked"}
-                )
+                raise AstroPhotoError(ApplicationErrorCode.EQUIPMENT_CONFLICT, public_error_details={"reason": "type_locked"})
             resolved_equipment_specifications = resolve_equipment_specifications(
                 equipment_profile_record.equipment_profile_equipment_type,
                 requested_equipment_type,
@@ -211,9 +221,7 @@ class EquipmentProfileService:
             # Only explicitly writable fields participate, including for flat MCP inputs.
             if equipment_patch_input.profile_display_name is not MISSING:
                 equipment_profile_record.equipment_profile_name = equipment_patch_input.profile_display_name
-                equipment_profile_record.equipment_name_key = normalize_search_name_key(
-                    equipment_patch_input.profile_display_name
-                )
+                equipment_profile_record.equipment_name_key = normalize_search_name_key(equipment_patch_input.profile_display_name)
             if equipment_patch_input.product_name_text is not MISSING:
                 equipment_profile_record.equipment_profile_product_name = equipment_patch_input.product_name_text
             if equipment_patch_input.profile_notes_text is not MISSING:
@@ -239,13 +247,13 @@ class EquipmentProfileService:
 
     def list_equipment_usage(
         self,
-        equipment_lookup_identifier: int | str,
+        target_equipment_selector: int | str,
         equipment_usage_query: EquipmentUsageInput,
     ) -> EquipmentUsagePage:
         """List setup and asset references from one consistent read snapshot.
 
         Args:
-            equipment_lookup_identifier: Integer ID or exact profile name.
+            target_equipment_selector: Integer ID or exact profile name.
             equipment_usage_query: Page limit, cursor, and optional relation.
 
         Returns:
@@ -255,14 +263,14 @@ class EquipmentProfileService:
             equipment_profile_record = load_required_profile(
                 database_read_session,
                 EquipmentProfileRecord,
-                equipment_lookup_identifier,
+                target_equipment_selector,
             )
             usage_cursor_key = self.equipment_token_codec.decode_usage_cursor(
                 equipment_profile_record.equipment_profile_id, equipment_usage_query
             )
             # Finish setup pages first. Asset IDs and setup IDs may overlap.
-            is_asset_phase = isinstance(usage_cursor_key, tuple)
-            if is_asset_phase:
+            if isinstance(usage_cursor_key, tuple):
+                previous_asset_id = usage_cursor_key[1]
                 equipment_usage_items: list[EquipmentUsageRecord] = []
                 usage_counts_by_relation = {
                     "equipment_setup": get_setup_reference_count(
@@ -272,6 +280,7 @@ class EquipmentProfileService:
                 }
                 next_usage_cursor_key = None
             else:
+                previous_asset_id = None
                 setup_usage_page = list_equipment_reference_page(
                     database_read_session,
                     equipment_profile_record.equipment_profile_id,
@@ -290,31 +299,31 @@ class EquipmentProfileService:
                 next_usage_cursor_key = setup_usage_page.next_page_cursor
             if equipment_usage_query.usage_relation_kind is MISSING:
                 remaining_page_slots = equipment_usage_query.maximum_item_count - len(equipment_usage_items)
-                asset_usage_page = list_equipment_usage_assets(
-                    database_read_session,
-                    equipment_profile_record.equipment_profile_equipment_type,
-                    equipment_profile_record.equipment_profile_id,
-                    after_asset_id=usage_cursor_key[1] if isinstance(usage_cursor_key, tuple) else None,
-                    maximum_item_count=max(1, remaining_page_slots),
-                )
-                if asset_usage_page.matched_record_count:
-                    usage_counts_by_relation["asset"] = asset_usage_page.matched_record_count
                 if remaining_page_slots:
+                    asset_usage_page = list_equipment_usage_assets(
+                        database_read_session,
+                        equipment_profile_record.equipment_profile_equipment_type,
+                        equipment_profile_record.equipment_profile_id,
+                        after_asset_id=previous_asset_id,
+                        maximum_item_count=remaining_page_slots,
+                    )
+                    asset_reference_count = asset_usage_page.matched_record_count
                     equipment_usage_items.extend(
-                        EquipmentUsageRecord(
-                            usage_relationship_kind="asset",
-                            referencing_resource_identifier=asset_usage_record.media_asset_id,
-                            referencing_resource_name=asset_usage_record.media_asset_name,
-                        )
-                        for asset_usage_record in asset_usage_page.page_item_records
+                        project_asset_usage(asset_usage_record) for asset_usage_record in asset_usage_page.page_item_records
                     )
                     if asset_usage_page.next_page_cursor is not None:
-                        next_usage_cursor_key = (
-                            "asset",
-                            asset_usage_page.next_page_cursor,
-                        )
-                elif next_usage_cursor_key is None and asset_usage_page.matched_record_count:
-                    next_usage_cursor_key = equipment_usage_items[-1].referencing_resource_identifier
+                        next_usage_cursor_key = ("asset", asset_usage_page.next_page_cursor)
+                else:
+                    # A full setup page needs the asset total but cannot return any asset rows.
+                    asset_reference_count = get_equipment_asset_reference_count(
+                        database_read_session,
+                        equipment_profile_record.equipment_profile_equipment_type,
+                        equipment_profile_record.equipment_profile_id,
+                    )
+                    if next_usage_cursor_key is None and asset_reference_count:
+                        next_usage_cursor_key = equipment_usage_items[-1].referencing_resource_identifier
+                if asset_reference_count:
+                    usage_counts_by_relation["asset"] = asset_reference_count
             return EquipmentUsagePage(
                 usage_counts_by_relation=usage_counts_by_relation,
                 usage_item_records=equipment_usage_items,
@@ -325,11 +334,11 @@ class EquipmentProfileService:
                 ),
             )
 
-    def read_equipment_deletion_impact(self, equipment_lookup_identifier: int | str) -> EquipmentDeletionImpactRecord:
+    def read_equipment_deletion_impact(self, target_equipment_selector: int | str) -> EquipmentDeletionImpactRecord:
         """Report blocking references and issue a scoped deletion confirmation.
 
         Args:
-            equipment_lookup_identifier: Integer ID or exact profile name.
+            target_equipment_selector: Integer ID or exact profile name.
 
         Returns:
             Current blockers, counts, revision, and optional confirmation.
@@ -338,7 +347,7 @@ class EquipmentProfileService:
             equipment_profile_record = load_required_profile(
                 database_read_session,
                 EquipmentProfileRecord,
-                equipment_lookup_identifier,
+                target_equipment_selector,
             )
             (
                 setup_reference_count,
@@ -357,13 +366,7 @@ class EquipmentProfileService:
                 },
                 deletion_confirmation_token=MISSING
                 if deletion_blocker_kinds
-                else self.equipment_token_codec.create_deletion_confirmation(
-                    EquipmentDeletionScope(
-                        deletion_resource_kind="equipment",
-                        deletion_resource_id=equipment_profile_record.equipment_profile_id,
-                        profile_row_version=equipment_profile_record.profile_row_version,
-                    )
-                ),
+                else self.equipment_token_codec.create_deletion_confirmation(_build_device_deletion_scope(equipment_profile_record)),
             )
 
     def delete_equipment_profile(
@@ -394,18 +397,12 @@ class EquipmentProfileService:
             if deletion_blocker_kinds:
                 raise AstroPhotoError(ApplicationErrorCode.EQUIPMENT_CONFLICT, public_error_details={"reason": "in_use"})
             self.equipment_token_codec.verify_deletion_confirmation(
-                EquipmentDeletionScope(
-                    deletion_resource_kind="equipment",
-                    deletion_resource_id=equipment_profile_record.equipment_profile_id,
-                    profile_row_version=equipment_profile_record.profile_row_version,
-                ),
+                _build_device_deletion_scope(equipment_profile_record),
                 equipment_delete_input.deletion_confirmation_token,
             )
             database_write_transaction.database_write_session.delete(equipment_profile_record)
             database_write_transaction.database_write_session.flush()
-            deleted_equipment_resource = DeletedEquipmentResource(
-                deleted_resource_identifier=equipment_profile_record.equipment_profile_id
-            )
+            deleted_equipment_resource = DeletedEquipmentResource(deleted_resource_identifier=equipment_profile_record.equipment_profile_id)
             database_write_transaction.write_receipt_reference = {"resource_id": equipment_profile_record.equipment_profile_id}
             database_write_transaction.register_change_scope(DatabaseChangeScope.EQUIPMENT)
         return CommittedWriteReceipt(

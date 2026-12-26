@@ -66,10 +66,10 @@ def generate_sdk_source(node_execution_context: NodeExecutionContext) -> None:
         offset_pixel_values,
         generated_fits_header,
     )
-    for i in range(SDK_FRAMES_OUTPUT.sequence_member_count):
+    for sequence_frame_index in range(SDK_FRAMES_OUTPUT.sequence_member_count):
         fits_writer_callback(
-            node_execution_context.get_output_path(SDK_FRAMES_OUTPUT, i),
-            offset_pixel_values + i,
+            node_execution_context.get_output_path(SDK_FRAMES_OUTPUT, sequence_frame_index),
+            offset_pixel_values + sequence_frame_index,
             generated_fits_header,
         )
 

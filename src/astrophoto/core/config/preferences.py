@@ -304,12 +304,7 @@ class RuntimePreferenceFile(RuntimeSettingsBase):
             if updated_field_names:
                 updated_section_values = saved_preference_section.model_dump(by_alias=True)
                 for preference_field_name in updated_field_names:
-                    model_field_definition = preference_section_type.model_fields[preference_field_name]
-                    document_field_name = (
-                        model_field_definition.alias
-                        if isinstance(model_field_definition.alias, str)
-                        else preference_field_name
-                    )
+                    document_field_name = preference_section_type.resolve_settings_wire_name(preference_field_name)
                     updated_section_values[document_field_name] = preference_changes_by_name[preference_field_name]
                 updated_sections_by_name[preference_section_name] = preference_section_type.model_validate(updated_section_values)
         if "mcp_listener_port" in preference_changes_by_name:
@@ -319,32 +314,16 @@ class RuntimePreferenceFile(RuntimeSettingsBase):
         return self.model_copy(update=updated_sections_by_name)
 
 
-def resolve_preference_wire_name(preference_field_name: str) -> str:
-    """Return the persisted or HTTP wire name for one Python preference field.
-
-    Args:
-        preference_field_name: Python preference field declared on the settings model.
-
-    Returns:
-        The existing persisted or HTTP field name for that preference.
-    """
-    model_field_definition = RuntimePreferenceSettings.model_fields[preference_field_name]
-    return model_field_definition.alias if isinstance(model_field_definition.alias, str) else preference_field_name
-
-
 def resolve_preference_field_name(preference_wire_name: str) -> str | None:
-    """Return the Python preference field declaring a persisted or HTTP wire name.
+    """Return the Python preference field for a flat HTTP preference name.
 
     Args:
-        preference_wire_name: Persisted or HTTP preference name accepted at the boundary.
+        preference_wire_name: Preference name accepted by the environment endpoint.
 
     Returns:
         The matching Python preference field, or None when the name is undeclared.
     """
-    for preference_field_name, model_field_definition in RuntimePreferenceSettings.model_fields.items():
-        declared_wire_name = (
-            model_field_definition.alias if isinstance(model_field_definition.alias, str) else preference_field_name
-        )
-        if declared_wire_name == preference_wire_name:
+    for preference_field_name in RuntimePreferenceSettings.model_fields:
+        if RuntimePreferenceSettings.resolve_settings_wire_name(preference_field_name) == preference_wire_name:
             return preference_field_name
     return None

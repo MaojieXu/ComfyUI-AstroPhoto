@@ -3,6 +3,7 @@
 import json
 import os
 import time
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,12 +11,14 @@ from pathlib import Path
 import numpy
 from aiohttp import web
 
+from astrophoto.api.router import NativeHttpResponse
 from astrophoto.api.routes import node_preview
 from astrophoto.services.nodes.preview import display
 from astrophoto.services.nodes.preview.display import render_preview_pixels
-from astrophoto.services.nodes.preview.frames import open_fits_image
+from astrophoto.services.nodes.preview.frames import PreparedWorkingImageRecord, open_fits_image
 from astrophoto.services.nodes.preview.observation import encode_preview_png
-from astrophoto.services.nodes.results import NodeResultStore
+from astrophoto.services.nodes.results import NodeResultStore, PublishedNodeReference
+from astrophoto.services.nodes.working_fits import has_top_down_rows
 
 ACQUIRE_WORKING_FRAME_FUNCTION = NodeResultStore.acquire_working_frame
 RENDER_PREVIEW_PIXELS_FUNCTION = render_preview_pixels
@@ -26,7 +29,7 @@ def _resolve_comparison_workspace_directory() -> Path:
     return Path(os.environ["ASTROPHOTO_SIRIL_COMPARISON"])
 
 
-def read_comparison_case():
+def read_comparison_case() -> dict[str, object]:
     """Load the configured comparison case description.
 
     Returns:
@@ -39,7 +42,7 @@ def read_comparison_case():
     )
 
 
-def record_stage_measurement(**stage_measurement_values):
+def record_stage_measurement(**stage_measurement_values: object) -> None:
     """Append one measured comparison stage to the workspace JSONL log.
 
     Args:
@@ -52,13 +55,13 @@ def record_stage_measurement(**stage_measurement_values):
 
 
 @contextmanager
-def acquire_cached_working_frame(
-    result_store_instance,
-    node_result_reference,
+def acquire_measured_working_frame(
+    result_store_instance: NodeResultStore,
+    node_result_reference: PublishedNodeReference,
     *,
-    is_formal_lease=True,
-    execution_interrupt_callback=None,
-):
+    is_formal_lease: bool = True,
+    execution_interrupt_callback: Callable[[], None] | None = None,
+) -> Iterator[PreparedWorkingImageRecord]:
     """Lease one working frame and record preparation timing.
 
     Args:
@@ -88,37 +91,17 @@ def acquire_cached_working_frame(
 class ComparisonPayloadRecord:
     """Carry one comparison response payload and its public image dimensions."""
 
-    payload_width_pixels: int
-    payload_height_pixels: int
+    image_width_pixels: int
+    image_height_pixels: int
     payload_mime_type: str
     response_payload_bytes: bytes
 
-    @property
-    def image_width_pixels(self) -> int:
-        """Expose the native pixel width expected by the preview route."""
-        return self.payload_width_pixels
 
-    @property
-    def image_height_pixels(self) -> int:
-        """Expose the native pixel height expected by the preview route."""
-        return self.payload_height_pixels
-
-    @property
-    def packed_pixel_bytes(self) -> bytes:
-        """Expose packed response bytes through the pixel frame contract."""
-        return self.response_payload_bytes
-
-    @property
-    def image_channel_count(self) -> int:
-        """Expose one logical channel for reduced comparison responses."""
-        return 1
-
-
-def render_comparison_response(image_source_path, **render_keyword_options):
+def render_comparison_response(image_source_path: Path, **render_keyword_options) -> tuple[ComparisonPayloadRecord, bool]:
     """Render either a PNG or compact matrix comparison response.
 
     Args:
-        image_source_path: Working image passed by the patched preview route.
+        image_source_path: Full working FITS file passed by the comparison route.
         render_keyword_options: Preview render keyword options forwarded to the renderer.
 
     Returns:
@@ -170,32 +153,28 @@ def render_comparison_response(image_source_path, **render_keyword_options):
         )
         source_pixel_planes = display._read_pixel_planes(opened_image_hdu)
         channel_statistics_curve = display.calculate_channel_statistics(
-            source_pixel_planes, display_sample_scale, True, 0.25
+            source_pixel_planes, display_sample_scale, True, display.PREVIEW_STRETCH_TARGETS["normal"]
         )[0]
-        is_top_down_orientation = (
-            str(opened_image_hdu.header.get("ROWORDER", "")).strip().upper()
-            == "TOP-DOWN"
-        )
-        source_float32_pixels = numpy.asarray(
+        is_top_down_orientation = has_top_down_rows(opened_image_hdu.header)
+        display_float32_pixels = numpy.asarray(
             source_pixel_planes[0], dtype="<f4", order="C"
         )
-        if display_sample_scale.scale != 1 or display_sample_scale.zero != 0:
-            source_float32_pixels = (
-                source_float32_pixels * numpy.float32(display_sample_scale.scale)
-                + numpy.float32(display_sample_scale.zero)
+        if not display_sample_scale.is_identity_scale:
+            display_float32_pixels = display_float32_pixels * numpy.float32(display_sample_scale.sample_scale_factor) + numpy.float32(
+                display_sample_scale.sample_zero_offset
             )
-        binary_response_packet = bytearray(16 + source_float32_pixels.nbytes)
-        numpy.frombuffer(binary_response_packet, "<f4", count=4)[:] = (
+        matrix_header_values = (
             channel_statistics_curve.black_display_level,
             channel_statistics_curve.white_display_level,
             channel_statistics_curve.midtone_display_level,
             is_top_down_orientation,
         )
-        numpy.frombuffer(
-            binary_response_packet, "<f4", offset=16
-        ).reshape(image_height_pixels, image_width_pixels)[:] = (
-            source_float32_pixels
-        )
+        header_value_count = len(matrix_header_values)
+        header_size_bytes = header_value_count * display_float32_pixels.itemsize
+        binary_response_packet = bytearray(header_size_bytes + display_float32_pixels.nbytes)
+        packet_float32_values = numpy.frombuffer(binary_response_packet, "<f4")
+        packet_float32_values[:header_value_count] = matrix_header_values
+        packet_float32_values[header_value_count:] = display_float32_pixels.reshape(-1)
     record_stage_measurement(
         render_ms=(time.perf_counter() - start_time_seconds) * 1000
     )
@@ -211,17 +190,17 @@ def render_comparison_response(image_source_path, **render_keyword_options):
 
 
 async def write_comparison_response(
-    incoming_http_request,
-    native_http_response,
-    pixel_frame_buffer,
-    additional_response_headers=None,
-):
+    incoming_http_request: web.Request,
+    native_http_response: NativeHttpResponse,
+    comparison_response_payload: ComparisonPayloadRecord,
+    additional_response_headers: Mapping[str, str] | None = None,
+) -> web.StreamResponse:
     """Prepare and send an isolated comparison payload through the native stream.
 
     Args:
         incoming_http_request: Current aiohttp request receiving the pixel body.
         native_http_response: Native response context attaching correlation headers.
-        pixel_frame_buffer: Packed pixel payload and its public dimensions.
+        comparison_response_payload: Encoded PNG or matrix payload and its public dimensions.
         additional_response_headers: Optional native pixel metadata headers.
 
     Returns:
@@ -229,31 +208,25 @@ async def write_comparison_response(
     """
     pixel_response_headers = dict(additional_response_headers or {})
     pixel_response_headers.pop("X-AstroPhoto-Pixel-Format", None)
-    pixel_response_headers["X-AstroPhoto-Width"] = str(
-        pixel_frame_buffer.image_width_pixels
-    )
-    pixel_response_headers["X-AstroPhoto-Height"] = str(
-        pixel_frame_buffer.image_height_pixels
-    )
-    pixel_response_headers["Content-Length"] = str(
-        len(pixel_frame_buffer.packed_pixel_bytes)
-    )
+    pixel_response_headers["X-AstroPhoto-Width"] = str(comparison_response_payload.image_width_pixels)
+    pixel_response_headers["X-AstroPhoto-Height"] = str(comparison_response_payload.image_height_pixels)
+    pixel_response_headers["Content-Length"] = str(len(comparison_response_payload.response_payload_bytes))
     pixel_stream_response = web.StreamResponse(
         status=200,
         headers=pixel_response_headers,
     )
-    pixel_stream_response.content_type = pixel_frame_buffer.mime
+    pixel_stream_response.content_type = comparison_response_payload.payload_mime_type
     await native_http_response.prepare_stream_response(
         incoming_http_request,
         pixel_stream_response,
     )
-    await pixel_stream_response.write(pixel_frame_buffer.packed_pixel_bytes)
+    await pixel_stream_response.write(comparison_response_payload.response_payload_bytes)
     await pixel_stream_response.write_eof()
     return pixel_stream_response
 
 
-def install_comparison_hooks():
+def install_comparison_hooks() -> None:
     """Install comparison input, render, and response hooks on the disposable copy."""
-    NodeResultStore.acquire_working_frame = acquire_cached_working_frame
+    NodeResultStore.acquire_working_frame = acquire_measured_working_frame
     node_preview.render_preview_pixels = render_comparison_response
     node_preview.write_pixel_response = write_comparison_response

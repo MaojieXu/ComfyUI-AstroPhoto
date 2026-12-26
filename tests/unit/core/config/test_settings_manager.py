@@ -329,10 +329,10 @@ def test_software_mutations_preserve_explicit_states(tmp_path):
     )
     assert runtime_settings_manager.set_software_enabled_state("sdk", True, True, 2).preference_document_revision == 2
 
-    first_saved_environment = runtime_settings_manager.set_software_executable_path("sdk", "/opt/sdk", 2)
+    preferences_with_executable_path = runtime_settings_manager.set_software_executable_path("sdk", "/opt/sdk", 2)
     assert (
-        first_saved_environment.preference_document_revision == 3
-        and first_saved_environment.software_preferences_by_identifier["sdk"].executable_file_path == "/opt/sdk"
+        preferences_with_executable_path.preference_document_revision == 3
+        and preferences_with_executable_path.software_preferences_by_identifier["sdk"].executable_file_path == "/opt/sdk"
     )
     assert runtime_settings_manager.set_software_executable_path("sdk", "/opt/sdk", 3).preference_document_revision == 3
     cleared_saved_environment = runtime_settings_manager.set_software_executable_path("sdk", None, 3)

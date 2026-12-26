@@ -11,19 +11,19 @@ from tests.support.mcp import verify_tool_failure_response
 from astrophoto.mcp.lifecycle import McpListenerController
 
 
-@pytest.mark.parametrize("negotiated_protocol_mode", ["auto", "legacy"])
-def test_protocol_guide_and_closed_catalog(negotiated_protocol_mode, monkeypatch):
+@pytest.mark.parametrize("requested_protocol_mode", ["auto", "legacy"])
+def test_protocol_guide_and_closed_catalog(requested_protocol_mode, monkeypatch):
     async def run_protocol_guide_check():
-        """Exercise both MCP protocol modes against one listener."""
+        """Exercise the requested MCP mode against a local listener."""
         mcp_listener_port = find_available_loopback_port()
         monkeypatch.setenv("ASTROPHOTO_MCP_PORT", str(mcp_listener_port))
         mcp_listener_controller = McpListenerController(is_trusted_local=True)
         await mcp_listener_controller.retry_listener_startup()
         try:
-            skill_client_extensions = [SkillsClientExtension()] if negotiated_protocol_mode == "auto" else []
+            skill_client_extensions = [SkillsClientExtension()] if requested_protocol_mode == "auto" else []
             async with Client(
                 mcp_listener_controller.read_listener_details().listener_service_url,
-                mode=negotiated_protocol_mode,
+                mode=requested_protocol_mode,
                 extensions=skill_client_extensions,
             ) as mcp_protocol_client:
                 management_guide_payload = await mcp_protocol_client.call_tool(
@@ -36,7 +36,7 @@ def test_protocol_guide_and_closed_catalog(negotiated_protocol_mode, monkeypatch
                 management_skill_uri = "skill://astrophoto-management/SKILL.md"
                 asset_skill_uri = "skill://astrophoto-assets/SKILL.md"
                 tuning_skill_uri = "skill://astrophoto-node-tuning/SKILL.md"
-                if negotiated_protocol_mode == "auto":
+                if requested_protocol_mode == "auto":
                     assert {listed_skill_resource.uri for listed_skill_resource in await mcp_protocol_client.list_skills()} == {
                         management_skill_uri,
                         asset_skill_uri,

@@ -1,10 +1,20 @@
 """Exercise real temporary files and cache lifecycle semantics used by host nodes."""
 
 from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier, Event
+from types import SimpleNamespace
+from unittest.mock import patch
 
+import numpy
 import pytest
+from tests.support.nodes.canvas import build_node_reference_payload
+from tests.support.nodes.service_parameter_trials import build_native_tensor_proxy, publish_native_record
 
+from astrophoto.api.routes.node_preview import _render_node_preview
 from astrophoto.core.config.system import RuntimeCacheSettings
+from astrophoto.core.errors.exceptions import AstroPhotoError
+from astrophoto.schemas.node_preview import NodeResultRenderRequest
+from astrophoto.services.nodes import results
 from astrophoto.services.nodes.cache import (
     CanvasCacheNodeRecord,
     CanvasCacheSnapshotRecord,
@@ -16,6 +26,7 @@ from astrophoto.services.nodes.results import (
     PublishedResultMetadata,
 )
 from astrophoto.storage.media.reading import read_source_fingerprint
+from astrophoto.storage.nodes.results import NodeWorkingFileStore
 
 
 def build_cache_snapshot(
@@ -99,34 +110,19 @@ def publish_cached_output(
 
 def test_native_display_sample_bounds_and_lease(canvas_result_cache):
     """Expose sample bounds for native tiles and reject stale or invalid views."""
-    from types import SimpleNamespace
-
-    import numpy
-
-    from astrophoto.api.routes.node_preview import (
-        AstroPhotoError,
-        NodeResultRenderRequest,
-        _render_node_preview,
-    )
-
     native_pixel_values = numpy.zeros((1, 3, 5, 3), numpy.float32)
     native_pixel_values[0, -1, -1] = [-0.2, 0.5, 1.3]
     native_pixel_values.flags.writeable = False
-    native_tensor_proxy = SimpleNamespace(detach=lambda: SimpleNamespace(numpy=lambda: native_pixel_values))
     result_node_store = canvas_result_cache.node_result_store
-    with result_node_store.open_native_image_writer(1, "1", "preview", "Test") as (_, publish_native_image):
-        first_published_reference = publish_native_image(
-            "image",
-            native_tensor_proxy,
-            PublishedResultMetadata(),
-            None,
-        )
-    render_source_identity = dict(
-        canvas_id=1,
-        node_id="1",
-        generation=first_published_reference.result_publication_generation,
-        port="image",
-    )
+    native_tensor_proxy = build_native_tensor_proxy(native_pixel_values)
+
+    def publish_unchanged_tensor():
+        """Republish the same tensor object to isolate generation invalidation."""
+        with result_node_store.open_native_image_writer(1, "1", "preview", "Test") as (_, publish_native_image):
+            return publish_native_image("image", native_tensor_proxy, PublishedResultMetadata(), None)
+
+    first_published_reference = publish_unchanged_tensor()
+    render_source_identity = build_node_reference_payload(first_published_reference)
 
     def render_preview_request(pyramid_level_index, requested_viewport_values):
         """Validate and render one native preview request.
@@ -166,13 +162,7 @@ def test_native_display_sample_bounds_and_lease(canvas_result_cache):
     ) in [(7, [0, 0, 1, 1]), (1, [2, 2])]:
         with pytest.raises(ValueError):
             render_preview_request(pyramid_level_index, requested_viewport_values)
-    with result_node_store.open_native_image_writer(1, "1", "preview", "Test") as (_, publish_native_image):
-        publish_native_image(
-            "image",
-            native_tensor_proxy,
-            PublishedResultMetadata(),
-            None,
-        )
+    publish_unchanged_tensor()
     with pytest.raises(AstroPhotoError):
         render_preview_request(1, [2, 1, 1, 1])
 
@@ -181,14 +171,9 @@ def test_native_image_pins_generation_and_rejects_file_paths(
     canvas_result_cache,
 ):
     """Reject filesystem leases and stale observations for native tensors."""
-    from types import SimpleNamespace
-
-    import numpy
-
     result_node_store = canvas_result_cache.node_result_store
-    native_tensor_stub = SimpleNamespace()
-    native_tensor_stub.detach = lambda: native_tensor_stub
-    native_tensor_stub.numpy = lambda: numpy.ones((1, 2, 3, 1), dtype=numpy.float32)
+    native_pixel_values = numpy.ones((1, 2, 3, 1), dtype=numpy.float32)
+    native_tensor_stub = build_native_tensor_proxy(native_pixel_values)
     with result_node_store.open_native_image_writer(1, "1", "preview", "Test") as (_, publish_native_image):
         first_published_reference = publish_native_image(
             "image",
@@ -224,13 +209,7 @@ def test_native_image_pins_generation_and_rejects_file_paths(
             (first_published_reference.result_publication_generation,),
             numpy.zeros(10, dtype=numpy.uint8),
         )
-        with result_node_store.open_native_image_writer(1, "1", "preview", "Test") as (_, publish_native_image):
-            second_published_reference = publish_native_image(
-                "image",
-                SimpleNamespace(detach=lambda: SimpleNamespace(numpy=lambda: numpy.ones((1, 2, 3, 1), dtype=numpy.float32))),
-                PublishedResultMetadata(),
-                None,
-            )
+        second_published_reference = publish_native_record(result_node_store, 1, "1", native_pixel_values.copy())
         assert result_node_store.preview_display_cache.used_display_bytes == 0
         assert published_matrix_frame.published_matrix_pixels.shape == (2, 3) and observed_publication_kind == "preview"
         assert second_published_reference.result_publication_generation > first_published_reference.result_publication_generation
@@ -473,7 +452,7 @@ def test_free_space_and_path_boundary(canvas_result_cache, monkeypatch):
     result_node_store = canvas_result_cache.node_result_store
     monkeypatch.setattr(
         "astrophoto.services.nodes.results.disk_usage",
-        lambda filesystem_usage_path: type("Usage", (), {"free": 1})(),
+        lambda filesystem_usage_path: SimpleNamespace(free=1),
     )
     with pytest.raises(OSError, match="Insufficient"):
         publish_cached_output(canvas_result_cache)
@@ -547,6 +526,104 @@ def test_working_cache_reuses_by_source_version_and_port(canvas_result_cache, mo
     with result_node_store.acquire_working_frame(replacement_output_reference, is_formal_lease=False) as (working_filesystem_path, _, _):
         assert working_filesystem_path.read_bytes() == b"working"
     assert len(conversion_call_records) == 3
+
+
+def test_file_chain_pins_every_generation_and_uses_outer_member_metadata(canvas_result_cache):
+    """Overlay only the requested member label and count, retaining leaf display data through replacement."""
+    result_node_store = canvas_result_cache.node_result_store
+    canvas_result_cache.sync_canvas_cache(
+        CanvasCacheSnapshotRecord(
+            canvas="M31",
+            nodes=[
+                CanvasCacheNodeRecord(name="Stretch", id="1", type="Test"),
+                CanvasCacheNodeRecord(name="Middle", id="2", type="Test"),
+                CanvasCacheNodeRecord(name="Outer", id="3", type="Test"),
+            ],
+        )
+    )
+    source_fits_path = canvas_result_cache.cache_storage_root.parent / "source.fits"
+    source_fits_path.write_bytes(b"source")
+    upstream_source_reference = AuthorizedSourceFile(source_fits_path, read_source_fingerprint(source_fits_path))
+    expected_leaf_bounds = (0.0, 42.0)
+    for canvas_node_id, publication_kind_name, member_display_name, member_frame_count in [
+        ("1", "output", "leaf.fit", 1),
+        ("2", "output", "middle.fit", 2),
+        ("3", "preview", "outer.fit", 3),
+    ]:
+        _, (upstream_source_reference,) = result_node_store.publish_node_references(
+            1,
+            canvas_node_id,
+            publication_kind_name,
+            {"image": upstream_source_reference},
+            {
+                "image": PublishedResultMetadata(
+                    member_frame_count=member_frame_count,
+                    display_file_name=member_display_name,
+                    display_value_bounds=expected_leaf_bounds if canvas_node_id == "1" else None,
+                )
+            },
+            registered_node_type="Test",
+        )
+    with pytest.raises(RuntimeError, match="incompatible"), result_node_store.acquire_result_path(upstream_source_reference):
+        pytest.fail("A preview cannot be used as a formal source")
+    active_node_states = tuple(result_node_store.node_states_by_identifier.values())
+    assert all(not active_node_state.active_user_count for active_node_state in active_node_states)
+    with result_node_store.acquire_result_with_metadata(upstream_source_reference, is_formal_lease=False) as (
+        leased_source_path,
+        requested_publication_kind,
+        merged_result_metadata,
+    ):
+        assert requested_publication_kind == "preview"
+        assert merged_result_metadata == PublishedResultMetadata(
+            member_frame_count=3, display_file_name="outer.fit", display_value_bounds=expected_leaf_bounds, is_unscaled_source=True
+        )
+        assert all(active_node_state.active_user_count == 1 for active_node_state in active_node_states)
+        publish_cached_output(canvas_result_cache, b"new")
+        assert leased_source_path.read_bytes() == b"source"
+        with (
+            pytest.raises(RuntimeError, match="Stale"),
+            result_node_store.acquire_result_path(upstream_source_reference, is_formal_lease=False),
+        ):
+            pytest.fail("The old source chain was reused")
+    assert all(not active_node_state.active_user_count for active_node_state in active_node_states)
+    assert source_fits_path.read_bytes() == b"source"
+
+
+def test_file_chain_rejects_cycles_without_pinning_readers(canvas_result_cache):
+    """Reject a circular file reference before any node or version is pinned."""
+    result_node_store = canvas_result_cache.node_result_store
+    initial_source_reference = publish_cached_output(canvas_result_cache)
+    node_cache_state = result_node_store.node_states_by_identifier[1, "1"]
+    published_output_version = node_cache_state.current_versions_by_kind["output"]
+    published_output_version.source_references_by_port["image"] = initial_source_reference
+    with pytest.raises(RuntimeError, match="reference cycle"), result_node_store.acquire_result_path(initial_source_reference):
+        pytest.fail("A cycle yielded a usable path")
+    assert node_cache_state.active_user_count == published_output_version.active_reader_count == 0
+
+
+def test_metadata_read_only_builds_defaults_for_missing_ports(canvas_result_cache):
+    """Avoid constructing a fallback metadata object on a publication hit."""
+    result_node_store = canvas_result_cache.node_result_store
+    published_output_reference = publish_cached_output(canvas_result_cache)
+    assert result_node_store.read_result_metadata(published_output_reference) == PublishedResultMetadata()
+    _, (preview_result_reference,) = result_node_store.publish_node_references(
+        1,
+        "1",
+        "preview",
+        {"frame": published_output_reference},
+        {"frame": PublishedResultMetadata(display_file_name="copy.fit")},
+        registered_node_type="Test",
+    )
+    with patch.object(results, "PublishedResultMetadata", wraps=PublishedResultMetadata) as metadata_default_factory:
+        assert result_node_store.read_result_metadata(preview_result_reference).display_file_name == "copy.fit"
+        assert result_node_store.list_member_filenames(preview_result_reference) == ["copy.fit"]
+        with result_node_store.acquire_result_with_metadata(preview_result_reference, is_formal_lease=False) as (
+            _,
+            _,
+            leased_port_metadata,
+        ):
+            assert leased_port_metadata.display_file_name == "copy.fit"
+    assert metadata_default_factory.call_count == 1
 
 
 def test_working_cache_checks_source_identity_and_reference_chain(canvas_result_cache, monkeypatch):
@@ -778,7 +855,7 @@ def test_working_budget_evicts_idle_entries_and_rejects_overflow(canvas_result_c
         ),
     )
 
-    def write_over_budget_file(*unused_conversion_arguments):
+    def raise_over_budget_conversion_error(*unused_conversion_arguments):
         """Fail if an over-budget conversion is attempted.
 
         Args:
@@ -788,7 +865,7 @@ def test_working_budget_evicts_idle_entries_and_rejects_overflow(canvas_result_c
 
     monkeypatch.setattr(
         "astrophoto.services.nodes.results.convert_fits_working_file",
-        write_over_budget_file,
+        raise_over_budget_conversion_error,
     )
     with pytest.raises(OSError, match="Insufficient"):
         with result_node_store.acquire_working_frame(source_output_reference, is_formal_lease=False):
@@ -834,9 +911,6 @@ def test_working_computation_does_not_hold_cache_lock(canvas_result_cache, monke
 
 def test_concurrent_conversion_publishes_one_file(canvas_result_cache, monkeypatch):
     """Publish a single shared conversion when two readers race."""
-    from threading import Barrier
-    from types import SimpleNamespace
-
     result_node_store = canvas_result_cache.node_result_store
     result_node_store.runtime_cache_settings = RuntimeCacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
     source_published_reference = publish_cached_output(canvas_result_cache, b"source")
@@ -883,7 +957,7 @@ def test_cancel_conversion_releases_space_and_staging(canvas_result_cache, monke
     result_node_store = canvas_result_cache.node_result_store
     source_published_reference = publish_cached_output(canvas_result_cache)
 
-    def check_conversion_cancellation():
+    def raise_conversion_interruption():
         """Raise the cancellation signal used by the conversion callback."""
         raise InterruptedError("cancelled")
 
@@ -895,7 +969,7 @@ def test_cancel_conversion_releases_space_and_staging(canvas_result_cache, monke
         pytest.raises(InterruptedError, match="cancelled"),
         result_node_store.acquire_working_frame(
             source_published_reference,
-            execution_interrupt_callback=check_conversion_cancellation,
+            execution_interrupt_callback=raise_conversion_interruption,
         ),
     ):
         pytest.fail()
@@ -906,8 +980,6 @@ def test_cancel_conversion_releases_space_and_staging(canvas_result_cache, monke
 
 def test_concurrent_staging_survives_early_cleanup(canvas_result_cache, monkeypatch):
     """Keep a shared staged conversion alive until all readers finish."""
-    from threading import Event
-
     result_node_store = canvas_result_cache.node_result_store
     result_node_store.runtime_cache_settings = RuntimeCacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
     source_published_reference = publish_cached_output(canvas_result_cache, b"source")
@@ -948,8 +1020,6 @@ def test_concurrent_staging_survives_early_cleanup(canvas_result_cache, monkeypa
 
 def test_stage_cleanup_failure_releases_reader(canvas_result_cache, monkeypatch):
     """Release the reader and reservation even when stage cleanup raises."""
-    from astrophoto.storage.nodes.results import NodeWorkingFileStore
-
     result_node_store = canvas_result_cache.node_result_store
     source_published_reference = publish_cached_output(canvas_result_cache)
     normal_cleanup_callback = NodeWorkingFileStore.remove_working_stage

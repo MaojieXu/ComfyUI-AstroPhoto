@@ -5,6 +5,7 @@ import asyncio
 import numpy
 import pytest
 from astropy.io import fits
+from tests.support.application import run_test_application
 from tests.support.temp_roots import open_isolated_appdata_root
 
 from astrophoto.app import AstroPhotoApplication
@@ -33,6 +34,12 @@ from astrophoto_software.basic_nodes.nodes.resources.bundle import (
 from astrophoto_software.registry import collect_installed_bundles
 
 core_resource_entries = register_software_bundles(CORE_RESOURCE_BUNDLE)
+MAX_IMPORT_RECEIPT_POLLS = 500
+IMPORT_POLL_INTERVAL_SECONDS = 0.01
+registered_entries_by_type = {
+    registered_resource_entry.declared_node_definition.node_type_identifier: registered_resource_entry
+    for registered_resource_entry in core_resource_entries
+}
 
 
 def test_core_resource_registration_contract():
@@ -98,13 +105,12 @@ def test_core_resource_registration_contract():
         )
         == expected_node_contract_rows
     )
-    assert build_view_schema(core_resource_entries[2])["dynamicInputs"] == [
+    assert build_view_schema(registered_entries_by_type["AstroPhotoAggregate"])["dynamicInputs"] == [
         "files",
         "folders",
     ]
-    selection_control_record = build_view_schema(core_resource_entries[4])[
-        "controls"
-    ][0]
+    selection_view_schema = build_view_schema(registered_entries_by_type["AstroPhotoExtractFiles"])
+    selection_control_record = selection_view_schema["controls"][0]
     assert {
         control_field_name: control_field_value
         for control_field_name, control_field_value in selection_control_record.items()
@@ -118,12 +124,7 @@ def test_core_resource_registration_contract():
         "en": "Select files",
         "zh": "选择文件",
     }
-    assert (
-        build_view_schema(core_resource_entries[4])["viewers"][0][
-            "compareInputs"
-        ]
-        is False
-    )
+    assert selection_view_schema["viewers"][0]["compareInputs"] is False
     assert [
         build_node_locale_entry(registered_resource_entry)["display_name"]
         for registered_resource_entry in core_resource_entries
@@ -140,6 +141,31 @@ def test_core_resource_registration_contract():
         installed_software_bundle.registered_software_identifier
         for installed_software_bundle in collect_installed_bundles()
     }
+
+
+@pytest.mark.parametrize(
+    ("node_type_identifier", "expected_control_kind", "expected_default_text", "expected_relative_port"),
+    [
+        ("AstroPhotoFileSource", "file-source", "", None),
+        ("AstroPhotoFolderSource", "folder-source", "", None),
+        ("AstroPhotoExtractFile", "member", "", "folder_path"),
+        ("AstroPhotoExtractFiles", "members", "[]", "folder_path"),
+        ("AstroPhotoCollectResult", "image-catalog", "", None),
+        ("AstroPhotoCollectFolder", "folder-catalog", "", None),
+    ],
+)
+def test_resource_controls_preserve_serialized_defaults_and_relative_inputs(
+    node_type_identifier, expected_control_kind, expected_default_text, expected_relative_port
+):
+    """Check each control against the workflow value and port that the host consumes."""
+    registered_node_entry = registered_entries_by_type[node_type_identifier]
+    (declared_control_parameter,) = registered_node_entry.declared_node_definition.declared_parameter_descriptors
+    assert declared_control_parameter.default_parameter_value == expected_default_text
+    (projected_resource_control,) = build_view_schema(registered_node_entry)["controls"]
+    assert projected_resource_control["kind"] == expected_control_kind
+    assert projected_resource_control.get("relativeTo") == expected_relative_port
+    for localized_help_key in ("summary", "description"):
+        assert set(projected_resource_control["help"][localized_help_key]) == {"en", "zh"}
 
 
 def _create_isolated_application(data_home_path):
@@ -162,10 +188,7 @@ def _create_isolated_application(data_home_path):
         ),
         is_trusted_local_host=True,
     )
-    isolated_application_instance.registered_node_types = frozenset(
-        registered_resource_entry.declared_node_definition.node_type_identifier
-        for registered_resource_entry in core_resource_entries
-    )
+    isolated_application_instance.registered_node_types = frozenset(registered_entries_by_type)
     return isolated_application_instance
 
 
@@ -189,18 +212,13 @@ def test_core_resources_import_folder_sequence_and_reopen(isolated_appdata_root)
         frame_sequence_directory / "B.fits",
         numpy.full((8, 8), 29, dtype=numpy.int16),
     )
-    registered_entries_by_identifier = {
-        registered_resource_entry.declared_node_definition.node_type_identifier: registered_resource_entry
-        for registered_resource_entry in core_resource_entries
-    }
 
     async def verify_folder_import_lifecycle():
         """Import source files and verify the sequence after reopening the library."""
         isolated_application_instance = _create_isolated_application(
             data_home_path
         )
-        await isolated_application_instance.start_application_lifecycle()
-        try:
+        async with run_test_application(isolated_application_instance):
             with (
                 isolated_application_instance.library_storage_manager.acquire_library_service_binding()
                 as library_service_binding
@@ -221,7 +239,7 @@ def test_core_resources_import_folder_sequence_and_reopen(isolated_appdata_root)
                                 id=canvas_node_identifiers_by_type[
                                     node_type_identifier
                                 ],
-                                name=registered_entries_by_identifier[
+                                name=registered_entries_by_type[
                                     node_type_identifier
                                 ].declared_node_definition.display_title_text.english_text_value,
                                 type=node_type_identifier,
@@ -231,27 +249,27 @@ def test_core_resources_import_folder_sequence_and_reopen(isolated_appdata_root)
                     )
                 ).scope_canvas_identifier
                 assert canvas_scope_identifier is not None
-                folder_import_operation = run_resource_operation(
-                    registered_entries_by_identifier["AstroPhotoFolderSource"],
+                published_folder_result = run_resource_operation(
+                    registered_entries_by_type["AstroPhotoFolderSource"],
                     node_result_cache.node_result_store,
                     library_media_runtime,
                     canvas_scope_identifier,
-                    "1",
+                    canvas_node_identifiers_by_type["AstroPhotoFolderSource"],
                     {"source": str(frame_sequence_directory)},
                     False,
                     lambda: None,
                     None,
                 )
                 folder_import_operation_identifier = run_resource_operation(
-                    registered_entries_by_identifier[
+                    registered_entries_by_type[
                         "AstroPhotoCollectFolder"
                     ],
                     node_result_cache.node_result_store,
                     library_media_runtime,
                     canvas_scope_identifier,
-                    "2",
+                    canvas_node_identifiers_by_type["AstroPhotoCollectFolder"],
                     {
-                        "source": folder_import_operation.execution_result_references,
+                        "source": published_folder_result.execution_result_references,
                         "catalog": '{"catalog":{"name":"Night"}}',
                     },
                     False,
@@ -259,27 +277,24 @@ def test_core_resources_import_folder_sequence_and_reopen(isolated_appdata_root)
                     "import-folder",
                 )
                 assert isinstance(folder_import_operation_identifier, int)
-                for _poll_attempt_index in range(500):
+                for _poll_attempt_index in range(MAX_IMPORT_RECEIPT_POLLS):
                     import_receipt_outcome = read_import_receipt(
                         library_media_runtime,
                         folder_import_operation_identifier,
                     )
                     if import_receipt_outcome.operation_status_kind == "completed":
                         break
-                    await asyncio.sleep(0.01)
+                    await asyncio.sleep(IMPORT_POLL_INTERVAL_SECONDS)
                 else:
                     pytest.fail("Core folder import did not complete")
                 imported_asset_identifier = import_receipt_outcome.created_unit_results[
                     0
                 ].created_asset_identifier
-        finally:
-            await isolated_application_instance.close_application_lifecycle()
 
         reopened_application_instance = _create_isolated_application(
             data_home_path
         )
-        await reopened_application_instance.start_application_lifecycle()
-        try:
+        async with run_test_application(reopened_application_instance):
             with (
                 reopened_application_instance.library_storage_manager.acquire_library_service_binding()
                 as library_service_binding
@@ -313,7 +328,5 @@ def test_core_resources_import_folder_sequence_and_reopen(isolated_appdata_root)
                     )
                     for sequence_member_record in sequence_member_records
                 ] == [11, 29]
-        finally:
-            await reopened_application_instance.close_application_lifecycle()
 
     asyncio.run(verify_folder_import_lifecycle())

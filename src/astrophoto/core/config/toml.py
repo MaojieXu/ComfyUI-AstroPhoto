@@ -62,9 +62,7 @@ def load_runtime_file_settings(
         return validated_system_settings, validated_preference_document
     except (ValueError, OSError, RecursionError) as configuration_validation_error:
         raise StartupConfigurationError(
-            failure_diagnostic_evidence=OperationFailureEvidence(
-                "load_config", f"invalid_{Path(current_document_filename).stem}"
-            )
+            failure_diagnostic_evidence=OperationFailureEvidence("load_config", f"invalid_{Path(current_document_filename).stem}")
         ) from configuration_validation_error
 
 
@@ -83,9 +81,7 @@ def _complete_runtime_document_fields(
     model_fields_by_document_name = {}
     if settings_model_type is not None:
         for declared_field_name, model_field_definition in settings_model_type.model_fields.items():
-            document_field_name = (
-                model_field_definition.alias if isinstance(model_field_definition.alias, str) else declared_field_name
-            )
+            document_field_name = settings_model_type.resolve_settings_wire_name(declared_field_name)
             model_fields_by_document_name[document_field_name] = model_field_definition
     for document_field_name, document_field_value in declared_field_values.items():
         if isinstance(document_field_value, dict):

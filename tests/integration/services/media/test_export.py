@@ -1,16 +1,25 @@
 """Integration coverage for managed asset export and verification."""
 
+from pathlib import Path
 from shutil import copy2
 from threading import Event
 from unittest.mock import patch as mocked_operation_patch
 
+import pytest
 from sqlalchemy import select
-from tests.support.media import create_asset_file, create_two_frame_sequence, mark_media_operation_unconfirmed
+from tests.support.media import (
+    create_asset_file,
+    create_derived_result_reference,
+    create_two_frame_sequence,
+    mark_media_operation_unconfirmed,
+)
 
 from astrophoto.core.config.system import RuntimeMediaSettings
-from astrophoto.database.models.assets import AssetSourceRecord, ManagedFileRecord, MediaAssetRecord
+from astrophoto.core.errors.catalog import ApplicationErrorCode
+from astrophoto.core.errors.exceptions import AstroPhotoError
+from astrophoto.database.connection.transactions import DATABASE_WRITER_LOCK_KEY
+from astrophoto.database.models.assets import ManagedFileRecord, MediaAssetRecord
 from astrophoto.database.models.media_operations import MediaOperationItemRecord
-from astrophoto.domain.equipment import normalize_search_name_key
 from astrophoto.schemas.assets import AssetDeletionInput
 from astrophoto.schemas.media import (
     AssetExportRequestInput,
@@ -20,7 +29,7 @@ from astrophoto.schemas.media import (
     MediaImportInput,
     SequenceAppendTarget,
 )
-from astrophoto.services.media import operations as media_operation_records
+from astrophoto.services.media import operations as media_operation_service
 from astrophoto.services.media.deletion import delete_managed_asset, read_asset_deletion_impact
 from astrophoto.services.media.exports import export
 from astrophoto.services.media.exports.export import create_export_destination, schedule_asset_export
@@ -30,6 +39,7 @@ from astrophoto.services.media.imports.preview import build_import_preview
 from astrophoto.services.media.receipts import read_export_receipt, read_import_receipt
 from astrophoto.services.media.recovery.startup import recover_startup_operations
 from astrophoto.services.media.runner import MediaOperationControlState
+from astrophoto.storage.media import identity as media_file_identity_codec
 from astrophoto.storage.media import reading as media_file_reading
 
 
@@ -48,29 +58,28 @@ def test_export_verify_and_delete_cover_every_frame_after_append_exceeds_plan_li
             append_to=SequenceAppendTarget(asset_id=media_asset_id, expected_version=expected_asset_version),
         ),
     )
-    has_append_operation = commit_import_plan(media_runtime_service, import_operation_plan.import_preview_identifier, "append-third")
-    media_operation_runner.media_jobs_by_id[has_append_operation.media_operation_identifier](
+    accepted_append_operation = commit_import_plan(media_runtime_service, import_operation_plan.import_preview_identifier, "append-third")
+    media_operation_runner.media_jobs_by_id[accepted_append_operation.media_operation_identifier](
         MediaOperationControlState(Event(), Event())
     )
-    added_import_receipt = read_import_receipt(media_runtime_service, has_append_operation.media_operation_identifier)
-    assert (
-        added_import_receipt.asset_file_count == 3
-        and added_import_receipt.asset_row_version == expected_asset_version + 1
-    )
+    added_import_receipt = read_import_receipt(media_runtime_service, accepted_append_operation.media_operation_identifier)
+    assert added_import_receipt.asset_file_count == 3 and added_import_receipt.asset_row_version == expected_asset_version + 1
 
     export_destination_path = tmp_path / "exported"
     export_destination_path.mkdir()
-    asset_directory_path = ExportDestinationInput(directory=str(export_destination_path))
-    initial_export_destination = create_export_destination(media_runtime_service, asset_directory_path)
-    accepted_export_operation = schedule_asset_export(
-        media_runtime_service,
-        media_asset_id,
-        AssetExportRequestInput(
-            expected_version=added_import_receipt.asset_row_version,
-            destination=initial_export_destination.export_destination_path,
-            idempotency_key="export-three",
-        ),
+    export_directory_request = ExportDestinationInput(directory=str(export_destination_path))
+    initial_export_destination = create_export_destination(media_runtime_service, export_directory_request)
+    export_authorization_token = initial_export_destination.export_authorization_token
+    assert initial_export_destination.model_dump(by_alias=True)["destination"] == export_authorization_token
+    assert str(export_destination_path) not in export_authorization_token
+    asset_export_request = AssetExportRequestInput(
+        expected_version=added_import_receipt.asset_row_version,
+        destination=export_authorization_token,
+        idempotency_key="export-three",
     )
+    assert asset_export_request.model_dump(by_alias=True)["destination"] == export_authorization_token
+    accepted_export_operation = schedule_asset_export(media_runtime_service, media_asset_id, asset_export_request)
+    assert export_authorization_token not in media_runtime_service._export_targets_by_token
     with mocked_operation_patch.object(
         media_runtime_service.database_transaction_manager,
         "open_write_transaction",
@@ -82,6 +91,16 @@ def test_export_verify_and_delete_cover_every_frame_after_append_exceeds_plan_li
     assert write_transaction_calls.call_count == 3 * 2 + 1  # Copying and progress per file, then completion.
     operation_receipt_record = read_export_receipt(media_runtime_service, accepted_export_operation.media_operation_identifier)
     assert operation_receipt_record.operation_status_kind == "completed"
+    replayed_export_operation = schedule_asset_export(media_runtime_service, media_asset_id, asset_export_request)
+    assert replayed_export_operation.media_operation_identifier == accepted_export_operation.media_operation_identifier
+    assert replayed_export_operation.media_operation_identifier not in media_operation_runner.media_jobs_by_id
+    with pytest.raises(AstroPhotoError) as conflicting_export_error:
+        schedule_asset_export(
+            media_runtime_service,
+            media_asset_id,
+            asset_export_request.model_copy(update={"expected_asset_version": expected_asset_version}),
+        )
+    assert conflicting_export_error.value.public_error_details == {"reason": "idempotency_key_conflict"}
     assert (
         operation_receipt_record.copied_file_count
         == operation_receipt_record.exported_file_count
@@ -97,20 +116,27 @@ def test_export_verify_and_delete_cover_every_frame_after_append_exceeds_plan_li
         "third.fit": third_frame_path.read_bytes(),
     }
     assert {
-        managed_file_path.name: managed_file_path.read_bytes() for managed_file_path in export_output_directory.iterdir()
+        exported_file_path.name: exported_file_path.read_bytes() for exported_file_path in export_output_directory.iterdir()
     } == expected_output_bytes_by_name
 
     mark_media_operation_unconfirmed(media_runtime_service, accepted_export_operation.media_operation_identifier)
-    renewed_export_destination = create_export_destination(media_runtime_service, asset_directory_path)
+    renewed_export_destination = create_export_destination(media_runtime_service, export_directory_request)
+    export_verification_request = ExportVerificationRequestInput(destination=renewed_export_destination.export_authorization_token)
+    assert export_verification_request.model_dump(by_alias=True) == {"destination": renewed_export_destination.export_authorization_token}
     export_verification_operation = verify_export_operation(
         media_runtime_service,
         accepted_export_operation.media_operation_identifier,
-        ExportVerificationRequestInput(destination=renewed_export_destination.export_destination_path),
+        export_verification_request,
     )
     assert export_verification_operation.operation_status_kind == "queued"
-    media_operation_runner.media_jobs_by_id[export_verification_operation.media_operation_identifier](
-        MediaOperationControlState(Event(), Event())
-    )
+    verification_operation_id = export_verification_operation.media_operation_identifier
+    scheduled_verification_job = media_operation_runner.media_jobs_by_id[verification_operation_id]
+    replay_destination_record = create_export_destination(media_runtime_service, export_directory_request)
+    replay_verification_request = ExportVerificationRequestInput(destination=replay_destination_record.export_authorization_token)
+    replayed_verification_operation = verify_export_operation(media_runtime_service, verification_operation_id, replay_verification_request)
+    assert replayed_verification_operation == export_verification_operation
+    assert media_operation_runner.media_jobs_by_id.pop(verification_operation_id) is scheduled_verification_job
+    scheduled_verification_job(MediaOperationControlState(Event(), Event()))
     verified_export_receipt = read_export_receipt(media_runtime_service, accepted_export_operation.media_operation_identifier)
     assert verified_export_receipt.operation_status_kind == "completed"
     assert (
@@ -121,6 +147,11 @@ def test_export_verify_and_delete_cover_every_frame_after_append_exceeds_plan_li
         == 3
     )
     assert verified_export_receipt.verified_byte_count == sum(map(len, expected_output_bytes_by_name.values()))
+    completed_verification_operation = verify_export_operation(
+        media_runtime_service, verification_operation_id, replay_verification_request
+    )
+    assert completed_verification_operation.operation_status_kind == "completed"
+    assert verification_operation_id not in media_operation_runner.media_jobs_by_id
 
     deletion_impact_plan = read_asset_deletion_impact(media_runtime_service, media_asset_id)
     assert deletion_impact_plan.is_deletion_allowed and deletion_impact_plan.managed_file_count == 3
@@ -133,11 +164,11 @@ def test_export_verify_and_delete_cover_every_frame_after_append_exceeds_plan_li
     media_operation_runner.media_jobs_by_id[accepted_deletion_operation.media_operation_identifier](
         MediaOperationControlState(Event(), Event())
     )
-    is_asset_deleted = delete_managed_asset(media_runtime_service, media_asset_id, confirmed_delete_request)
+    asset_deletion_receipt = delete_managed_asset(media_runtime_service, media_asset_id, confirmed_delete_request)
     assert (
-        is_asset_deleted.is_asset_deleted
-        and is_asset_deleted.managed_file_count == 3
-        and not is_asset_deleted.is_cleanup_pending
+        asset_deletion_receipt.is_asset_deleted
+        and asset_deletion_receipt.managed_file_count == 3
+        and not asset_deletion_receipt.is_cleanup_pending
     )
     assert media_file_reading.inspect_asset_entries(media_runtime_service.managed_media_paths, "sequence", "Source") is None
     with isolated_transaction_manager.open_read_session() as database_access_session:
@@ -155,8 +186,52 @@ def test_export_verify_and_delete_cover_every_frame_after_append_exceeds_plan_li
         )
         assert list(operation_item_stages) == ["committed"] * 3
     assert {
-        managed_file_path.name: managed_file_path.read_bytes() for managed_file_path in export_output_directory.iterdir()
+        exported_file_path.name: exported_file_path.read_bytes() for exported_file_path in export_output_directory.iterdir()
     } == expected_output_bytes_by_name
+
+
+def test_export_rejects_managed_destination_before_issuing_token(database_free_media_factory):
+    media_runtime_service, _ = database_free_media_factory()
+    managed_storage_root = media_runtime_service.managed_media_paths.library_storage_root
+    with pytest.raises(AstroPhotoError) as export_destination_error:
+        create_export_destination(media_runtime_service, ExportDestinationInput(directory=str(managed_storage_root)))
+    assert export_destination_error.value.application_error_code == ApplicationErrorCode.INVALID_REQUEST
+    assert export_destination_error.value.public_error_details == {"reason": "export_into_managed_storage"}
+    assert not media_runtime_service._export_targets_by_token
+
+
+@pytest.mark.parametrize("is_already_queued", [False, True])
+def test_export_rejects_directory_replaced_after_authorization(
+    media_runtime_factory, isolated_transaction_manager, tmp_path, is_already_queued
+):
+    media_runtime_service, media_operation_runner = media_runtime_factory()
+    media_asset_id, _, expected_asset_version = create_asset_file(isolated_transaction_manager, media_runtime_service.managed_media_paths)
+    export_destination_path = tmp_path / "chosen"
+    export_destination_path.mkdir()
+    authorized_export_directory = create_export_destination(
+        media_runtime_service, ExportDestinationInput(directory=str(export_destination_path))
+    )
+    asset_export_request = AssetExportRequestInput(
+        expected_version=expected_asset_version,
+        destination=authorized_export_directory.export_authorization_token,
+        idempotency_key="changed-directory",
+    )
+    if is_already_queued:
+        export_operation_id = schedule_asset_export(media_runtime_service, media_asset_id, asset_export_request).media_operation_identifier
+    original_directory_path = export_destination_path.rename(tmp_path / "original")
+    export_destination_path.mkdir()
+    if is_already_queued:
+        media_operation_runner.media_jobs_by_id.pop(export_operation_id)(MediaOperationControlState(Event(), Event()))
+        failed_export_receipt = read_export_receipt(media_runtime_service, export_operation_id)
+        assert failed_export_receipt.operation_status_kind == "failed"
+        assert failed_export_receipt.operation_error_record.failure_reason_code == "export_destination_changed"
+    else:
+        with pytest.raises(AstroPhotoError) as changed_directory_error:
+            schedule_asset_export(media_runtime_service, media_asset_id, asset_export_request)
+        assert changed_directory_error.value.public_error_details == {"reason": "export_destination_changed"}
+    assert not media_operation_runner.media_jobs_by_id
+    assert not list(original_directory_path.iterdir())
+    assert not list(export_destination_path.iterdir())
 
 
 def test_export_copies_and_verifies_all_managed_files_to_runtime_destination(media_runtime_factory, isolated_transaction_manager, tmp_path):
@@ -166,7 +241,7 @@ def test_export_copies_and_verifies_all_managed_files_to_runtime_destination(med
     )
     destination_root_directory = tmp_path / "exported"
     destination_root_directory.mkdir()
-    export_destination_path = create_export_destination(
+    export_destination_record = create_export_destination(
         media_runtime_service, ExportDestinationInput(directory=str(destination_root_directory))
     )
     accepted_media_operation = schedule_asset_export(
@@ -174,7 +249,7 @@ def test_export_copies_and_verifies_all_managed_files_to_runtime_destination(med
         media_asset_id,
         AssetExportRequestInput(
             expected_version=expected_asset_version,
-            destination=export_destination_path.export_destination_path,
+            destination=export_destination_record.export_authorization_token,
             idempotency_key="export-asset",
         ),
     )
@@ -188,9 +263,7 @@ def test_export_copies_and_verifies_all_managed_files_to_runtime_destination(med
     assert operation_receipt_record.copied_file_count == operation_receipt_record.exported_file_count == 1
     assert operation_receipt_record.verified_byte_count == len(b"FITS-CONTENT")
     assert (
-        destination_root_directory
-        / f"Source ({accepted_media_operation.media_operation_identifier})"
-        / "source.fit"
+        destination_root_directory / f"Source ({accepted_media_operation.media_operation_identifier})" / "source.fit"
     ).read_bytes() == b"FITS-CONTENT"
 
 
@@ -202,19 +275,19 @@ def test_export_rolls_back_item_and_progress_together(media_runtime_factory, iso
     initial_export_destination = create_export_destination(
         media_runtime_service, ExportDestinationInput(directory=str(export_output_directory))
     )
-    media_operation_handle = schedule_asset_export(
+    export_operation_id = schedule_asset_export(
         media_runtime_service,
         media_asset_id,
         AssetExportRequestInput(
             expected_version=expected_asset_version,
-            destination=initial_export_destination.export_destination_path,
+            destination=initial_export_destination.export_authorization_token,
             idempotency_key="progress",
         ),
     ).media_operation_identifier
     update_operation_record = export.update_media_operation
 
-    def write_second_progress_failure(database_access_session, media_operation_id, operation_column_changes):
-        """Fail after persisting the second item's progress row.
+    def raise_after_second_progress_flush(database_access_session, media_operation_id, operation_column_changes):
+        """Raise after flushing the second item's progress but before commit.
 
         Args:
             database_access_session: Transaction session owned by the worker write.
@@ -224,22 +297,23 @@ def test_export_rolls_back_item_and_progress_together(media_runtime_factory, iso
         Returns:
             Result returned by the wrapped update for writes that should succeed.
         """
-        operation_result_payload = update_operation_record(database_access_session, media_operation_id, operation_column_changes)
+        updated_operation_record = update_operation_record(database_access_session, media_operation_id, operation_column_changes)
         if operation_column_changes.get("processed") == 2:
             database_access_session.flush()
             raise OSError("progress write failed")
-        return operation_result_payload
+        return updated_operation_record
 
-    monkeypatch.setattr(export, "update_media_operation", write_second_progress_failure)
-    media_operation_runner.media_jobs_by_id[media_operation_handle](MediaOperationControlState(Event(), Event()))
-    operation_receipt_record = read_export_receipt(media_runtime_service, media_operation_handle)
+    monkeypatch.setattr(export, "update_media_operation", raise_after_second_progress_flush)
+    media_operation_runner.media_jobs_by_id[export_operation_id](MediaOperationControlState(Event(), Event()))
+    operation_receipt_record = read_export_receipt(media_runtime_service, export_operation_id)
     assert operation_receipt_record.operation_status_kind == "partial"
     assert operation_receipt_record.copied_file_count == operation_receipt_record.processed_item_count == 1
     assert operation_receipt_record.verified_byte_count == len(b"FITS-CONTENT")
     with isolated_transaction_manager.open_read_session() as database_access_session:
-        assert database_access_session.get(MediaOperationItemRecord, (media_operation_handle, 0)).media_operation_item_stage == "committed"
-        second_append_item = database_access_session.get(MediaOperationItemRecord, (media_operation_handle, 1))
-        assert second_append_item.media_operation_item_stage == "copying" and not second_append_item.operation_item_receipt
+        first_export_item = database_access_session.get(MediaOperationItemRecord, (export_operation_id, 0))
+        assert first_export_item.media_operation_item_stage == "committed"
+        second_export_item = database_access_session.get(MediaOperationItemRecord, (export_operation_id, 1))
+        assert second_export_item.media_operation_item_stage == "copying" and not second_export_item.operation_item_receipt
     assert list(export_output_directory.iterdir()) == []
 
 
@@ -250,24 +324,24 @@ def test_published_export_can_be_verified_after_first_completion_write_fails(
     media_asset_id, _, expected_asset_version = create_asset_file(isolated_transaction_manager, media_runtime_service.managed_media_paths)
     export_destination_path = tmp_path / "published"
     export_destination_path.mkdir()
-    asset_directory_path = ExportDestinationInput(directory=str(export_destination_path))
-    initial_export_destination = create_export_destination(media_runtime_service, asset_directory_path)
+    export_directory_request = ExportDestinationInput(directory=str(export_destination_path))
+    initial_export_destination = create_export_destination(media_runtime_service, export_directory_request)
     accepted_media_operation = schedule_asset_export(
         media_runtime_service,
         media_asset_id,
         AssetExportRequestInput(
             expected_version=expected_asset_version,
-            destination=initial_export_destination.export_destination_path,
+            destination=initial_export_destination.export_authorization_token,
             idempotency_key="export-write-failure",
         ),
     )
     media_operation_id = accepted_media_operation.media_operation_identifier
     export_output_directory = export_destination_path / f"Source ({media_operation_id})"
     published_output_file = export_output_directory / "source.fit"
-    update_operation_record = media_operation_records.update_media_operation
+    update_operation_record = media_operation_service.update_media_operation
     has_completion_failure = False
 
-    def write_first_completion_failure(database_access_session, current_operation_id, operation_column_changes):
+    def raise_on_first_completion_write(database_access_session, current_operation_id, operation_column_changes):
         """Fail after final publication while the completion write is in flight.
 
         Args:
@@ -279,7 +353,7 @@ def test_published_export_can_be_verified_after_first_completion_write_fails(
             Result returned by the wrapped update for writes that should succeed.
         """
         nonlocal has_completion_failure
-        operation_result_payload = update_operation_record(database_access_session, current_operation_id, operation_column_changes)
+        updated_operation_record = update_operation_record(database_access_session, current_operation_id, operation_column_changes)
         if (
             current_operation_id == media_operation_id
             and operation_column_changes.get("status") == "completed"
@@ -288,9 +362,9 @@ def test_published_export_can_be_verified_after_first_completion_write_fails(
             assert published_output_file.read_bytes() == b"FITS-CONTENT"
             has_completion_failure = True
             raise OSError("completion write failed after publication")
-        return operation_result_payload
+        return updated_operation_record
 
-    monkeypatch.setattr(media_operation_records, "update_media_operation", write_first_completion_failure)
+    monkeypatch.setattr(media_operation_service, "update_media_operation", raise_on_first_completion_write)
     media_operation_runner.media_jobs_by_id.pop(media_operation_id)(MediaOperationControlState(Event(), Event()))
     operation_receipt_record = read_export_receipt(media_runtime_service, media_operation_id)
     assert has_completion_failure and operation_receipt_record.media_operation_identifier == media_operation_id
@@ -299,11 +373,48 @@ def test_published_export_can_be_verified_after_first_completion_write_fails(
     assert published_output_file.read_bytes() == b"FITS-CONTENT"
 
     recover_startup_operations(media_runtime_service)
-    renewed_export_destination = create_export_destination(media_runtime_service, asset_directory_path)
+    verification_cancel_event = Event()
+
+    def cancel_during_verification(*directory_verification_arguments) -> int | None:
+        """Signal cancellation after reading the published files.
+
+        Args:
+            directory_verification_arguments: Arguments forwarded to the real directory verifier.
+
+        Returns:
+            Verified size in bytes or None on a manifest mismatch.
+        """
+        verified_byte_count = verify_published_directory(*directory_verification_arguments)
+        verification_cancel_event.set()
+        return verified_byte_count
+
+    verify_published_directory = media_file_reading.verify_export_directory
+    for is_cancelled_before_read in (True, False):
+        if is_cancelled_before_read:
+            verification_cancel_event.set()
+        else:
+            verification_cancel_event.clear()
+        retry_destination_record = create_export_destination(media_runtime_service, export_directory_request)
+        verify_export_operation(
+            media_runtime_service,
+            media_operation_id,
+            ExportVerificationRequestInput(destination=retry_destination_record.export_authorization_token),
+        )
+        with mocked_operation_patch.object(
+            media_file_reading, "verify_export_directory", side_effect=cancel_during_verification
+        ) as directory_verification_calls:
+            media_operation_runner.media_jobs_by_id.pop(media_operation_id)(MediaOperationControlState(verification_cancel_event, Event()))
+        assert directory_verification_calls.call_count == (0 if is_cancelled_before_read else 1)
+        cancelled_verification_receipt = read_export_receipt(media_runtime_service, media_operation_id)
+        assert cancelled_verification_receipt.operation_status_kind == "unconfirmed"
+        assert cancelled_verification_receipt.operation_error_record.failure_reason_code == "verification_cancelled"
+        assert media_operation_id not in media_runtime_service._export_targets_by_operation
+
+    renewed_export_destination = create_export_destination(media_runtime_service, export_directory_request)
     export_verification_operation = verify_export_operation(
         media_runtime_service,
         media_operation_id,
-        ExportVerificationRequestInput(destination=renewed_export_destination.export_destination_path),
+        ExportVerificationRequestInput(destination=renewed_export_destination.export_authorization_token),
     )
     assert (
         export_verification_operation.media_operation_identifier == media_operation_id
@@ -337,7 +448,7 @@ def test_export_verification_after_restart_requires_recorded_copy_even_for_ident
         media_asset_id,
         AssetExportRequestInput(
             expected_version=expected_asset_version,
-            destination=initial_export_destination.export_destination_path,
+            destination=initial_export_destination.export_authorization_token,
             idempotency_key="export-reconcile",
         ),
     )
@@ -353,7 +464,7 @@ def test_export_verification_after_restart_requires_recorded_copy_even_for_ident
     export_verification_operation = verify_export_operation(
         media_runtime_service,
         accepted_media_operation.media_operation_identifier,
-        ExportVerificationRequestInput(destination=renewed_export_destination.export_destination_path),
+        ExportVerificationRequestInput(destination=renewed_export_destination.export_authorization_token),
     )
     assert export_verification_operation.operation_status_kind == "queued"
     media_operation_runner.media_jobs_by_id[accepted_media_operation.media_operation_identifier](
@@ -389,7 +500,7 @@ def test_export_verification_rejects_identical_replacement_and_never_reexports(
         media_asset_id,
         AssetExportRequestInput(
             expected_version=expected_asset_version,
-            destination=initial_export_destination.export_destination_path,
+            destination=initial_export_destination.export_authorization_token,
             idempotency_key="export-unknown",
         ),
     )
@@ -412,24 +523,23 @@ def test_export_verification_rejects_identical_replacement_and_never_reexports(
     export_verification_operation = verify_export_operation(
         media_runtime_service,
         accepted_media_operation.media_operation_identifier,
-        ExportVerificationRequestInput(destination=renewed_export_destination.export_destination_path),
+        ExportVerificationRequestInput(destination=renewed_export_destination.export_authorization_token),
     )
     media_operation_runner.media_jobs_by_id[accepted_media_operation.media_operation_identifier](
         MediaOperationControlState(Event(), Event())
     )
 
     operation_receipt_record = read_export_receipt(media_runtime_service, accepted_media_operation.media_operation_identifier)
-    assert (
-        export_verification_operation.media_operation_kind
-        == operation_receipt_record.media_operation_kind
-        == "export"
-    )
+    assert export_verification_operation.media_operation_kind == operation_receipt_record.media_operation_kind == "export"
     assert operation_receipt_record.operation_status_kind == "unconfirmed"
     assert operation_receipt_record.operation_error_record.failure_reason_code == "export_manifest_mismatch"
     assert media_file_reading.read_source_fingerprint(published_output_file) == replacement_file_identity
 
 
-def test_cancelled_export_never_publishes_final_directory(media_runtime_factory, isolated_transaction_manager, tmp_path, monkeypatch):
+@pytest.mark.parametrize("export_cleanup_scenario", ["cancelled", "busy_file", "replaced_directory"])
+def test_interrupted_export_preserves_cleanup_ownership(
+    media_runtime_factory, isolated_transaction_manager, tmp_path, monkeypatch, export_cleanup_scenario
+):
     media_runtime_service, media_operation_runner = media_runtime_factory()
     media_asset_id, _, expected_asset_version = create_asset_file(isolated_transaction_manager, media_runtime_service.managed_media_paths)
     export_destination_path = tmp_path / "out"
@@ -437,119 +547,89 @@ def test_cancelled_export_never_publishes_final_directory(media_runtime_factory,
     initial_export_destination = create_export_destination(
         media_runtime_service, ExportDestinationInput(directory=str(export_destination_path))
     )
-    accepted_media_operation = schedule_asset_export(
+    export_operation_id = schedule_asset_export(
         media_runtime_service,
         media_asset_id,
         AssetExportRequestInput(
             expected_version=expected_asset_version,
-            destination=initial_export_destination.export_destination_path,
+            destination=initial_export_destination.export_authorization_token,
             idempotency_key="cancel-export",
         ),
-    )
+    ).media_operation_identifier
+    published_export_path = export_destination_path / f"Source ({export_operation_id})"
     operation_cancel_event = Event()
     original_copy_managed_file = media_file_reading.copy_managed_file
 
-    def copy_and_cancel(*operation_call_arguments):
-        """Cancel the worker immediately after its first file copy succeeds.
+    def copy_then_interrupt_export(*file_copy_arguments):
+        """Interrupt after the real copy succeeds and before the worker publishes.
 
         Args:
-            operation_call_arguments: Positional arguments forwarded to the file copy.
+            file_copy_arguments: Positional arguments forwarded to the file copy.
 
         Returns:
             Copy result returned by the wrapped implementation.
         """
-        copied_file_count = original_copy_managed_file(*operation_call_arguments)
-        assert not (
-            export_destination_path / f"Source ({accepted_media_operation.media_operation_identifier})"
-        ).exists()
-        operation_cancel_event.set()
-        return copied_file_count
+        file_copy_result = original_copy_managed_file(*file_copy_arguments)
+        assert not published_export_path.exists()
+        if export_cleanup_scenario == "replaced_directory":
+            # Keep the exact same file in a different directory at the original path.
+            (staged_export_directory,) = export_destination_path.iterdir()
+            moved_stage_path = staged_export_directory.rename(tmp_path / "original-stage")
+            staged_export_directory.mkdir()
+            (moved_stage_path / "source.fit").rename(staged_export_directory / "source.fit")
+        else:
+            operation_cancel_event.set()
+        return file_copy_result
 
-    monkeypatch.setattr(media_file_reading, "copy_managed_file", copy_and_cancel)
-    media_operation_runner.media_jobs_by_id[accepted_media_operation.media_operation_identifier](
-        MediaOperationControlState(operation_cancel_event, Event())
-    )
-    assert (
-        read_export_receipt(media_runtime_service, accepted_media_operation.media_operation_identifier).operation_status_kind
-        == "cancelled"
-    )
-    assert list(export_destination_path.iterdir()) == []
+    original_path_unlink = Path.unlink
 
-
-def test_external_cleanup_pending_does_not_own_source(media_runtime_factory, isolated_transaction_manager, tmp_path, monkeypatch):
-    from pathlib import Path
-
-    media_runtime_service, media_operation_runner = media_runtime_factory()
-    media_asset_id, _, expected_asset_version = create_asset_file(isolated_transaction_manager, media_runtime_service.managed_media_paths)
-    export_output_directory = tmp_path / "out"
-    export_output_directory.mkdir()
-    export_authorization_token = create_export_destination(
-        media_runtime_service, ExportDestinationInput(directory=str(export_output_directory))
-    )
-    media_operation_handle = schedule_asset_export(
-        media_runtime_service,
-        media_asset_id,
-        AssetExportRequestInput(
-            expected_version=expected_asset_version,
-            destination=export_authorization_token.export_destination_path,
-            idempotency_key="cancel",
-        ),
-    ).media_operation_identifier
-    operation_cancel_event = Event()
-    copy_file_operation = media_file_reading.copy_managed_file
-
-    def stop_repair_worker(*operation_call_arguments):
-        """Cancel after copying a staged export file.
-
-        Args:
-            operation_call_arguments: Positional arguments forwarded to the file copy.
-
-        Returns:
-            Copy result returned by the wrapped implementation.
-        """
-        operation_result_payload = copy_file_operation(*operation_call_arguments)
-        operation_cancel_event.set()
-        return operation_result_payload
-
-    remove_export_file = Path.unlink
-
-    def is_export_path_busy(managed_file_path, *operation_call_arguments, **operation_call_keywords):
+    def raise_on_export_file_unlink(unlink_target_path, *operation_call_arguments, **operation_call_keywords):
         """Raise for export cleanup paths while allowing other unlinks.
 
         Args:
-            managed_file_path: File path requested for unlinking.
+            unlink_target_path: File path requested for unlinking.
             operation_call_arguments: Additional positional unlink arguments.
             operation_call_keywords: Additional keyword unlink arguments.
 
         Returns:
             Result returned by the wrapped unlink for unrelated paths.
         """
-        if managed_file_path.is_relative_to(export_output_directory):
+        if unlink_target_path.is_relative_to(export_destination_path):
             raise PermissionError("busy")
-        return remove_export_file(managed_file_path, *operation_call_arguments, **operation_call_keywords)
+        return original_path_unlink(unlink_target_path, *operation_call_arguments, **operation_call_keywords)
 
     with monkeypatch.context() as scoped_operation_patch:
-        scoped_operation_patch.setattr(media_file_reading, "copy_managed_file", stop_repair_worker)
-        scoped_operation_patch.setattr(Path, "unlink", is_export_path_busy)
-        media_operation_runner.media_jobs_by_id[media_operation_handle](MediaOperationControlState(operation_cancel_event, Event()))
-    assert read_export_receipt(media_runtime_service, media_operation_handle).is_cleanup_pending
+        scoped_operation_patch.setattr(media_file_reading, "copy_managed_file", copy_then_interrupt_export)
+        if export_cleanup_scenario == "busy_file":
+            scoped_operation_patch.setattr(Path, "unlink", raise_on_export_file_unlink)
+        media_operation_runner.media_jobs_by_id.pop(export_operation_id)(MediaOperationControlState(operation_cancel_event, Event()))
+    interrupted_export_receipt = read_export_receipt(media_runtime_service, export_operation_id)
+    assert interrupted_export_receipt.operation_status_kind == (
+        "partial" if export_cleanup_scenario == "replaced_directory" else "cancelled"
+    )
+    assert not published_export_path.exists()
+    if export_cleanup_scenario == "cancelled":
+        assert not interrupted_export_receipt.is_cleanup_pending
+        assert list(export_destination_path.iterdir()) == []
+        return
+    assert interrupted_export_receipt.is_cleanup_pending
     assert read_asset_deletion_impact(media_runtime_service, media_asset_id).is_deletion_allowed
     recover_startup_operations(media_runtime_service)
     assert read_asset_deletion_impact(media_runtime_service, media_asset_id).is_deletion_allowed
-    assert list(export_output_directory.rglob("source.fit"))
+    (preserved_file_path,) = export_destination_path.rglob("source.fit")
+    assert preserved_file_path.read_bytes() == b"FITS-CONTENT"
 
 
 def test_export_admission_checks_identity_outside_write_transaction(
     media_runtime_factory, isolated_transaction_manager, application_database_endpoint, tmp_path, monkeypatch
 ):
     from astrophoto.database.connection.engine import create_database_engine
-    from astrophoto.storage.media import identity as media_file_identity
 
     media_runtime_service, _ = media_runtime_factory()
     media_asset_id, _, _, expected_asset_version, _ = create_two_frame_sequence(isolated_transaction_manager, media_runtime_service)
-    export_destination_path = create_export_destination(media_runtime_service, ExportDestinationInput(directory=str(tmp_path)))
-    identity_read_results = []
-    original_read_media_file_identity = media_file_identity.read_media_file_identity
+    export_destination_record = create_export_destination(media_runtime_service, ExportDestinationInput(directory=str(tmp_path)))
+    writer_lock_states = []
+    original_read_media_file_identity = media_file_identity_codec.read_media_file_identity
 
     def read_tracked_file_identity(managed_file_path, **operation_call_keywords):
         """Track the transaction state during identity verification.
@@ -564,28 +644,26 @@ def test_export_admission_checks_identity_outside_write_transaction(
         database_test_engine = create_database_engine(application_database_endpoint)
         try:
             with database_test_engine.begin() as concurrent_database_connection:
-                is_operation_blocked = not concurrent_database_connection.exec_driver_sql(
-                    "SELECT pg_try_advisory_xact_lock(1095980111)"
+                is_writer_lock_held = not concurrent_database_connection.exec_driver_sql(
+                    f"SELECT pg_try_advisory_xact_lock({DATABASE_WRITER_LOCK_KEY})"
                 ).scalar_one()
         finally:
             database_test_engine.dispose()
-        operation_result_payload = original_read_media_file_identity(managed_file_path, **operation_call_keywords)
-        identity_read_results.append((operation_result_payload.media_size_bytes, is_operation_blocked))
-        return operation_result_payload
+        observed_file_identity = original_read_media_file_identity(managed_file_path, **operation_call_keywords)
+        writer_lock_states.append(is_writer_lock_held)
+        return observed_file_identity
 
-    monkeypatch.setattr(media_file_identity, "read_media_file_identity", read_tracked_file_identity)
+    monkeypatch.setattr(media_file_identity_codec, "read_media_file_identity", read_tracked_file_identity)
     schedule_asset_export(
         media_runtime_service,
         media_asset_id,
         AssetExportRequestInput(
             expected_version=expected_asset_version,
-            destination=export_destination_path.export_destination_path,
+            destination=export_destination_record.export_authorization_token,
             idempotency_key="check-identity",
         ),
     )
-    assert len(identity_read_results) == 2 and not any(is_operation_blocked for _, is_operation_blocked in identity_read_results), (
-        identity_read_results
-    )
+    assert writer_lock_states == [False, False]
 
 
 def test_export_ignores_deletion_reference_limit(media_runtime_factory, isolated_transaction_manager, tmp_path):
@@ -594,35 +672,11 @@ def test_export_ignores_deletion_reference_limit(media_runtime_factory, isolated
     media_asset_id, managed_file_id, expected_asset_version = create_asset_file(
         isolated_transaction_manager, media_runtime_service.managed_media_paths
     )
-    for media_asset_name in ("First Derived Result", "Second Derived Result"):
-        with isolated_transaction_manager.open_write_transaction() as database_write_transaction:
-            derived_result_asset = MediaAssetRecord(
-                asset_media_type="image",
-                media_asset_origin="imported",
-                media_asset_name=media_asset_name,
-                asset_name_key=normalize_search_name_key(media_asset_name),
-                asset_frame_type="light",
-                media_asset_role="capture",
-                is_asset_calibrated=False,
-            )
-            database_write_transaction.database_write_session.add(derived_result_asset)
-            database_write_transaction.database_write_session.flush()
-            database_write_transaction.database_write_session.add(
-                AssetSourceRecord(
-                    result_asset_id=derived_result_asset.media_asset_id,
-                    asset_source_position=0,
-                    source_asset_id=media_asset_id,
-                    asset_source_summary={},
-                    is_source_deleted=False,
-                    source_file_id=managed_file_id,
-                )
-            )
+    for result_asset_name in ("First Derived Result", "Second Derived Result"):
+        create_derived_result_reference(isolated_transaction_manager, media_asset_id, managed_file_id, result_asset_name)
 
     deletion_impact_plan = read_asset_deletion_impact(media_runtime_service, media_asset_id)
-    assert (
-        not deletion_impact_plan.is_deletion_allowed
-        and "reference_limit_exceeded" in deletion_impact_plan.deletion_blocker_reasons
-    )
+    assert not deletion_impact_plan.is_deletion_allowed and "reference_limit_exceeded" in deletion_impact_plan.deletion_blocker_reasons
     export_destination_path = tmp_path / "reference-export"
     export_destination_path.mkdir()
     initial_export_destination = create_export_destination(
@@ -633,7 +687,7 @@ def test_export_ignores_deletion_reference_limit(media_runtime_factory, isolated
         media_asset_id,
         AssetExportRequestInput(
             expected_version=expected_asset_version,
-            destination=initial_export_destination.export_destination_path,
+            destination=initial_export_destination.export_authorization_token,
             idempotency_key="export-despite-reference-limit",
         ),
     )

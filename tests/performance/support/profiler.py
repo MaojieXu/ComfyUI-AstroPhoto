@@ -41,7 +41,7 @@ def calculate_sql_fingerprint(
     return measurement_sql_fingerprint(sql_statement_text, maximum_fingerprint_characters)
 
 
-def format_sql_statement_name(captured_failure_exception: BaseException) -> str:
+def format_span_failure_message(captured_failure_exception: BaseException) -> str:
     """Format an exception type and message as a bounded span error label.
 
     Args:
@@ -127,12 +127,12 @@ def calculate_percentile_value(
         measured_duration_values: Numeric duration samples to sort and summarize.
         requested_percentile_fraction: Fractional percentile between zero and one.
     """
-    percentile_ordered_record = sorted(measured_duration_values)
-    percentile_position_record = (len(percentile_ordered_record) - 1) * requested_percentile_fraction
-    percentile_lower_record = int(percentile_position_record)
-    percentile_upper_record = min(percentile_lower_record + 1, len(percentile_ordered_record) - 1)
-    percentile_weight_record = percentile_position_record - percentile_lower_record
-    return percentile_ordered_record[percentile_lower_record] + (percentile_ordered_record[percentile_upper_record] - percentile_ordered_record[percentile_lower_record]) * percentile_weight_record
+    sorted_duration_values = sorted(measured_duration_values)
+    fractional_percentile_position = (len(sorted_duration_values) - 1) * requested_percentile_fraction
+    lower_sample_index = int(fractional_percentile_position)
+    upper_sample_index = min(lower_sample_index + 1, len(sorted_duration_values) - 1)
+    upper_sample_weight = fractional_percentile_position - lower_sample_index
+    return sorted_duration_values[lower_sample_index] + (sorted_duration_values[upper_sample_index] - sorted_duration_values[lower_sample_index]) * upper_sample_weight
 
 
 class BenchmarkInstrumentationEngine:
@@ -198,7 +198,7 @@ class BenchmarkInstrumentationEngine:
             declared_span_attributes: Optional attributes attached at span start.
             enclosing_span_record: Explicit parent span; ellipsis uses the active context.
         """
-        current_timestamp_value = self.monotonic_clock_function()
+        span_start_timestamp_ns = self.monotonic_clock_function()
         span_parent_span = self._current_span_context.get() if enclosing_span_record is ... else enclosing_span_record
         span_attrs_record = dict(declared_span_attributes or {})
         if (
@@ -223,11 +223,11 @@ class BenchmarkInstrumentationEngine:
                 runtime_thread_identifier=threading.get_ident(),
                 runtime_thread_name=threading.current_thread().name,
                 runtime_task_name=resolve_current_task_name(),
-                span_start_timestamp_ns=current_timestamp_value,
+                span_start_timestamp_ns=span_start_timestamp_ns,
                 span_attribute_mapping=span_attrs_record,
             )
             if not self._allocate_profile_event_slot():
-                recorded_profile_span.span_end_timestamp_ns = current_timestamp_value
+                recorded_profile_span.span_end_timestamp_ns = span_start_timestamp_ns
                 return recorded_profile_span
             self.recorded_span_events.append(recorded_profile_span)
         return recorded_profile_span
@@ -249,7 +249,7 @@ class BenchmarkInstrumentationEngine:
         if finish_span_attributes:
             recorded_profile_span.span_attribute_mapping.update(finish_span_attributes)
         if raised_error_value is not None:
-            recorded_profile_span.failure_message_text = format_sql_statement_name(raised_error_value)
+            recorded_profile_span.failure_message_text = format_span_failure_message(raised_error_value)
 
     @contextmanager
     def record_profile_span(
@@ -325,26 +325,26 @@ class BenchmarkInstrumentationEngine:
         if descriptive_name_text in self._registered_location_mapping:
             return
         imported_module_name = getattr(declared_location_function, "__module__", None)
-        location_qualname_record = getattr(declared_location_function, "__qualname__", getattr(declared_location_function, "__name__", descriptive_name_text))
-        fixture_source_path: str | None = None
-        source_line_text: int | None = None
+        callable_qualified_name = getattr(declared_location_function, "__qualname__", getattr(declared_location_function, "__name__", descriptive_name_text))
+        callable_source_label: str | None = None
+        source_line_number: int | None = None
         try:
             location_file_name = inspect.getsourcefile(declared_location_function)
             if location_file_name:
-                artifact_file_path = Path(location_file_name).resolve()
-                if artifact_file_path.is_relative_to(_PROFILER_REPOSITORY_ROOT_PATH):
-                    fixture_source_path = artifact_file_path.relative_to(_PROFILER_REPOSITORY_ROOT_PATH).as_posix()
+                callable_source_path = Path(location_file_name).resolve()
+                if callable_source_path.is_relative_to(_PROFILER_REPOSITORY_ROOT_PATH):
+                    callable_source_label = callable_source_path.relative_to(_PROFILER_REPOSITORY_ROOT_PATH).as_posix()
                 else:
-                    fixture_source_path = f"boundary:{imported_module_name or artifact_file_path.name}"
-                source_line_text = inspect.getsourcelines(declared_location_function)[1]
+                    callable_source_label = f"boundary:{imported_module_name or callable_source_path.name}"
+                source_line_number = inspect.getsourcelines(declared_location_function)[1]
         except (OSError, TypeError):
             if any(location_part_record in {imported_module_name or ""} for location_part_record in ("posix", "nt", "builtins")):
-                fixture_source_path = f"native:{imported_module_name}"
+                callable_source_label = f"native:{imported_module_name}"
         self._registered_location_mapping[descriptive_name_text] = {
             "module": imported_module_name,
-            "qualname": location_qualname_record,
-            "source": fixture_source_path,
-            "line": source_line_text,
+            "qualname": callable_qualified_name,
+            "source": callable_source_label,
+            "line": source_line_number,
         }
 
     def wrap_callable_function(
@@ -385,10 +385,10 @@ class BenchmarkInstrumentationEngine:
                 declared_span_category=declared_wrap_category,
                 declared_span_attributes=wrapped_attrs_record,
             ) as wrapped_current_record:
-                recorded_measurement_value_callback = wrap_function_record_callback(*parsed_argument_values, **declared_wrapped_kwargs)
+                wrapped_call_result = wrap_function_record_callback(*parsed_argument_values, **declared_wrapped_kwargs)
                 if wrap_after_record_callback is not None:
-                    wrap_after_record_callback(recorded_measurement_value_callback, wrapped_current_record)
-                return recorded_measurement_value_callback
+                    wrap_after_record_callback(wrapped_call_result, wrapped_current_record)
+                return wrapped_call_result
 
         return invoke_recorded_callable
 
@@ -482,17 +482,17 @@ class BenchmarkInstrumentationEngine:
         """
         callable_alias_entries: list[tuple[Any, str]] = []
         seen_alias_entries: set[tuple[int, str]] = set()
-        for imported_module_name in tuple(sys.modules.values()):
-            aliases_namespace_record = getattr(imported_module_name, "__dict__", None)
+        for loaded_module_object in tuple(sys.modules.values()):
+            aliases_namespace_record = getattr(loaded_module_object, "__dict__", None)
             if not isinstance(aliases_namespace_record, dict):
                 continue
             aliases_module_name = aliases_namespace_record.get("__name__", "")
             if not isinstance(aliases_module_name, str) or not aliases_module_name.startswith(("astrophoto", "tests.performance.")):
                 continue
-            for lookup_key_name, recorded_measurement_value in tuple(aliases_namespace_record.items()):
-                if recorded_measurement_value is declared_aliases_original and (id(imported_module_name), lookup_key_name) not in seen_alias_entries:
-                    callable_alias_entries.append((imported_module_name, lookup_key_name))
-                    seen_alias_entries.add((id(imported_module_name), lookup_key_name))
+            for module_attribute_name, module_attribute_value in tuple(aliases_namespace_record.items()):
+                if module_attribute_value is declared_aliases_original and (id(loaded_module_object), module_attribute_name) not in seen_alias_entries:
+                    callable_alias_entries.append((loaded_module_object, module_attribute_name))
+                    seen_alias_entries.add((id(loaded_module_object), module_attribute_name))
         return callable_alias_entries
 
     def install_callable_patch(
@@ -544,14 +544,14 @@ class BenchmarkInstrumentationEngine:
                 wrap_static_attributes=patch_callable_static_attributes,
                 wrap_after_record_callback=patch_callable_after_callback,
             )
-        for imported_module_name, lookup_key_name in self._find_callable_aliases(patch_callable_original_callback):
-            patch_callable_stack.enter_context(patch.object(imported_module_name, lookup_key_name, patch_callable_wrapped))
+        for loaded_module_object, module_attribute_name in self._find_callable_aliases(patch_callable_original_callback):
+            patch_callable_stack.enter_context(patch.object(loaded_module_object, module_attribute_name, patch_callable_wrapped))
 
     def install_attribute_patch(
         self,
         patch_attribute_stack: ExitStack,
-        destination_target_path: Any,
-        patch_attribute_record: str,
+        patch_target_owner: Any,
+        patched_attribute_name: str,
         descriptive_name_text: str,
         *,
         patch_attribute_category: str = "python",
@@ -564,8 +564,8 @@ class BenchmarkInstrumentationEngine:
 
         Args:
             patch_attribute_stack: Exit stack owning reversible attribute patches.
-            destination_target_path: Module or class receiving the patched attribute.
-            patch_attribute_record: Attribute name to replace on the target.
+            patch_target_owner: Module or class receiving the patched attribute.
+            patched_attribute_name: Attribute name to replace on the target.
             descriptive_name_text: Stable span name recorded for each call.
             patch_attribute_category: Trace category assigned to each span.
             is_patch_attribute_contextmanager: Whether the attribute opens a context manager.
@@ -573,11 +573,11 @@ class BenchmarkInstrumentationEngine:
             patch_attribute_static_attributes: Optional attributes shared by every call.
             patch_attribute_after_callback: Optional callback receiving the result and span.
         """
-        patch_attribute_descriptor = inspect.getattr_static(destination_target_path, patch_attribute_record) if inspect.isclass(destination_target_path) else None
+        patch_attribute_descriptor = inspect.getattr_static(patch_target_owner, patched_attribute_name) if inspect.isclass(patch_target_owner) else None
         if isinstance(patch_attribute_descriptor, (classmethod, staticmethod)):
             patch_attribute_original = patch_attribute_descriptor.__func__
         else:
-            patch_attribute_original = getattr(destination_target_path, patch_attribute_record)
+            patch_attribute_original = getattr(patch_target_owner, patched_attribute_name)
         if inspect.iscoroutinefunction(patch_attribute_original):
             patch_attribute_wrapped = self.wrap_async_function(
                 patch_attribute_original,
@@ -605,7 +605,7 @@ class BenchmarkInstrumentationEngine:
             )
         if isinstance(patch_attribute_descriptor, (classmethod, staticmethod)):
             patch_attribute_wrapped = type(patch_attribute_descriptor)(patch_attribute_wrapped)
-        patch_attribute_stack.enter_context(patch.object(destination_target_path, patch_attribute_record, patch_attribute_wrapped))
+        patch_attribute_stack.enter_context(patch.object(patch_target_owner, patched_attribute_name, patch_attribute_wrapped))
 
     def attach_database_engine(
         self, attach_engine_record: Any, attach_engine_role: str | None = None
@@ -616,12 +616,12 @@ class BenchmarkInstrumentationEngine:
             attach_engine_record: Engine whose SQL statements are observed.
             attach_engine_role: Optional role label distinguishing engine pools.
         """
-        self._sql_event_instrumentation.attach_engine(attach_engine_record, attach_engine_role)
+        self._sql_event_instrumentation.attach_database_engine(attach_engine_record, attach_engine_role)
 
     def detach_database_engines(self) -> None:
         """Detach all database engines from SQL instrumentation.
         """
-        self._sql_event_instrumentation.detach_engines()
+        self._sql_event_instrumentation.detach_database_engines()
 
     @contextmanager
     def activate_runtime_instrumentation(
@@ -662,7 +662,7 @@ class BenchmarkInstrumentationEngine:
                     install_astrophoto_instrumentation(
                         self,
                         active_stack_record,
-                        is_instrument_astrophoto_include_services=is_declared_active_services,
+                        should_instrument_services=is_declared_active_services,
                     )
                 yield self
         finally:
@@ -671,7 +671,7 @@ class BenchmarkInstrumentationEngine:
     def build_profile_summary(self) -> dict[str, Any]:
         """Build the structured aggregate report from recorded spans and instants.
         """
-        summary_exclusive_record = calculate_exclusive_span_durations(self.recorded_span_events)
+        exclusive_ns_by_span_id = calculate_exclusive_span_durations(self.recorded_span_events)
         summary_parent_names, summary_root_names = build_call_span_lineage(self.recorded_span_events)
         summary_grouped_record_mapping: dict[str, list[ProfilerSpanRecord]] = defaultdict(list)
         for summary_current_record in self.recorded_span_events:
@@ -683,7 +683,7 @@ class BenchmarkInstrumentationEngine:
                 for recorded_measurement_value in recorded_measurement_values
             ]
             summary_exclusive_ms = [
-                summary_exclusive_record[recorded_measurement_value.profiler_span_identifier] / 1_000_000
+                exclusive_ns_by_span_id[recorded_measurement_value.profiler_span_identifier] / 1_000_000
                 for recorded_measurement_value in recorded_measurement_values
             ]
             summary_logical_bytes = [
@@ -693,20 +693,20 @@ class BenchmarkInstrumentationEngine:
             ]
             summary_callers_record_mapping: dict[str, dict[str, float]] = {}
             workflow_stage_records_mapping: dict[str, dict[str, float]] = {}
-            for recorded_measurement_value, elapsed_duration_seconds in zip(recorded_measurement_values, summary_inclusive_ms, strict=True):
+            for recorded_measurement_value, span_inclusive_ms in zip(recorded_measurement_values, summary_inclusive_ms, strict=True):
                 summary_caller_record = (
                     summary_parent_names[recorded_measurement_value.profiler_span_identifier] or "root"
                 )
                 summary_caller_bucket = summary_callers_record_mapping.setdefault(summary_caller_record, {"calls": 0, "inclusive_ms": 0.0})
                 summary_caller_bucket["calls"] += 1
-                summary_caller_bucket["inclusive_ms"] += elapsed_duration_seconds
+                summary_caller_bucket["inclusive_ms"] += span_inclusive_ms
                 workflow_stage_name = summary_root_names[recorded_measurement_value.profiler_span_identifier]
                 summary_stage_bucket = workflow_stage_records_mapping.setdefault(workflow_stage_name, {"calls": 0, "inclusive_ms": 0.0})
                 summary_stage_bucket["calls"] += 1
-                summary_stage_bucket["inclusive_ms"] += elapsed_duration_seconds
+                summary_stage_bucket["inclusive_ms"] += span_inclusive_ms
             summary_location_record = self._registered_location_mapping.get(descriptive_name_text, {})
-            summary_total_inclusive = sum(summary_inclusive_ms)
-            summary_total_exclusive = sum(summary_exclusive_ms)
+            total_inclusive_ms = sum(summary_inclusive_ms)
+            total_exclusive_ms = sum(summary_exclusive_ms)
             summary_performance_record_mapping[descriptive_name_text] = {
                 "category": recorded_measurement_values[0].span_category_name,
                 "module": summary_location_record.get("module"),
@@ -719,10 +719,10 @@ class BenchmarkInstrumentationEngine:
                     for recorded_measurement_value in recorded_measurement_values
                     if recorded_measurement_value.failure_message_text
                 ),
-                "inclusive_ms": round(summary_total_inclusive, 6),
-                "exclusive_ms": round(summary_total_exclusive, 6),
-                "mean_inclusive_ms": round(summary_total_inclusive / len(recorded_measurement_values), 6),
-                "mean_exclusive_ms": round(summary_total_exclusive / len(recorded_measurement_values), 6),
+                "inclusive_ms": round(total_inclusive_ms, 6),
+                "exclusive_ms": round(total_exclusive_ms, 6),
+                "mean_inclusive_ms": round(total_inclusive_ms / len(recorded_measurement_values), 6),
+                "mean_exclusive_ms": round(total_exclusive_ms / len(recorded_measurement_values), 6),
                 "per_call_inclusive_ms": {
                     "median": round(calculate_percentile_value(summary_inclusive_ms, 0.5), 6),
                     "p95": round(calculate_percentile_value(summary_inclusive_ms, 0.95), 6) if len(summary_inclusive_ms) >= 5 else None,
@@ -756,8 +756,8 @@ class BenchmarkInstrumentationEngine:
             for recorded_profile_span in self.recorded_span_events
             if recorded_profile_span.parent_span_identifier is None
         ]
-        summary_root_unaccounted = sum(
-            summary_exclusive_record[recorded_profile_span.profiler_span_identifier]
+        root_unaccounted_ms = sum(
+            exclusive_ns_by_span_id[recorded_profile_span.profiler_span_identifier]
             for recorded_profile_span in root_profile_spans
         ) / 1_000_000
         ranked_profile_records = [
@@ -785,7 +785,7 @@ class BenchmarkInstrumentationEngine:
             "max_events": self.maximum_event_count,
             "dropped_events": self.dropped_event_count,
             "truncated": self.dropped_event_count > 0,
-            "root_unaccounted_ms": round(max(0.0, summary_root_unaccounted), 6),
+            "root_unaccounted_ms": round(max(0.0, root_unaccounted_ms), 6),
             "functions": summary_performance_record_mapping,
             "hotspots": {
                 "by_inclusive": sorted(ranked_profile_records, key=lambda recorded_entry_measurement: (-recorded_entry_measurement["total_inclusive_ms"], recorded_entry_measurement["name"]))[:50],

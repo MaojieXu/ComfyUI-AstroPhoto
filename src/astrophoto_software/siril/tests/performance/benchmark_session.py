@@ -10,6 +10,9 @@ from astropy.io import fits
 
 from astrophoto_software.siril.adapter import driver, session
 
+WARMUP_PAIR_COUNT = 1
+MEASURED_PAIR_COUNT = 7
+
 
 @pytest.mark.parametrize(
     ("image_width_pixels", "image_height_pixels"),
@@ -57,9 +60,9 @@ def test_siril_session_latency(tmp_path, image_width_pixels, image_height_pixels
         )
         return (perf_counter() - start_time_seconds) * 1000
 
-    timing_values_by_label = {"cold": [], "warm": []}
+    durations_ms_by_session_state = {"cold": [], "warm": []}
     try:
-        for benchmark_call_index in range(8):
+        for timing_pair_index in range(WARMUP_PAIR_COUNT + MEASURED_PAIR_COUNT):
             session.shutdown_siril_session()
             cold_elapsed_ms = run_autostretch_timing("cold")
             warm_elapsed_ms = run_autostretch_timing("warm")
@@ -85,24 +88,24 @@ def test_siril_session_latency(tmp_path, image_width_pixels, image_height_pixels
                 ("warm", warm_elapsed_ms),
             ):
                 (tmp_path / f"{timing_label_name}.fits").unlink()
-                if benchmark_call_index:
-                    timing_values_by_label[timing_label_name].append(
+                if timing_pair_index >= WARMUP_PAIR_COUNT:
+                    durations_ms_by_session_state[timing_label_name].append(
                         round(measured_elapsed_ms, 2)
                     )
     finally:
         session.shutdown_siril_session()
         source_image_path.unlink(missing_ok=True)
-    median_values_by_label = {
-        timing_label_name: median(recorded_timing_values)
-        for timing_label_name, recorded_timing_values in timing_values_by_label.items()
+    medians_ms_by_session_state = {
+        session_state_name: median(measured_durations_ms)
+        for session_state_name, measured_durations_ms in durations_ms_by_session_state.items()
     }
     print(
         json.dumps(
             {
                 "size": [image_width_pixels, image_height_pixels],
                 "version": reported_version_text,
-                "ms": timing_values_by_label,
-                "median_ms": median_values_by_label,
+                "ms": durations_ms_by_session_state,
+                "median_ms": medians_ms_by_session_state,
             }
         )
     )

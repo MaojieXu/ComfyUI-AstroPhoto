@@ -19,6 +19,7 @@ from tests.support.http import create_route_test_client, send_http_test_request
 from astrophoto.api.registry import build_http_routes
 from astrophoto.app import AstroPhotoApplication
 from astrophoto.core.config import RuntimeAppSettings
+from astrophoto.services.nodes.cache import CanvasCacheSnapshotRecord
 
 
 @asynccontextmanager
@@ -44,12 +45,26 @@ async def open_canvas_cache_http(temporary_home_root):
         ) as http_test_client:
             authorized_request_headers = {
                 **LOCAL_AUTHENTICATION_HEADERS,
+                "Sec-Fetch-Site": "same-origin",
                 RUNTIME_IDENTIFIER_HEADER: bound_application_instance.application_runtime_context.application_runtime_identifier,
                 INSTANCE_IDENTIFIER_HEADER: bound_application_instance.library_storage_manager.library_instance_identifier,
             }
             yield http_test_client, authorized_request_headers
     finally:
         await bound_application_instance.close_application_lifecycle()
+
+
+def test_canvas_snapshot_preserves_wire_names_and_nonempty_labels():
+    """Keep cache labels inline and round-trip the browser's canvas and node keys."""
+    snapshot_json_schema = CanvasCacheSnapshotRecord.model_json_schema(by_alias=True)
+    snapshot_field_schemas = snapshot_json_schema["properties"]
+    assert snapshot_field_schemas["canvas"]["minLength"] == 1
+    assert {"type": "string", "minLength": 1} in snapshot_field_schemas["previous"]["anyOf"]
+    node_field_schemas = snapshot_json_schema["$defs"]["CanvasCacheNodeRecord"]["properties"]
+    assert node_field_schemas["name"]["minLength"] == node_field_schemas["type"]["minLength"] == 1
+    browser_snapshot_payload = {"canvas": "M31", "previous": "M32", "nodes": [{"name": "Stretch", "type": "Registered", "id": "2.1"}]}
+    parsed_canvas_snapshot = CanvasCacheSnapshotRecord.model_validate(browser_snapshot_payload)
+    assert parsed_canvas_snapshot.model_dump(mode="json", by_alias=True) == browser_snapshot_payload
 
 
 def test_interpreter_exit_without_aiohttp_cleanup(tmp_path):
@@ -66,7 +81,7 @@ def test_interpreter_exit_without_aiohttp_cleanup(tmp_path):
 
 
 if __name__ == "__main__":
-    from astrophoto.services.nodes.cache import CanvasCacheNodeRecord, CanvasCacheSnapshotRecord, CanvasResultCache
+    from astrophoto.services.nodes.cache import CanvasCacheNodeRecord, CanvasResultCache
 
     canvas_result_cache = CanvasResultCache(Path(tempfile.mkdtemp(dir=Path.cwd())))
     canvas_result_cache.start_canvas_cache(frozenset({"Registered"}))
@@ -76,8 +91,8 @@ if __name__ == "__main__":
     assert (canvas_result_cache.cache_storage_root / "unsaved").is_dir()
 
 
-def test_canvas_cache_sync_close_and_restart_lifecycle(tmp_path):
-    """Synchronize, rename, restart, and close cache directories through HTTP."""
+def test_canvas_cache_sync_rename_and_close(tmp_path):
+    """Synchronize, rename, and close cache directories through HTTP."""
 
     async def verify_canvas_cache_lifecycle():
         """Drive cache mutations and verify owned files and inventories."""
@@ -85,7 +100,6 @@ def test_canvas_cache_sync_close_and_restart_lifecycle(tmp_path):
             http_test_client,
             authorized_request_headers,
         ):
-            authorized_request_headers["Sec-Fetch-Site"] = "same-origin"
 
             async def sync_canvas_snapshot(canvas_name_text, canvas_node_entries):
                 """Submit one canvas snapshot and return its canonical identifier.
@@ -122,7 +136,9 @@ def test_canvas_cache_sync_close_and_restart_lifecycle(tmp_path):
             }
             await sync_canvas_snapshot(canvas_cache_directory.name, [ordinary_node_record])
             assert not canvas_cache_directory.exists()
-            registered_node_records = [{"name": "拉伸", "id": str(i), "type": "Registered"} for i in (2, 7)]
+            registered_node_records = [
+                {"name": "拉伸", "id": canvas_node_identifier, "type": "Registered"} for canvas_node_identifier in ("2", "7")
+            ]
             cache_scope_identifier = await sync_canvas_snapshot(
                 canvas_cache_directory.name,
                 [*registered_node_records, ordinary_node_record],
@@ -262,7 +278,6 @@ def test_locked_startup_cache_is_isolated_until_next_start(tmp_path):
                 http_test_client,
                 authorized_request_headers,
             ):
-                authorized_request_headers["Sec-Fetch-Site"] = "same-origin"
                 application_status_payload = await send_http_test_request(
                     http_test_client,
                     authorized_request_headers,
@@ -304,7 +319,6 @@ def test_locked_startup_cache_is_isolated_until_next_start(tmp_path):
             recovered_http_client,
             recovered_request_headers,
         ):
-            recovered_request_headers["Sec-Fetch-Site"] = "same-origin"
             recovered_status_payload = await send_http_test_request(
                 recovered_http_client,
                 recovered_request_headers,
@@ -331,7 +345,6 @@ def test_invalid_update_preserves_existing_directories(tmp_path):
             http_test_client,
             authorized_request_headers,
         ):
-            authorized_request_headers["Sec-Fetch-Site"] = "same-origin"
             registered_node_record = {
                 "name": "Load",
                 "id": "1",

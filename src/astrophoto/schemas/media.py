@@ -8,7 +8,7 @@ from uuid import UUID
 from pydantic import MISSING, AfterValidator, Field, NonNegativeInt, StringConstraints, model_validator
 from pydantic_core import PydanticCustomError
 
-from ..core.constants import MAX_MEDIA_PLAN_ITEMS
+from ..core.constants import DEFAULT_PAGE_ITEM_COUNT, MAX_MEDIA_PLAN_ITEMS, MAX_PAGE_ITEM_COUNT
 from ..domain.assets import AssetMediaType, AssetRoleKind, FrameTypeKind, PixelRepresentationKind, is_master_role_allowed
 from ..domain.operations import MediaOperationKind, OperationPhaseKind, OperationStatusKind
 from .assets import (
@@ -16,6 +16,7 @@ from .assets import (
     CaptureMetadataRecord,
     ConfirmationTokenValue,
     EquipmentNotesValue,
+    OperationIdempotencyKey,
 )
 from .schema_models import ProtocolInputModel, ProtocolOutputModel, ResourceIdentifierValue
 
@@ -23,21 +24,21 @@ type SourceFilenameValue = Annotated[str, StringConstraints(strip_whitespace=Tru
 type DisplayNameValue = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)]
 type SourcePathValue = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=32767)]
 type ImportPreviewId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
-type OperationIdempotencyKey = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,128}$")]
 
 
-def _validate_upload_identifier(declared_upload_identifier: str) -> str:
-    """Validate one canonical lowercase upload identifier.
+def _normalize_upload_identifier(declared_upload_identifier: str) -> str:
+    """Accept a hyphenated UUID in either case and return its lowercase form.
 
     Args:
         declared_upload_identifier: Upload identifier supplied by the client.
     """
-    if str(UUID(declared_upload_identifier)) != declared_upload_identifier.lower():
+    canonical_upload_identifier = str(UUID(declared_upload_identifier))
+    if canonical_upload_identifier != declared_upload_identifier.lower():
         raise ValueError("Expected a UUID")
-    return declared_upload_identifier.lower()
+    return canonical_upload_identifier
 
 
-type TemporaryUploadId = Annotated[str, AfterValidator(_validate_upload_identifier)]
+type TemporaryUploadId = Annotated[str, AfterValidator(_normalize_upload_identifier)]
 
 
 class UploadSourceItem(ProtocolInputModel):
@@ -123,12 +124,7 @@ class PlanSelectionSource(ProtocolInputModel):
 
 
 type MediaSourceValue = Annotated[
-    UploadedFileSource
-    | HostPathsSource
-    | HostDirectorySource
-    | LibraryImagesSource
-    | SequenceFrameSource
-    | PlanSelectionSource,
+    UploadedFileSource | HostPathsSource | HostDirectorySource | LibraryImagesSource | SequenceFrameSource | PlanSelectionSource,
     Field(discriminator="media_source_kind"),
 ]
 
@@ -205,8 +201,7 @@ class MediaImportInput(ProtocolInputModel):
                     and not isinstance(self.import_source_spec, (LibraryImagesSource, PlanSelectionSource))
                 )
                 or any(
-                    candidate_field_value is not None
-                    and candidate_field_value is not MISSING
+                    candidate_field_value is not None and candidate_field_value is not MISSING
                     for candidate_field_value in (
                         self.asset_frame_type,
                         self.camera_profile_identifier,
@@ -232,7 +227,7 @@ class MediaConversionCapabilityRecord(ProtocolOutputModel):
     source_file_format: str = Field(alias="source_format")
     supported_media_type: AssetMediaType = Field(alias="media_type")
     is_probe_supported: bool = Field(alias="probe")
-    is_import_supported: Literal["supported", "conditional", "unsupported"] = Field(alias="import")
+    import_support_status: Literal["supported", "conditional", "unsupported"] = Field(alias="import")
     internal_storage_format: str | None = Field(alias="internal_format")
     supported_pixel_representations: list[PixelRepresentationKind] = Field(alias="representations")
     conversion_limitation_messages: list[str] = Field(alias="limitations")
@@ -261,7 +256,7 @@ class ExportDestinationInput(ProtocolInputModel):
 class ExportDestinationRecord(ProtocolOutputModel):
     """Describe an approved export destination and grant expiry."""
 
-    export_destination_path: str = Field(alias="destination")
+    export_authorization_token: str = Field(alias="destination")
     destination_display_name: str = Field(alias="display_name")
     expires_at_utc: str
 
@@ -453,7 +448,7 @@ class MediaPageInput(ProtocolInputModel):
     """Strict media page input shared by MCP operations."""
 
     after_page_cursor: str | None = Field(default=None, alias="after")
-    maximum_item_count: int = Field(default=50, ge=1, le=200, alias="limit")
+    maximum_item_count: int = Field(default=DEFAULT_PAGE_ITEM_COUNT, ge=1, le=MAX_PAGE_ITEM_COUNT, alias="limit")
 
 
 class OperationListInput(MediaPageInput):
@@ -464,7 +459,7 @@ class OperationListInput(MediaPageInput):
 
 
 class OperationLookupInput(ProtocolInputModel):
-    """Look up one media operation by ID or idempotency key."""
+    """Look up an operation by kind and idempotency key, optionally scoped to the original operation."""
 
     original_operation_id: ResourceIdentifierValue | None = None
     media_operation_kind: MediaOperationKind = Field(alias="kind")
@@ -501,14 +496,14 @@ class AssetExportRequestInput(ProtocolInputModel):
     """Request one versioned asset export."""
 
     expected_asset_version: Annotated[int, Field(strict=True, gt=0)] = Field(alias="expected_version")
-    export_destination_path: Annotated[str, StringConstraints(min_length=1, max_length=2048)] = Field(alias="destination")
+    export_authorization_token: Annotated[str, StringConstraints(min_length=1, max_length=2048)] = Field(alias="destination")
     operation_idempotency_key: OperationIdempotencyKey = Field(alias="idempotency_key")
 
 
 class ExportVerificationRequestInput(ProtocolInputModel):
     """Request verification of one exported asset copy."""
 
-    export_destination_path: Annotated[str, StringConstraints(min_length=1, max_length=2048)] = Field(alias="destination")
+    export_authorization_token: Annotated[str, StringConstraints(min_length=1, max_length=2048)] = Field(alias="destination")
 
 
 class AssetRepairPreviewRecord(ProtocolOutputModel):

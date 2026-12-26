@@ -1,7 +1,6 @@
 """Exercise durable media-operation rows, updates, cancellation and views."""
 
 import pytest
-from sqlalchemy import event
 from sqlalchemy.exc import IntegrityError
 
 from astrophoto.database.models import MediaOperationItemRecord, MediaOperationRecord
@@ -11,6 +10,7 @@ from astrophoto.database.repositories.media_operations import (
     create_media_operation,
     find_media_operation,
     find_media_operation_by_preview,
+    get_first_media_operation_item,
     get_media_operation,
     list_media_operation_items,
     list_media_operations,
@@ -31,7 +31,7 @@ def _create_media_operation(
     target_asset_id=None,
     operation_item_inputs=(),
 ):
-    """Create one import operation for repository tests.
+    """Create a media operation of the requested kind for repository tests.
 
     Args:
         database_write_session: Caller-owned write session.
@@ -61,36 +61,6 @@ def _create_media_operation(
         ),
         operation_item_inputs,
     )
-
-
-def _record_select_statements(database_read_session):
-    """Record SELECT statements executed through one database session.
-
-    Args:
-        database_read_session: Caller-owned read session to observe.
-
-    Returns:
-        Mutable list receiving executed SELECT statement text.
-    """
-    observed_database_connection = database_read_session.connection()
-    recorded_select_statements = []
-
-    def record_select_statement(*event_callback_arguments):
-        """Record one executed SELECT statement.
-
-        Args:
-            event_callback_arguments: SQLAlchemy callback arguments with SQL at index two.
-        """
-        executed_sql_statement = event_callback_arguments[2]
-        if executed_sql_statement.lstrip().upper().startswith("SELECT"):
-            recorded_select_statements.append(executed_sql_statement)
-
-    event.listen(
-        observed_database_connection,
-        "before_cursor_execute",
-        record_select_statement,
-    )
-    return recorded_select_statements
 
 
 def test_operation_identity_preview_and_items_are_durable(
@@ -135,6 +105,22 @@ def test_operation_identity_preview_and_items_are_durable(
         )
         assert [operation_item_record.operation_item_index for operation_item_record in following_item_page.page_item_records] == [1]
         assert following_item_page.next_page_cursor is None
+
+
+def test_first_operation_item_returns_lowest_index_for_requested_operation(isolated_transaction_manager):
+    """Select the first checkpoint even with gaps and other operations in the same session."""
+    with isolated_transaction_manager.open_write_transaction() as operation_write_transaction:
+        database_write_session = operation_write_transaction.database_write_session
+        empty_operation_record = _create_media_operation(database_write_session)
+        sparse_operation_record = _create_media_operation(
+            database_write_session,
+            operation_idempotency_key="sparse",
+            preview_resource_id=None,
+            operation_item_inputs=(MediaOperationItemInput(7, 0, "staged"), MediaOperationItemInput(3, 0, "queued")),
+        )
+        assert get_first_media_operation_item(database_write_session, empty_operation_record.media_operation_id) is None
+        first_item_record = get_first_media_operation_item(database_write_session, sparse_operation_record.media_operation_id)
+        assert first_item_record.operation_item_index == 3
 
 
 def test_idempotency_is_scoped_by_kind_and_caller(isolated_transaction_manager):
@@ -271,17 +257,24 @@ def test_operation_listing_views_counts_and_keyset_order(
             second_media_operation_id
         ]
         attention_operations_page = list_media_operations(database_read_session, operation_view_kind="attention")
+        assert attention_operations_page.active_operation_count == 1
         assert [listed_operation_record.media_operation_id for listed_operation_record in attention_operations_page.page_item_records] == [
             first_media_operation_id
         ]
+        import_attention_page = list_media_operations(database_read_session, media_operation_kind="import", operation_view_kind="attention")
+        assert import_attention_page.matched_record_count == 1
+        assert import_attention_page.active_operation_count == 0
+        export_attention_page = list_media_operations(database_read_session, media_operation_kind="export", operation_view_kind="attention")
+        assert export_attention_page.matched_record_count == 0
+        assert export_attention_page.active_operation_count == 1
 
 
-def test_active_operation_view_reuses_matched_count(isolated_transaction_manager):
+def test_active_operation_view_reuses_matched_count(isolated_transaction_manager, select_statement_recorder):
     """Execute one count for active view and two counts for all view."""
     with isolated_transaction_manager.open_write_transaction() as operation_write_transaction:
         _create_media_operation(operation_write_transaction.database_write_session)
     with isolated_transaction_manager.open_read_session() as database_read_session:
-        recorded_select_statements = _record_select_statements(database_read_session)
+        recorded_select_statements = select_statement_recorder(database_read_session)
         active_operations_page = list_media_operations(database_read_session, operation_view_kind="active")
         active_count_statements = [
             executed_sql_statement for executed_sql_statement in recorded_select_statements if "count(" in executed_sql_statement.casefold()

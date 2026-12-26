@@ -12,7 +12,7 @@ from astrophoto.nodes import (
     load_localized_node_catalog,
 )
 
-from ...environment import Float32ImageArray, validate_debayered_header
+from ...environment import load_non_mosaic_image
 from .hsv import change_hsv_color_samples
 
 node_locale_catalog = load_localized_node_catalog(__file__)
@@ -34,38 +34,16 @@ SATURATION_SCALE_FACTOR_PARAMETER = NodeParameterDescriptor.create_float_paramet
 )
 
 
-def change_hsv_saturation(
-    source_image_pixels: Float32ImageArray,
-    saturation_scale_factor: float = 1.0,
-) -> Float32ImageArray:
-    """Scale HSV saturation for valid RGB pixels.
-
-    Args:
-        source_image_pixels: Float32 RGB image samples with normalized channels.
-        saturation_scale_factor: Multiplier applied to every valid saturation value.
-
-    Returns:
-        Float32 RGB image samples with adjusted saturation.
-    """
-    return change_hsv_color_samples(
-        source_image_pixels,
-        saturation_scale_factor=saturation_scale_factor,
-    )
-
-
 def run_saturation_node(node_execution_context: NodeExecutionContext) -> None:
     """Run saturation adjustment and publish the generated image.
 
     Args:
         node_execution_context: Active node execution context with resolved inputs and outputs.
     """
-    source_image_pixels, source_fits_header = node_execution_context.software_environment_context.load_working_image(
-        node_execution_context[SOURCE_IMAGE_INPUT]
-    )
-    validate_debayered_header(source_fits_header)
-    saturation_adjusted_image = change_hsv_saturation(
+    source_image_pixels, source_fits_header = load_non_mosaic_image(node_execution_context, SOURCE_IMAGE_INPUT)
+    saturation_adjusted_image = change_hsv_color_samples(
         source_image_pixels,
-        node_execution_context[SATURATION_SCALE_FACTOR_PARAMETER],
+        saturation_scale_factor=node_execution_context[SATURATION_SCALE_FACTOR_PARAMETER],
     )
     node_execution_context.software_environment_context.save_float32_result(
         saturation_adjusted_image,

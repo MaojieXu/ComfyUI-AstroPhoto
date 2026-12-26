@@ -50,9 +50,7 @@ def test_default_messages_keep_the_english_contract(application_error_code, expe
 
 def test_every_application_error_has_safe_readable_message():
     for application_error_code in ApplicationErrorCode:
-        public_error_payload = build_public_error(
-            AstroPhotoError(application_error_code, public_error_details={"input": "private"})
-        )
+        public_error_payload = build_public_error(AstroPhotoError(application_error_code, public_error_details={"input": "private"}))
         assert public_error_payload["code"] == application_error_code.value
         assert (
             isinstance(public_error_payload["message"], str)
@@ -143,21 +141,19 @@ def test_receipt_invalid_message_is_localized_without_changing_stable_fields():
     assert english_public_error["message"] == (
         "The write committed but the receipt is unavailable. Verify the record. Do not replay the write."
     )
-    assert chinese_public_error["message"] == ("写入已提交，但回执不可用。请核实记录，不要重放写入。")
+    assert chinese_public_error["message"] == "写入已提交，但回执不可用。请核实记录，不要重放写入。"
     for stable_error_field_name in ("code", "details", "stage", "reason_code"):
         assert chinese_public_error[stable_error_field_name] == english_public_error[stable_error_field_name]
 
 
 def test_locale_selection_preserves_identifiers_and_does_not_persist():
-    conflict_application_error = AstroPhotoError(
-        ApplicationErrorCode.EQUIPMENT_CONFLICT, public_error_details={"reason": "name_taken"}
-    )
+    conflict_application_error = AstroPhotoError(ApplicationErrorCode.EQUIPMENT_CONFLICT, public_error_details={"reason": "name_taken"})
     chinese_public_error = build_public_error(conflict_application_error, public_message_locale="zh-CN")
     english_public_error = build_public_error(conflict_application_error)
     assert chinese_public_error["message"] == "请求的更改与现有设备或其引用冲突。"
     assert chinese_public_error["code"] == english_public_error["code"] == "EQUIPMENT_CONFLICT"
     assert chinese_public_error["details"] == english_public_error["details"] == {"reason": "name_taken"}
-    assert english_public_error["message"] == ("The requested change conflicts with existing equipment or its references.")
+    assert english_public_error["message"] == "The requested change conflicts with existing equipment or its references."
 
 
 @pytest.mark.parametrize(
@@ -185,12 +181,12 @@ def test_validation_failure_exposes_declared_alias_and_omits_undeclared_field(
     with pytest.raises(ValidationError) as captured_validation_error:
         aliased_validation_input_model.model_validate(invalid_input_values)
 
-    validation_failure_record = build_validation_failure(aliased_validation_input_model, captured_validation_error.value)
+    request_validation_error = build_validation_failure(aliased_validation_input_model, captured_validation_error.value)
 
     expected_public_details = {"validation_type": expected_validation_type}
     if expected_public_field is not None:
         expected_public_details["field"] = expected_public_field
-    assert validation_failure_record.public_error_details == expected_public_details
+    assert request_validation_error.public_error_details == expected_public_details
 
 
 def test_validation_failure_accepts_declared_related_field_aliases():
@@ -212,12 +208,25 @@ def test_validation_failure_accepts_declared_related_field_aliases():
     with pytest.raises(ValidationError) as captured_validation_error:
         AliasedRelatedInput.model_validate({"first": 1, "second": 2})
 
-    validation_failure_record = build_validation_failure(AliasedRelatedInput, captured_validation_error.value)
+    request_validation_error = build_validation_failure(AliasedRelatedInput, captured_validation_error.value)
 
-    assert validation_failure_record.public_error_details == {
+    assert request_validation_error.public_error_details == {
         "validation_type": "alias_pair_conflict",
         "related_fields": ("first", "second"),
     }
+    complete_error_response = build_public_error(request_validation_error, frozenset({"first", "second"}))
+    assert complete_error_response["details"]["related_fields"] == ["first", "second"]
+    restricted_error_response = build_public_error(request_validation_error, frozenset({"first"}))
+    assert restricted_error_response["details"] == {"validation_type": "alias_pair_conflict"}
+
+
+@pytest.mark.parametrize("malformed_field_pair", [["first", "second"], ("first",), ("first", "second", "third"), ("first", [])])
+def test_public_error_omits_malformed_related_field_pairs(malformed_field_pair):
+    invalid_request_error = AstroPhotoError(
+        ApplicationErrorCode.INVALID_REQUEST,
+        public_error_details={"related_fields": malformed_field_pair},
+    )
+    assert "details" not in build_public_error(invalid_request_error, frozenset({"first", "second", "third"}))
 
 
 def test_validation_failure_rejects_undeclared_related_fields():
@@ -236,6 +245,6 @@ def test_validation_failure_rejects_undeclared_related_fields():
     with pytest.raises(ValidationError) as captured_validation_error:
         MixedRelatedInput.model_validate({"first": 1})
 
-    validation_failure_record = build_validation_failure(MixedRelatedInput, captured_validation_error.value)
+    request_validation_error = build_validation_failure(MixedRelatedInput, captured_validation_error.value)
 
-    assert validation_failure_record.public_error_details == {"validation_type": "mixed_related_conflict"}
+    assert request_validation_error.public_error_details == {"validation_type": "mixed_related_conflict"}

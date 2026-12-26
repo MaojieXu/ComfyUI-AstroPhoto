@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import os
+import stat
 import uuid
 from pathlib import Path
 
 from ...core.filesystem.paths import (
     ensure_no_links,
     join_storage_key,
+    parse_storage_key,
     resolve_checked_path,
     validate_storage_filename,
     validate_storage_path,
@@ -20,33 +23,40 @@ _MEDIA_STORAGE_DIRECTORIES: dict[AssetMediaType, str] = {
     "sequence": "sequences",
     "video": "videos",
 }
-_MAX_OPERATION_ID = 9_007_199_254_740_991
+_MAX_SAFE_OPERATION_ID = 2**53 - 1
+OPERATION_STAGE_RELATIVE_PATH = Path("runtime", "staging", "operations")
 
 
-def validate_media_directory(media_directory_path: Path) -> Path:
-    """Reject links and require an existing directory before use.
+def validate_media_directory(media_directory_path: Path) -> tuple[Path, os.stat_result]:
+    """Require an existing directory without following links along the path.
 
     Args:
         media_directory_path: Path to inspect without following links.
+
+    Returns:
+        The validated local path and the same leaf metadata used to establish its type.
     """
-    media_directory_path = resolve_checked_path(media_directory_path)
-    if not media_directory_path.is_dir():
-        raise NotADirectoryError(media_directory_path)
-    return media_directory_path
+    validated_directory_path = validate_storage_path(media_directory_path)
+    media_directory_stat = ensure_no_links(validated_directory_path)
+    if media_directory_stat is None or not stat.S_ISDIR(media_directory_stat.st_mode):
+        raise NotADirectoryError(validated_directory_path)
+    return validated_directory_path, media_directory_stat
 
 
-def parse_storage_key(storage_relative_key: str) -> tuple[str, ...]:
-    """Split a root-relative key and reject unsafe or empty names.
+def _allocate_storage_name(requested_name_stem: str, storage_file_extension: str, occupied_storage_names: set[str] | frozenset[str]) -> str:
+    """Find the first available spelling, numbering collisions from two.
 
     Args:
-        storage_relative_key: Slash-separated path relative to the library.
+        requested_name_stem: Full directory name or source file stem.
+        storage_file_extension: Final suffix including the dot, empty for directories and extensionless files.
+        occupied_storage_names: Case-folded names already present or reserved by the importer.
     """
-    if not isinstance(storage_relative_key, str):
-        raise ValueError("Expected a root-relative key")
-    storage_key_components = tuple(storage_relative_key.split("/"))
-    for storage_key_component in storage_key_components:
-        validate_storage_filename(storage_key_component)
-    return storage_key_components
+    candidate_storage_name = validate_storage_filename(requested_name_stem + storage_file_extension)
+    collision_suffix_index = 2
+    while candidate_storage_name.casefold() in occupied_storage_names:
+        candidate_storage_name = validate_storage_filename(f"{requested_name_stem} ({collision_suffix_index}){storage_file_extension}")
+        collision_suffix_index += 1
+    return candidate_storage_name
 
 
 def validate_operation_id(media_operation_id: int) -> None:
@@ -55,7 +65,11 @@ def validate_operation_id(media_operation_id: int) -> None:
     Args:
         media_operation_id: Persistent operation responsible for this stage.
     """
-    if isinstance(media_operation_id, bool) or not isinstance(media_operation_id, int) or not 1 <= media_operation_id <= _MAX_OPERATION_ID:
+    if (
+        isinstance(media_operation_id, bool)
+        or not isinstance(media_operation_id, int)
+        or not 1 <= media_operation_id <= _MAX_SAFE_OPERATION_ID
+    ):
         raise ValueError("Invalid operation ID")
 
 
@@ -75,7 +89,7 @@ def validate_operation_stage_parts(storage_key_components: tuple[str, ...]) -> N
     Args:
         storage_key_components: Individually validated storage key components.
     """
-    if len(storage_key_components) != 5 or storage_key_components[:3] != ("runtime", "staging", "operations"):
+    if len(storage_key_components) != 5 or storage_key_components[:3] != OPERATION_STAGE_RELATIVE_PATH.parts:
         raise ValueError("Expected an operation staging key")
     media_operation_id = int(storage_key_components[3])
     validate_operation_id(media_operation_id)
@@ -113,10 +127,10 @@ class ManagedMediaPaths:
             asset_media_type: Category that determines the managed parent.
             asset_directory_name: Exact spelling of the registered asset directory.
         """
-        media_category_dir = _MEDIA_STORAGE_DIRECTORIES.get(asset_media_type)
-        if media_category_dir is None:
+        category_directory_name = _MEDIA_STORAGE_DIRECTORIES.get(asset_media_type)
+        if category_directory_name is None:
             raise ValueError("Unsupported media type")
-        return self._resolve_validated_components(("storage", media_category_dir, validate_storage_filename(asset_directory_name)))
+        return self._resolve_validated_components(("storage", category_directory_name, validate_storage_filename(asset_directory_name)))
 
     def build_asset_relative_key(self, asset_media_type: AssetMediaType, asset_directory_name: str, asset_file_name: str) -> str:
         """Build the persisted key for one registered asset member.
@@ -162,15 +176,7 @@ class ManagedMediaPaths:
             requested_directory_name: Preferred folder name before resolving import collisions.
             occupied_storage_names: Case-folded names already reserved by other items.
         """
-        requested_base_name = validate_storage_filename(requested_directory_name.strip())
-        if requested_base_name.casefold() not in occupied_storage_names:
-            return requested_base_name
-        collision_suffix_index = 2
-        while True:
-            candidate_storage_name = validate_storage_filename(f"{requested_base_name} ({collision_suffix_index})")
-            if candidate_storage_name.casefold() not in occupied_storage_names:
-                return candidate_storage_name
-            collision_suffix_index += 1
+        return _allocate_storage_name(requested_directory_name.strip(), "", occupied_storage_names)
 
     @staticmethod
     def allocate_stored_filename(
@@ -186,28 +192,22 @@ class ManagedMediaPaths:
             target_file_extension: Optional extension selected by the converter.
             occupied_storage_names: Case-folded names already reserved by other items.
         """
-        source_file_name = validate_storage_filename(Path(original_file_name).name)
+        source_file_path = Path(original_file_name)
+        stored_file_extension = source_file_path.suffix
         if target_file_extension is not None:
+            validate_storage_filename(source_file_path.name)
             if not target_file_extension.startswith(".") or len(target_file_extension) < 2:
                 raise ValueError("Expected a file extension")
             stored_file_extension = target_file_extension.lower()
             validate_storage_filename("x" + stored_file_extension)
-            source_file_stem = Path(source_file_name).stem or source_file_name
-        else:
-            stored_file_extension = Path(source_file_name).suffix
-            source_file_stem = source_file_name[: -len(stored_file_extension)] if stored_file_extension else source_file_name
-        candidate_storage_name = validate_storage_filename(source_file_stem + stored_file_extension)
-        if candidate_storage_name.casefold() not in occupied_storage_names:
-            return candidate_storage_name
-        collision_suffix_index = 2
-        while True:
-            candidate_storage_name = validate_storage_filename(f"{source_file_stem} ({collision_suffix_index}){stored_file_extension}")
-            if candidate_storage_name.casefold() not in occupied_storage_names:
-                return candidate_storage_name
-            collision_suffix_index += 1
+        return _allocate_storage_name(source_file_path.stem, stored_file_extension, occupied_storage_names)
 
     def resolve_library_path(self, *storage_key_components: str) -> Path:
-        """Resolve slash-separated keys within the current library."""
+        """Resolve slash-separated keys within the current library.
+
+        Args:
+            *storage_key_components: Key segments supplied by the storage operation.
+        """
         return join_storage_key(self.library_storage_root, "/".join(storage_key_components))
 
     def _resolve_validated_components(self, storage_key_components: tuple[str, ...]) -> Path:
@@ -243,7 +243,7 @@ class ManagedMediaPaths:
         """
         storage_key_components = parse_storage_key(storage_relative_key)
         if len(storage_key_components) == 6 and storage_key_components[4].startswith("asset-"):
-            validate_asset_stage_parts(storage_key_components[:-1])
+            validate_operation_stage_parts(storage_key_components[:-1])
             return self._resolve_validated_components(storage_key_components), False
         validate_operation_stage_parts(storage_key_components)
         return self._resolve_validated_components(storage_key_components), True
@@ -322,9 +322,7 @@ class ManagedMediaPaths:
         """
         validate_operation_id(media_operation_id)
         validate_operation_item_index(operation_unit_index)
-        return (
-            Path("runtime") / "staging" / "operations" / str(media_operation_id) / f"asset-{operation_unit_index}-{uuid.uuid4().hex}"
-        ).as_posix()
+        return (OPERATION_STAGE_RELATIVE_PATH / str(media_operation_id) / f"asset-{operation_unit_index}-{uuid.uuid4().hex}").as_posix()
 
     def allocate_operation_stage_key(self, media_operation_id: int, operation_item_index: int) -> str:
         """Build a unique staging key for a single operation item.
@@ -335,9 +333,7 @@ class ManagedMediaPaths:
         """
         validate_operation_id(media_operation_id)
         validate_operation_item_index(operation_item_index)
-        return (
-            Path("runtime") / "staging" / "operations" / str(media_operation_id) / f"{operation_item_index}-{uuid.uuid4().hex}.part"
-        ).as_posix()
+        return (OPERATION_STAGE_RELATIVE_PATH / str(media_operation_id) / f"{operation_item_index}-{uuid.uuid4().hex}.part").as_posix()
 
     def allocate_removal_stage_key(self, media_operation_id: int) -> str:
         """Allocate the directory stage key so a service can persist it before moving files.
@@ -346,4 +342,4 @@ class ManagedMediaPaths:
             media_operation_id: Persistent operation responsible for this stage.
         """
         validate_operation_id(media_operation_id)
-        return (Path("runtime") / "staging" / "operations" / str(media_operation_id) / f"remove-asset-{uuid.uuid4().hex}").as_posix()
+        return (OPERATION_STAGE_RELATIVE_PATH / str(media_operation_id) / f"remove-asset-{uuid.uuid4().hex}").as_posix()

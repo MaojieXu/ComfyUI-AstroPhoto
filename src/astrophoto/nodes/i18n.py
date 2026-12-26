@@ -133,7 +133,7 @@ def _validate_translation_structure(
     if isinstance(english_field_value, dict):
         if not isinstance(chinese_field_value, dict):
             raise ValueError(f"Translation type mismatch at {resource_field_path}")
-        if set(english_field_value) != set(chinese_field_value):
+        if english_field_value.keys() != chinese_field_value.keys():
             raise ValueError(f"Translation key mismatch at {resource_field_path}")
         for translation_resource_key, nested_english_value in english_field_value.items():
             nested_field_path = f"{resource_field_path}.{translation_resource_key}" if resource_field_path else translation_resource_key
@@ -222,11 +222,11 @@ def _validate_locale_resource_schema(
     parameter_record_mapping = parsed_resource_document["parameters"]
     if not isinstance(parameter_record_mapping, dict):
         raise ValueError(f"Invalid parameter resource map: {resource_filesystem_path}")
+    required_parameter_keys = {"label", "summary", "description"}
+    allowed_parameter_keys = required_parameter_keys | {"tips", "options"}
     for declared_parameter_name, declared_parameter_record in parameter_record_mapping.items():
-        if not isinstance(declared_parameter_name, str) or not isinstance(declared_parameter_record, dict):
+        if not isinstance(declared_parameter_record, dict):
             raise ValueError(f"Invalid parameter resource at {declared_parameter_name}: {resource_filesystem_path}")
-        required_parameter_keys = {"label", "summary", "description"}
-        allowed_parameter_keys = required_parameter_keys | {"tips", "options"}
         if not required_parameter_keys.issubset(declared_parameter_record) or not set(declared_parameter_record).issubset(
             allowed_parameter_keys
         ):
@@ -261,12 +261,4 @@ def load_localized_node_catalog(module_filesystem_path: str | Path) -> _Localize
     chinese_resource_document = _read_locale_document(chinese_resource_path)
     _validate_translation_structure(english_resource_document, chinese_resource_document, "")
     _validate_locale_resource_schema(english_resource_document, english_resource_path)
-    return _LocalizedCatalogRecord(
-        {
-            translation_resource_key: _build_localized_value(
-                nested_english_value,
-                chinese_resource_document[translation_resource_key],
-            )
-            for translation_resource_key, nested_english_value in english_resource_document.items()
-        }
-    )
+    return _build_localized_value(english_resource_document, chinese_resource_document)

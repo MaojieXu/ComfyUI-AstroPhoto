@@ -13,18 +13,18 @@ def test_loop_shutdown_waits_for_actual_worker():
     worker_entered_event = Event()
     worker_release_event = Event()
     worker_exited_event = Event()
-    request_context_value = ContextVar("request")
+    request_context_variable = ContextVar("request")
 
     def run_blocking_worker():
         """Run one blocking worker that observes the copied context."""
-        assert request_context_value.get() == "active"
+        assert request_context_variable.get() == "active"
         worker_entered_event.set()
         assert worker_release_event.wait(5)
         worker_exited_event.set()
 
     async def run_shutdown_exercise():
         """Verify cancellation waits until the blocking worker actually exits."""
-        request_context_value.set("active")
+        request_context_variable.set("active")
         baseline_pending_tasks = asyncio.all_tasks()
         blocking_waiter_task = asyncio.create_task(run_blocking_work(run_blocking_worker))
         try:

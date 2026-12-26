@@ -16,6 +16,8 @@ from .models import _ImportEntrySnapshot
 from .prepare import ConversionRequestCallback, _measure_conversion_slots, prepare_import_file
 from .sources import _load_library_checks, _verify_library_source
 
+type FileRegistrationFields = tuple[MediaProbeFactsRecord, dict[str, object]]
+
 
 def stage_import_members(
     media_runtime_service: MediaLibraryService,
@@ -26,7 +28,7 @@ def stage_import_members(
     take_conversion_callback: ConversionRequestCallback,
     staged_asset_directory: StagedAssetDirectoryRecord,
     staged_manifest_by_name: dict[str, MediaFileIdentity],
-    converted_payloads_by_item: dict[int, tuple[MediaProbeFactsRecord, dict[str, object]]],
+    registration_fields_by_item: dict[int, FileRegistrationFields],
     *,
     should_persist_progress: bool = True,
 ) -> None:
@@ -41,11 +43,13 @@ def stage_import_members(
         take_conversion_callback: Callback returning a prefetched converted payload.
         staged_asset_directory: Private operation-owned directory receiving staged files.
         staged_manifest_by_name: Staged identities indexed by final stored filename.
-        converted_payloads_by_item: Converted facts and metadata indexed by plan item index.
+        registration_fields_by_item: Stored file facts and conversion metadata by plan item index.
         should_persist_progress: Whether checkpoints should be committed for this staging call.
     """
 
-    def write_import_callback(import_entry_snapshot: _ImportEntrySnapshot):
+    def stage_import_member(
+        import_entry_snapshot: _ImportEntrySnapshot,
+    ) -> tuple[MediaFileIdentity, MediaProbeFactsRecord, dict[str, object]]:
         """Prepare one entry and return its staged identity, facts, and conversion metadata.
 
         Args:
@@ -53,7 +57,7 @@ def stage_import_members(
         """
         if import_entry_snapshot.source_asset_id is not None:
             _verify_library_source(media_runtime_service, import_entry_snapshot, library_source_checks_by_item)
-        stored_file_name = validate_storage_filename(import_entry_snapshot.stored_file_name or import_entry_snapshot.source_file_name)
+        stored_file_name = validate_storage_filename(import_entry_snapshot.publication_file_name)
         staged_media_file, managed_media_facts, conversion_metadata_record = prepare_import_file(
             media_runtime_service,
             import_entry_snapshot,
@@ -62,16 +66,12 @@ def stage_import_members(
             operation_control_state,
             stage_directory_identity=staged_asset_directory.stage_directory_identity,
         )
-        return (
-            MediaFileIdentity.decode_file_identity(staged_media_file.staged_file_fingerprint),
-            managed_media_facts,
-            conversion_metadata_record,
-        )
+        return staged_media_file.staged_file_identity, managed_media_facts, conversion_metadata_record
 
-    first_import_item = import_entry_snapshots[0].media_probe_result
+    first_member_probe = import_entry_snapshots[0].media_probe_result
     conversion_slot_count = (
         _measure_conversion_slots(media_runtime_settings, import_entry_snapshots)
-        if first_import_item.import_media_action == "to_fits" or first_import_item.can_copy_fits
+        if first_member_probe.import_media_action == "to_fits" or first_member_probe.can_copy_fits
         else 1
     )
     # Image units use the outer prefetch window. A sequence owns its workers until rollback or publication.
@@ -89,30 +89,31 @@ def stage_import_members(
                     raise _OperationCancelledError
                 staged_conversion_futures = (
                     [
-                        conversion_worker_executor.submit(write_import_callback, operation_work_item)
-                        for operation_work_item in conversion_window_entries
+                        conversion_worker_executor.submit(stage_import_member, import_entry_snapshot)
+                        for import_entry_snapshot in conversion_window_entries
                     ]
                     if conversion_worker_executor
                     else []
                 )
-                operation_error_payload: BaseException | None = None
-                for loop_position_index, operation_work_item in enumerate(conversion_window_entries):
+                first_staging_error: BaseException | None = None
+                for conversion_slot_index, import_entry_snapshot in enumerate(conversion_window_entries):
                     try:
-                        source_file_identity, managed_media_facts, conversion_metadata_record = (
-                            staged_conversion_futures[loop_position_index].result()
+                        staged_file_identity, managed_media_facts, conversion_metadata_record = (
+                            staged_conversion_futures[conversion_slot_index].result()
                             if conversion_worker_executor
-                            else write_import_callback(operation_work_item)
+                            else stage_import_member(import_entry_snapshot)
                         )
                     except BaseException as raised_operation_error:
                         # Drain successful siblings so rollback knows their exact file identities.
-                        operation_error_payload = operation_error_payload or raised_operation_error
+                        first_staging_error = first_staging_error or raised_operation_error
                         continue
-                    staged_manifest_by_name[operation_work_item.stored_file_name or operation_work_item.source_file_name] = (
-                        source_file_identity
+                    staged_manifest_by_name[import_entry_snapshot.publication_file_name] = staged_file_identity
+                    registration_fields_by_item[import_entry_snapshot.plan_item_index] = (
+                        managed_media_facts,
+                        conversion_metadata_record,
                     )
-                    converted_payloads_by_item[operation_work_item.plan_item_index] = (managed_media_facts, conversion_metadata_record)
-                if operation_error_payload is not None:
-                    raise operation_error_payload
+                if first_staging_error is not None:
+                    raise first_staging_error
             if not should_persist_progress:
                 continue
             is_final_import_batch = import_entry_batch[-1] is import_entry_snapshots[-1]
@@ -121,13 +122,12 @@ def stage_import_members(
                     update_media_operation(
                         database_write_transaction.database_write_session, media_operation_id, {"status": "running", "phase": "publishing"}
                     )
-                for operation_work_item in import_entry_batch:
-                    stored_file_name = operation_work_item.stored_file_name or operation_work_item.source_file_name
-                    source_file_fingerprint = staged_manifest_by_name[stored_file_name]
+                for import_entry_snapshot in import_entry_batch:
+                    staged_file_identity = staged_manifest_by_name[import_entry_snapshot.publication_file_name]
                     _set_operation_item(
                         database_write_transaction.database_write_session,
                         media_operation_id,
-                        operation_work_item.plan_item_index,
+                        import_entry_snapshot.plan_item_index,
                         operation_item_stage="publishing" if is_final_import_batch else "staged",
-                        operation_result_payload={"fingerprint": source_file_fingerprint.encode_file_identity()},
+                        operation_result_payload={"fingerprint": staged_file_identity.encode_file_identity()},
                     )

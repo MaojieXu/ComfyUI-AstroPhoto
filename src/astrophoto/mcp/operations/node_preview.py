@@ -16,11 +16,11 @@ from ...schemas.node_preview import (
     TiledPreviewRequest,
 )
 from ...schemas.schema_models import ProtocolInputModel
-from ...schemas.workflow import WorkflowCallResult
 from ...services.nodes.preview.observation import render_published_preview
 from ...services.nodes.preview.trials import InvalidVariantParameterError, compare_node_parameters
 from ...services.nodes.results import PublishedNodeReference
 from ..discovery import PublicOperationDefinition, ToolImageResponse
+from . import is_live_workflow_available
 
 if TYPE_CHECKING:
     from ...app import AstroPhotoApplication
@@ -47,17 +47,12 @@ def build_domain_operations(
     if workflow_router_service is None:
         return []
 
-    def is_operation_available() -> bool:
-        """Return whether trusted local preview operations are currently available."""
-        return (
-            application_runtime_owner.application_runtime_context.is_trusted_local_host
-            and not application_runtime_owner.is_stopping_requests
-        )
+    workflow_access_predicate = partial(is_live_workflow_available, application_runtime_owner)
 
     def dispatch_preview_request(
         public_operation_name: str,
-        validated_operation_input: ProtocolInputModel,
-    ) -> WorkflowCallResult | PreviewRenderResult | ToolImageResponse:
+        validated_operation_input: RefreshPreviewRequest | ComparisonPreviewRequest,
+    ) -> PreviewRenderResult | ToolImageResponse:
         """Dispatch a bound preview request and report unavailable cache state.
 
         Args:
@@ -69,7 +64,7 @@ def build_domain_operations(
         """
         if not application_runtime_owner.is_cache_available:
             return PreviewRenderResult(is_call_successful=False, failure_message_text="CACHE_UNAVAILABLE")
-        public_preview_input = cast(RefreshPreviewRequest | ComparisonPreviewRequest, validated_operation_input)
+        workflow_operation_name = public_operation_name
         lookup_preview_request = validated_operation_input
         if isinstance(validated_operation_input, ParameterComparisonRequest):
             lookup_preview_request = FullPreviewRequest(
@@ -78,9 +73,9 @@ def build_domain_operations(
                     exclude={"parameter_variant_changes", "parameter_search_options"},
                 )
             )
-            public_operation_name = "get_preview"
+            workflow_operation_name = "get_preview"
         resolved_workflow_result = workflow_router_service.dispatch_workflow_request(
-            public_operation_name,
+            workflow_operation_name,
             lookup_preview_request,
         )
         if not resolved_workflow_result.is_call_successful or public_operation_name == "refresh_preview":
@@ -93,9 +88,9 @@ def build_domain_operations(
             resolved_workflow_result.result_payload_mapping.get("sources")
         )
         expected_preview_targets = (
-            (public_preview_input.before_target_selector, public_preview_input.after_target_selector)
-            if isinstance(public_preview_input, ComparisonPreviewRequest)
-            else (public_preview_input,)
+            (validated_operation_input.before_target_selector, validated_operation_input.after_target_selector)
+            if isinstance(validated_operation_input, ComparisonPreviewRequest)
+            else (validated_operation_input,)
         )
         if (
             len(resolved_node_sources) != len(expected_preview_targets)
@@ -144,14 +139,12 @@ def build_domain_operations(
                         return PreviewRenderResult(is_call_successful=False, failure_message_text="PREVIEW_STALE")
                     raise
                 latest_workflow_result = workflow_router_service.dispatch_workflow_request(
-                    public_operation_name,
+                    workflow_operation_name,
                     lookup_preview_request,
                 )
-                if (
-                    not latest_workflow_result.is_call_successful
-                    or latest_workflow_result.result_payload_mapping.get("sources")
-                    != resolved_workflow_result.result_payload_mapping.get("sources")
-                ):
+                if not latest_workflow_result.is_call_successful or latest_workflow_result.result_payload_mapping.get(
+                    "sources"
+                ) != resolved_workflow_result.result_payload_mapping.get("sources"):
                     return PreviewRenderResult(is_call_successful=False, failure_message_text="PREVIEW_STALE")
                 return ToolImageResponse(
                     encoded_preview_png,
@@ -213,11 +206,9 @@ def build_domain_operations(
             ),
             operation_description_text=operation_description_text,
             is_read_only=public_operation_name != "refresh_preview",
-            operation_visibility_predicate=is_operation_available,
-            operation_allowed_predicate=is_operation_available,
-            raw_protocol_fields=(
-                frozenset({"after"}) if operation_input_model is ComparisonPreviewRequest else frozenset()
-            ),
+            operation_visibility_predicate=workflow_access_predicate,
+            operation_allowed_predicate=workflow_access_predicate,
+            raw_protocol_fields=frozenset({"after"}) if operation_input_model is ComparisonPreviewRequest else frozenset(),
         )
         for public_operation_name, operation_input_model, operation_description_text in (
             (
@@ -264,8 +255,8 @@ def build_domain_operations(
                     "then pass ranked leaders and finalists with expected_generation. Does not edit the canvas."
                 ),
                 is_read_only=False,
-                operation_visibility_predicate=is_operation_available,
-                operation_allowed_predicate=is_operation_available,
+                operation_visibility_predicate=workflow_access_predicate,
+                operation_allowed_predicate=workflow_access_predicate,
             )
         )
     return preview_operation_definitions

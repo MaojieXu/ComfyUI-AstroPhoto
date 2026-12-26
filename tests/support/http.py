@@ -3,10 +3,12 @@
 import asyncio
 import socket
 from contextlib import asynccontextmanager, nullcontext
+from types import SimpleNamespace
 
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 from pydantic import Field
+from tests.support.application import LOCAL_AUTHENTICATION_HEADERS, run_test_application
 
 from astrophoto.api.middleware.security import (
     INSTANCE_IDENTIFIER_HEADER,
@@ -26,7 +28,6 @@ from astrophoto.runtime import ApplicationRuntimeContext
 from astrophoto.schemas.schema_models import ProtocolOutputModel
 from astrophoto.storage.library.runtime import LibraryServiceBinding
 
-LOCAL_AUTHENTICATION_HEADERS = {"X-AstroPhoto-Local": "1"}
 PRIVATE_RESPONSE_KEYS = frozenset({"name_key", "first_used_at_utc"})
 
 
@@ -114,8 +115,7 @@ async def open_isolated_application(
     if workflow_browser_service is not None:
         running_application_instance.workflow_router_service = workflow_browser_service
     application_holder_map["application_instance"] = running_application_instance
-    await running_application_instance.start_application_lifecycle()
-    try:
+    async with run_test_application(running_application_instance):
         if mcp_listener_instance is not None:
             async with asyncio.timeout(15):
                 while (
@@ -128,8 +128,6 @@ async def open_isolated_application(
                 == "running"
             ), mcp_listener_instance.read_listener_summary()
         yield running_application_instance
-    finally:
-        await running_application_instance.close_application_lifecycle()
 
 
 def _find_available_loopback_port() -> int:
@@ -141,6 +139,33 @@ def _find_available_loopback_port() -> int:
     with socket.socket() as loopback_socket_object:
         loopback_socket_object.bind(("127.0.0.1", 0))
         return int(loopback_socket_object.getsockname()[1])
+
+
+def _create_route_test_context() -> ApplicationRuntimeContext:
+    """Allow identity checks but provide no business services for route-only requests."""
+    return ApplicationRuntimeContext(
+        "runtime",
+        True,
+        storage_binding_request_callback=lambda: nullcontext(LibraryServiceBinding("instance", object())),
+    )
+
+
+def build_route_test_application() -> SimpleNamespace:
+    """Supply the production route registry with a ready identity but no database."""
+    return SimpleNamespace(
+        is_production_services_enabled=True,
+        environment_settings_service=None,
+        workflow_router_service=None,
+        mcp_listener_controller=None,
+        is_stopping_requests=False,
+        is_cache_available=False,
+        library_storage_manager=SimpleNamespace(
+            library_lifecycle_status="ready",
+            library_instance_identifier="instance",
+            read_library_storage_snapshot=lambda: ("ready", "instance", None),
+        ),
+        application_runtime_context=_create_route_test_context(),
+    )
 
 
 def create_route_test_client(
@@ -158,13 +183,7 @@ def create_route_test_client(
     Returns:
         Aiohttp test client bound to the isolated route host.
     """
-    application_runtime_context = application_runtime_context or ApplicationRuntimeContext(
-        "runtime",
-        True,
-        storage_binding_request_callback=lambda: nullcontext(
-            LibraryServiceBinding("instance", object())
-        ),
-    )
+    application_runtime_context = application_runtime_context or _create_route_test_context()
     isolated_aiohttp_application = web.Application(
         client_max_size=maximum_request_body_bytes
     )
@@ -176,6 +195,44 @@ def create_route_test_client(
     )
     isolated_aiohttp_application.add_routes(route_table_def)
     return TestClient(TestServer(isolated_aiohttp_application))
+
+
+@asynccontextmanager
+async def open_settings_http_client(running_application_instance: AstroPhotoApplication):
+    """Bind settings requests to a running host without selecting a library.
+
+    Args:
+        running_application_instance: Host with the test's saved settings and registered software.
+
+    Yields:
+        A loopback client and same-origin headers identifying only this runtime.
+    """
+    application_runtime_context = running_application_instance.application_runtime_context
+    async with create_route_test_client(
+        *build_http_routes(running_application_instance),
+        application_runtime_context=application_runtime_context,
+    ) as http_test_client:
+        settings_request_headers = {
+            **LOCAL_AUTHENTICATION_HEADERS,
+            RUNTIME_IDENTIFIER_HEADER: application_runtime_context.application_runtime_identifier,
+            "Sec-Fetch-Site": "same-origin",
+        }
+        yield http_test_client, settings_request_headers
+
+
+@asynccontextmanager
+async def open_validation_http_client():
+    """Exercise production routing and request validation before service dispatch.
+
+    Yields:
+        Loopback HTTP client and identity headers for requests that must not reach business logic.
+    """
+    route_test_application = build_route_test_application()
+    async with create_route_test_client(
+        *build_http_routes(route_test_application),
+        application_runtime_context=route_test_application.application_runtime_context,
+    ) as http_test_client:
+        yield http_test_client, {**build_application_headers(route_test_application), "Sec-Fetch-Site": "same-origin"}
 
 
 @asynccontextmanager

@@ -3,7 +3,6 @@
 from typing import Self
 
 from pydantic import MISSING, Field, model_validator
-from pydantic_core import PydanticCustomError
 
 from ...schemas.assets import (
     AssetDeletionInput,
@@ -17,6 +16,7 @@ from ...schemas.assets import (
 from ...schemas.media import AssetExportRequestInput
 from ...schemas.media import AssetRepairInput as RepairRequestInput
 from ...schemas.schema_models import ProtocolInputModel, ResourceIdentifierValue
+from . import validate_read_selector
 
 
 class AssetReadTarget(
@@ -31,13 +31,7 @@ class AssetReadTarget(
     @model_validator(mode="after")
     def validate_read_target(self) -> Self:
         """Require exactly one of asset_id or name."""
-        if (self.target_asset_identifier is MISSING) == (self.target_asset_name is MISSING):
-            validation_reason_code = "target_required" if self.target_asset_identifier is MISSING else "target_exclusive"
-            raise PydanticCustomError(
-                validation_reason_code,
-                "Provide exactly one of asset_id or name",
-                {"related_fields": ("asset_id", "name")},
-            )
+        validate_read_selector(self.target_asset_identifier, self.target_asset_name, identifier_field_name="asset_id")
         return self
 
     @property
@@ -71,13 +65,9 @@ class AssetFrameTarget(ProtocolInputModel):
 class AssetReferencesInput(AssetRelationPageQueryInput, AssetReadTarget):
     """Request derived asset references for a declared read target."""
 
-    pass
-
 
 class AssetProvenanceInput(AssetSourcePageQueryInput, AssetReadTarget):
     """Request direct source provenance for a declared read target."""
-
-    pass
 
 
 class AssetUpdateInput(AssetMetadataPatchInput):

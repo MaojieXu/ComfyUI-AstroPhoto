@@ -121,5 +121,5 @@ def test_windows_adapter_loads_without_requesting_native_handles(monkeypatch):
         )
 
     monkeypatch.setattr(builtins, "__import__", validate_native_handle_import)
-    loaded_adapter_module = runpy.run_path(str(Path(local_filesystem_driver.__file__)))
-    assert callable(loaded_adapter_module["probe_exclusive_file"])
+    loaded_adapter_namespace = runpy.run_path(str(Path(local_filesystem_driver.__file__)))
+    assert callable(loaded_adapter_namespace["probe_exclusive_file"])

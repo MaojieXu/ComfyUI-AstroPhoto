@@ -88,10 +88,10 @@ def test_display_fields_keep_internal_spacing_and_notes_allow_lines():
     ],
 )
 def test_http_limit_requires_canonical_decimal_text(query_request_model):
-    def parse_limit_value(declared_limit_value):
-        """Parse one query-string limit value through the HTTP schema."""
+    def parse_equipment_query(encoded_limit_text):
+        """Return the validated equipment query for the supplied limit text."""
         return (
-            HttpRequestData({}, (("limit", declared_limit_value),), b"")
+            HttpRequestData({}, (("limit", encoded_limit_text),), b"")
             .parse_request_input(
                 path_input_model=None,
                 query_input_model=query_request_model,
@@ -101,15 +101,15 @@ def test_http_limit_requires_canonical_decimal_text(query_request_model):
             .validated_query_input
         )
 
-    assert parse_limit_value("1").maximum_item_count == 1
+    assert parse_equipment_query("1").maximum_item_count == 1
     if query_request_model is not EquipmentListQueryModel:
         with pytest.raises(AstroPhotoError):
-            parse_limit_value("1.0")
+            parse_equipment_query("1.0")
         return
-    assert parse_limit_value("200").maximum_item_count == 200
+    assert parse_equipment_query("200").maximum_item_count == 200
     for invalid_limit_text in ("", " 1", "+1", "1.0", "1e2", "１", "0", "201"):
         with pytest.raises(AstroPhotoError):
-            parse_limit_value(invalid_limit_text)
+            parse_equipment_query(invalid_limit_text)
 
 
 def test_list_and_usage_filters_are_distinct():

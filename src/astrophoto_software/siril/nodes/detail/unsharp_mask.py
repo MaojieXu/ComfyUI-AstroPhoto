@@ -24,12 +24,11 @@ UNSHARP_MASKED_IMAGE_OUTPUT = NodeOutputPort.create_image_output(
     "result", port_display_label=node_locale_catalog.outputs.result
 )
 
-MINIMUM_UNSHARP_SIGMA_PIXELS = 0.01
 UNSHARP_SIGMA_PIXELS_PARAMETER = NodeParameterDescriptor.create_float_parameter(
     "sigma",
     localized_help_record=node_locale_catalog.parameters.sigma,
     default_parameter_value=1.0,
-    minimum_allowed_value=MINIMUM_UNSHARP_SIGMA_PIXELS,
+    minimum_allowed_value=0.01,
     parameter_step_increment=0.1,
 )
 UNSHARP_AMOUNT_PARAMETER = NodeParameterDescriptor.create_float_parameter(
@@ -55,17 +54,8 @@ def build_unsharp_mask_operation_tokens(
     Returns:
         Siril unsharp command name and validated argument tokens.
     """
-    validated_sigma_pixels = validate_ranged_number(
-        "sigma",
-        unsharp_sigma_pixels,
-        minimum_parameter_value=MINIMUM_UNSHARP_SIGMA_PIXELS,
-    )
-    validated_unsharp_amount = validate_ranged_number(
-        "amount",
-        unsharp_mask_amount,
-        minimum_parameter_value=0.0,
-        maximum_parameter_value=5.0,
-    )
+    validated_sigma_pixels = validate_ranged_number(UNSHARP_SIGMA_PIXELS_PARAMETER, unsharp_sigma_pixels)
+    validated_unsharp_amount = validate_ranged_number(UNSHARP_AMOUNT_PARAMETER, unsharp_mask_amount)
     return (
         "unsharp",
         repr(validated_sigma_pixels),

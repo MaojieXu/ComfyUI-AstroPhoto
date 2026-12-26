@@ -36,12 +36,12 @@ class ControlledClockProvider:
         self.current_time_ns = 0
 
     def __call__(self) -> int:
-        """Call.
+        """Return the current monotonic timestamp in nanoseconds.
         """
         return self.current_time_ns
 
-    def set_clock_milliseconds(self, clock_advance_milliseconds: float) -> None:
-        """Set clock milliseconds.
+    def add_elapsed_milliseconds(self, clock_advance_milliseconds: float) -> None:
+        """Advance the controlled clock by the specified interval.
 
         Args:
             clock_advance_milliseconds: Milliseconds added to the controlled monotonic clock.
@@ -109,10 +109,10 @@ def measure_async_queue_wait() -> None:
     aggregate_summary_record = benchmark_profiler_instance.build_profile_summary()
     assert aggregate_summary_record["waits"]["thread.future_wait"]["calls"] >= 1
     assert len(aggregate_summary_record["futures"]) == 1
-    queue_wait_future = aggregate_summary_record["futures"][0]
-    assert queue_wait_future["submitted"] and queue_wait_future["started"] and queue_wait_future["ready"]
-    assert queue_wait_future["execution_ms"] >= 10.0
-    assert queue_wait_future["wait_ms"] >= 10.0
+    future_wait_summary = aggregate_summary_record["futures"][0]
+    assert future_wait_summary["submitted"] and future_wait_summary["started"] and future_wait_summary["ready"]
+    assert future_wait_summary["execution_ms"] >= 10.0
+    assert future_wait_summary["wait_ms"] >= 10.0
     assert "future.submit" in {
         recorded_event_record["name"]
         for recorded_event_record in benchmark_profiler_instance.recorded_instant_events
@@ -212,16 +212,16 @@ def _restore_and_repeat() -> None:
     assert repeat_failing_record.build_profile_summary()["functions"]["expected"]["errors"] == 1
 
 
-def verify_zero_trace_sample_limit() -> None:
-    """Verify zero trace sample limit.
+def verify_trace_truncation_and_empty_summaries() -> None:
+    """Verify the event cap and summaries for empty samples.
     """
     benchmark_profiler_instance = BenchmarkInstrumentationEngine(init_max_events=2)
     for _ in range(4):
         with benchmark_profiler_instance.record_profile_span("small"):
             pass
-    zero_samples_trace = benchmark_profiler_instance.collect_trace_events()
-    assert zero_samples_trace["metadata"]["truncated"] is True
-    assert zero_samples_trace["metadata"]["dropped_events"] > 0
+    truncated_event_trace = benchmark_profiler_instance.collect_trace_events()
+    assert truncated_event_trace["metadata"]["truncated"] is True
+    assert truncated_event_trace["metadata"]["dropped_events"] > 0
     assert calculate_value_summary([]) == {"count": 0}
     assert calculate_row_summaries([]) == []
 
@@ -300,13 +300,13 @@ def verify_hotspot_rankings() -> None:
     with benchmark_profiler_instance.record_profile_span("outer"):
         for _ in range(3):
             with benchmark_profiler_instance.record_profile_span("fast"):
-                monotonic_clock_function.set_clock_milliseconds(1)
+                monotonic_clock_function.add_elapsed_milliseconds(1)
         with benchmark_profiler_instance.record_profile_span("slow"):
-            monotonic_clock_function.set_clock_milliseconds(10)
-    hotspot_rankings_hotspots = benchmark_profiler_instance.build_profile_summary()["hotspots"]
-    assert hotspot_rankings_hotspots["by_calls"][0]["name"] == "fast", hotspot_rankings_hotspots["by_calls"]
-    assert hotspot_rankings_hotspots["by_exclusive"][0]["name"] == "slow", hotspot_rankings_hotspots["by_exclusive"]
-    assert hotspot_rankings_hotspots["by_inclusive"][0]["name"] == "outer", hotspot_rankings_hotspots["by_inclusive"]
+            monotonic_clock_function.add_elapsed_milliseconds(10)
+    function_hotspot_rankings = benchmark_profiler_instance.build_profile_summary()["hotspots"]
+    assert function_hotspot_rankings["by_calls"][0]["name"] == "fast", function_hotspot_rankings["by_calls"]
+    assert function_hotspot_rankings["by_exclusive"][0]["name"] == "slow", function_hotspot_rankings["by_exclusive"]
+    assert function_hotspot_rankings["by_inclusive"][0]["name"] == "outer", function_hotspot_rankings["by_inclusive"]
 
 
 def verify_file_operation_categories() -> None:
@@ -331,9 +331,9 @@ def verify_file_operation_categories() -> None:
                     os.fsync(operation_categories_stream.fileno())
         aggregate_summary_record = benchmark_profiler_instance.build_profile_summary()["file_operations"]
         assert "staging" in aggregate_summary_record["stages"], aggregate_summary_record
-        workflow_stage_name = aggregate_summary_record["stages"]["staging"]
-        assert workflow_stage_name["primitives"]["fsync"]["calls"] >= 1, workflow_stage_name
-        assert workflow_stage_name["boundaries"]["write_stage"]["calls"] == 1, workflow_stage_name
+        staging_operation_metrics = aggregate_summary_record["stages"]["staging"]
+        assert staging_operation_metrics["primitives"]["fsync"]["calls"] >= 1, staging_operation_metrics
+        assert staging_operation_metrics["boundaries"]["write_stage"]["calls"] == 1, staging_operation_metrics
 
 
 def verify_journey_supplement_rounds() -> None:
@@ -343,8 +343,8 @@ def verify_journey_supplement_rounds() -> None:
 
     from .scenario import BenchmarkScenarioContext
 
-    def check_host_failures(subprocess_command_arguments, **simulate_host_kwargs):
-        """Check host failures.
+    def write_simulated_host_measurements(subprocess_command_arguments, **simulate_host_kwargs):
+        """Write the simulated host's warmup and measured rows.
 
         Args:
             subprocess_command_arguments: Command-line arguments passed to the simulated host process.
@@ -354,7 +354,7 @@ def verify_journey_supplement_rounds() -> None:
         measurement_row_records = [{"trial": i, "warmup": i == 0, "total_ms": 100 + i} for i in range(benchmark_run_count + 1)]
         Path(subprocess_command_arguments[-1]).write_text(json.dumps({"rows": measurement_row_records}), encoding="utf8")
 
-    with patch.object(host_business.subprocess, "run", side_effect=check_host_failures):
+    with patch.object(host_business.subprocess, "run", side_effect=write_simulated_host_measurements):
         for supplemental_rounds_scenario in host_business.JOURNEY_HOST_SCENARIOS:
             supplemental_rounds_measured = 0
             for recorded_item_count in (3, 2):
@@ -389,7 +389,7 @@ def test_measurement_support_checks_results() -> None:
         measure_async_queue_wait,
         measure_sql_result_consumption,
         _restore_and_repeat,
-        verify_zero_trace_sample_limit,
+        verify_trace_truncation_and_empty_summaries,
         verify_output_comparability,
         verify_sql_fingerprint,
         _stop_iteration_is_not_an_error,

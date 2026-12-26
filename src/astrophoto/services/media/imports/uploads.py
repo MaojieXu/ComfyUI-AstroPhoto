@@ -1,23 +1,26 @@
-"""Imports uploads for managed media."""
+"""Authorize temporary uploads and release files no longer needed for preview, import or retry."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from collections.abc import Iterable, Iterator
+from datetime import UTC, datetime
+from itertools import groupby
+from operator import itemgetter
 from pathlib import Path
 
 from ....core.errors.catalog import ApplicationErrorCode
 from ....core.errors.exceptions import AstroPhotoError
-from ....database.models.media_operations import MediaOperationItemRecord, MediaOperationRecord
+from ....database.models.media_operations import MediaOperationItemRecord
 from ....database.repositories.media_operations import list_pending_import_items
 from ....domain.operations import OperationCallerScope
 from ....schemas.media import TemporaryUploadReceipt, UploadedFileSource
 from ....storage.media import uploads as media_upload_storage
-from ..operations import _check_import_retry_units, _decode_file_identity, _format_utc_timestamp
-from ..runtime import MediaLibraryService
+from ..operations import _check_import_retry_units, _format_utc_timestamp, _group_items_by_unit
+from ..runtime import MediaLibraryService, _BrowserUploadRecord
 from .models import _ImportSourceSnapshot
 
 
-def begin_media_upload(media_runtime_service: MediaLibraryService, browser_upload_id: str):
+def begin_media_upload(media_runtime_service: MediaLibraryService, browser_upload_id: str) -> media_upload_storage.BoundedUploadWriter:
     """Create a bounded writer for one browser upload.
 
     Args:
@@ -32,29 +35,31 @@ def begin_media_upload(media_runtime_service: MediaLibraryService, browser_uploa
 
 
 def finish_media_upload(
-    media_runtime_service: MediaLibraryService, media_upload_writer, *, operation_caller_scope: OperationCallerScope = "workbench"
+    media_runtime_service: MediaLibraryService,
+    media_upload_writer: media_upload_storage.BoundedUploadWriter,
+    *,
+    operation_caller_scope: OperationCallerScope = "workbench",
 ) -> TemporaryUploadReceipt:
-    # Demo uploads are process-local. Only the published matrix must survive a restart.
-    """Persist a finished upload identity, expiry, and caller ownership.
+    """Finish the file and grant this runtime temporary access to the uploaded bytes.
 
     Args:
         media_runtime_service: Runtime service exposing media storage, settings, and database transactions.
         media_upload_writer: Open upload writer whose file should be finished and registered.
         operation_caller_scope: Caller scope that owns the preview or operation.
     """
-    completed_upload_source = media_upload_writer.finish_upload_file(is_durable_write=not media_runtime_service.is_image_demo_enabled)
-    current_utc_time = datetime.now(UTC)
-    upload_expiry_time = current_utc_time + timedelta(seconds=media_runtime_service.media_runtime_settings.preview_ttl_seconds)
+    # Demo uploads are process-local. Only the published matrix must survive a restart.
+    completed_upload_file = media_upload_writer.finish_upload_file(is_durable_write=not media_runtime_service.is_image_demo_enabled)
+    upload_expires_at_utc = datetime.now(UTC) + media_runtime_service.media_runtime_settings.import_preview_lifetime
     with media_runtime_service._media_state_lock:
-        media_runtime_service._browser_uploads_by_id[completed_upload_source.browser_upload_id] = (
-            upload_expiry_time,
-            operation_caller_scope,
-            _decode_file_identity(completed_upload_source.uploaded_file_fingerprint),
+        media_runtime_service._browser_uploads_by_id[completed_upload_file.browser_upload_id] = _BrowserUploadRecord(
+            expires_at_utc=upload_expires_at_utc,
+            operation_caller_scope=operation_caller_scope,
+            uploaded_file_identity=completed_upload_file.uploaded_file_identity,
         )
     return TemporaryUploadReceipt(
-        temporary_upload_id=completed_upload_source.browser_upload_id,
-        received_size_bytes=completed_upload_source.uploaded_size_bytes,
-        expires_at_utc=_format_utc_timestamp(upload_expiry_time),
+        temporary_upload_id=completed_upload_file.browser_upload_id,
+        received_size_bytes=completed_upload_file.uploaded_file_identity.media_size_bytes,
+        expires_at_utc=_format_utc_timestamp(upload_expires_at_utc),
     )
 
 
@@ -78,13 +83,13 @@ def _build_upload_sources(
             stored_upload_entry = media_runtime_service._browser_uploads_by_id.get(upload_source_item.source_upload_id)
             if (
                 stored_upload_entry is None
-                or stored_upload_entry[1] != operation_caller_scope
-                or stored_upload_entry[0] <= current_utc_time
+                or stored_upload_entry.operation_caller_scope != operation_caller_scope
+                or stored_upload_entry.expires_at_utc <= current_utc_time
             ):
                 raise AstroPhotoError(
                     ApplicationErrorCode.RESOURCE_NOT_FOUND, public_error_details={"reason": "upload_expired_or_unavailable"}
                 )
-            source_file_path = media_upload_storage.resolve_upload_path(
+            source_file_path = media_upload_storage.prepare_upload_path(
                 media_runtime_service.managed_media_paths, upload_source_item.source_upload_id
             )
             import_source_snapshots.append(
@@ -92,11 +97,23 @@ def _build_upload_sources(
                     source_file_path,
                     upload_source_item.source_display_name,
                     upload_source_item.source_upload_id,
-                    source_file_fingerprint=stored_upload_entry[2],
+                    source_file_fingerprint=stored_upload_entry.uploaded_file_identity,
                     is_path_admitted=True,
                 )
             )
     return import_source_snapshots
+
+
+def _read_item_upload_ids(operation_work_items: Iterable[MediaOperationItemRecord]) -> Iterator[str]:
+    """Read temporary upload identifiers from saved import intents.
+
+    Args:
+        operation_work_items: Import items that may also include non-upload sources.
+    """
+    for operation_work_item in operation_work_items:
+        upload_storage_key = (operation_work_item.media_operation_item_intent or {}).get("upload_key")
+        if upload_storage_key:
+            yield Path(upload_storage_key).stem
 
 
 def _load_protected_uploads(media_runtime_service: MediaLibraryService) -> set[str]:
@@ -105,43 +122,24 @@ def _load_protected_uploads(media_runtime_service: MediaLibraryService) -> set[s
     Args:
         media_runtime_service: Runtime service exposing media storage, settings, and database transactions.
     """
-    protected_upload_ids = {
-        import_entry_snapshot.browser_upload_id
-        for active_import_plan in media_runtime_service._import_plans_by_id.values()
-        if active_import_plan.consumed_operation_id is None
-        for import_entry_snapshot in active_import_plan.import_entry_snapshots
-        if import_entry_snapshot.browser_upload_id
-    }
+    protected_upload_ids: set[str] = set()
+    for active_import_plan in media_runtime_service._import_plans_by_id.values():
+        if active_import_plan.consumed_operation_id is None:
+            protected_upload_ids.update(active_import_plan.collect_upload_ids())
     with media_runtime_service.database_transaction_manager.open_read_session() as database_read_session:
         pending_import_rows = list_pending_import_items(database_read_session)
-        pending_imports_by_id: dict[int, tuple[MediaOperationRecord, list[MediaOperationItemRecord]]] = {}
-        for media_operation_record, operation_work_item in pending_import_rows:
-            grouped_pending_operation = pending_imports_by_id.setdefault(
-                media_operation_record.media_operation_id, (media_operation_record, [])
-            )
-            grouped_pending_operation[1].append(operation_work_item)
-        for media_operation_record, operation_work_items in pending_imports_by_id.values():
+        # Rows are ordered by operation ID and share the session's operation instance.
+        for media_operation_record, pending_item_pairs in groupby(pending_import_rows, key=itemgetter(0)):
+            operation_work_items = (operation_work_item for _, operation_work_item in pending_item_pairs)
             if media_operation_record.media_operation_status in ("queued", "running", "unconfirmed"):
-                protected_work_items = operation_work_items
-            else:
-                import_unit_groups_by_index: dict[int, list[MediaOperationItemRecord]] = {}
-                for operation_work_item in operation_work_items:
-                    import_unit_groups_by_index.setdefault(operation_work_item.operation_unit_index, []).append(operation_work_item)
-                retry_eligibility_decision = _check_import_retry_units(
-                    media_operation_record,
-                    database_read_session=database_read_session,
-                    import_unit_groups_by_index=import_unit_groups_by_index,
-                )
-                retryable_unit_indices = set(retry_eligibility_decision.retryable_unit_indices)
-                protected_work_items = [
-                    operation_work_item
-                    for operation_work_item in operation_work_items
-                    if operation_work_item.operation_unit_index in retryable_unit_indices
-                ]
-            for operation_work_item in protected_work_items:
-                upload_mapping_key = (operation_work_item.media_operation_item_intent or {}).get("upload_key")
-                if upload_mapping_key:
-                    protected_upload_ids.add(Path(upload_mapping_key).stem)
+                protected_upload_ids.update(_read_item_upload_ids(operation_work_items))
+                continue
+            operation_items_by_unit = _group_items_by_unit(operation_work_items)
+            retry_eligibility_decision = _check_import_retry_units(
+                media_operation_record, import_unit_groups_by_index=operation_items_by_unit
+            )
+            for retryable_unit_index in retry_eligibility_decision.retryable_unit_indices:
+                protected_upload_ids.update(_read_item_upload_ids(operation_items_by_unit[retryable_unit_index]))
     return protected_upload_ids
 
 
@@ -158,20 +156,20 @@ def release_unclaimed_uploads(
     if not browser_upload_ids:
         return
     with media_runtime_service._media_state_lock:
-        owned_upload_ids = browser_upload_ids.intersection(media_runtime_service._browser_uploads_by_id)
+        registered_upload_ids = browser_upload_ids.intersection(media_runtime_service._browser_uploads_by_id)
         if operation_caller_scope is not None and any(
-            media_runtime_service._browser_uploads_by_id[browser_upload_id][1] != operation_caller_scope
-            for browser_upload_id in owned_upload_ids
+            media_runtime_service._browser_uploads_by_id[browser_upload_id].operation_caller_scope != operation_caller_scope
+            for browser_upload_id in registered_upload_ids
         ):
             raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-        if not owned_upload_ids:
+        if not registered_upload_ids:
             return
-        for browser_upload_id in owned_upload_ids - _load_protected_uploads(media_runtime_service):
+        for browser_upload_id in registered_upload_ids - _load_protected_uploads(media_runtime_service):
             try:
                 media_upload_storage.release_uploaded_file(
                     media_runtime_service.managed_media_paths,
                     browser_upload_id,
-                    media_runtime_service._browser_uploads_by_id[browser_upload_id][2],
+                    media_runtime_service._browser_uploads_by_id[browser_upload_id].uploaded_file_identity,
                 )
             except (AstroPhotoError, OSError, ValueError):
                 if operation_caller_scope is not None:
@@ -189,12 +187,12 @@ def _release_expired_media_uploads(media_runtime_service: MediaLibraryService, c
     """
     with media_runtime_service._media_state_lock:
         _remove_expired_import_plans(media_runtime_service, current_utc_time)
-        expired_import_preview_ids = {
+        expired_upload_ids = {
             browser_upload_id
-            for browser_upload_id, (upload_expiration_time, _, _) in media_runtime_service._browser_uploads_by_id.items()
-            if upload_expiration_time <= current_utc_time
+            for browser_upload_id, stored_upload_entry in media_runtime_service._browser_uploads_by_id.items()
+            if stored_upload_entry.expires_at_utc <= current_utc_time
         }
-        release_unclaimed_uploads(media_runtime_service, expired_import_preview_ids)
+        release_unclaimed_uploads(media_runtime_service, expired_upload_ids)
 
 
 def _remove_expired_import_plans(media_runtime_service: MediaLibraryService, current_utc_time: datetime) -> None:
@@ -204,11 +202,11 @@ def _remove_expired_import_plans(media_runtime_service: MediaLibraryService, cur
         media_runtime_service: Runtime service exposing media storage, settings, and database transactions.
         current_utc_time: UTC instant used for expiry decisions.
     """
-    preview_ttl_seconds = timedelta(seconds=media_runtime_service.media_runtime_settings.preview_ttl_seconds)
+    import_preview_lifetime = media_runtime_service.media_runtime_settings.import_preview_lifetime
     expired_import_preview_ids = [
         import_preview_id
         for import_preview_id, stored_import_plan in media_runtime_service._import_plans_by_id.items()
-        if current_utc_time - stored_import_plan.preview_created_at > preview_ttl_seconds
+        if current_utc_time - stored_import_plan.preview_created_at > import_preview_lifetime
     ]
     for import_preview_id in expired_import_preview_ids:
         media_runtime_service._import_plans_by_id.pop(import_preview_id, None)

@@ -13,8 +13,8 @@ from ...core.config.system import RuntimePostgresSettings
 from ...core.filesystem.operations import write_atomic_bytes
 from ...core.filesystem.paths import resolve_checked_path
 from .credentials import PostgresCredentialRecord
-from .platform import resolve_postgres_tools
-from .processes import PostgresProcessRecord, inspect_postgres_process, run_postgres_command
+from .platform import resolve_postgres_tools, run_postgres_command
+from .processes import PostgresProcessRecord, inspect_postgres_process
 
 
 def _select_postgres_listener_port(postgres_listener_host: str) -> int:

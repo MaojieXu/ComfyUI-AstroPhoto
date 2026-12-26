@@ -21,6 +21,30 @@ from astrophoto.services.media.receipts import read_import_receipt
 from astrophoto.services.nodes.resources import list_source_file_members, resolve_asset_node_source
 
 
+async def import_node_source(media_library_runtime, media_import_request, import_operation_key):
+    """Wait for a real source import and return its single new asset identifier.
+
+    Args:
+        media_library_runtime: Isolated library that receives the asset.
+        media_import_request: Video or ordered sequence import for the source node.
+        import_operation_key: Stable submission key in the selected library.
+    """
+    import_preview_plan = build_import_preview(media_library_runtime, media_import_request)
+    scheduled_import_jobs = []
+    accepted_import_operation = commit_import_plan(
+        media_library_runtime,
+        import_preview_plan.import_preview_identifier,
+        import_operation_key,
+        operation_scheduled_callback=scheduled_import_jobs.append,
+    )
+    (scheduled_import_job,) = scheduled_import_jobs
+    await asyncio.wrap_future(scheduled_import_job)
+    completed_import_outcome = read_import_receipt(media_library_runtime, accepted_import_operation.media_operation_identifier)
+    assert completed_import_outcome.operation_status_kind == "completed"
+    (created_asset_result,) = completed_import_outcome.created_unit_results
+    return created_asset_result.created_asset_identifier
+
+
 def test_video_asset_resolves_as_single_file_node_source(tmp_path):
     video_source_path = tmp_path / "capture.ser"
     with video_source_path.open("wb") as video_output_stream:
@@ -39,34 +63,11 @@ def test_video_asset_resolves_as_single_file_node_source(tmp_path):
         try:
             with resource_host_application.library_storage_manager.acquire_library_service_binding() as library_service_binding:
                 media_library_runtime = library_service_binding.active_library_services.library_media_runtime
-                import_preview_plan = build_import_preview(
-                    media_library_runtime,
-                    MediaImportInput(
-                        media_type="video",
-                        source=HostPathsSource(
-                            kind="host_paths",
-                            paths=[str(video_source_path)],
-                        ),
-                    ),
+                video_import_request = MediaImportInput(
+                    media_type="video", source=HostPathsSource(kind="host_paths", paths=[str(video_source_path)])
                 )
-                scheduled_import_jobs = []
-                committed_import_operation = commit_import_plan(
-                    media_library_runtime,
-                    import_preview_plan.import_preview_identifier,
-                    "video-source",
-                    operation_scheduled_callback=scheduled_import_jobs.append,
-                )
-                await asyncio.wrap_future(scheduled_import_jobs[0])
-                completed_import_outcome = read_import_receipt(
-                    media_library_runtime,
-                    committed_import_operation.media_operation_identifier,
-                )
-                assert completed_import_outcome.operation_status_kind == "completed"
-                imported_asset_record = media_library_runtime.asset_record_service.read_asset_detail(
-                    completed_import_outcome.created_unit_results[
-                        0
-                    ].created_asset_identifier
-                )
+                imported_asset_id = await import_node_source(media_library_runtime, video_import_request, "video-source")
+                imported_asset_record = media_library_runtime.asset_record_service.read_asset_detail(imported_asset_id)
                 selected_source_record = resolve_asset_node_source(
                     media_library_runtime,
                     imported_asset_record.asset_record_identifier,
@@ -112,40 +113,15 @@ def test_video_asset_resolves_as_single_file_node_source(tmp_path):
                 async with open_test_application(tmp_path / "second-library" / ".astrophoto") as second_application_instance:
                     with second_application_instance.library_storage_manager.acquire_library_service_binding() as second_storage_binding:
                         second_media_runtime = second_storage_binding.active_library_services.library_media_runtime
-                        second_import_plan = build_import_preview(
-                            second_media_runtime,
-                            MediaImportInput(
-                                media_type="video",
-                                source=HostPathsSource(
-                                    kind="host_paths",
-                                    paths=[str(video_source_path)],
-                                ),
-                            ),
-                        )
-                        second_import_jobs = []
-                        second_import_operation = commit_import_plan(
-                            second_media_runtime,
-                            second_import_plan.import_preview_identifier,
-                            "same-id",
-                            operation_scheduled_callback=second_import_jobs.append,
-                        )
-                        await asyncio.wrap_future(second_import_jobs[0])
-                        assert (
-                            read_import_receipt(
-                                second_media_runtime,
-                                second_import_operation.media_operation_identifier,
-                            )
-                            .created_unit_results[0]
-                            .created_asset_identifier
-                            == imported_asset_record.asset_record_identifier
-                        )
-                        with pytest.raises(AstroPhotoError) as changed_source_error:
+                        second_asset_id = await import_node_source(second_media_runtime, video_import_request, "same-id")
+                        assert second_asset_id == imported_asset_record.asset_record_identifier
+                        with pytest.raises(AstroPhotoError) as cross_library_source_error:
                             list_source_file_members(
                                 second_media_runtime,
                                 source_input_locator,
                                 False,
                             )
-                        assert changed_source_error.value.public_error_details == {"reason": "reselect_source"}
+                        assert cross_library_source_error.value.public_error_details == {"reason": "reselect_source"}
                 with pytest.raises(AstroPhotoError) as rejected_folder_error:
                     run_fixture_node("TestFolderSource", source=source_input_locator)
                 assert rejected_folder_error.value.public_error_details == {"reason": "reselect_source"}
@@ -169,7 +145,7 @@ def test_file_source_resolves_the_selected_sequence_member(tmp_path):
         try:
             with resource_host_application.library_storage_manager.acquire_library_service_binding() as library_service_binding:
                 media_library_runtime = library_service_binding.active_library_services.library_media_runtime
-                import_preview_plan = build_import_preview(
+                imported_asset_identifier = await import_node_source(
                     media_library_runtime,
                     MediaImportInput(
                         media_type="sequence",
@@ -179,35 +155,13 @@ def test_file_source_resolves_the_selected_sequence_member(tmp_path):
                             paths=list(map(str, frame_source_paths)),
                         ),
                     ),
-                )
-                scheduled_import_jobs = []
-                committed_import_operation = commit_import_plan(
-                    media_library_runtime,
-                    import_preview_plan.import_preview_identifier,
                     "sequence-member",
-                    operation_scheduled_callback=scheduled_import_jobs.append,
-                )
-                await asyncio.wrap_future(scheduled_import_jobs[0])
-                completed_import_outcome = read_import_receipt(
-                    media_library_runtime,
-                    committed_import_operation.media_operation_identifier,
-                )
-                assert completed_import_outcome.operation_status_kind == "completed"
-                imported_asset_identifier = (
-                    completed_import_outcome.created_unit_results[
-                        0
-                    ].created_asset_identifier
                 )
                 with media_library_runtime.database_transaction_manager.open_read_session() as database_read_session:
-                    managed_file_records = list(
-                        database_read_session.scalars(
-                            select(ManagedFileRecord)
-                            .where(ManagedFileRecord.media_asset_id == imported_asset_identifier)
-                            .order_by(ManagedFileRecord.managed_file_position)
-                        )
-                    )
-                    first_managed_file_id, second_managed_file_id = (
-                        managed_file_record.managed_file_id for managed_file_record in managed_file_records
+                    first_managed_file_id, second_managed_file_id = database_read_session.scalars(
+                        select(ManagedFileRecord.managed_file_id)
+                        .where(ManagedFileRecord.media_asset_id == imported_asset_identifier)
+                        .order_by(ManagedFileRecord.managed_file_position)
                     )
                 run_fixture_node, node_result_store, *_ = bind_resource_canvas_nodes(
                     resource_host_application,

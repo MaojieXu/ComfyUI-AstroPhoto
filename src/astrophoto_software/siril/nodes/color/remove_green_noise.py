@@ -29,12 +29,6 @@ REMOVE_GREEN_NOISE_IMAGE_OUTPUT = NodeOutputPort.create_image_output(
     "result", port_display_label=node_locale_catalog.outputs.result
 )
 
-PROTECTION_METHOD_CHOICES = (
-    "average_neutral",
-    "maximum_neutral",
-    "maximum_mask",
-    "additive_mask",
-)
 MASK_PROTECTION_METHOD_CHOICES = ("maximum_mask", "additive_mask")
 PROTECTION_METHOD_NUMERIC_CODES = {
     "average_neutral": 0,
@@ -52,7 +46,7 @@ PROTECTION_METHOD_PARAMETER = NodeParameterDescriptor.create_choice_parameter(
     "protection",
     localized_help_record=node_locale_catalog.parameters.protection,
     default_parameter_value="average_neutral",
-    choice_option_values=PROTECTION_METHOD_CHOICES,
+    choice_option_values=tuple(PROTECTION_METHOD_NUMERIC_CODES),
 )
 MASK_AMOUNT_PARAMETER = NodeParameterDescriptor.create_float_parameter(
     "amount",
@@ -66,35 +60,30 @@ MASK_AMOUNT_PARAMETER = NodeParameterDescriptor.create_float_parameter(
 
 def build_remove_green_noise_operation_tokens(
     should_preserve_lightness: bool,
-    protection_method_value: str,
-    mask_amount_value: float,
+    selected_protection_method: str,
+    mask_blend_amount: float,
 ) -> tuple[str, ...]:
     """Build validated Siril command tokens for green-noise removal.
 
     Args:
         should_preserve_lightness: Whether Siril preserves image lightness.
-        protection_method_value: Selected protection method identifier.
-        mask_amount_value: Mask amount used by mask-based protection methods.
+        selected_protection_method: Selected protection method identifier.
+        mask_blend_amount: Amount applied by mask-based protection methods.
 
     Returns:
         Siril rmgreen command name and validated option tokens.
     """
-    validated_preserve_lightness = ensure_boolean_value(
+    is_lightness_preserved = ensure_boolean_value(
         "preserve lightness", should_preserve_lightness
     )
     validated_protection_method = validate_choice_value(
         "protection method",
-        protection_method_value,
-        PROTECTION_METHOD_CHOICES,
+        selected_protection_method,
+        PROTECTION_METHOD_PARAMETER.choice_option_values,
     )
-    validated_mask_amount = validate_ranged_number(
-        "amount",
-        mask_amount_value,
-        minimum_parameter_value=0.0,
-        maximum_parameter_value=1.0,
-    )
+    validated_mask_amount = validate_ranged_number(MASK_AMOUNT_PARAMETER, mask_blend_amount)
     siril_operation_tokens = ["rmgreen"]
-    if not validated_preserve_lightness:
+    if not is_lightness_preserved:
         siril_operation_tokens.append("-nopreserve")
     siril_operation_tokens.append(
         str(PROTECTION_METHOD_NUMERIC_CODES[validated_protection_method])
@@ -115,13 +104,11 @@ def run_remove_green_noise_node(node_execution_context: NodeExecutionContext) ->
         node_execution_context[PROTECTION_METHOD_PARAMETER],
         node_execution_context[MASK_AMOUNT_PARAMETER],
     )
-    source_image_shape = node_execution_context.software_environment_context.inspect_image_shape(
-        node_execution_context[SOURCE_IMAGE_INPUT]
-    )
-    if len(source_image_shape) != 3 or source_image_shape[0] != 3:
+    source_image_path = node_execution_context[SOURCE_IMAGE_INPUT]
+    if not node_execution_context.software_environment_context.is_rgb_image(source_image_path):
         raise ValueError("Remove Green Noise requires a three-channel RGB FITS image")
     node_execution_context.software_environment_context.run_image_operation(
-        node_execution_context[SOURCE_IMAGE_INPUT],
+        source_image_path,
         node_execution_context.get_output_path(REMOVE_GREEN_NOISE_IMAGE_OUTPUT),
         siril_operation_tokens=siril_operation_tokens,
         operation_cancellation_callback=node_execution_context.execution_checkpoint_callback,

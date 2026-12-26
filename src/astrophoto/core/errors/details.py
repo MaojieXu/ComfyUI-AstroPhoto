@@ -2,6 +2,7 @@
 
 import re
 from collections.abc import Mapping
+from typing import TypeGuard
 
 from pydantic import AliasChoices, AliasPath, BaseModel, ValidationError
 
@@ -41,6 +42,22 @@ def _collect_declared_public_field_names(validation_input_model: type[BaseModel]
     return frozenset(declared_public_field_names)
 
 
+def _is_public_field_pair(candidate_field_names: object, public_field_names: frozenset[str]) -> TypeGuard[tuple[str, str]]:
+    """Allow a pair only when both names are public at the current boundary.
+
+    Args:
+        candidate_field_names: Related fields supplied by a validator or service.
+        public_field_names: Names declared by the model or allowed by the transport.
+    """
+    return (
+        isinstance(candidate_field_names, tuple)
+        and len(candidate_field_names) == 2
+        and all(
+            isinstance(related_field_name, str) and related_field_name in public_field_names for related_field_name in candidate_field_names
+        )
+    )
+
+
 def build_validation_failure(
     validation_input_model: type[BaseModel], application_input_error: ValidationError, *, validation_field_location: str | None = None
 ) -> AstroPhotoError:
@@ -63,14 +80,7 @@ def build_validation_failure(
             public_error_details["field"] = error_field_name
     else:
         related_field_names = first_validation_issue.get("ctx", {}).get("related_fields")
-        if (
-            isinstance(related_field_names, tuple)
-            and len(related_field_names) == 2
-            and all(
-                isinstance(related_field_name, str) and related_field_name in declared_public_field_names
-                for related_field_name in related_field_names
-            )
-        ):
+        if _is_public_field_pair(related_field_names, declared_public_field_names):
             public_error_details["related_fields"] = related_field_names
     return AstroPhotoError(
         ApplicationErrorCode.INVALID_REQUEST,
@@ -149,9 +159,7 @@ def _select_public_details(application_input_error: AstroPhotoError, public_fiel
     if application_error_code == ApplicationErrorCode.WRITE_UNCONFIRMED:
         return _project_write_lookup_reference(public_error_details)
     validation_field_errors = public_error_details.get("fields")
-    if application_error_code.public_error_category == ApplicationErrorCategory.VALIDATION and isinstance(
-        validation_field_errors, Mapping
-    ):
+    if application_error_code.public_error_category == ApplicationErrorCategory.VALIDATION and isinstance(validation_field_errors, Mapping):
         validation_errors_by_field = {
             error_field_name: diagnostic_field_value
             for error_field_name, diagnostic_field_value in validation_field_errors.items()
@@ -182,14 +190,7 @@ def _select_public_details(application_input_error: AstroPhotoError, public_fiel
         if (invalid_field_name := filter_public_token(public_error_details.get("field"))) and invalid_field_name in public_field_names:
             filtered_public_details["field"] = invalid_field_name
         related_field_names = public_error_details.get("related_fields")
-        if (
-            isinstance(related_field_names, tuple)
-            and len(related_field_names) == 2
-            and all(
-                isinstance(related_field_name, str) and related_field_name in public_field_names
-                for related_field_name in related_field_names
-            )
-        ):
+        if _is_public_field_pair(related_field_names, public_field_names):
             filtered_public_details["related_fields"] = list(related_field_names)
         return filtered_public_details
     return {}
@@ -212,9 +213,7 @@ def build_public_error(
     """
     public_error_response: dict[str, object] = {
         "code": application_input_error.application_error_code.value,
-        "message": translate_public_message(
-            f"errors.{application_input_error.application_error_code.value}", public_message_locale
-        ),
+        "message": translate_public_message(f"errors.{application_input_error.application_error_code.value}", public_message_locale),
     }
     if public_error_details := _select_public_details(application_input_error, public_field_names):
         public_error_response["details"] = public_error_details

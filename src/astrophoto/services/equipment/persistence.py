@@ -9,30 +9,32 @@ from ...core.errors.exceptions import AstroPhotoError
 from ...database.models import EquipmentProfileRecord, EquipmentSetupRecord
 from ...domain.equipment import normalize_search_name_key
 
+POSTGRES_UNIQUE_VIOLATION_SQLSTATE = "23505"
+
 
 def load_required_profile[TProfileRecord: (EquipmentProfileRecord, EquipmentSetupRecord)](
-    database_read_session: Session,
+    database_access_session: Session,
     profile_model_type: type[TProfileRecord],
-    profile_lookup_identifier: int | str,
+    target_profile_selector: int | str,
     *,
     expected_row_version: int | None = None,
 ) -> TProfileRecord:
     """Load one profile row and enforce its expected revision when provided.
 
     Args:
-        database_read_session: Active session owned by the caller.
+        database_access_session: Read or write session owned by the caller.
         profile_model_type: Equipment or setup ORM profile class.
-        profile_lookup_identifier: Integer identifier or case-folded profile name.
+        target_profile_selector: Integer ID or exact profile name to normalize for lookup.
         expected_row_version: Optional revision required by a mutating caller.
 
     Returns:
         The matching ORM profile record.
     """
     equipment_profile_record = (
-        database_read_session.get(profile_model_type, profile_lookup_identifier)
-        if isinstance(profile_lookup_identifier, int)
-        else database_read_session.scalar(
-            select(profile_model_type).where(profile_model_type.equipment_name_key == normalize_search_name_key(profile_lookup_identifier))
+        database_access_session.get(profile_model_type, target_profile_selector)
+        if isinstance(target_profile_selector, int)
+        else database_access_session.scalar(
+            select(profile_model_type).where(profile_model_type.equipment_name_key == normalize_search_name_key(target_profile_selector))
         )
     )
     if equipment_profile_record is None:
@@ -56,7 +58,7 @@ def flush_equipment_profile(
         database_write_session.flush()
     except IntegrityError as database_integrity_error:
         if (
-            getattr(database_integrity_error.orig, "sqlstate", None) == "23505"
+            getattr(database_integrity_error.orig, "sqlstate", None) == POSTGRES_UNIQUE_VIOLATION_SQLSTATE
             and database_integrity_error.orig.diag.constraint_name == f"{profile_model_type.__tablename__}_equipment_name_key_key"
         ):
             raise AstroPhotoError(

@@ -7,27 +7,101 @@ import threading
 import time
 from pathlib import Path
 
-# Only the host imports sqlalchemy. The Siril interpreter runs this file with runpy.
-HOST_TRACED_FUNCTION_NAMES = set(
+# Both host probes write the same stage labels used by the offline CSV reports.
+TRACE_LABELS_BY_QUALIFIED_NAME = {
+    "build_import_routes.<locals>.save_uploaded_media": "import_routes.<locals>.upload",
+    "build_import_preview": "preview",
+    "commit_import_plan": "commit",
+    "prepare_import_file": "prepare_file",
+    "read_media_pixels": "read_pixels",
+    "write_image_matrix": "write_matrix",
+    "write_staged_file": "write_stage",
+    "BoundedUploadWriter.write_upload_chunk": "UploadWriter.write",
+    "BoundedUploadWriter.finish_upload_file": "UploadWriter.finish",
+    "_StageBudgetWriter.write": "_BudgetedWriter.write",
+    "AssetPreviewService._read_preview_frame": "AssetPreviewService._read",
+    "load_image_matrix": "load_matrix",
+    "run_native_image_operation": "execute_image",
+    "render_preview_pixels": "render_pixels",
+    "calculate_channel_statistics": "statistics",
+    "render_preview_panel": "render_panel",
+    "render_published_preview": "observe",
+    "_render_observed_preview": "_observe",
+    "encode_preview_png": "encode_png",
+    "PublicToolEntry.run": "Entry.run",
+    "_apply_display_curve": "_apply_curve",
+}
+IMAGE_BRIDGE_QUALIFIED_NAME = "SirilImageExchangeAdapter.run_siril_autostretch_exchange"
+IMAGE_TRACED_FUNCTION_NAMES = {
+    qualified_function_name.rsplit(".", 1)[-1]
+    for qualified_function_name in TRACE_LABELS_BY_QUALIFIED_NAME
+} | set(
     """
-upload preview _inspect_source inspect_fits matrix_probe commit _publish_image_batch prepare_file read_pixels write_matrix
-write_staged_file write_upload_chunk finish_upload_file _register_asset create_asset_stage publish_asset_stage register write finish _summary _file_count_rows
-matrix_source load_matrix execute_image publish receipt fingerprint_inputs _render render_pixels statistics render_panel
-observe _observe encode_png post_prompt task_done put _start run _close _run_command begin_upload finish_upload
-_resolve _lease _execute resolve _parse call_tool _call _call_tool _process source_signature image_ref _apply_curve
-apply _open_verified _fits_storage_samples _read_array_data _get_raw_data readarray write_array read_array
-do_commit _prepare_impl _commit_impl _read_bytes _read _write _write_file run_blocking_work asset_node_source
+_inspect_import_source inspect_fits_structure plan_matrix_import _publish_image_batch _register_imported_asset
+resolve_matrix_source_record publish_native_image build_execution_receipt fingerprint_inputs _render_node_preview
+_render_matrix_display_view _render_box_overview
+post_prompt task_done put _start_worker_process run_siril_autostretch_exchange close_image_exchange_worker
+_run_siril_command begin_media_upload finish_media_upload resolve_source_signature invoke_declared_operation
 """.split()
 )
+HOST_TRACED_FUNCTION_NAMES = IMAGE_TRACED_FUNCTION_NAMES | set(
+    """
+create_asset_stage publish_asset_stage build_imported_file_record _project_asset_summary dispatch_workflow_request
+create_native_image_reference apply_sample_scale open_verified_source _restore_fits_storage_samples
+_encode_stretched_pixel_rows _encode_linear_pixel_bytes _read_array_data _get_raw_data readarray write_array read_array
+do_commit _prepare_impl _commit_impl _read_bytes _read _write _write_file run_blocking_work resolve_asset_node_source
+""".split()
+)
+# Only the host imports SQLAlchemy. The Siril interpreter runs this file with runpy.
 SDK_TRACED_FUNCTION_NAMES = set(
     """
-process set_image_pixeldata get_image_pixeldata _request_shm _map_shared_memory _execute_command
+run_worker_request set_image_pixeldata get_image_pixeldata _request_shm _map_shared_memory _execute_command
 connect is_image_loaded cmd _send_packet _read_response
 """.split()
 )
 
 
-def record_operation_lines(work_directory_path: Path, should_trace_worker=False):
+def resolve_trace_label(qualified_function_name: str) -> str:
+    """Return the report label for a traced Python callable."""
+    return TRACE_LABELS_BY_QUALIFIED_NAME.get(qualified_function_name, qualified_function_name)
+
+
+def read_image_trace_metadata(qualified_function_name: str, frame_local_variables: dict, *, is_line_trace: bool):
+    """Sample a native result or the exchange stages before the frame is released.
+
+    Args:
+        qualified_function_name: Python qualified name before translation to a report label.
+        frame_local_variables: Local values captured at function return.
+        is_line_trace: Whether to record just the center sample for a line trace.
+
+    Returns:
+        Image metadata in the requested trace format or the bridge timing dictionary.
+    """
+    if qualified_function_name == IMAGE_BRIDGE_QUALIFIED_NAME:
+        return frame_local_variables["self"].execution_trace_events
+    output_image_tensor = frame_local_variables["output_image_tensor"]
+    execution_node_identifier = frame_local_variables["execution_node_identifier"]
+    output_shape_dimensions = list(output_image_tensor.shape)
+    output_dtype_name = str(output_image_tensor.dtype)
+    center_row_index = output_shape_dimensions[1] // 2
+    center_column_index = output_shape_dimensions[2] // 2
+    if is_line_trace:
+        return [
+            execution_node_identifier,
+            output_shape_dimensions,
+            output_dtype_name,
+            float(output_image_tensor[0, center_row_index, center_column_index, 0]),
+        ]
+    sampled_pixel_values = [
+        output_image_tensor[0, sample_row_index, sample_column_index, 0].item()
+        for sample_row_index, sample_column_index in (
+            (0, 0), (0, -1), (-1, 0), (-1, -1), (center_row_index, center_column_index)
+        )
+    ]
+    return [execution_node_identifier, output_dtype_name, output_shape_dimensions, sampled_pixel_values]
+
+
+def record_operation_lines(work_directory_path: Path, should_trace_worker: bool = False) -> None:
     """Record per-line timing events for host or worker code paths.
 
     Args:
@@ -43,7 +117,7 @@ def record_operation_lines(work_directory_path: Path, should_trace_worker=False)
     source_line_texts_by_filename = {}
     code_metadata_by_code_object = {}
     monotonic_clock_ns = time.perf_counter_ns
-    operation_time_origin_ns = time.time_ns() - monotonic_clock_ns()
+    wall_clock_offset_ns = time.time_ns() - monotonic_clock_ns()
     traced_function_names = (
         SDK_TRACED_FUNCTION_NAMES
         if should_trace_worker
@@ -96,12 +170,7 @@ def record_operation_lines(work_directory_path: Path, should_trace_worker=False)
                 ).read_text(encoding="utf8").splitlines()
             code_metadata_by_code_object[frame_code_object] = [
                 Path(source_file_name).name,
-                {
-                    "write_staged_file": "write_stage",
-                    "BoundedUploadWriter.write_upload_chunk": "UploadWriter.write",
-                    "BoundedUploadWriter.finish_upload_file": "UploadWriter.finish",
-                    "_StageBudgetWriter.write": "_BudgetedWriter.write",
-                }.get(frame_code_object.co_qualname, frame_code_object.co_qualname),
+                resolve_trace_label(frame_code_object.co_qualname),
                 frame_code_object.co_firstlineno,
             ]
         extra_metadata_value = None
@@ -114,20 +183,11 @@ def record_operation_lines(work_directory_path: Path, should_trace_worker=False)
                 ),
             )
             extra_metadata_value = getattr(executed_command_object, "name", None)
-        elif frame_code_object.co_name in ("write", "write_upload_chunk"):
-            written_payload_data = frame_local_variables.get(
-                "upload_chunk_bytes",
-                frame_local_variables.get(
-                    "output_chunk_bytes",
-                    frame_local_variables.get(
-                        "chunk", frame_local_variables.get("value")
-                    ),
-                ),
-            )
-            if isinstance(written_payload_data, (bytes, bytearray, memoryview)):
-                extra_metadata_value = len(written_payload_data)
-        elif frame_code_object.co_name == "execute_image":
-            extra_metadata_value = frame_local_variables["node"]
+        elif frame_code_object.co_qualname == "BoundedUploadWriter.write_upload_chunk":
+            extra_metadata_value = len(frame_local_variables["upload_chunk_bytes"])
+        elif frame_code_object.co_qualname == "_StageBudgetWriter.write":
+            output_chunk_bytes = frame_local_variables["output_chunk_bytes"]
+            extra_metadata_value = output_chunk_bytes.nbytes if isinstance(output_chunk_bytes, memoryview) else len(output_chunk_bytes)
         measured_timestamp_ns = monotonic_clock_ns()
         active_frame_states_by_frame_id[id(executed_frame_object)] = [
             measured_timestamp_ns,
@@ -171,24 +231,10 @@ def record_operation_lines(work_directory_path: Path, should_trace_worker=False)
             frame_code_object.co_filename
         ]
         extra_metadata_records = frame_state_record[4]
-        if (
-            frame_code_object.co_qualname
-            == "SirilImageExchangeAdapter.run_siril_autostretch_exchange"
-        ):
-            extra_metadata_records = executed_frame_object.f_locals[
-                "self"
-            ].execution_trace_events
-        elif (
-            frame_code_object.co_name == "execute_image"
-            and "output" in executed_frame_object.f_locals
-        ):
-            output_image_array = executed_frame_object.f_locals["output"]
-            extra_metadata_records = [
-                extra_metadata_records,
-                list(output_image_array.shape),
-                str(output_image_array.dtype),
-                float(output_image_array[0, 2504, 3326, 0]),
-            ]
+        if frame_code_object.co_qualname in ("run_native_image_operation", IMAGE_BRIDGE_QUALIFIED_NAME):
+            extra_metadata_records = read_image_trace_metadata(
+                frame_code_object.co_qualname, executed_frame_object.f_locals, is_line_trace=True
+            )
         line_detail_records = [
             [
                 executed_line_number,
@@ -205,8 +251,8 @@ def record_operation_lines(work_directory_path: Path, should_trace_worker=False)
         trace_log_stream.write(
             json.dumps(
                 [
-                    operation_time_origin_ns + frame_state_record[0],
-                    operation_time_origin_ns + measured_timestamp_ns,
+                    wall_clock_offset_ns + frame_state_record[0],
+                    wall_clock_offset_ns + measured_timestamp_ns,
                     threading.get_ident(),
                     *code_metadata_by_code_object[frame_code_object],
                     extra_metadata_records,
@@ -332,7 +378,61 @@ def record_operation_lines(work_directory_path: Path, should_trace_worker=False)
         )
 
 
-def attach_image_probe(plugin_directory_path, work_directory_path):
+def install_worker_probe(plugin_directory_path: Path, work_directory_path: Path) -> None:
+    """Add boot timings only to a disposable Siril worker copy.
+
+    Args:
+        plugin_directory_path: Disposable plugin copy receiving worker instrumentation.
+        work_directory_path: Benchmark workspace directory receiving probe JSONL files.
+    """
+    isolated_worker_file_path = (
+        plugin_directory_path
+        / "src/astrophoto_software/siril/adapter/image_worker.py"
+    )
+    if (
+        not work_directory_path.name.startswith("image-")
+        or work_directory_path.resolve() != work_directory_path
+        or not isolated_worker_file_path.is_relative_to(work_directory_path / "custom_nodes")
+        or isolated_worker_file_path.resolve(strict=True) != isolated_worker_file_path
+        or isolated_worker_file_path.stat().st_nlink != 1
+    ):
+        raise ValueError("Expected a private worker file inside the image experiment")
+    worker_source_text = isolated_worker_file_path.read_text(encoding="utf8")
+    import_anchor_text = "import sirilpy"
+    connection_anchor_text = "    connected_siril_interface.connect()"
+    if (
+        worker_source_text.count(import_anchor_text) != 1
+        or worker_source_text.count(connection_anchor_text) != 1
+        or "_stamps.append(" in worker_source_text
+    ):
+        raise ValueError("Expected an uninstrumented worker with one Siril connection")
+    worker_probe_prelude_text = (
+        "import time as _timer\n_stamps = [_timer.perf_counter_ns()]\n"
+    )
+    worker_source_text = worker_source_text.replace(
+        import_anchor_text,
+        """_stamps.append(_timer.perf_counter_ns())
+import sirilpy
+_stamps.append(_timer.perf_counter_ns())""",
+    )
+    worker_source_text = worker_source_text.replace(
+        connection_anchor_text,
+        f"""    _stamps.append(_timer.perf_counter_ns())
+{connection_anchor_text}
+    _stamps.append(_timer.perf_counter_ns())
+    import runpy
+    from pathlib import Path
+    _root = Path({str(work_directory_path)!r})
+    runpy.run_path({str(Path(__file__).resolve())!r})["record_operation_lines"](_root, True)
+    _stamps.append(_timer.perf_counter_ns())
+    (_root/"boot.json").write_text(json.dumps([os.getpid(),sys.version,sirilpy.__file__,_stamps]))""",
+    )
+    instrumented_worker_source = worker_probe_prelude_text + worker_source_text
+    compile(instrumented_worker_source, str(isolated_worker_file_path), "exec")
+    isolated_worker_file_path.write_text(instrumented_worker_source, encoding="utf8")
+
+
+def attach_image_probe(plugin_directory_path: Path, work_directory_path: Path) -> None:
     """Attach image stage timings to the active probe.
 
     Args:
@@ -344,39 +444,7 @@ def attach_image_probe(plugin_directory_path, work_directory_path):
     import sqlalchemy
     from sqlalchemy.engine import Engine
 
-    # Instrument only the worker copy, never the installed SDK or the extension sources.
-    isolated_worker_file_path = (
-        plugin_directory_path
-        / "src/astrophoto_software/siril/adapter/image_worker.py"
-    )
-    assert isolated_worker_file_path.resolve().is_relative_to(
-        work_directory_path
-    ) and work_directory_path.name.startswith("image-")
-    worker_source_text = isolated_worker_file_path.read_text(encoding="utf8")
-    worker_probe_prelude_text = (
-        "import time as _timer\n_stamps = [_timer.perf_counter_ns()]\n"
-    )
-    worker_source_text = worker_source_text.replace(
-        "import sirilpy",
-        """_stamps.append(_timer.perf_counter_ns())
-import sirilpy
-_stamps.append(_timer.perf_counter_ns())""",
-    )
-    worker_source_text = worker_source_text.replace(
-        "    siril.connect()",
-        f"""    _stamps.append(_timer.perf_counter_ns())
-    siril.connect()
-    _stamps.append(_timer.perf_counter_ns())
-    import runpy
-    from pathlib import Path
-    _root = Path({str(work_directory_path)!r})
-    runpy.run_path({str(Path(__file__).resolve())!r})["record_operation_lines"](_root, True)
-    _stamps.append(_timer.perf_counter_ns())
-    (_root/"boot.json").write_text(json.dumps([os.getpid(),sys.version,sirilpy.__file__,_stamps]))""",
-    )
-    isolated_worker_file_path.write_text(
-        worker_probe_prelude_text + worker_source_text, encoding="utf8"
-    )
+    install_worker_probe(plugin_directory_path, work_directory_path)
     auxiliary_event_stream = (work_directory_path / "aux.jsonl").open(
         "w", encoding="utf8", buffering=1
     )
@@ -401,7 +469,7 @@ _stamps.append(_timer.perf_counter_ns())""",
             statement_execution_context: SQLAlchemy execution context object.
             is_many_execution: Whether the statement uses executemany semantics.
         """
-        statement_execution_context.probe_at = time.perf_counter_ns()
+        statement_execution_context.probe_start_ns = time.perf_counter_ns()
 
     def record_after_sql(
         sql_database_connection,
@@ -422,7 +490,7 @@ _stamps.append(_timer.perf_counter_ns())""",
             is_many_execution: Whether the statement uses executemany semantics.
         """
         statement_duration_ns = (
-            time.perf_counter_ns() - statement_execution_context.probe_at
+            time.perf_counter_ns() - statement_execution_context.probe_start_ns
         )
         auxiliary_event_stream.write(
             json.dumps(
