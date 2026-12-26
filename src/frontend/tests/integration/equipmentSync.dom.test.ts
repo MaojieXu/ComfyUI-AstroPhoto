@@ -83,7 +83,7 @@ it('requeries an open picker with the same filter and discards an obsolete resul
     }
     return Response.json(pageOf())
   })
-  tree.vm.$emit('newSetup', page.get('input').element)
+  tree.vm.$emit('createEquipmentSetup', page.get('input').element)
   await flushPromises()
   await page.get('#pick-camera').trigger('click')
   await flushPromises()
@@ -110,7 +110,7 @@ it.each(['inactive', 'missing', 'role', 'failed'])('retains unsaved member ident
     return Response.json(pageOf(camera))
   })
   const { page, tree, events } = await render(transport)
-  tree.vm.$emit('newSetup', page.get('input').element)
+  tree.vm.$emit('createEquipmentSetup', page.get('input').element)
   await flushPromises()
   await page.get('#setup-name').setValue('Pending')
   await page.get('#pick-camera').trigger('click')

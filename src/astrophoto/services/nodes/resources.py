@@ -17,6 +17,7 @@ from ...database.models.assets import ManagedFileRecord, MediaAssetRecord
 from ...database.repositories.assets.files import build_file_identity_statement, get_node_source_asset, load_node_file_members
 from ...nodes import NodeRegistrationRecord
 from ...schemas.media import HostPathsSource, MediaImportInput
+from ...storage.matrices import ZARR_IMAGE_SUFFIX
 from ...storage.media import MediaFileIdentity
 from ...storage.media.identity import MEDIA_COPY_CHUNK_BYTES
 from ...storage.media.reading import read_authorized_source_identity
@@ -36,7 +37,7 @@ from .results import (
 )
 
 _ASSET_LOCATOR_PREFIX = "asset:"
-_EXTRACT_FITS_SUFFIXES = frozenset({".fit", ".fits", ".fts"})
+_EXTRACT_IMAGE_SUFFIXES = frozenset({".fit", ".fits", ".fts", ZARR_IMAGE_SUFFIX})
 
 
 @dataclass(frozen=True)
@@ -82,7 +83,7 @@ def resolve_asset_node_source(
             if library_asset_record is None:
                 raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
             source_display_title = library_asset_record.media_asset_name
-            if media_runtime_service.is_image_demo_enabled:
+            if library_asset_record.asset_media_type == "image":
                 _resolve_matrix_member(media_runtime_service, database_read_session, library_asset_record)
                 return AssetNodeSourceRecord("AstroPhotoImageSource", source_display_title, source_input_locator)
             is_folder_source = library_asset_record.asset_media_type == "sequence"
@@ -90,17 +91,10 @@ def resolve_asset_node_source(
             matched_file_row = load_node_file_members(database_read_session, {target_asset_identifier}, {managed_file_identifier}).get(
                 managed_file_identifier
             )
-            # A selected file must belong to a sequence, which cannot be a native matrix source.
-            if (
-                matched_file_row is None
-                or matched_file_row[0].asset_media_type != "sequence"
-                or matched_file_row[1].is_file_excluded
-                or media_runtime_service.is_image_demo_enabled
-            ):
+            if matched_file_row is None or matched_file_row[0].asset_media_type != "sequence" or matched_file_row[1].is_file_excluded:
                 raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
             source_display_title = matched_file_row[1].managed_file_original_filename
-            is_folder_source = False
-            source_input_locator += f":{managed_file_identifier}"
+            return AssetNodeSourceRecord("AstroPhotoImageSource", source_display_title, f"{source_input_locator}:{managed_file_identifier}")
 
     return AssetNodeSourceRecord(
         "AstroPhotoFolderSource" if is_folder_source else "AstroPhotoFileSource",
@@ -233,7 +227,7 @@ def _resolve_matrix_member(
     database_read_session: Session,
     library_asset_record: MediaAssetRecord,
 ) -> tuple[int, AuthorizedSourceFile]:
-    """Resolve an image's sole, included NPY member in the owner's read snapshot.
+    """Resolve an image's sole, included Zarr member in the owner's read snapshot.
 
     Args:
         media_runtime_service: Library providing managed storage paths.
@@ -252,7 +246,7 @@ def _resolve_matrix_member(
     if matrix_member_row is None:
         raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
     managed_file_id, _, stored_file_name, registered_file_fingerprint, managed_file_format, is_file_excluded = matrix_member_row
-    if managed_file_format != "npy" or is_file_excluded:
+    if managed_file_format != "zarr" or is_file_excluded:
         raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
     return managed_file_id, _build_managed_source(
         media_runtime_service, library_asset_record, stored_file_name, registered_file_fingerprint
@@ -262,26 +256,51 @@ def _resolve_matrix_member(
 def resolve_matrix_source_record(
     media_runtime_service: MediaLibraryService, source_selector_value: str
 ) -> tuple[int, int, AuthorizedSourceFile]:
-    """Resolve a demo matrix locator into its version, file identifier, and source.
+    """Resolve an image or sequence frame locator into its version, file identifier, and source.
 
     Args:
         media_runtime_service: Managed media runtime supplying database and file operations.
-        source_selector_value: Library locator naming one npy matrix file.
+        source_selector_value: Library locator naming one Zarr image.
 
     Returns:
         Asset row version, managed file identifier, and authorized source file.
     """
     asset_prefix_text = f"{_ASSET_LOCATOR_PREFIX}{media_runtime_service.database_transaction_manager.library_instance_id}:"
-    asset_identifier_text = source_selector_value.removeprefix(asset_prefix_text)
+    asset_identifier_text, frame_separator_text, frame_identifier_text = source_selector_value.removeprefix(asset_prefix_text).partition(
+        ":"
+    )
     if (
-        not media_runtime_service.is_image_demo_enabled
-        or asset_identifier_text == source_selector_value
+        not source_selector_value.startswith(asset_prefix_text)
         or not asset_identifier_text.isascii()
         or not asset_identifier_text.isdecimal()
+        or (frame_separator_text and (not frame_identifier_text.isascii() or not frame_identifier_text.isdecimal()))
     ):
         raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
     with media_runtime_service.database_transaction_manager.open_read_session() as database_read_session:
-        library_asset_record = get_node_source_asset(database_read_session, int(asset_identifier_text))
+        asset_source_id = int(asset_identifier_text)
+        if frame_separator_text:
+            frame_source_id = int(frame_identifier_text)
+            matched_file_row = load_node_file_members(database_read_session, {asset_source_id}, {frame_source_id}).get(frame_source_id)
+            if matched_file_row is None:
+                raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
+            library_asset_record, frame_file_record = matched_file_row
+            if (
+                library_asset_record.asset_media_type != "sequence"
+                or frame_file_record.is_file_excluded
+                or frame_file_record.managed_file_format != "zarr"
+            ):
+                raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
+            return (
+                library_asset_record.asset_row_version,
+                frame_source_id,
+                _build_managed_source(
+                    media_runtime_service,
+                    library_asset_record,
+                    frame_file_record.managed_file_stored_filename,
+                    frame_file_record.managed_file_registered_fingerprint,
+                ),
+            )
+        library_asset_record = get_node_source_asset(database_read_session, asset_source_id)
         if library_asset_record is None:
             raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         managed_file_id, authorized_source_file = _resolve_matrix_member(media_runtime_service, database_read_session, library_asset_record)
@@ -572,9 +591,9 @@ def run_resource_operation(
         )
         if (
             selected_resource_action == "extract"
-            and Path(source_member_records[0].member_display_filename).suffix.lower() not in _EXTRACT_FITS_SUFFIXES
+            and Path(source_member_records[0].member_display_filename).suffix.lower() not in _EXTRACT_IMAGE_SUFFIXES
         ):
-            raise ValueError("Select a FITS image")
+            raise ValueError("Select an image")
     if not source_member_records:
         raise ValueError("The source contains no available files")
     declared_output_port = registered_node_entry.registered_output_ports[0]

@@ -4,8 +4,9 @@ import { subscribeRuntimeEvents } from './runtimeEvents'
 
 function handlers() {
   const { runtime_id, instance_id } = resourceChange()
+  const getStorageTarget = () => ({ scope: 'storage' as const, runtimeId: runtime_id, instanceId: instance_id })
   return {
-    currentStorage: () => ({ scope: 'storage' as const, runtimeId: runtime_id, instanceId: instance_id }),
+    currentStorage: getStorageTarget,
     changed: vi.fn(), checkIdentity: vi.fn(), disconnected: vi.fn(), reconnected: vi.fn(),
   }
 }
@@ -46,21 +47,18 @@ it('requests identity checks without forwarding foreign scopes', () => {
   stop()
 })
 
-it('removes the original callbacks exactly once', () => {
+it('stops delivering changes and reconnections after unmount', () => {
   const api = new RuntimeEventApi()
-  const add = vi.spyOn(api, 'addEventListener')
-  const remove = vi.spyOn(api, 'removeEventListener')
-  const custom = vi.spyOn(api, 'addCustomEventListener')
-  const release = vi.spyOn(api, 'removeCustomEventListener')
-  const stop = subscribeRuntimeEvents(api, handlers())
-  expect(custom).toHaveBeenCalledWith('astrophoto.resources.changed', expect.any(Function))
-  expect(add.mock.calls.map(([name]) => name)).toEqual([
-    'astrophoto.resources.changed', 'reconnecting', 'reconnected',
-  ])
+  const callbacks = handlers()
+  const stop = subscribeRuntimeEvents(api, callbacks)
   stop()
   stop()
-  expect(remove.mock.calls).toEqual([...add.mock.calls].reverse())
-  expect(release.mock.calls).toEqual(custom.mock.calls)
+  api.change()
+  api.dispatchEvent(new Event('reconnecting'))
+  api.dispatchEvent(new Event('reconnected'))
+  expect(callbacks.changed).not.toHaveBeenCalled()
+  expect(callbacks.disconnected).not.toHaveBeenCalled()
+  expect(callbacks.reconnected).not.toHaveBeenCalled()
 })
 
 it.each(['reconnecting', 'reconnected'])('rolls back a partial registration at %s', failed => {

@@ -9,12 +9,12 @@
 1. 明确用户入口、目标、验收场景和失败语义。沿源码核对真实调用方、现有公共能力和宿主接口，列出必须始终成立的业务条件。
 2. 按[跨端契约变更](architecture.md#跨端契约变更)核对消费者，按[模型选择](schemas.md#何时新增模型)判断需要改变的输入、输出和持久化结构。涉及写入时确定约束与事务范围。新增 ORM 映射时在 [models 入口](../../src/astrophoto/database/models/__init__.py) 显式导入。
 3. 获准后实现 Repository 的查询与写入，再由 [Service](services.md) 编排业务、事务、资源释放及提交后通知。按需接入 HTTP、MCP 或节点入口。
-4. 按独立风险同步测试。按[选择验证范围](../testing.md#选择验证范围)汇总受影响的入口和已有证据，遵守[操作授权](../../AGENTS.md#沟通与协作)。区分静态检查、自动化测试和真实宿主结果。
+4. 按[测试准入](../testing/design.md#测试准入)判断已有证据和缺口，按[验证范围](../testing.md#选择验证范围)及[操作授权](../../AGENTS.md#沟通与协作)选择检查。区分静态检查、自动化测试和真实宿主结果。
 5. 同步长期技术文档、接口契约及示例，阶段进度和验收证据留在当前 Feature。用户要求评审时使用 [code_review](../../.agents/skills/code_review/SKILL.md)，沿业务链核对后端、协议与测试。评审不自动授权修复。
 
 ### 按任务找到第一处改动
 
-每次给开发者或 Agent 一条具体任务。先报入口、应保持不变的行为和能证明错误的用例，再改动。表中路径相对 `src/astrophoto/`，软件目录相对 `src/astrophoto_software/`。
+每次给开发者或 Agent 一条具体任务。先说明入口、应保持的行为和核对方式。表中路径相对 `src/astrophoto/`，软件目录相对 `src/astrophoto_software/`。
 
 | 任务 | 首先查看 | 最小反例或验收 |
 | --- | --- | --- |
@@ -35,9 +35,9 @@
 
 ### 一次业务操作如何组批
 
-以 MCP 按名称创建组合为例，先沿工具声明、输入模型、组合服务和设备查询核对一次调用链。随后在同一批次完成角色互斥、名称批查、事务内成员校验及相关测试。HTTP 仍只接收成员 ID，因此补一条拒绝名称字段的契约用例即可验证这一差异。删除凭据和备份逻辑未变化时复用原有证据。
+以 MCP 按名称创建组合为例，沿工具声明、输入模型、组合服务和设备查询核对实际调用链，关注角色互斥、名称批查和事务内成员校验。HTTP 仍只接收成员 ID，先查现有契约是否已证明它拒绝名称字段。删除凭据和备份逻辑未变化时复用原有证据。
 
-连续修改同一模块时按[增量探查](../../AGENTS.md#代码质量)核对变化。先用临时 PostgreSQL、进程内 HTTP 或 FastMCP 客户端验证相应行为，再按[重启条件](../../AGENTS.md#开发环境与操作授权)集中加载本批变更。跨端契约未定时单列争议，继续完成不依赖该决定的已授权部分。
+连续修改同一模块时按[增量探查](../../AGENTS.md#代码质量)核对变化。涉及实际持久化或协议映射时，按需选临时 PostgreSQL、进程内 HTTP 或 FastMCP 客户端。按[重启条件](../../AGENTS.md#开发环境与操作授权)集中加载本批变更。跨端契约未定时单列争议，继续完成不依赖该决定的已授权部分。
 
 ## 后端职责划分
 
@@ -56,7 +56,7 @@
 ## 接入一个同时支持 HTTP 和 MCP 的写操作
 
 1. 从[实际装配](../../src/astrophoto/host/extension.py)核对 `services`、`routes`、`catalog` 三个入口。正式业务按需接入，测试 Probe 的建表 SQL、权限开关和测试路由只允许在隔离环境中使用。
-2. 共享业务输入和输出用 [schemas/common.py](../../src/astrophoto/schemas/common.py) 提供的基类。查询字符串由 QueryModel 转换。MCP 外层调用参数、HTTP 请求头、ORM 实体各归所属层。只有共享语义才复用同一模型。
+2. 共享业务输入和输出用 [schemas/schema_models.py](../../src/astrophoto/schemas/schema_models.py) 提供的基类。查询字符串由 ProtocolQueryModel 转换。MCP 外层调用参数、HTTP 请求头、ORM 实体各归所属层。只有共享语义才复用同一模型。
 3. HTTP 设备处理器用 [resolve_library_services(http_request_context)](../../src/astrophoto/api/dependencies.py) 取得已绑定的服务，不重复借库。MCP 操作在 `with app.storage.acquire_library_service_binding() as binding` 内访问 `binding.active_library_services`。不要在构造 PublicOperationCatalog 时持有存储。
 4. 服务用 `with database.open_write_transaction() as tx` 划定事务，Repository 使用 `tx.database_write_session`。按[差量更新](services.md#5-创建与差量更新)在可能提前返回的分支之前登记回读依据。真实变更调用 `tx.register_change_scope(scope)`，无变化不通知。
 5. 需要回读的写操作显式返回 `CommittedWriteReceipt(result, reference)`。声明的 HTTP 响应模型及 MCP Operation.output 都指向公开结果，不能暴露包装对象。普通读取直接返回结果。只有已确认提交后的投影失败才转换为 `serialize_response / receipt_invalid`，未知提交由事务层报告。两者都禁止自动重放。
@@ -64,10 +64,9 @@
 
 ## 验证重点
 
-- 新领域至少从干净的临时数据根走正式装配，确认路由可达、建表成功并实际读写和重开。不要在验证入口提前导入目标业务模型或补建表，以免掩盖漏注册。
-
-- 公共执行机制在 [Core 集成测试](../../tests/integration/core/test_concurrency.py) 验证。取消时仍需等待工作线程并归还租约。调用方分别验证 HTTP 请求编号、MCP 错误和宿主退出等独有行为。
-- 事务、回滚和提交后通知在数据库层验证。协议层分别检查[HTTP 契约](../../tests/contract/http/)与[MCP 契约](../../tests/contract/mcp/)，用提交后输出失败证明不会二次执行。
+- 新增持久化领域时，从干净的临时数据根走正式装配，确认建表、读写和重开。不要提前导入业务模型或补建表，以免掩盖漏注册。新增路由时核对实际可达性。
+- 公共执行机制在 [Core 集成测试](../../tests/integration/core/test_concurrency.py) 验证。取消时仍需等待工作线程并归还租约。仅在调用方存在独有风险时检查 HTTP 请求编号、MCP 错误或宿主退出。
+- 事务与协议映射按[独立边界](../testing/integration.md#选择独立边界)取证。例如提交后输出失败的风险是调用方重放，验证时应能观察实际写入结果。
 - 只有跨端行为需要真实共享状态时才联合验证。隔离 Probe 可验证框架，业务交付仍需接入正式开发宿主。用户界面验收由用户完成。
 
 ## 测试设计

@@ -21,7 +21,7 @@ from astrophoto.api.router import (
     register_http_routes,
 )
 from astrophoto.app import AstroPhotoApplication
-from astrophoto.core.config import RuntimeAppSettings
+from astrophoto.core.config import McpStartupConfiguration, RuntimeAppSettings
 from astrophoto.mcp.lifecycle import McpListenerController
 from astrophoto.mcp.registry import build_operation_catalog
 from astrophoto.runtime import ApplicationRuntimeContext
@@ -104,7 +104,7 @@ async def open_isolated_application(
 
         mcp_listener_instance = McpListenerController(
             is_trusted_local=True,
-            configured_listener_port=_find_available_loopback_port(),
+            mcp_startup_configuration=McpStartupConfiguration.load_startup_configuration(_find_available_loopback_port()),
             operation_catalog_factory=build_bound_catalog,
         )
     running_application_instance = AstroPhotoApplication(
@@ -118,15 +118,11 @@ async def open_isolated_application(
     async with run_test_application(running_application_instance):
         if mcp_listener_instance is not None:
             async with asyncio.timeout(15):
-                while (
-                    mcp_listener_instance.read_listener_summary().listener_lifecycle_status
-                    == "starting"
-                ):
+                while mcp_listener_instance.read_listener_summary().listener_lifecycle_status == "starting":
                     await asyncio.sleep(0.02)
-            assert (
-                mcp_listener_instance.read_listener_summary().listener_lifecycle_status
-                == "running"
-            ), mcp_listener_instance.read_listener_summary()
+            assert mcp_listener_instance.read_listener_summary().listener_lifecycle_status == "running", (
+                mcp_listener_instance.read_listener_summary()
+            )
         yield running_application_instance
 
 
@@ -184,9 +180,7 @@ def create_route_test_client(
         Aiohttp test client bound to the isolated route host.
     """
     application_runtime_context = application_runtime_context or _create_route_test_context()
-    isolated_aiohttp_application = web.Application(
-        client_max_size=maximum_request_body_bytes
-    )
+    isolated_aiohttp_application = web.Application(client_max_size=maximum_request_body_bytes)
     route_table_def = web.RouteTableDef()
     register_http_routes(
         route_table_def,
@@ -313,8 +307,4 @@ async def send_http_test_request(
         decoded_response_payload = await aiohttp_response_object.json()
         assert decoded_response_payload.pop("request_id") == aiohttp_response_object.headers["X-Request-ID"]
         assert not _has_private_response_key(decoded_response_payload), decoded_response_payload
-        return (
-            decoded_response_payload["error"]
-            if expected_http_status_code >= 400
-            else decoded_response_payload
-        )
+        return decoded_response_payload["error"] if expected_http_status_code >= 400 else decoded_response_payload

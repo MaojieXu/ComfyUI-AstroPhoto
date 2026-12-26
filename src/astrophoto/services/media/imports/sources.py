@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import mimetypes
 import re
+from collections.abc import Sequence
 from pathlib import Path
 
 from pydantic import MISSING
@@ -37,7 +38,6 @@ _SOURCE_CAPTURE_BINDINGS = tuple(
     for asset_attribute_name, capture_field_name in CAPTURE_FIELD_BINDINGS
 )
 _SOURCE_CONFIGURATION_FIELDS = ("frame_type", "role", "camera_id", "primary_optics_id", "equipment_setup_id", "filter_id")
-FITS_MEDIA_SUFFIX = ".fits"
 
 type _LibraryFileChecksByItemIndex = dict[int, tuple[str, dict[str, object]]]
 
@@ -90,7 +90,10 @@ def _resolve_import_sources(
 
 
 def _allocate_asset_names(
-    media_import_request: MediaImportInput, import_source_snapshots: list[_ImportSourceSnapshot], *, append_asset_name: str | None = None
+    media_import_request: MediaImportInput,
+    import_source_snapshots: Sequence[_ImportSourceSnapshot | _ImportEntrySnapshot],
+    *,
+    append_asset_name: str | None = None,
 ) -> list[str]:
     """Choose target asset names from request overrides and source filenames.
 

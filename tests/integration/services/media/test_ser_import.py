@@ -37,12 +37,15 @@ def create_video_clip(media_file_path: Path) -> Path:
     return media_file_path
 
 
-def test_import_separate_videos_and_export(media_runtime_factory, tmp_path):
+@pytest.mark.parametrize("should_defer_probe", [False, True])
+def test_import_separate_videos_and_export(media_runtime_factory, tmp_path, should_defer_probe):
+    """Ensure a picker selection and a pre-inspected video both publish portable SER files."""
     media_runtime_service, media_operation_runner = media_runtime_factory()
     source_file_paths = [create_video_clip(tmp_path / f"movie{source_video_index}.avi") for source_video_index in range(2)]
     import_preview_plan = build_import_preview(
         media_runtime_service,
         MediaImportInput(media_type="video", source=HostPathsSource(kind="host_paths", paths=list(map(str, source_file_paths)))),
+        should_defer_probe=should_defer_probe,
     )
     assert [plan_item_record.stored_file_name for plan_item_record in import_preview_plan.import_plan_item_records] == [
         "movie0.ser",

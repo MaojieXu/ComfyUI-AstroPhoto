@@ -14,6 +14,10 @@ from ...core.filesystem.paths import validate_storage_filename
 from .paths import validate_media_directory
 
 MEDIA_COPY_CHUNK_BYTES = 1024 * 1024
+ZARR_METADATA_FILENAME = "zarr.json"
+ZARR_CHUNK_FILENAME = "c.0.0.0"
+ZARR_IMAGE_FILENAMES = (ZARR_METADATA_FILENAME, ZARR_CHUNK_FILENAME)
+_FILE_IDENTITY_FIELDS = {"size_bytes", "modified_ns", "device", "inode"}
 _STAGED_FILE_MISMATCH = "Staged file identity changed"
 
 
@@ -25,6 +29,7 @@ class MediaFileIdentity:
     media_modified_ns: int
     storage_device_id: int
     storage_file_number: int
+    image_part_identities: tuple[MediaFileIdentity, MediaFileIdentity] | None = None
 
     @classmethod
     def decode_file_identity(cls, stored_identity_fields: Mapping[str, int]) -> MediaFileIdentity:
@@ -33,7 +38,24 @@ class MediaFileIdentity:
         Args:
             stored_identity_fields: Recorded size, timestamp and filesystem coordinates.
         """
-        if stored_identity_fields.keys() != {"size_bytes", "modified_ns", "device", "inode"}:
+        if "chunk_inode" in stored_identity_fields:
+            image_part_identities = tuple(
+                cls.decode_file_identity(
+                    {
+                        identity_field_name: stored_identity_fields[f"{image_part_name}_{identity_field_name}"]
+                        for identity_field_name in _FILE_IDENTITY_FIELDS
+                    }
+                )
+                for image_part_name in ("metadata", "chunk")
+            )
+            stored_image_identity = build_image_identity(
+                MediaDirectoryIdentity(stored_identity_fields["device"], stored_identity_fields["inode"]),
+                *image_part_identities,
+            )
+            if stored_image_identity.encode_file_identity() != stored_identity_fields:
+                raise TypeError("Invalid image identity fields")
+            return stored_image_identity
+        if stored_identity_fields.keys() != _FILE_IDENTITY_FIELDS:
             raise TypeError("Invalid media identity fields")
         return cls(
             stored_identity_fields["size_bytes"],
@@ -44,12 +66,21 @@ class MediaFileIdentity:
 
     def encode_file_identity(self) -> dict[str, int]:
         """Preserve the identity keys shared by database records and operation receipts."""
-        return {
+        stored_identity_fields = {
             "size_bytes": self.media_size_bytes,
             "modified_ns": self.media_modified_ns,
             "device": self.storage_device_id,
             "inode": self.storage_file_number,
         }
+        if self.image_part_identities:
+            for image_part_name, image_part_identity in zip(("metadata", "chunk"), self.image_part_identities, strict=True):
+                stored_identity_fields.update(
+                    {
+                        f"{image_part_name}_{identity_field_name}": identity_field_value
+                        for identity_field_name, identity_field_value in image_part_identity.encode_file_identity().items()
+                    }
+                )
+        return stored_identity_fields
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,7 +133,7 @@ def assert_directory_identity(media_directory_path: Path, expected_directory_ide
 def list_directory_entries(
     media_directory_path: Path, *, expected_directory_identity: MediaDirectoryIdentity | None = None
 ) -> list[tuple[str, MediaFileIdentity]]:
-    """Inventory ordinary single-link files in deterministic name order.
+    """Inventory verified media entries in deterministic name order.
 
     Args:
         media_directory_path: Directory to inspect or clean.
@@ -153,13 +184,43 @@ def verify_same_file(initial_file_stat: os.stat_result, current_file_stat: os.st
         raise ValueError("File was replaced during operation")
 
 
+def build_image_identity(
+    image_directory_identity: MediaDirectoryIdentity,
+    metadata_file_identity: MediaFileIdentity,
+    chunk_file_identity: MediaFileIdentity,
+) -> MediaFileIdentity:
+    """Track one movable Zarr directory and both owned members.
+
+    Args:
+        image_directory_identity: Directory coordinates stable across publication.
+        metadata_file_identity: Verified array descriptor identity.
+        chunk_file_identity: Verified compressed pixel identity.
+    """
+    return MediaFileIdentity(
+        metadata_file_identity.media_size_bytes + chunk_file_identity.media_size_bytes,
+        max(metadata_file_identity.media_modified_ns, chunk_file_identity.media_modified_ns),
+        image_directory_identity.storage_device_id,
+        image_directory_identity.storage_file_number,
+        (metadata_file_identity, chunk_file_identity),
+    )
+
+
 def read_media_file_identity(media_file_path: Path, *, is_single_link_required: bool) -> MediaFileIdentity:
-    """Read the identity of a regular file without opening its payload.
+    """Inspect an ordinary file or one flat managed array without reading pixels.
 
     Args:
         media_file_path: Path to inspect without following links.
         is_single_link_required: Whether the file must have exactly one link.
     """
+    if is_single_link_required and media_file_path.suffix in {".zarr", ".part"} and media_file_path.is_dir():
+        image_directory_identity = read_media_directory_identity(media_file_path)
+        if {image_part_path.name for image_part_path in media_file_path.iterdir()} != set(ZARR_IMAGE_FILENAMES):
+            raise ValueError("Unexpected image directory contents")
+        return build_image_identity(
+            image_directory_identity,
+            build_file_identity(read_regular_file_stat(media_file_path / ZARR_METADATA_FILENAME, is_single_link_required=True)),
+            build_file_identity(read_regular_file_stat(media_file_path / ZARR_CHUNK_FILENAME, is_single_link_required=True)),
+        )
     return build_file_identity(read_regular_file_stat(media_file_path, is_single_link_required=is_single_link_required))
 
 
@@ -200,7 +261,7 @@ def assert_file_destination_available(destination_file_path: Path) -> None:
         FileExistsError: An ordinary file already occupies the destination.
     """
     if destination_file_path.exists():
-        read_regular_file_stat(destination_file_path, is_single_link_required=True)
+        read_media_file_identity(destination_file_path, is_single_link_required=True)
         raise FileExistsError(destination_file_path.name)
 
 
@@ -271,7 +332,17 @@ def delete_owned_file(media_file_path: Path, expected_file_identity: MediaFileId
         if is_absence_allowed:
             return
         raise
-    media_file_path.unlink()
+    if expected_file_identity.image_part_identities:
+        image_directory_identity = MediaDirectoryIdentity(
+            expected_file_identity.storage_device_id, expected_file_identity.storage_file_number
+        )
+        for image_part_name, image_part_identity in zip(ZARR_IMAGE_FILENAMES, expected_file_identity.image_part_identities, strict=True):
+            assert_directory_identity(media_file_path, image_directory_identity)
+            delete_owned_file(media_file_path / image_part_name, image_part_identity)
+        assert_directory_identity(media_file_path, image_directory_identity)
+        media_file_path.rmdir()
+    else:
+        media_file_path.unlink()
 
 
 def remove_partial_file(media_file_path: Path, opened_file_stat: os.stat_result) -> None:

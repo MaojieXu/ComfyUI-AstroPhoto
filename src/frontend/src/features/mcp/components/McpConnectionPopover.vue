@@ -50,14 +50,14 @@ watch(open, (visible, _, cleanup) => {
   if (!visible) return
   now.value = Date.now()
   const timer = setInterval(() => { now.value = Date.now() }, 60000)
-  const activity = (event: CustomEvent) => {
+  const onListenerActivity = (event: CustomEvent) => {
     if (event.detail?.runtime_id === runtime.state.value.snapshot?.runtime_id)
       view.activityChanged()
   }
-  props.events?.addCustomEventListener('astrophoto.mcp.activity', activity)
+  props.events?.addCustomEventListener('astrophoto.mcp.activity', onListenerActivity)
   cleanup(() => {
     clearInterval(timer)
-    props.events?.removeCustomEventListener('astrophoto.mcp.activity', activity)
+    props.events?.removeCustomEventListener('astrophoto.mcp.activity', onListenerActivity)
   })
 })
 
@@ -94,7 +94,7 @@ const problem = computed(() => {
   }
 })
 const canRetry = computed(() => details.value?.status === 'failed'
-  && !['INVALID_CONFIG', 'UNTRUSTED_DEPLOYMENT', 'GUIDE_INVALID'].includes(details.value.error.code))
+  && !['INVALID_CONFIG', 'UNTRUSTED_DEPLOYMENT'].includes(details.value.error.code))
 
 const copying = ref(false)
 const notice = ref<'copied' | 'mcpPromptCopied' | 'copyFailure' | 'mcpPromptCopyFailure'>()
@@ -191,10 +191,10 @@ async function copy(kind: 'address' | 'prompt') {
             />
           </div>
           <ul v-if="recent.length">
-            <li v-for="(client, index) in recent" :key="index" class="line">
-              <bdi>{{ client.name || t('mcpUnknownClient') }}</bdi>
-              <time :datetime="client.last_seen" :class="{ online: client.active }">
-                {{ client.active ? t('mcpCalling') : elapsed(client.last_seen) }}
+            <li v-for="(mcpClient, index) in recent" :key="index" class="line">
+              <bdi>{{ mcpClient.name || t('mcpUnknownClient') }}</bdi>
+              <time :datetime="mcpClient.last_seen" :class="{ online: mcpClient.active }">
+                {{ mcpClient.active ? t('mcpCalling') : elapsed(mcpClient.last_seen) }}
               </time>
             </li>
           </ul>

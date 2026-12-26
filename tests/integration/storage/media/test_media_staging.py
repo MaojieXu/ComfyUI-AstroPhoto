@@ -1,29 +1,30 @@
 """Exercise media staging in an isolated library."""
 
-import io
 import os
-from functools import partial
 from typing import BinaryIO
 
+import numpy
 import pytest
 
 from astrophoto.storage.media import deletions, publication, staging
 
 
 def test_remove_staged_file_requires_original_file_identity(managed_media_paths, tmp_path):
-    source_file_path = tmp_path / "input.fit"
-    source_file_path.write_bytes(b"candidate")
+    source_file_path = tmp_path / "replacement.ser"
     operation_stage_key = managed_media_paths.allocate_operation_stage_key(22, 0)
-    staged_media_file = staging.stage_source_copy(
-        managed_media_paths, source_file_path, operation_stage_key=operation_stage_key, stage_budget_bytes=100
+    staged_media_file = staging.write_staged_file(
+        managed_media_paths,
+        operation_stage_key,
+        lambda stage_output_stream: stage_output_stream.write(b"candidate"),
+        stage_budget_bytes=100,
     )
     staging.remove_staged_file(managed_media_paths, staged_media_file)
     assert not (managed_media_paths.library_storage_root / operation_stage_key).exists()
 
-    second_staged_file = staging.stage_source_copy(
+    second_staged_file = staging.write_staged_file(
         managed_media_paths,
-        source_file_path,
-        operation_stage_key=managed_media_paths.allocate_operation_stage_key(22, 1),
+        managed_media_paths.allocate_operation_stage_key(22, 1),
+        lambda stage_output_stream: stage_output_stream.write(b"candidate"),
         stage_budget_bytes=100,
     )
     staged_file_path = managed_media_paths.library_storage_root / second_staged_file.storage_relative_key
@@ -32,37 +33,6 @@ def test_remove_staged_file_requires_original_file_identity(managed_media_paths,
     with pytest.raises(ValueError, match="identity changed"):
         staging.remove_staged_file(managed_media_paths, second_staged_file)
     assert staged_file_path.read_bytes() == b"different"
-
-
-def test_stage_copy_enforces_budget_and_cleans_its_partial_file(managed_media_paths, tmp_path):
-    source_file_path = tmp_path / "large.fit"
-    source_file_path.write_bytes(b"more-than-budget")
-    operation_stage_key = managed_media_paths.allocate_operation_stage_key(3, 0)
-    with pytest.raises(ValueError, match="byte budget"):
-        staging.stage_source_copy(managed_media_paths, source_file_path, operation_stage_key=operation_stage_key, stage_budget_bytes=3)
-    assert not (managed_media_paths.library_storage_root / operation_stage_key).exists()
-
-
-@pytest.mark.parametrize("stage_budget_bytes", [3, 4])
-def test_stage_copy_closes_consumed_stream_even_at_budget_failure(managed_media_paths, stage_budget_bytes):
-    source_input_stream = io.BytesIO(b"abcd")
-    operation_stage_key = managed_media_paths.allocate_operation_stage_key(5, 0)
-    staged_file_path = managed_media_paths.resolve_operation_stage_path(operation_stage_key)
-    stage_stream_copy = partial(
-        staging.stage_source_copy,
-        managed_media_paths,
-        source_input_stream,
-        operation_stage_key=operation_stage_key,
-        stage_budget_bytes=stage_budget_bytes,
-    )
-    if stage_budget_bytes < 4:
-        with pytest.raises(ValueError, match="byte budget"):
-            stage_stream_copy()
-        assert not staged_file_path.exists()
-    else:
-        stage_stream_copy()
-        assert staged_file_path.read_bytes() == b"abcd"
-    assert source_input_stream.closed
 
 
 def test_stage_writer_charges_multibyte_samples_by_bytes_and_bounds_relative_seeks(managed_media_paths):
@@ -91,13 +61,10 @@ def test_stage_writer_charges_multibyte_samples_by_bytes_and_bounds_relative_see
     assert managed_media_paths.resolve_operation_stage_path(operation_stage_key).read_bytes() == b"abef"
 
 
-def test_interrupted_import_stages_can_be_discarded_by_verified_identity(managed_media_paths, tmp_path):
-    source_file_path = tmp_path / "frame.fit"
-    source_file_path.write_bytes(b"frame-data")
+def test_interrupted_import_stages_can_be_discarded_by_verified_identity(managed_media_paths):
+    source_pixel_array = numpy.ones((2, 2), dtype=numpy.uint16)
     operation_file_key = managed_media_paths.allocate_operation_stage_key(61, 0)
-    staged_media_file = staging.stage_source_copy(
-        managed_media_paths, source_file_path, operation_stage_key=operation_file_key, stage_budget_bytes=100
-    )
+    staged_media_file = staging.write_image_array(managed_media_paths, operation_file_key, source_pixel_array)
     staging.remove_staged_file(managed_media_paths, staged_media_file)
     assert not deletions.has_staged_file(managed_media_paths, operation_file_key)
 
@@ -106,11 +73,10 @@ def test_interrupted_import_stages_can_be_discarded_by_verified_identity(managed
         managed_media_paths, 62, 0, "sequence", "Ha", requested_stage_key=asset_stage_key
     )
     asset_stage_dir = managed_media_paths.library_storage_root / asset_stage_key
-    asset_file_stage = staging.stage_source_copy(
+    asset_file_stage = staging.write_image_array(
         managed_media_paths,
-        source_file_path,
-        operation_stage_key=f"{asset_stage_key}/frame.fits",
-        stage_budget_bytes=100,
+        f"{asset_stage_key}/frame.zarr",
+        source_pixel_array,
         stage_directory_identity=asset_directory_stage.stage_directory_identity,
     )
     media_file_identity = asset_file_stage.staged_file_identity
@@ -118,7 +84,7 @@ def test_interrupted_import_stages_can_be_discarded_by_verified_identity(managed
         publication.remove_interrupted_asset_stage(
             managed_media_paths,
             asset_stage_key,
-            {"frame.fits": media_file_identity},
+            {"frame.zarr": media_file_identity},
             expected_directory_identity=asset_directory_stage.stage_directory_identity,
         )
         == media_file_identity.media_size_bytes
@@ -133,11 +99,11 @@ def test_converter_stage_writer_enforces_output_budget(managed_media_paths):
     staged_media_file = staging.write_staged_file(
         managed_media_paths,
         storage_relative_key,
-        lambda stage_output_stream: stage_output_stream.write(b"fits-output"),
+        lambda stage_output_stream: stage_output_stream.write(b"video-output"),
         stage_budget_bytes=20,
     )
-    assert staged_media_file.staged_file_identity.media_size_bytes == len(b"fits-output")
-    assert (managed_media_paths.library_storage_root / storage_relative_key).read_bytes() == b"fits-output"
+    assert staged_media_file.staged_file_identity.media_size_bytes == len(b"video-output")
+    assert (managed_media_paths.library_storage_root / storage_relative_key).read_bytes() == b"video-output"
 
     overflow_stage_key = managed_media_paths.allocate_operation_stage_key(14, 1)
 

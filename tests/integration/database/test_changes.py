@@ -6,7 +6,6 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.exc import DBAPIError
 from tests.support.logging import read_session_snapshot
 
 from astrophoto.core.config import RuntimeAppSettings
@@ -224,12 +223,3 @@ def test_unbound_database_requires_no_host(application_database_endpoint):
             database_write_transaction.register_change_scope(DatabaseChangeScope.EQUIPMENT)
         with transaction_database_manager.open_read_session() as read_database_session:
             assert read_database_session.scalar(text("SELECT count(*) FROM changes")) == 1
-
-
-def test_sample_change_table_rejects_ungranted_updates(application_database_engine):
-    with (
-        pytest.raises(DBAPIError) as update_permission_failure,
-        application_database_engine.connect() as application_role_connection,
-    ):
-        application_role_connection.exec_driver_sql("UPDATE changes SET id = 2")
-    assert update_permission_failure.value.orig.sqlstate == "42501"

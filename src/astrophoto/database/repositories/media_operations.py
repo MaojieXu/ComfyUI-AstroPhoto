@@ -8,12 +8,15 @@ from sqlalchemy import and_, func, or_, select, tuple_
 from sqlalchemy.orm import Session, load_only
 
 from ...core.constants import DEFAULT_PAGE_ITEM_COUNT
+from ...domain.assets import AssetMediaType
+from ...domain.equipment import normalize_search_name_key
 from ...domain.operations import (
     MediaOperationKind,
     OperationCallerScope,
     OperationPhaseKind,
     OperationStatusKind,
 )
+from ..models.assets import MediaAssetRecord
 from ..models.media_operations import MediaOperationItemRecord, MediaOperationRecord
 from .pagination import RepositoryPageResult
 
@@ -100,6 +103,40 @@ class MediaOperationItemPage:
 
     page_item_records: list[MediaOperationItemRecord]
     next_page_cursor: int | None
+
+
+def find_reserved_asset_names(
+    database_read_session: Session, selected_media_type: AssetMediaType, candidate_name_keys: set[str]
+) -> set[str]:
+    """Read registered conflicts and names reserved by active imports in one snapshot.
+
+    Args:
+        database_read_session: Caller-owned admission or registration session.
+        selected_media_type: Namespace for the new assets.
+        candidate_name_keys: Normalized proposed names, one per asset.
+    """
+    registered_name_query = select(MediaAssetRecord.asset_name_key).where(
+        MediaAssetRecord.asset_media_type == selected_media_type,
+        MediaAssetRecord.asset_name_key.in_(candidate_name_keys),
+    )
+    # A queued import owns its names before the first directory or asset row exists.
+    queued_import_intent = MediaOperationItemRecord.media_operation_item_intent
+    reserved_name_query = (
+        select(queued_import_intent["asset_name"].astext)
+        .join(MediaOperationRecord, MediaOperationRecord.media_operation_id == MediaOperationItemRecord.media_operation_id)
+        .where(
+            MediaOperationRecord.media_operation_kind == "import",
+            MediaOperationRecord.media_operation_status.in_(_ACTIVE_OPERATION_STATUSES),
+            queued_import_intent["media_type"].astext == selected_media_type,
+            queued_import_intent["asset_name"].astext.is_not(None),
+        )
+    )
+    if selected_media_type == "sequence":
+        reserved_name_query = reserved_name_query.where(MediaOperationItemRecord.operation_item_index == 0)
+    return {
+        normalize_search_name_key(occupied_asset_name)
+        for occupied_asset_name in database_read_session.scalars(registered_name_query.union_all(reserved_name_query))
+    }
 
 
 def create_media_operation(
@@ -248,7 +285,7 @@ def list_recovery_operations(
             MediaOperationRecord.media_operation_id > after_operation_id,
             or_(
                 MediaOperationRecord.media_operation_status.in_(_ACTIVE_OPERATION_STATUSES),
-                MediaOperationRecord.is_cleanup_pending.is_(True),
+                and_(MediaOperationRecord.is_cleanup_pending.is_(True), MediaOperationRecord.media_operation_kind != "export"),
                 and_(
                     MediaOperationRecord.media_operation_status == "unconfirmed",
                     MediaOperationRecord.media_operation_kind.in_(("import", "delete", "delete_frame", "repair")),
@@ -473,6 +510,29 @@ def update_media_operation(
             changed_field_value,
         )
     return updated_operation_record
+
+
+def load_operation_checkpoint(
+    database_write_session: Session, media_operation_id: int, operation_item_indices: Collection[int]
+) -> list[MediaOperationItemRecord]:
+    """Keep selected rows resident for all item updates in the current write transaction.
+
+    Args:
+        database_write_session: Transaction that will update these rows.
+        media_operation_id: Parent import identifier.
+        operation_item_indices: Exact work items owned by this batch.
+    """
+    checkpoint_item_records = list(
+        database_write_session.scalars(
+            select(MediaOperationItemRecord).where(
+                MediaOperationItemRecord.media_operation_id == media_operation_id,
+                MediaOperationItemRecord.operation_item_index.in_(operation_item_indices),
+            )
+        )
+    )
+    if len(checkpoint_item_records) != len(operation_item_indices):
+        raise ValueError("Import checkpoint does not match persisted work items")
+    return checkpoint_item_records
 
 
 def update_media_operation_item(

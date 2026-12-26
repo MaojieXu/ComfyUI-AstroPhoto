@@ -46,7 +46,7 @@ def build_preview_target_node(bound_application_instance=None) -> type[io.ComfyN
                 Node output carrying the resolved preview generation.
             """
             input_image_value = native_node_input_values["image"]
-            if bound_application_instance:
+            if bound_application_instance and not isinstance(input_image_value, (PublishedNodeReference, tuple)):
                 upstream_execution_node_identifier, input_slot_index = cls.hidden.prompt[cls.hidden.unique_id]["inputs"]["image"]
                 upstream_cache_node_identifier = convert_execution_to_cache_node_identifier(str(upstream_execution_node_identifier))
                 preview_result_reference = bound_application_instance.canvas_result_cache.node_result_store.create_native_image_reference(

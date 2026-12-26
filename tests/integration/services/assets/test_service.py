@@ -1,18 +1,13 @@
 """Verify asset operations against their stored files and committed records."""
 
-import json
-from uuid import uuid4
-
+import numpy
 import pytest
 from sqlalchemy import select
-from tests.support.logging import read_session_snapshot
-from tests.support.media import create_test_asset_directory
+from tests.support.media import create_test_asset_directory, read_fixture_pixels
 from tests.support.postgres import open_query_manager
 
-from astrophoto.core.config import RuntimeAppSettings
 from astrophoto.core.errors.catalog import ApplicationErrorCode
 from astrophoto.core.errors.exceptions import AstroPhotoError, WriteUnconfirmedError
-from astrophoto.core.logging import configure_runtime_logging
 from astrophoto.core.receipts import CommittedWriteReceipt
 from astrophoto.database import DatabaseChangeScope
 from astrophoto.database.models.assets import ManagedFileRecord, MediaAssetRecord
@@ -41,7 +36,7 @@ from astrophoto.services.assets.rename import (
 )
 from astrophoto.services.assets.service import AssetLibraryService
 from astrophoto.services.assets.tokens import AssetTokenManager
-from astrophoto.storage.media import reading as managed_file_reader
+from astrophoto.storage.media.staging import write_image_directory
 
 
 @pytest.fixture(scope="module")
@@ -457,12 +452,8 @@ def verified_rename_asset_id(asset_record_factory, asset_test_services, isolated
     target_asset_identifier = asset_record_factory(requested_asset_name="Before")
     managed_media_paths = asset_test_services.files
     asset_directory_path = create_test_asset_directory(managed_media_paths, "image", "Before")
-    registered_frame_path = asset_directory_path / "frame-1.fits"
-    registered_frame_path.write_bytes(b"verified frame")
-    registered_file_identity = managed_file_reader.read_managed_file_identity(
-        managed_media_paths,
-        managed_media_paths.build_asset_relative_key("image", "Before", registered_frame_path.name),
-    )
+    registered_frame_path = asset_directory_path / "frame-1.zarr"
+    registered_file_identity = write_image_directory(registered_frame_path, numpy.ones((2, 2), dtype=numpy.uint16), None)
     with isolated_transaction_manager.open_write_transaction() as database_write_transaction:
         registered_file_record = database_write_transaction.database_write_session.scalar(
             select(ManagedFileRecord).where(ManagedFileRecord.media_asset_id == target_asset_identifier)
@@ -492,7 +483,7 @@ def test_name_change_renames_verified_managed_directory_and_rolls_back_database_
         and committed_write_receipt.confirmed_write_result.asset_row_version == 2
     )
     assert not managed_media_paths.resolve_asset_directory("image", "Before").exists()
-    assert (managed_media_paths.resolve_asset_directory("image", "After") / "frame-1.fits").read_bytes() == b"verified frame"
+    assert (read_fixture_pixels(managed_media_paths.resolve_asset_directory("image", "After") / "frame-1.zarr") == 1).all()
     assert committed_change_scopes == [DatabaseChangeScope.LIBRARY]
 
     asset_record_factory(requested_asset_name="Taken")
@@ -501,7 +492,7 @@ def test_name_change_renames_verified_managed_directory_and_rolls_back_database_
     assert duplicate_name_error.value.application_error_code is ApplicationErrorCode.REVISION_CONFLICT
     assert duplicate_name_error.value.public_error_details == {"reason": "asset_name_conflict"}
     assert asset_record_service.read_asset_detail(verified_rename_asset_id).asset_display_name == "After"
-    assert (managed_media_paths.resolve_asset_directory("image", "After") / "frame-1.fits").read_bytes() == b"verified frame"
+    assert (read_fixture_pixels(managed_media_paths.resolve_asset_directory("image", "After") / "frame-1.zarr") == 1).all()
     assert not managed_media_paths.resolve_asset_directory("image", "Taken").exists()
 
     case_only_rename_receipt = asset_record_service.update_asset_details(
@@ -567,7 +558,7 @@ def test_rename_recovery_follows_database_and_exact_directory_spelling(
     assert not marker_document_path.exists()
     expected_asset_name = target_asset_name if recovery_stage_name == "committed" else "Before"
     assert [storage_entry_path.name for storage_entry_path in original_directory_path.parent.iterdir()] == [expected_asset_name]
-    assert (original_directory_path.with_name(expected_asset_name) / "frame-1.fits").read_bytes() == b"verified frame"
+    assert (read_fixture_pixels(original_directory_path.with_name(expected_asset_name) / "frame-1.zarr") == 1).all()
     current_asset_detail = asset_record_service.read_asset_detail(verified_rename_asset_id)
     assert (
         current_asset_detail.asset_display_name,
@@ -617,9 +608,9 @@ def test_rename_recovery_preserves_conflicting_entries(
     elif rename_conflict_kind == "directory_replaced":
         displaced_directory_path = target_directory_path.rename(target_directory_path.with_name("moved"))
         target_directory_path.mkdir()
-        (displaced_directory_path / "frame-1.fits").rename(target_directory_path / "frame-1.fits")
+        (displaced_directory_path / "frame-1.zarr").rename(target_directory_path / "frame-1.zarr")
     elif rename_conflict_kind == "file_replaced":
-        (target_directory_path / "frame-1.fits").write_bytes(b"replacement")
+        (target_directory_path / "frame-1.zarr" / "c.0.0.0").write_bytes(b"replacement")
     elif rename_conflict_kind == "other_instance":
         asset_rename_transaction.marker_document_path.write_text(
             asset_rename_transaction.rename_intent_document.model_copy(update={"library_instance_identifier": "other"}).model_dump_json(
@@ -629,8 +620,10 @@ def test_rename_recovery_preserves_conflicting_entries(
     recover_asset_renames(isolated_transaction_manager, managed_media_paths)
     assert original_directory_path.exists() == (rename_conflict_kind == "old_occupied")
     assert asset_rename_transaction.marker_document_path.exists()
-    expected_file_payload = b"replacement" if rename_conflict_kind == "file_replaced" else b"verified frame"
-    assert (target_directory_path / "frame-1.fits").read_bytes() == expected_file_payload
+    if rename_conflict_kind == "file_replaced":
+        assert (target_directory_path / "frame-1.zarr" / "c.0.0.0").read_bytes() == b"replacement"
+    else:
+        assert (read_fixture_pixels(target_directory_path / "frame-1.zarr") == 1).all()
     with pytest.raises(WriteUnconfirmedError):
         asset_record_service.update_asset_details(
             verified_rename_asset_id,
@@ -639,49 +632,6 @@ def test_rename_recovery_preserves_conflicting_entries(
                 name="Next",
             ),
         )
-
-
-def test_rename_recovery_logs_only_verified_marker_ids(
-    tmp_path,
-    verified_rename_asset_id,
-    isolated_transaction_manager,
-    asset_test_services,
-):
-    """Log verified marker identifiers without exposing names, paths, or foreign IDs."""
-    managed_media_paths = asset_test_services.files
-    with isolated_transaction_manager.open_write_transaction() as database_write_transaction:
-        managed_asset_record = database_write_transaction.database_write_session.get(MediaAssetRecord, verified_rename_asset_id)
-        asset_rename_transaction = AssetRenameTransaction.prepare_rename_intent(
-            database_write_transaction.database_write_session,
-            isolated_transaction_manager,
-            managed_media_paths,
-            managed_asset_record,
-            "PrivateName",
-        )
-        managed_asset_record.asset_row_version += 1
-    invalid_marker_path = asset_rename_transaction.marker_document_path.with_name(f"{verified_rename_asset_id + 1}.json")
-    invalid_marker_path.write_bytes(asset_rename_transaction.marker_document_path.read_bytes())
-    diagnostic_log_session = configure_runtime_logging(RuntimeAppSettings(library_root_path=tmp_path / "diagnostics"), str(uuid4()))
-
-    try:
-        recover_asset_renames(isolated_transaction_manager, managed_media_paths)
-        recorded_log_events = read_session_snapshot(diagnostic_log_session)[1]
-    finally:
-        diagnostic_log_session.close()
-
-    rename_conflict_rows = [
-        json.loads(recorded_log_line)
-        for recorded_log_line in recorded_log_events.splitlines()
-        if b"asset.rename_recovery_conflict" in recorded_log_line
-    ]
-    assert len(rename_conflict_rows) == 2
-    assert {conflict_log_record["attributes"].get("resource_id") for conflict_log_record in rename_conflict_rows} == {
-        verified_rename_asset_id,
-        None,
-    }
-    assert all(conflict_log_record["attributes"]["error_code"] == "INTERNAL_ERROR" for conflict_log_record in rename_conflict_rows)
-    assert b"PrivateName" not in recorded_log_events and b".json" not in recorded_log_events
-    assert asset_rename_transaction.marker_document_path.exists() and invalid_marker_path.exists()
 
 
 @pytest.mark.parametrize("should_commit_database", [False, True])

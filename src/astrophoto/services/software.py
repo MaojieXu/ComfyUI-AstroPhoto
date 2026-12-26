@@ -84,6 +84,10 @@ class SoftwareRegistryService:
             registered_node_entries: Nodes accepted by the host registration pass.
         """
         runtime_settings_manager = self.environment_settings_service.runtime_settings_manager if self.environment_settings_service else None
+        registrations_by_software: defaultdict[str, list[NodeRegistrationRecord]] = defaultdict(list)
+        for node_registration_entry in registered_node_entries:
+            registered_software_id = node_registration_entry.software_bundle_definition.registered_software_identifier
+            registrations_by_software[registered_software_id].append(node_registration_entry)
         for software_feature_bundle in installed_software_bundles:
             software_bundle_id = software_feature_bundle.registered_software_identifier
             external_program_spec = software_feature_bundle.external_program_definition
@@ -99,9 +103,7 @@ class SoftwareRegistryService:
             )
             registered_node_ids: list[str] = []
             registered_titles_by_category: defaultdict[LocalizedTextValue, list[LocalizedTextValue]] = defaultdict(list)
-            for node_registration_entry in registered_node_entries:
-                if node_registration_entry.software_bundle_definition is not software_feature_bundle:
-                    continue
+            for node_registration_entry in registrations_by_software[software_bundle_id]:
                 registered_bundle_node = node_registration_entry.declared_node_definition
                 registered_node_ids.append(registered_bundle_node.node_type_identifier)
                 registered_category_name = registered_bundle_node.category_label_text or software_feature_bundle.software_display_name
@@ -183,9 +185,10 @@ class SoftwareRegistryService:
 
     def shutdown_software_programs(self) -> None:
         """Retire sessions held by installed adapters at host shutdown."""
-        for external_program_spec in self._external_programs_by_id.values():
+        for software_bundle_id, external_program_spec in tuple(self._external_programs_by_id.items()):
             if external_program_spec.program_shutdown_callback:
                 external_program_spec.program_shutdown_callback()
+            del self._external_programs_by_id[software_bundle_id]
 
     def save_software_program(
         self,

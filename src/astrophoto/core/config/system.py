@@ -141,31 +141,24 @@ class RuntimePostgresSettings(RuntimeDatabaseSettings):
 RUNTIME_DEFAULT_POSTGRES_SETTINGS = RuntimePostgresSettings()
 
 
-class RuntimeZarrSettings(RuntimeSettingsBase):
-    """Bound chunk size, compression and concurrent array operations."""
-
-    zarr_format_version: int = Field(
-        default=3,
-        ge=3,
-        le=3,
-        alias="format",
-        description="Supported Zarr storage format: 3. Does not migrate existing files.",
-    )
-    chunk_edge_pixels: int = Field(default=512, gt=0, alias="tile", description="Target Zarr chunk edge in pixels (positive).")
-    zstd_compression_level: int = Field(
-        default=3, ge=0, le=22, alias="zstd_level", description="Lossless Zstandard compression level (0 to 22)."
-    )
-    concurrent_operation_count: int = Field(default=4, gt=0, alias="concurrency", description="Zarr concurrent operations (at least 1).")
-
-
-RUNTIME_DEFAULT_ZARR_SETTINGS = RuntimeZarrSettings()
-
-
 class RuntimeCacheSettings(RuntimeSettingsBase):
     """A zero cache ceiling uses available disk space."""
 
     cache_limit_bytes: int = Field(default=0, ge=0, description="Disk cache ceiling in bytes. Zero uses available space.")
     minimum_free_bytes: int = Field(default=512 * 1024**2, ge=0, description="Free disk reserve in bytes (zero or more).")
+
+
+class RuntimePreviewLimits(RuntimeSettingsBase):
+    """Bound the node preview caches and parallel overview rendering."""
+
+    display_cache_bytes: int = Field(default=160 << 20, ge=0, description="Node preview pixel cache in bytes. Zero disables pixel caching.")
+    resize_worker_count: int = Field(
+        default=4, ge=1, alias="resize_workers", description="Maximum workers per overview resize (at least one)."
+    )
+    stretch_curve_cache_entries: int = Field(default=64, ge=0, description="Maximum cached stretch curves. Zero disables curve caching.")
+
+
+RUNTIME_DEFAULT_PREVIEW_LIMITS = RuntimePreviewLimits()
 
 
 class RuntimeLoggingSettings(RuntimeSettingsBase):
@@ -185,7 +178,7 @@ class RuntimeMediaLimits(RuntimeSettingsBase):
 
     media_worker_count: int = Field(default=1, ge=1, le=4, alias="max_workers", description="Parallel media operations (1 to 4).")
     import_checkpoint_files: int = Field(default=64, ge=1, description="Files per import checkpoint (at least 1).")
-    # Decoded pixels, contiguous copy, in-memory FITS and validation buffer.
+    # Decoded samples, HWC conversion, codec scratch space and compressed chunk.
     conversion_buffer_factor: int = Field(default=4, ge=1, description="Working buffers budgeted per decoded image (at least 1).")
     maximum_pending_operation_count: int = Field(
         default=4, ge=0, le=32, alias="max_pending", description="Queued media operations (0 to 32)."
@@ -200,9 +193,25 @@ class RuntimeMediaLimits(RuntimeSettingsBase):
     )
 
 
+class RuntimeZarrSettings(RuntimeSettingsBase):
+    """Select lossless Blosc settings for newly encoded image arrays."""
+
+    compression_codec_name: Literal["lz4", "lz4hc", "blosclz", "zlib", "zstd"] = Field(
+        default="lz4", alias="compression_codec", description="Blosc codec (lz4, lz4hc, blosclz, zlib or zstd)."
+    )
+    compression_level_value: int = Field(default=1, ge=0, le=9, alias="compression_level", description="Blosc level (0 to 9).")
+    compression_shuffle_mode: Literal["noshuffle", "shuffle", "bitshuffle"] = Field(
+        default="bitshuffle", alias="compression_shuffle", description="Blosc shuffle (noshuffle, shuffle or bitshuffle)."
+    )
+
+
+RUNTIME_DEFAULT_ZARR_SETTINGS = RuntimeZarrSettings()
+
+
 class RuntimeMediaSettings(RuntimeMediaLimits):
     """Effective operation budget after applying user preferences."""
 
+    runtime_zarr_settings: RuntimeZarrSettings = RUNTIME_DEFAULT_ZARR_SETTINGS
     conversion_worker_count: int = Field(default=4, ge=1, le=8, alias="conversion_workers")
     conversion_memory_bytes: int = Field(default=2 * 1024**3, gt=0)
     max_decoded_bytes: int = Field(default=512 * 1024**2, gt=0)
@@ -224,7 +233,8 @@ class RuntimeSystemSettings(RuntimeSettingsBase):
     runtime_image_settings: RuntimeImageSettings = Field(default=RuntimeImageSettings(), alias="image")
     runtime_protocol_settings: RuntimeProtocolSettings = Field(default=RuntimeProtocolSettings(), alias="protocol")
     runtime_postgres_settings: RuntimePostgresSettings = Field(default=RUNTIME_DEFAULT_POSTGRES_SETTINGS, alias="postgres")
-    runtime_zarr_settings: RuntimeZarrSettings = Field(default=RUNTIME_DEFAULT_ZARR_SETTINGS, alias="zarr")
     runtime_logging_settings: RuntimeLoggingSettings = Field(default=RUNTIME_DEFAULT_LOGGING_SETTINGS, alias="logging")
     runtime_cache_settings: RuntimeCacheSettings = Field(default=RuntimeCacheSettings(), alias="cache")
+    preview_runtime_limits: RuntimePreviewLimits = Field(default=RUNTIME_DEFAULT_PREVIEW_LIMITS, alias="preview")
+    runtime_zarr_settings: RuntimeZarrSettings = Field(default=RUNTIME_DEFAULT_ZARR_SETTINGS, alias="zarr")
     media_runtime_limits: RuntimeMediaLimits = Field(default=RuntimeMediaLimits(), alias="media")

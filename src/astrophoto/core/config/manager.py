@@ -4,6 +4,7 @@ import logging
 import os
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 from typing import Annotated, Self
@@ -20,6 +21,7 @@ from .preferences import (
     RuntimeSoftwarePreferences,
     resolve_preference_field_name,
     resolve_runtime_home_path,
+    validate_library_root_relationship,
     validate_runtime_home_path,
 )
 from .system import RuntimeMediaSettings, RuntimeSettingsBase, RuntimeSystemSettings
@@ -27,6 +29,7 @@ from .toml import (
     RUNTIME_PREFERENCES_FILENAME,
     complete_runtime_document_files,
     load_runtime_file_settings,
+    read_preferred_mcp_port,
     save_preference_document,
 )
 
@@ -64,9 +67,7 @@ class RuntimeAppSettings(RuntimeSettingsBase):
     @property
     def effective_media_settings(self) -> RuntimeMediaSettings:
         """Resolve system limits with the current saved media preferences."""
-        return self.runtime_preference_document.runtime_media_preferences.resolve_media_settings(
-            self.runtime_system_settings.media_runtime_limits
-        )
+        return self.runtime_preference_document.runtime_media_preferences.resolve_media_settings(self.runtime_system_settings)
 
 
 def _build_settings_validation_error(
@@ -172,7 +173,23 @@ class RuntimeMcpSettings(RuntimeListenerPort, env_prefix="ASTROPHOTO_MCP_"):
         return f"{self.mcp_listener_origin}{DEFAULT_MCP_PATH}"
 
 
-def load_mcp_settings(listener_port_number: int | None = None) -> RuntimeMcpSettings:
+def resolve_startup_mcp_port(configuration_root_directory: Path) -> int:
+    """Resolve the cold-start port without loading unrelated host or listener settings.
+
+    Args:
+        configuration_root_directory: Development root selected by the launcher.
+    """
+    try:
+        if os.getenv("ASTROPHOTO_MCP_PORT"):
+            return RuntimeListenerPort().mcp_listener_port
+        return read_preferred_mcp_port(configuration_root_directory)
+    except (ValueError, OSError, RecursionError):
+        raise StartupConfigurationError(
+            failure_diagnostic_evidence=OperationFailureEvidence("load_mcp_config", "invalid_settings")
+        ) from None
+
+
+def load_mcp_settings(listener_port_number: int | str | None = None) -> RuntimeMcpSettings:
     """Load independently so an invalid listener does not prevent application startup.
 
     Args:
@@ -188,23 +205,38 @@ def load_mcp_settings(listener_port_number: int | None = None) -> RuntimeMcpSett
         raise _build_settings_validation_error("load_mcp_config", listener_validation_error) from listener_validation_error
 
 
-def _resolve_process_overrides(
-    settings_root_directory: Path,
-) -> dict[str, str | int]:
-    """Resolve only supported process overrides, leaving listener errors isolated.
+@dataclass(frozen=True, slots=True)
+class McpStartupConfiguration:
+    """Keep the listener settings or rejected field names without retaining raw inputs."""
 
-    Args:
-        settings_root_directory: Bootstrap directory that also selects the library when the process overrides data_home.
-    """
-    process_setting_overrides: dict[str, str | int] = {}
-    if os.getenv("ASTROPHOTO_DATA_HOME"):
-        process_setting_overrides["data_home"] = str(settings_root_directory)
-    if os.getenv("ASTROPHOTO_MCP_PORT"):
+    mcp_runtime_settings: RuntimeMcpSettings | None
+    invalid_field_names: frozenset[str] = frozenset()
+
+    @classmethod
+    def load_startup_configuration(cls, listener_port_number: int | str | None = None) -> Self:
+        """Read the process settings once for the host or an independent listener.
+
+        Args:
+            listener_port_number: Saved port or process override selected by the host.
+        """
         try:
-            process_setting_overrides["mcp_port"] = RuntimeListenerPort().mcp_listener_port
-        except ValidationError:
-            process_setting_overrides["mcp_port"] = _INVALID_MCP_PORT_OVERRIDE
-    return process_setting_overrides
+            return cls(load_mcp_settings(listener_port_number))
+        except StartupConfigurationError as listener_configuration_error:
+            rejected_config_fields = (listener_configuration_error.public_error_details or {}).get("fields", {})
+            return cls(None, frozenset(rejected_config_fields))
+
+    def process_port_override(self, external_port_text: str) -> int:
+        """Return the external port even when only the shutdown timeout was invalid.
+
+        Args:
+            external_port_text: The same process value submitted for startup validation.
+        """
+        if self.mcp_runtime_settings is not None:
+            return self.mcp_runtime_settings.mcp_listener_port
+        if "port" in self.invalid_field_names:
+            return _INVALID_MCP_PORT_OVERRIDE
+        # Only the timeout failed. The port passed validation, but the model was not built.
+        return int(external_port_text)
 
 
 class RuntimeSettingsManager:
@@ -253,10 +285,18 @@ class RuntimeSettingsManager:
         self.http_listener_port = http_listener_port
         self.default_preference_values = RuntimePreferenceSettings.model_validate({"data_home": str(self.preference_document_path.parent)})
         self.software_bundle_preferences_by_identifier: dict[str, RuntimeSoftwarePreferences] = {}
-        self.external_process_overrides = MappingProxyType(_resolve_process_overrides(runtime_app_settings.library_root_path))
-        self.startup_preference_values = self.apply_process_overrides(
-            runtime_app_settings.runtime_preference_document.saved_preference_values
+        saved_preference_values = runtime_app_settings.runtime_preference_document.saved_preference_values
+        external_port_text = os.getenv("ASTROPHOTO_MCP_PORT")
+        self.mcp_startup_configuration = McpStartupConfiguration.load_startup_configuration(
+            external_port_text or saved_preference_values.mcp_listener_port
         )
+        process_setting_overrides: dict[str, str | int] = {}
+        if os.getenv("ASTROPHOTO_DATA_HOME"):
+            process_setting_overrides["data_home"] = str(runtime_app_settings.library_root_path)
+        if external_port_text:
+            process_setting_overrides["mcp_port"] = self.mcp_startup_configuration.process_port_override(external_port_text)
+        self.external_process_overrides = MappingProxyType(process_setting_overrides)
+        self.startup_preference_values = self.apply_process_overrides(saved_preference_values)
         self._current_settings_state = runtime_app_settings.model_copy(
             update={"library_root_path": Path(self.startup_preference_values.library_root_path)}
         )
@@ -356,12 +396,7 @@ class RuntimeSettingsManager:
                 raise ValueError("HTTP port conflict")
             if "data_home" in preference_field_changes:
                 target_library_root_path = Path(candidate_preference_document.runtime_application_preferences.library_root_path)
-                preference_root_directory = self.preference_document_path.parent
-                if (
-                    target_library_root_path in preference_root_directory.parents
-                    or preference_root_directory in target_library_root_path.parents
-                ):
-                    raise ValueError("Nested configuration directory")
+                validate_library_root_relationship(self.preference_document_path.parent, target_library_root_path)
                 self._replacement_home_validator(current_runtime_settings.library_root_path, target_library_root_path)
             return candidate_preference_document
         except (ValueError, OSError) as preference_validation_error:

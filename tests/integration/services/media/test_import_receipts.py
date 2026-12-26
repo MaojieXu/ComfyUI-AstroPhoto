@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import pytest
 from sqlalchemy import event, select
-from tests.support.media import create_asset_file
+from tests.support.media import create_asset_file, read_fixture_pixels
 
 from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.database.models.assets import ManagedFileRecord
@@ -471,7 +471,8 @@ def test_reselection_replaces_changed_source_only_after_bound_preview(media_runt
         media_operation_receipt.created_unit_results[0].created_asset_identifier
     )
     assert copied_asset_detail.asset_display_name == "B" and copied_asset_detail.asset_notes_text == "keep this"
-    assert (media_runtime_service.managed_media_paths.resolve_asset_directory("image", "B") / "B.fit").read_bytes() == b"replacement"
+    stored_image_path = media_runtime_service.managed_media_paths.resolve_asset_directory("image", "B") / "B.zarr"
+    assert read_fixture_pixels(stored_image_path)[0, 0, 0] == ord("r")
     assert submit_import_retry("confirmed", replacement_import_plan).operation_status_kind == "completed"
     assert not media_operation_runner.media_jobs_by_id
 
@@ -577,6 +578,39 @@ def test_reselection_keeps_unit_mapping_and_manifest_order(
             )
         )
     assert stored_original_filenames == (["Z.fit", "C.fit"] if is_sequence_case else ["A.fit", "Z.fit"])
+
+
+def test_retry_library_image_reuses_verified_compressed_parts(media_runtime_factory, isolated_transaction_manager):
+    """Retry a failed publication without needing an original file or encoding the pixels again."""
+    from astrophoto.schemas.media import LibraryImagesSource
+
+    media_runtime_service, media_operation_runner = media_runtime_factory()
+    managed_media_paths = media_runtime_service.managed_media_paths
+    source_asset_id, _, source_asset_version = create_asset_file(isolated_transaction_manager, managed_media_paths)
+    source_image_path = managed_media_paths.resolve_asset_directory("image", "Source") / "source.zarr"
+    library_image_selection = LibraryImagesSource(
+        kind="images", items=[{"asset_id": source_asset_id, "expected_version": source_asset_version}]
+    )
+    import_preview_plan = build_import_preview(
+        media_runtime_service, MediaImportInput(media_type="sequence", source=library_image_selection, name="Lights")
+    )
+    media_operation_id = commit_import_plan(
+        media_runtime_service, import_preview_plan.import_preview_identifier, "library-copy"
+    ).media_operation_identifier
+    with patch.object(media_publication_service, "publish_asset_stage", side_effect=OSError("interrupted")):
+        media_operation_runner.run_queued_operation(media_operation_id, should_dequeue_job=True)
+    retry_import_operation(
+        media_runtime_service,
+        media_operation_id,
+        RetryImportInput(unit_indices=[0], idempotency_key="retry-copy"),
+        operation_caller_scope="workbench",
+    )
+    media_operation_runner.run_queued_operation(media_operation_id)
+    assert read_import_receipt(media_runtime_service, media_operation_id).created_asset_count == 1
+    copied_image_path = managed_media_paths.resolve_asset_directory("sequence", "Lights") / "source.zarr"
+    for image_part_name in ("zarr.json", "c.0.0.0"):
+        assert (copied_image_path / image_part_name).read_bytes() == (source_image_path / image_part_name).read_bytes()
+        assert not (copied_image_path / image_part_name).samefile(source_image_path / image_part_name)
 
 
 def test_retry_cannot_replace_library_reference_with_same_named_file(media_runtime_factory, isolated_transaction_manager):

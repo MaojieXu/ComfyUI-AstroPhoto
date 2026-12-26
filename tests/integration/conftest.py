@@ -13,7 +13,7 @@ from astrophoto.database.connection.engine import PostgresConnectionSettings, cr
 from astrophoto.database.connection.schema import initialize_database_schema
 from astrophoto.database.postgres.credentials import PostgresCredentialStore
 from astrophoto.storage.library.layout import LibraryStorageLayout
-from astrophoto.storage.library.postgres import LibraryPostgresManager, validate_library_postgres_layout
+from astrophoto.storage.library.postgres import LibraryPostgresManager
 
 _APPLICATION_TABLE_PRIVILEGES = frozenset({"SELECT", "INSERT", "UPDATE", "DELETE"})
 
@@ -27,9 +27,9 @@ def isolated_postgres_server():
             PostgresCredentialStore(isolated_work_directory / "keys"),
         )
         try:
-            isolated_postgres_runtime.open_library_database()
+            library_instance_identifier, _ = isolated_postgres_runtime.open_library_database()
             isolated_postgres_credentials = isolated_postgres_runtime.postgres_credential_store.load_postgres_credentials(
-                validate_library_postgres_layout(isolated_postgres_runtime.library_storage_layout),
+                library_instance_identifier,
                 isolated_postgres_runtime.library_storage_layout.postgres_data_directory,
             )
             yield isolated_postgres_runtime.postgres_server_controller, isolated_postgres_credentials

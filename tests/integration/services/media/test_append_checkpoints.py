@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pytest
 from sqlalchemy import select
-from tests.support.media import create_asset_file
+from tests.support.media import create_asset_file, read_fixture_pixels
 
 from astrophoto.core.config.system import RuntimeMediaSettings
 from astrophoto.core.errors.catalog import ApplicationErrorCode
@@ -137,11 +137,13 @@ def test_registration_failure_after_flush_rolls_back_all_batches(queued_append_s
     assert {
         stored_file_path.name
         for stored_file_path in library_media_runtime.managed_media_paths.resolve_asset_directory("sequence", "Source").iterdir()
-    } == {"source.fit"}
+    } == {"source.zarr"}
 
 
 @pytest.mark.parametrize("failure_scenario_kind", ["ordinary", "interruption", "replacement"])
-def test_failure_after_rename_before_publication_checkpoint(queued_append_scenario, isolated_transaction_manager, failure_scenario_kind):
+def test_failure_after_rename_before_publication_checkpoint(
+    queued_append_scenario, media_runtime_factory, isolated_transaction_manager, failure_scenario_kind
+):
     """Roll back only owned files if a successful move has no publication receipt."""
     library_media_runtime, media_operation_job, media_operation_id, media_asset_id, asset_row_version = queued_append_scenario
     asset_storage_directory = library_media_runtime.managed_media_paths.resolve_asset_directory("sequence", "Source")
@@ -155,7 +157,7 @@ def test_failure_after_rename_before_publication_checkpoint(queued_append_scenar
             **publication_keyword_arguments: Keyword arguments forwarded to the wrapped publication.
         """
         published_media_file = publish_staged_frame(*publication_positional_arguments, **publication_keyword_arguments)
-        if published_media_file.stored_media_filename == "extra2.fit":
+        if published_media_file.stored_media_filename == "extra2.zarr":
             if failure_scenario_kind == "ordinary":
                 raise OSError("lost publication return")
             raise AstroPhotoError(ApplicationErrorCode.WRITE_UNCONFIRMED)
@@ -163,14 +165,14 @@ def test_failure_after_rename_before_publication_checkpoint(queued_append_scenar
 
     with patch.object(publication, "publish_staged_file", emit_publication_interrupt):
         media_operation_job(MediaOperationControlState(Event(), Event()))
-    expected_file_names = {"source.fit"}
+    expected_file_names = {"source.zarr"}
     if failure_scenario_kind != "ordinary":
         with isolated_transaction_manager.open_read_session() as database_read_session:
             operation_work_item = database_read_session.get(MediaOperationItemRecord, (media_operation_id, 2))
             assert operation_work_item.media_operation_item_stage == "staged"
             assert operation_work_item.operation_item_receipt[
                 "relative_key"
-            ] == library_media_runtime.managed_media_paths.build_asset_relative_key("sequence", "Source", "extra2.fit")
+            ] == library_media_runtime.managed_media_paths.build_asset_relative_key("sequence", "Source", "extra2.zarr")
             assert (
                 operation_work_item.operation_item_receipt["fingerprint"]
                 == reading.read_managed_file_identity(
@@ -178,13 +180,14 @@ def test_failure_after_rename_before_publication_checkpoint(queued_append_scenar
                 ).encode_file_identity()
             )
         if failure_scenario_kind == "replacement":
-            replacement_file_path = asset_storage_directory / "extra0.fit"
+            replacement_file_path = asset_storage_directory / "extra0.zarr" / "c.0.0.0"
             replacement_file_path.write_bytes(b"replacement")
-            expected_file_names.add(replacement_file_path.name)
+            expected_file_names.add(replacement_file_path.parent.name)
+        library_media_runtime, _ = media_runtime_factory(library_media_runtime.media_runtime_settings)
         recover_startup_operations(library_media_runtime)
-        assert read_operation_detail(library_media_runtime, media_operation_id).is_cleanup_pending == (
-            failure_scenario_kind == "replacement"
-        )
+        recovered_append_detail = read_operation_detail(library_media_runtime, media_operation_id)
+        assert recovered_append_detail.operation_status_kind == "blocked"
+        assert recovered_append_detail.is_cleanup_pending == (failure_scenario_kind == "replacement")
         if failure_scenario_kind == "replacement":
             assert replacement_file_path.read_bytes() == b"replacement"
     else:
@@ -194,7 +197,7 @@ def test_failure_after_rename_before_publication_checkpoint(queued_append_scenar
     assert asset_detail_snapshot.asset_file_count == 1 and asset_detail_snapshot.asset_row_version == asset_row_version
 
 
-def test_recovery_preserves_stage_without_checkpointed_identity(queued_append_scenario):
+def test_recovery_preserves_stage_without_checkpointed_identity(queued_append_scenario, media_runtime_factory):
     """Verify that recovery preserves stage without checkpointed identity."""
     library_media_runtime, media_operation_job, media_operation_id, _, _ = queued_append_scenario
     prepare_append_frame = append.prepare_import_file
@@ -212,11 +215,10 @@ def test_recovery_preserves_stage_without_checkpointed_identity(queued_append_sc
 
     with patch.object(append, "prepare_import_file", emit_interrupt_after_prepare):
         media_operation_job(MediaOperationControlState(Event(), Event()))
+    library_media_runtime, _ = media_runtime_factory(library_media_runtime.media_runtime_settings)
     recover_startup_operations(library_media_runtime)
     assert read_operation_detail(library_media_runtime, media_operation_id).is_cleanup_pending
-    assert (
-        library_media_runtime.managed_media_paths.resolve_operation_stage_path(
-            staged_media_file_records[0].storage_relative_key
-        ).read_bytes()
-        == b"FITS-CONTENT"
+    staged_image_path = library_media_runtime.managed_media_paths.resolve_operation_stage_path(
+        staged_media_file_records[0].storage_relative_key
     )
+    assert read_fixture_pixels(staged_image_path)[0, 0, 0] == ord("F")

@@ -7,7 +7,6 @@ import numpy
 
 from astrophoto.nodes import (
     HostNodeDefinition,
-    LocalizedTextValue,
     NodeInputPort,
     NodeOutputPort,
     NodeParameterDescriptor,
@@ -19,26 +18,7 @@ from astrophoto.nodes import (
 )
 
 from .basic_nodes.nodes.resources.bundle import CORE_RESOURCE_BUNDLE
-from .basic_nodes.nodes.resources.file_source import FILE_SOURCE_NODE_DEFINITION
-
-ISOLATED_IMAGE_OUTPUT = NodeOutputPort.create_image_output(
-    "image", port_display_label=LocalizedTextValue("Image", "图像")
-)
-ISOLATED_SOURCE_NODE_DEFINITION = replace(
-    FILE_SOURCE_NODE_DEFINITION,
-    node_type_identifier="AstroPhotoImageSource",
-    display_title_text=LocalizedTextValue("Image Source", "图像来源"),
-    display_description_text=LocalizedTextValue("Load one library image as IMAGE.", "从素材库读取单张原生图像。"),
-    declared_parameter_descriptors=(
-        replace(
-            FILE_SOURCE_NODE_DEFINITION.declared_parameter_descriptors[0],
-            resource_control_kind="matrix-source",
-        ),
-    ),
-    resource_action_kind="matrix",
-    declared_output_ports=(ISOLATED_IMAGE_OUTPUT,),
-    declared_component_descriptors=(NodePreviewComponent(ISOLATED_IMAGE_OUTPUT),),
-)
+from .basic_nodes.nodes.resources.image_source import IMAGE_SOURCE_NODE_DEFINITION
 
 
 def _create_stretch_image_node() -> HostNodeDefinition:
@@ -175,7 +155,7 @@ def load_image_bundles() -> tuple[SoftwareBundleDefinition, SoftwareBundleDefini
 
     return replace(
         CORE_RESOURCE_BUNDLE,
-        declared_node_definitions=(ISOLATED_SOURCE_NODE_DEFINITION,),
+        declared_node_definitions=(IMAGE_SOURCE_NODE_DEFINITION,),
     ), replace(
         SIRIL_SOFTWARE_BUNDLE,
         declared_node_definitions=(_create_stretch_image_node(),),

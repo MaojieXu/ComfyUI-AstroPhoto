@@ -36,10 +36,7 @@ MONITORED_CALLABLE_NAMES = frozenset(
         "post_prompt",
         "put",
     }
-    | {
-        qualified_function_name.rsplit(".", 1)[-1]
-        for qualified_function_name in TRACE_LABELS_BY_QUALIFIED_NAME
-    }
+    | {qualified_function_name.rsplit(".", 1)[-1] for qualified_function_name in TRACE_LABELS_BY_QUALIFIED_NAME}
 )
 
 
@@ -69,9 +66,7 @@ class WorkingFrameProbe:
 
     def start_working_frame_acquisition(self) -> None:
         """Start timing one working-frame acquisition on the current thread."""
-        self.thread_local_state.pending_acquisition = PendingWorkingFrameProbe(
-            time.perf_counter_ns()
-        )
+        self.thread_local_state.pending_acquisition = PendingWorkingFrameProbe(time.perf_counter_ns())
 
     def set_working_frame_state(self, working_frame_state: str) -> None:
         """Set the cache state of the pending working-frame acquisition.
@@ -81,9 +76,7 @@ class WorkingFrameProbe:
         """
         pending_working_frame_acquisition = self.read_pending_acquisition()
         if pending_working_frame_acquisition:
-            pending_working_frame_acquisition.working_frame_state = (
-                working_frame_state
-            )
+            pending_working_frame_acquisition.working_frame_state = working_frame_state
 
     def finish_yielded_acquisition(self) -> None:
         """Emit the pending working-frame state when the acquisition yields."""
@@ -93,11 +86,7 @@ class WorkingFrameProbe:
         self.thread_local_state.pending_acquisition = None
         self.trace_event_callback(
             f"working {pending_working_frame_acquisition.working_frame_state}",
-            (
-                time.perf_counter_ns()
-                - pending_working_frame_acquisition.started_time_ns
-            )
-            / 1e6,
+            (time.perf_counter_ns() - pending_working_frame_acquisition.started_time_ns) / 1e6,
         )
 
     def clear_pending_acquisition(self) -> None:
@@ -149,16 +138,12 @@ def build_monitoring_callbacks(
             python_monitoring_module.set_local_events(
                 monitoring_tool_id,
                 callable_code_object,
-                python_monitoring_module.events.PY_YIELD
-                | python_monitoring_module.events.PY_RETURN,
+                python_monitoring_module.events.PY_YIELD | python_monitoring_module.events.PY_RETURN,
             )
             return None
         if callable_code_object.co_name == "convert_fits_working_file":
             working_frame_probe.set_working_frame_state("miss")
-        if (
-            callable_filename_text.endswith("/siril/adapter/session.py")
-            and callable_code_object.co_name == "_run_siril_command"
-        ):
+        if callable_filename_text.endswith("/siril/adapter/session.py") and callable_code_object.co_name == "_run_siril_command":
             command_line_text = sys._getframe(1).f_locals["siril_command_line"]
             trace_event_callback("command " + command_line_text.split()[0])
             if command_line_text.startswith("autostretch "):
@@ -171,9 +156,7 @@ def build_monitoring_callbacks(
         )
         if callable_code_object.co_name == "_read_response_line":
             return None
-        trace_event_label = TRACE_LABELS_BY_QUALIFIED_NAME.get(
-            callable_code_object.co_qualname, callable_code_object.co_qualname
-        )
+        trace_event_label = TRACE_LABELS_BY_QUALIFIED_NAME.get(callable_code_object.co_qualname, callable_code_object.co_qualname)
         trace_event_callback("start " + trace_event_label)
         return None
 
@@ -214,15 +197,10 @@ def build_monitoring_callbacks(
         ):
             working_frame_probe.set_working_frame_state("hit")
         if callable_code_object.co_name == "_read_response_line":
-            if (
-                isinstance(callable_return_value, str)
-                and "Reading FITS:" in callable_return_value
-            ):
+            if isinstance(callable_return_value, str) and "Reading FITS:" in callable_return_value:
                 trace_event_callback(callable_return_value)
             return
-        trace_event_label = TRACE_LABELS_BY_QUALIFIED_NAME.get(
-            callable_code_object.co_qualname, callable_code_object.co_qualname
-        )
+        trace_event_label = TRACE_LABELS_BY_QUALIFIED_NAME.get(callable_code_object.co_qualname, callable_code_object.co_qualname)
         trace_event_callback("end " + trace_event_label)
 
     return start_callable_trace, record_callable_yield, return_callable_trace
@@ -236,12 +214,8 @@ def run_trace_host() -> None:
     if performance_workspace_path.parent != repository_root_path / ".artifact/performance":
         raise ValueError("Expected a dedicated performance directory")
     performance_workspace_path.mkdir(parents=True, exist_ok=True)
-    source_repository_path = Path(
-        os.environ.get("ASTROPHOTO_BENCH_SOURCE", repository_root_path)
-    ).resolve()
-    plugin_directory_path = (
-        performance_workspace_path / "custom_nodes" / repository_root_path.name
-    )
+    source_repository_path = Path(os.environ.get("ASTROPHOTO_BENCH_SOURCE", repository_root_path)).resolve()
+    plugin_directory_path = performance_workspace_path / "custom_nodes" / repository_root_path.name
     plugin_directory_path.mkdir(parents=True)
     shutil.copy(source_repository_path / "__init__.py", plugin_directory_path)
     for copied_directory_name in (
@@ -264,7 +238,7 @@ def run_trace_host() -> None:
         entrypoint_file_path = plugin_directory_path / "__init__.py"
         entrypoint_source_text = entrypoint_file_path.read_text(encoding="utf8")
         registration_marker_text = (
-            "self._registered_node_types = load_host_node_types(load_host_extension())"
+            "self._registered_node_types = load_host_extension(node_catalog_factory=load_host_node_types).host_node_types"
         )
         assert entrypoint_source_text.count(registration_marker_text) == 1
         entrypoint_file_path.write_text(
@@ -277,9 +251,7 @@ def run_trace_host() -> None:
             encoding="utf8",
         )
     os.environ.update(
-        ASTROPHOTO_DATA_HOME=str(
-            plugin_directory_path / ".artifact/dev-home/.astrophoto"
-        ),
+        ASTROPHOTO_DATA_HOME=str(plugin_directory_path / ".artifact/dev-home/.astrophoto"),
         ASTROPHOTO_MCP_PORT="18766",
         DBUS_SESSION_BUS_ADDRESS="disabled:",
     )
@@ -294,9 +266,7 @@ def run_trace_host() -> None:
         "--base-directory",
         str(performance_workspace_path),
     ]
-    host_trace_log_stream = (
-        performance_workspace_path / "host.jsonl"
-    ).open("w", encoding="utf8", buffering=1)
+    host_trace_log_stream = (performance_workspace_path / "host.jsonl").open("w", encoding="utf8", buffering=1)
 
     def record_trace_event(
         event_name_text: str,

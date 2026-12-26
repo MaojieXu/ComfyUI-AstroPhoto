@@ -17,24 +17,17 @@ from astrophoto.services.media.imports.uploads import (
     release_unclaimed_uploads,
 )
 from astrophoto.services.media.receipts import lookup_operation_receipt, read_import_receipt, read_operation_detail
-from astrophoto.services.media.recovery.startup import recover_startup_operations
 from astrophoto.storage.media import uploads as media_upload_storage
 
 
-def test_demo_upload_is_session_scoped_and_regular_upload_stays_durable(database_free_media_factory, monkeypatch):
-    """Verify that demo upload is session scoped and regular upload stays durable."""
+def test_upload_flushes_before_returning_and_expires_on_restart(database_free_media_factory, monkeypatch):
     library_media_runtime, _ = database_free_media_factory()
-    library_media_runtime.is_image_demo_enabled = True
     with monkeypatch.context() as test_monkeypatch_scope:
         recorded_fsync_calls = []
         test_monkeypatch_scope.setattr(media_upload_storage.os, "fsync", recorded_fsync_calls.append)
         media_import_request = prepare_uploaded_media_input(library_media_runtime, 1)
-        assert not recorded_fsync_calls
-        library_media_runtime.is_image_demo_enabled = False
-        prepare_uploaded_media_input(library_media_runtime, 1)
         assert len(recorded_fsync_calls) == 1
     restarted_media_runtime, _ = database_free_media_factory()
-    restarted_media_runtime.is_image_demo_enabled = True
     assert media_upload_storage.prepare_upload_path(
         restarted_media_runtime.managed_media_paths,
         media_import_request.import_source_spec.uploaded_file_items[0].source_upload_id,
@@ -187,27 +180,3 @@ def test_preview_expiry_protects_queued_upload_until_completion(media_runtime_fa
     media_operation_runner.run_queued_operation(accepted_import_receipt.media_operation_identifier)
     assert read_import_receipt(library_media_runtime, accepted_import_receipt.media_operation_identifier).created_asset_count == 1
     assert browser_upload_id not in library_media_runtime._browser_uploads_by_id and not upload_file_path.exists()
-
-
-def test_startup_recovery_uses_the_ttl_expired_upload_cutoff(empty_query_media_factory, monkeypatch):
-    """Verify that startup recovery uses the ttl expired upload cutoff."""
-    library_media_runtime, _ = empty_query_media_factory()
-    observed_expiration_cutoffs = []
-
-    def record_expired_upload_cleanup(managed_media_paths, *, expiration_cutoff_time):
-        """Capture the expiry cutoff passed to upload cleanup.
-
-        Args:
-            managed_media_paths: Checked storage path service for the active library.
-            expiration_cutoff_time: Expiry cutoff used by upload cleanup.
-        """
-        observed_expiration_cutoffs.append(expiration_cutoff_time)
-        return 0, 0
-
-    monkeypatch.setattr(media_upload_storage, "remove_expired_uploads", record_expired_upload_cleanup)
-    recover_startup_operations(library_media_runtime)
-
-    assert observed_expiration_cutoffs
-    assert observed_expiration_cutoffs[0] <= datetime.now(UTC) - timedelta(
-        seconds=library_media_runtime.media_runtime_settings.preview_ttl_seconds - 1
-    )

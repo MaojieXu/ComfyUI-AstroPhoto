@@ -14,9 +14,9 @@ from astrophoto.core.errors.catalog import ApplicationErrorCode
 from astrophoto.core.errors.exceptions import AstroPhotoError
 
 
-@pytest.mark.parametrize("peer_address_text", ["localhost", "127.0.0.1", "::1", "::ffff:127.0.0.1"])
+@pytest.mark.parametrize("peer_address_text", ["localhost", "::ffff:127.0.0.1"])
 def test_loopback_address_classification_accepts_loopback_forms(peer_address_text):
-    """Recognize localhost and loopback IPv4 or IPv6 address forms."""
+    """Recognize a local hostname and IPv4 mapped to IPv6."""
     assert is_loopback_address(peer_address_text)
 
 

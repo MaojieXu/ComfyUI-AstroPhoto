@@ -4,6 +4,7 @@ import asyncio
 
 import numpy
 import pytest
+import zarr
 from astropy.io import fits
 from tests.support.application import run_test_application
 from tests.support.temp_roots import open_isolated_appdata_root
@@ -45,6 +46,7 @@ registered_entries_by_type = {
 def test_core_resource_registration_contract():
     """Register core resource node IDs, ports, parameters, and localized labels."""
     expected_node_contract_rows = (
+        ("AstroPhotoImageSource", (), ("source",), ("image",), False),
         ("AstroPhotoFileSource", (), ("source",), ("file_path",), False),
         ("AstroPhotoFolderSource", (), ("source",), ("folder_path",), False),
         (
@@ -129,6 +131,7 @@ def test_core_resource_registration_contract():
         build_node_locale_entry(registered_resource_entry)["display_name"]
         for registered_resource_entry in core_resource_entries
     ] == [
+        "图像来源",
         "导入文件",
         "导入文件夹",
         "汇集文件",
@@ -146,6 +149,7 @@ def test_core_resource_registration_contract():
 @pytest.mark.parametrize(
     ("node_type_identifier", "expected_control_kind", "expected_default_text", "expected_relative_port"),
     [
+        ("AstroPhotoImageSource", "matrix-source", "", None),
         ("AstroPhotoFileSource", "file-source", "", None),
         ("AstroPhotoFolderSource", "folder-source", "", None),
         ("AstroPhotoExtractFile", "member", "", "folder_path"),
@@ -316,16 +320,12 @@ def test_core_resources_import_folder_sequence_and_reopen(isolated_appdata_root)
                     selected_asset_source.source_input_locator,
                     True,
                 )
+                assert [sequence_member_record.member_display_filename for sequence_member_record in sequence_member_records] == [
+                    "A.zarr",
+                    "B.zarr",
+                ]
                 assert [
-                    sequence_member_record.member_display_filename
-                    for sequence_member_record in sequence_member_records
-                ] == ["A.fits", "B.fits"]
-                assert [
-                    int(
-                        fits.getdata(
-                            sequence_member_record.node_result_reference.read_verified_source_path()
-                        )[0, 0]
-                    )
+                    int(zarr.open_array(store=sequence_member_record.node_result_reference.read_verified_source_path(), mode="r")[0, 0, 0])
                     for sequence_member_record in sequence_member_records
                 ] == [11, 29]
 

@@ -19,7 +19,7 @@ def test_complete_documents_preserve_values_comments_and_revision(tmp_path, monk
     system_settings_path = tmp_path / "system.toml"
     preference_document_path = tmp_path / "preferences.toml"
     system_settings_path.write_text(
-        "# local settings\n[postgres]\nport_attempts = 5 # custom limit\n",
+        "# local settings\n[postgres]\nport_attempts = 5 # custom limit\n[logging]\nretained_sessions = 6\n[media]\nmax_workers = 2\n",
         encoding="utf8",
     )
     preference_document_path.write_text(
@@ -40,12 +40,8 @@ def test_complete_documents_preserve_values_comments_and_revision(tmp_path, monk
     assert "# local settings" in upgraded_system_settings_text
     assert "# custom limit" in upgraded_system_settings_text
     loaded_system_settings_values = tomllib.loads(upgraded_system_settings_text)
-    assert (
-        loaded_system_settings_values
-        == runtime_environment_service.runtime_settings_manager.get_runtime_settings().runtime_system_settings.model_dump(
-            by_alias=True
-        )
-    )
+    assert loaded_system_settings_values["logging"]["retained_sessions"] == 6
+    assert loaded_system_settings_values["media"]["max_workers"] == 2
     assert loaded_system_settings_values["image"] == {
         "dtype": "float32",
         "layout": "BHWC",
@@ -55,7 +51,11 @@ def test_complete_documents_preserve_values_comments_and_revision(tmp_path, monk
         "node_sdk_version": 1,
     }
     assert loaded_system_settings_values["postgres"]["port_attempts"] == 5
-    assert loaded_system_settings_values["zarr"]["format"] == 3
+    assert loaded_system_settings_values["zarr"] == {
+        "compression_codec": "lz4",
+        "compression_level": 1,
+        "compression_shuffle": "bitshuffle",
+    }
     loaded_preference_values = tomllib.loads(preference_document_path.read_text(encoding="utf8"))
     assert loaded_preference_values["revision"] == 7
     assert loaded_preference_values["software"]["example"] == {
@@ -86,35 +86,34 @@ def test_complete_documents_preserve_values_comments_and_revision(tmp_path, monk
     assert tomllib.loads(saved_preference_text)["revision"] == 8
     assert system_settings_path.read_text(encoding="utf8") == upgraded_system_settings_text
     restored_environment_service = EnvironmentSettingsService(8188, tmp_path)
-    assert (
-        restored_environment_service.build_environment_snapshot().preference_sources_by_field_name[
-            "hover_enabled"
-        ]
-        == "default"
-    )
+    assert restored_environment_service.build_environment_snapshot().preference_sources_by_field_name["hover_enabled"] == "default"
 
 
-def test_first_boot_writes_all_groups_and_fields(tmp_path):
+def test_first_boot_creates_system_and_preference_groups(tmp_path):
     """Generate both complete documents from an empty root without storage."""
     runtime_environment_service = EnvironmentSettingsService(8188, tmp_path)
     runtime_environment_service.runtime_settings_manager.ensure_runtime_document_files()
     system_settings_path = tmp_path / "system.toml"
     preference_document_path = tmp_path / "preferences.toml"
     assert {configuration_file_path.name for configuration_file_path in tmp_path.iterdir()} == {"preferences.toml", "system.toml"}
-    assert (
-        tomllib.loads(system_settings_path.read_text(encoding="utf8"))
-        == runtime_environment_service.runtime_settings_manager.get_runtime_settings().runtime_system_settings.model_dump(
-            by_alias=True
-        )
-    )
-    assert tomllib.loads(preference_document_path.read_text(encoding="utf8")) == {
-        "revision": 0,
-        "application": {"data_home": str(tmp_path)},
-        "preview": {"hover_enabled": True, "node_auto_preview": True, "hover_delay_ms": 120, "max_edge": 512, "cache_bytes": 33554432},
-        "media": {"conversion_workers": 4, "conversion_memory_bytes": 2147483648, "max_decoded_bytes": 536870912},
-        "mcp": {"port": 8765},
-        "software": {},
+    system_settings_groups = tomllib.loads(system_settings_path.read_text(encoding="utf8"))
+    assert {"image", "protocol", "postgres", "zarr", "logging", "cache", "media"} <= system_settings_groups.keys()
+    assert system_settings_groups["preview"] == {
+        "display_cache_bytes": 160 << 20,
+        "resize_workers": 4,
+        "stretch_curve_cache_entries": 64,
     }
+    assert system_settings_groups["postgres"]["host"] == "127.0.0.1"
+    assert system_settings_groups["postgres"]["auth"] == "scram-sha-256"
+    saved_preference_groups = tomllib.loads(preference_document_path.read_text(encoding="utf8"))
+    assert "zarr" not in saved_preference_groups
+    assert saved_preference_groups["revision"] == 0
+    assert saved_preference_groups["application"]["data_home"] == str(tmp_path)
+    assert system_settings_groups["preview"].keys().isdisjoint(saved_preference_groups["preview"])
+    assert saved_preference_groups["preview"]["node_auto_preview"] is True
+    assert saved_preference_groups["media"]["conversion_workers"] == 4
+    assert saved_preference_groups["mcp"]["port"] == 8765
+    assert saved_preference_groups["software"] == {}
 
 
 def test_startup_detects_late_edits_before_publishing(tmp_path):

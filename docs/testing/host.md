@@ -2,6 +2,8 @@
 
 [选择验证范围](../testing.md#选择验证范围) · [操作授权](../../AGENTS.md#沟通与协作) · [执行命令](execution.md#验证命令)
 
+仅当进程内或隔离组件证据无法证明目标宿主行为时，才考虑真实宿主验证。以下入口按[本地分级](../testing.md#本地测试分级)和实际授权选择。操作用户页面或写入数据仍需相应授权。
+
 ## 实例与数据隔离
 
 跨进程共享数据时，在 `.artifact/tests/integration/` 或 `.artifact/tests/e2e/` 下为本轮创建独立目录。
@@ -34,7 +36,7 @@
 
 ## 媒体导入宿主验收
 
-可复用的真实宿主验收首次就放入所属测试目录。公共后端宿主验证复用 `tests/support/host/` 的实例与清理机制，避免先维护一次性脚本。合成图像复用 [image_samples.py](../../tests/support/image_samples.py)，预期像素和业务断言由各层测试确定。
+导入验收优先复用现有入口、`tests/support/host/` 的实例与清理机制及 [image_samples.py](../../tests/support/image_samples.py)。仅将符合[测试准入](design.md#测试准入)的持续宿主风险纳入所属测试目录。按导入结果独立确定预期像素和业务断言。
 
 [媒体导入宿主验证](../../tests/support/host/verify_media_imports.py)覆盖 FITS 原始样本与 `BLANK`、TIFF float16、调色板 RGB/RGBA、16 位 PNG 多模式与首帧、合成 DNG，并核对预检、任务完成、素材与文件元数据、输出大小、FITS 像素、删除清理及删除前后原件不变。证据写入 `.artifact/tests/e2e/media-imports-<模式>-<运行编号>/result.json`。
 

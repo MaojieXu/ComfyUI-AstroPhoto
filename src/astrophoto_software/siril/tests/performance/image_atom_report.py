@@ -11,6 +11,7 @@ from itertools import chain, pairwise
 from pathlib import Path
 
 import numpy
+import zarr
 from astropy.io import fits
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "src"))
@@ -26,7 +27,6 @@ ORIGINAL_IMAGE_FILE_PATH = Path(
     r"C:\Users\Administrator\Desktop\测试数据\NGC 7000\NA Nebula DSW - Hdrz57x600.fit"
 )
 EXPECTED_MATRIX_SHAPE = (1, 5008, 6652, 1)
-EXPECTED_MATRIX_FILE_BYTES = 133_252_992
 EXPECTED_AGENT_CENTER_SAMPLES = [80, 91, 97, 102, 113]
 TRACE_WINDOW_LEAD_MS = 15
 TRACE_WINDOW_TAIL_MS = 30
@@ -105,7 +105,7 @@ def read_verified_image_matrix(case_work_directory_path: Path, original_image_pi
         original_image_pixels: Original source pixels used to verify stored arrays.
 
     Returns:
-        Registered NPY file and read-only matrix mapping.
+        Registered Zarr directory and decoded matrix with a batch axis.
     """
     if case_work_directory_path.resolve().parent != PERFORMANCE_ARTIFACT_ROOT_PATH or not case_work_directory_path.name.startswith("image-"):
         raise ValueError("Expected a dedicated image experiment")
@@ -125,20 +125,15 @@ def read_verified_image_matrix(case_work_directory_path: Path, original_image_pi
         managed_file_rows = library_database_connection.execute(
             "select managed_file_format,managed_file_size_bytes,managed_file_position,managed_file_sample_type from managed_files"
         ).fetchall()
-        assert managed_file_rows == [("npy", EXPECTED_MATRIX_FILE_BYTES, 0, "float32")], managed_file_rows
-    registered_matrix_file_paths = list(
-        library_data_directory_path.rglob("*.npy")
+    (registered_matrix_path,) = library_data_directory_path.rglob("*.zarr")
+    matrix_size_bytes = sum(
+        image_part_path.stat().st_size for image_part_path in registered_matrix_path.rglob("*") if image_part_path.is_file()
     )
-    assert len(registered_matrix_file_paths) == 1 and not any(library_data_directory_path.rglob("*.fit*"))
-    registered_matrix_path = registered_matrix_file_paths[0]
-    imported_float32_array = numpy.load(
-        registered_matrix_path, mmap_mode="r", allow_pickle=False
-    )
+    assert managed_file_rows == [("zarr", matrix_size_bytes, 0, "float32")], managed_file_rows
+    imported_float32_array = zarr.open_array(store=registered_matrix_path, mode="r", config={"read_missing_chunks": False})[:][None, ...]
     assert imported_float32_array.shape == EXPECTED_MATRIX_SHAPE
     assert imported_float32_array.dtype == numpy.float32 and imported_float32_array.flags.c_contiguous
-    numpy.testing.assert_array_equal(
-        imported_float32_array[0, :, :, 0], original_image_pixels
-    )
+    numpy.testing.assert_array_equal(imported_float32_array[0, :, :, 0], original_image_pixels)
     return registered_matrix_path, imported_float32_array
 
 
@@ -682,7 +677,7 @@ def collect_case_measurements(case_label_name: str, original_image_pixels: numpy
                     "_BudgetedWriter.write"
                 ]
             )
-            == registered_matrix_path.stat().st_size
+            == sum(image_part_path.stat().st_size for image_part_path in registered_matrix_path.iterdir())
         )
         read_source_line_metric(
             upload_function_name, "async for upload_chunk_bytes", "receive chunks"
@@ -712,28 +707,10 @@ def collect_case_measurements(case_label_name: str, original_image_pixels: numpy
         read_source_line_metric(
             "read_pixels", "native_pixel_array = _build_native_pixels(", "FITS native endian"
         )
-        read_source_line_metric("write_matrix", "channel_last_pixels =", "axis layout")
-        read_source_line_metric(
-            "write_matrix",
-            "image_pixel_matrix = numpy.ascontiguousarray",
-            "C layout",
-        )
-        matrix_save_duration_ms = read_source_line_metric(
-            "write_matrix", "_write_npy_matrix(", "NPY output"
-        )
-        matrix_stream_duration_ms = read_source_line_metric(
-            "_BudgetedWriter.write",
-            "written_byte_count = super().write",
-            "NPY stream writes",
-        )
-        add_measurement_row(
-            "NPY serialization and checks",
-            matrix_save_duration_ms - matrix_stream_duration_ms,
-            measurement_kind_name="residual",
-        )
-        read_source_line_metric(
-            "write_stage", "os.fsync", "NPY fsync"
-        )
+        read_source_line_metric("write_matrix", "image_pixel_matrix =", "axis layout")
+        read_source_line_metric("write_matrix", "zarr.create_array(", "Zarr encoding")
+        read_source_line_metric("_BudgetedWriter.write", "written_byte_count = super().write", "Zarr stream writes")
+        read_source_line_metric("write_stage", "os.fsync", "Zarr fsync")
         read_source_line_metric(
             "_publish_image_batch",
             "with media_runtime_service.database_transaction_manager.open_write_transaction()",
@@ -1681,7 +1658,7 @@ def collect_case_measurements(case_label_name: str, original_image_pixels: numpy
                 execute_image_records[:1],
             )
             read_source_line_metric(
-                "read_array", "array = numpy.fromfile", "NPY fromfile"
+                "load_matrix", "image_pixel_matrix = inspect_image_array", "Zarr decode"
             )
         add_trace_span("input view", "prepare", "mapped")
         add_trace_span("XISF prepare or reuse", "mapped", "send")

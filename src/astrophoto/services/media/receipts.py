@@ -169,6 +169,7 @@ def _build_import_receipt(
             created_page_results.append(
                 ImportUnitResult(
                     operation_unit_index=import_unit_index,
+                    failed_source_name=None,
                     created_asset_identifier=int(created_asset_fields["asset_id"]),
                     asset_media_type=created_asset_fields.get("media_type"),
                     asset_file_count=created_asset_fields.get("file_count"),
@@ -193,7 +194,10 @@ def _build_import_receipt(
                     asset_media_type=None,
                     asset_file_count=None,
                     asset_row_version=None,
-                    plan_source_index=(failed_operation_item.media_operation_item_intent or {}).get("source_index"),
+                    plan_source_index=item_error_fields.get(
+                        "source_index", (failed_operation_item.media_operation_item_intent or {}).get("source_index")
+                    ),
+                    failed_source_name=item_error_fields.get("filename"),
                     application_error_code=str(item_error_fields.get("code", "operation_failed")),
                     failure_observation_stage=str(item_error_fields.get("stage", failed_operation_item.media_operation_item_stage)),
                     failure_reason_code=str(item_error_fields.get("reason_code", "operation_failed")),
@@ -243,7 +247,13 @@ def list_operation_receipts(
         )
         return MediaOperationPageResponse(
             operation_summary_records=[
-                _build_operation_summary(listed_operation_record, operation_caller_scope)
+                _build_operation_summary(listed_operation_record, operation_caller_scope).model_copy(
+                    update={
+                        "prepared_file_count": library_media_runtime.prepared_counts_by_operation.get(
+                            listed_operation_record.media_operation_id
+                        )
+                    }
+                )
                 for listed_operation_record in operation_result_page.page_item_records
             ],
             total_operation_count=operation_result_page.matched_record_count,
@@ -408,12 +418,19 @@ def _build_operation_summary(
         MediaOperationErrorRecord(**media_operation_record.media_operation_error) if media_operation_record.media_operation_error else None
     )
     is_operation_owner = media_operation_record.media_operation_caller_scope == operation_caller_scope
+    import_result_fields = (
+        media_operation_record.media_operation_receipt or {} if media_operation_record.media_operation_kind == "import" else {}
+    )
     return MediaOperationSummaryRecord(
         media_operation_identifier=media_operation_record.media_operation_id,
         media_operation_kind=media_operation_record.media_operation_kind,
         operation_status_kind=media_operation_record.media_operation_status,
         operation_phase_kind=media_operation_record.media_operation_phase,
         processed_item_count=media_operation_record.processed_item_count,
+        operation_asset_name=import_result_fields.get("asset_name"),
+        imported_media_type=(import_result_fields.get("request_metadata") or {}).get("media_type"),
+        completed_asset_count=import_result_fields.get("created_count"),
+        unsuccessful_asset_count=import_result_fields.get("failed_count"),
         total_item_count=media_operation_record.total_item_count,
         is_cancellation_requested=media_operation_record.is_cancellation_requested,
         can_verify_export=is_operation_owner

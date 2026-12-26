@@ -4,7 +4,7 @@
 
 ## 工作台与共享状态
 
-[侧栏](../../src/frontend/src/features/sidebar/Sidebar.vue) 持有一份 [运行时状态](../../src/frontend/src/runtime/composables/useRuntimeStatus.ts)，设备和连接 AI 共用同一快照。首次挂载由侧栏请求 `/status`。页面切换不重复请求，业务组件不另存一套身份。重连、显式重查和必要的状态复核都交给同一所有者。沿[状态服务](../../src/frontend/src/runtime/services/runtimeStatus.ts)、[公共 Client](../../src/frontend/src/api/client.ts)、[请求生命周期](../../src/frontend/src/api/transport.ts)和[宿主适配](../../src/frontend/src/host/comfyApi.ts)查看请求链路。
+[扩展注册入口](../../src/frontend/src/app/registerExtension.ts) 在宿主 setup 时创建一份[运行时状态](../../src/frontend/src/runtime/composables/useRuntimeStatus.ts)并请求 `/status`。节点、工作流和[侧栏](../../src/frontend/src/features/sidebar/Sidebar.vue)共用身份与在途请求，各自按路由限制存储访问。侧栏卸载仅释放视图资源。断线立即撤销画布标识。状态同步统一通知节点目录与画布恢复，同一次重连的重复通知不会撤销新作用域。即使宿主复用了客户端 ID，旧连接迟到的同步和注册结果也不能覆盖当前连接。沿[状态服务](../../src/frontend/src/runtime/services/runtimeStatus.ts)、[公共 Client](../../src/frontend/src/api/client.ts)、[请求生命周期](../../src/frontend/src/api/transport.ts)和[宿主适配](../../src/frontend/src/host/comfyApi.ts)查看请求链路。
 
 ## 状态与资源所有权
 
@@ -49,7 +49,8 @@
 
 [底部任务栏](../../src/frontend/src/features/tasks/TaskBar.vue)使用 tasks 能力和[共享媒体客户端](../../src/frontend/src/api/media/mediaService.ts)。打开或刷新时按当前目标读取列表，按操作号与种类回读详情；可见时短轮询活动任务、低频发现其他入口的任务，隐藏或解绑时停止。区分能力不可用、请求失败和空列表。
 
-- 导入、导出、修复、删除分别核对受理与终态。请求丢失沿用[原操作核账](../contracts.md#长任务核账)。处理已提交但待清理的结果时保留待办提示。
+- 导入、修复、删除分别核对受理与终态。工作台仅显示 MCP 导出任务的摘要。请求丢失沿用[原操作核账](../contracts.md#长任务核账)。处理已提交但待清理的结果时保留待办提示。
+- 标题栏「清空」移除所有页中已结束的任务，包括失败和部分完成的任务。行尾 × 只移除该条，标题栏 × 只收起面板。排队、运行、暂停、待核实、等待重试回执和待清理的任务保留。浏览器按素材库实例保存移除的任务编号和更新时间，同号任务重试后可重新显示。清理只影响本浏览器的列表与总数，保留数据库回执、素材和 MCP 查询结果。
 - 请求 A 未完成便选择 B，A 的迟到成功或错误都不得覆盖 B。失去目标时同时撤销请求、忙状态和旧回执；重连后验证新请求能发出。
 - 素材详情换版本时重新绑定文件页。用“编辑备注期间 MCP 修改曝光”验证提交仍带编辑起点版本，只提交差量并保留冲突草稿。用受管副本缺失验证真实文件行可显示修复入口。
 
@@ -57,5 +58,5 @@
 
 - 涉及持久化时，同时核对扩展公开接口、类型声明和目标宿主安装包中的实际返回路径。参考仓和类型包可能与运行版本不同。Promise 正常结束只表示调用返回，不能单独证明数据已保存。
 - 以[节点收藏适配器](../../src/frontend/src/host/nodeBookmarks.ts)为例，当前宿主的 `setting.set` 在 HTTP 拒绝时可返回 `refused`，结果不明时可返回 `indeterminate`。前者可能已回滚，后者可能保留新内存值。由宿主适配器识别结果，业务层提示失败或未确认，重新读取当前内存状态，不将回读当作落盘证据，不自动重发。
-- 测试分别模拟成功、明确拒绝、结果未知和抛错。覆盖有无变化事件、内存回滚和保留两种情况，断言错误提示、回读内容与实际写入次数。真实持久化另用隔离实例验证。
+- 按实际回执语义选择场景。拒绝后核对内存回滚，结果未知时核对回读与禁止重发。事件顺序会改变结果时才补相应时序。需要证明真实持久化时按授权使用隔离实例。
 - 设备保存回执丢失时保留提交快照，编辑按 ID、新增无有效 ID 时按原名称用 `exact_name`、`status=all` 精确查询，由服务端统一处理大小写，再核对类型、可写字段及适用的修订号。同名不能单独证明创建成功。核对失败保留草稿，退出后重新查询受影响的详情和列表。

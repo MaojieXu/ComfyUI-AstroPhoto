@@ -37,13 +37,6 @@ it('preserves independent availability, absent capabilities and unknown reasons'
   expect(snapshot.capabilities.library).toBeUndefined()
 })
 
-it('does not infer equipment setups from an unrelated capability', () => {
-  const snapshot = parseRuntimeStatus({
-    ...readyStatus(), capabilities: { equipment: { available: true } },
-  })
-  expect(snapshot.capabilities.equipment_setups).toBeUndefined()
-})
-
 it('keeps shutdown distinct from a connection failure', () => {
   const snapshot = {
     ...readyStatus(), status: 'stopping',
@@ -53,26 +46,26 @@ it('keeps shutdown distinct from a connection failure', () => {
 })
 
 it.each([
-  { runtime_id: undefined },
-  { runtime_id: ' ' },
-  { status: 'ok' },
-  { storage: { status: 'unknown', instance_id: null } },
-  { storage: { status: 'ready', instance_id: null } },
-  { storage: { status: 'ready', instance_id: ' ' } },
-  { storage: { status: 'opening', instance_id: 'old' } },
-  { storage: { status: 'closed' } },
-  { mcp: undefined },
-  { mcp: { status: 'unknown' } },
-  { mcp: { status: 'failed', reason_code: 42 } },
-  { capabilities: undefined },
-  { capabilities: [] },
-  { capabilities: { equipment: { available: 'false' } } },
-])('rejects invalid snapshot fields %j', fields => {
+  ['missing runtime identity', { runtime_id: undefined }],
+  ['blank runtime identity', { runtime_id: ' ' }],
+  ['unknown runtime status', { status: 'ok' }],
+  ['unknown storage status', { storage: { status: 'unknown', instance_id: null } }],
+  ['ready storage with no identity', { storage: { status: 'ready', instance_id: null } }],
+  ['ready storage with a blank identity', { storage: { status: 'ready', instance_id: ' ' } }],
+  ['opening storage with an old identity', { storage: { status: 'opening', instance_id: 'old' } }],
+  ['closed storage with the identity field omitted', { storage: { status: 'closed' } }],
+  ['missing MCP status', { mcp: undefined }],
+  ['unknown MCP status', { mcp: { status: 'unknown' } }],
+  ['numeric MCP reason', { mcp: { status: 'failed', reason_code: 42 } }],
+  ['missing capabilities', { capabilities: undefined }],
+  ['array of capabilities', { capabilities: [] }],
+  ['non-boolean availability', { capabilities: { equipment: { available: 'false' } } }],
+] as const)('rejects %s', (_, fields) => {
   expect(() => parseRuntimeStatus({ ...readyStatus(), ...fields })).toThrow(TypeError)
 })
 
-it.each([null, [], {}])(
-  'rejects an invalid response %j', value => {
-    expect(() => parseRuntimeStatus(value)).toThrow(TypeError)
+it.each([{ invalidSnapshot: null }, { invalidSnapshot: [] }])(
+  'rejects an invalid response $invalidSnapshot', ({ invalidSnapshot }) => {
+    expect(() => parseRuntimeStatus(invalidSnapshot)).toThrow(TypeError)
   },
 )

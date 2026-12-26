@@ -4,10 +4,13 @@ import asyncio
 import ctypes
 import json
 import os
+import subprocess
 from contextlib import ExitStack
+from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 from threading import Event
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+from uuid import uuid4
 
 import pytest
 from filelock import FileLock
@@ -21,6 +24,8 @@ from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.core.logging import get_module_logger
 from astrophoto.database.connection.transactions import DatabaseTransactionManager
 from astrophoto.database.models.identity import LibraryIdentityRecord
+from astrophoto.database.postgres import platform as postgres_platform_module
+from astrophoto.database.postgres.credentials import PostgresCredentialStore
 from astrophoto.services.environment.service import validate_library_replacement_root
 from astrophoto.storage.library import postgres
 from astrophoto.storage.library.layout import LibraryStorageLayout, can_initialize_library
@@ -59,6 +64,7 @@ def test_initialization_requires_private_settings_files(tmp_path):
     library_root_path = tmp_path / "library"
     library_storage_layout = LibraryStorageLayout(library_root_path)
     library_root_path.mkdir()
+    assert can_initialize_library(library_storage_layout)
     preferences_file_path = library_root_path / "preferences.toml"
     preferences_file_path.touch()
     system_settings_path = library_root_path / "system.toml"
@@ -80,40 +86,79 @@ def test_initialization_requires_private_settings_files(tmp_path):
 def test_denied_stage_creation_releases_lock(tmp_path, monkeypatch):
     library_root_path = tmp_path / "library"
     original_mkdir_method = Path.mkdir
-    observed_staging_modes = []
 
     def create_rejected_staging_directory(
         requested_directory_path: Path,
-        requested_directory_mode=0o777,
+        *positional_creation_options,
         **keyword_creation_options,
     ):
         """Simulate a denied create without changing any real directory permissions.
 
         Args:
             requested_directory_path: Directory path requested by storage initialization.
-            requested_directory_mode: Permission mode forwarded to the original creator.
+            positional_creation_options: Additional directory creation arguments.
             keyword_creation_options: Optional parent and existing-directory flags from the caller.
         """
         if requested_directory_path.parent == tmp_path and requested_directory_path.name.startswith(".ap-init-"):
-            observed_staging_modes.append(requested_directory_mode)
             raise PermissionError
-        original_mkdir_method(requested_directory_path, requested_directory_mode, **keyword_creation_options)
+        original_mkdir_method(requested_directory_path, *positional_creation_options, **keyword_creation_options)
 
     with monkeypatch.context() as directory_patch_context:
         directory_patch_context.setattr(Path, "mkdir", create_rejected_staging_directory)
         failed_storage_application = build_test_application(library_root_path)
         failed_storage_application.library_storage_manager.open_library_storage()
         assert failed_storage_application.library_storage_manager.library_unavailable_reason == "PermissionError"
-        assert observed_staging_modes == [0o777] and not list(library_root_path.iterdir())
+        assert not list(library_root_path.iterdir())
+        assert not list(tmp_path.glob(".ap-init-*"))
         with FileLock(LibraryStorageLayout(library_root_path).library_lock_path, timeout=0):
             assert failed_storage_application.library_storage_manager.library_lifecycle_status == "unavailable"
 
 
-@pytest.mark.parametrize("is_root_precreated", [True, False])
-def test_exclusive_open_and_reopen(tmp_path, is_root_precreated):
+def resolve_server_tool(requested_tool_path):
+    """Model a deployment with server executables but no initialization or archive tools.
+
+    Args:
+        requested_tool_path: Packaged executable requested by this operation.
+    """
+    if requested_tool_path.name in {"initdb.exe", "pg_dump.exe", "pg_restore.exe"}:
+        raise FileNotFoundError(requested_tool_path.name)
+    return requested_tool_path
+
+
+@pytest.mark.parametrize("failure_source_name", ["package", "initdb", "pending", "timeout"])
+def test_bootstrap_failure_keeps_host_available(tmp_path, monkeypatch, failure_source_name):
+    """A missing dependency, failed registration or initdb timeout releases the root for retry."""
+    library_root_path = tmp_path / "library"
+    if failure_source_name == "package":
+        monkeypatch.setattr(postgres_platform_module, "distribution", Mock(side_effect=PackageNotFoundError()))
+    elif failure_source_name == "initdb":
+        monkeypatch.setattr(postgres_platform_module, "resolve_checked_path", resolve_server_tool)
+    elif failure_source_name == "pending":
+        monkeypatch.setattr(PostgresCredentialStore, "write_pending_record", Mock(side_effect=PermissionError))
+    else:
+        monkeypatch.setattr(subprocess, "run", Mock(side_effect=subprocess.TimeoutExpired("initdb", 1)))
+
+    async def verify_degraded_host():
+        """Keep application operations available without admitting the failed library."""
+        async with run_test_application(build_test_application(library_root_path)) as degraded_storage_application:
+            with degraded_storage_application.request_application_operation() as is_operation_admitted:
+                assert is_operation_admitted
+            assert degraded_storage_application.library_storage_manager.library_lifecycle_status == "unavailable"
+            with FileLock(LibraryStorageLayout(library_root_path).library_lock_path, timeout=0):
+                assert not (library_root_path / "database").exists()
+
+    asyncio.run(verify_degraded_host())
+    postgres_credential_store = PostgresCredentialStore()
+    if failure_source_name == "timeout":
+        assert postgres_credential_store.read_pending_publication(library_root_path)
+    else:
+        assert not list(tmp_path.glob(".ap-init-*"))
+        assert not list(postgres_credential_store.credential_storage_directory.glob("*.dpapi"))
+        assert not postgres_credential_store.read_pending_publication(library_root_path)
+
+
+def test_exclusive_open_and_reopen(tmp_path, monkeypatch):
     library_root_path = tmp_path / ".astrophoto"
-    if is_root_precreated:
-        library_root_path.mkdir()
     library_storage_layout = LibraryStorageLayout(library_root_path)
     library_storage_layout.library_lock_path.touch()
 
@@ -124,7 +169,6 @@ def test_exclusive_open_and_reopen(tmp_path, is_root_precreated):
             initial_runtime_id = initial_storage_application.application_runtime_context.application_runtime_identifier
             original_identity_bytes = library_storage_layout.identity_document_path.read_bytes()
             assert library_instance_identifier and json.loads(original_identity_bytes) == {"instance_id": library_instance_identifier}
-            assert not (library_root_path / "config").exists()
             with (
                 initial_storage_application.library_storage_manager.acquire_library_service_binding() as active_service_binding,
                 active_service_binding.active_library_services.open_read_session() as active_database_session,
@@ -133,6 +177,7 @@ def test_exclusive_open_and_reopen(tmp_path, is_root_precreated):
             async with run_test_application(build_test_application(library_root_path)) as contending_storage_application:
                 assert contending_storage_application.library_storage_manager.library_unavailable_reason == "storage_in_use"
             assert original_identity_bytes == library_storage_layout.identity_document_path.read_bytes()
+        monkeypatch.setattr(postgres_platform_module, "resolve_checked_path", resolve_server_tool)
         async with run_test_application(build_test_application(library_root_path)) as reopened_storage_application:
             assert reopened_storage_application.library_storage_manager.library_instance_identifier == library_instance_identifier
             assert reopened_storage_application.application_runtime_context.application_runtime_identifier != initial_runtime_id
@@ -144,13 +189,14 @@ def test_database_from_another_root_is_not_adopted(tmp_path):
     async def verify_foreign_database_rejected():
         """Reject a library identity belonging to another root."""
         left_storage_application = build_test_application(tmp_path / "left")
-        right_storage_application = build_test_application(tmp_path / "right")
-        for started_storage_application in (left_storage_application, right_storage_application):
-            async with run_test_application(started_storage_application):
-                assert started_storage_application.library_storage_manager.library_lifecycle_status == "ready"
+        async with run_test_application(left_storage_application):
+            assert left_storage_application.library_storage_manager.library_lifecycle_status == "ready"
         library_storage_layout = left_storage_application.library_storage_manager.library_storage_layout
-        foreign_library_layout = right_storage_application.library_storage_manager.library_storage_layout
-        foreign_identity_bytes = foreign_library_layout.identity_document_path.read_bytes()
+        foreign_library_layout = LibraryStorageLayout(tmp_path / "right")
+        foreign_library_layout.postgres_data_directory.mkdir(parents=True)
+        foreign_instance_id = str(uuid4())
+        PostgresCredentialStore().create_postgres_credentials(foreign_instance_id, foreign_library_layout.postgres_data_directory)
+        foreign_identity_bytes = json.dumps({"instance_id": foreign_instance_id}).encode()
         library_storage_layout.identity_document_path.write_bytes(foreign_identity_bytes)
         failed_storage_application = build_test_application(library_storage_layout.library_root_path)
         async with run_test_application(failed_storage_application):
@@ -159,6 +205,93 @@ def test_database_from_another_root_is_not_adopted(tmp_path):
             assert foreign_identity_bytes == library_storage_layout.identity_document_path.read_bytes()
 
     asyncio.run(verify_foreign_database_rejected())
+
+
+def test_new_database_transient_denial_publishes_same_cluster(tmp_path, monkeypatch):
+    """Open the original cluster after one denied rename without running initialization again."""
+    library_root_path = tmp_path / "data"
+    library_storage_layout = LibraryStorageLayout(library_root_path)
+    library_postgres_manager = postgres.LibraryPostgresManager(library_storage_layout, PostgresCredentialStore(tmp_path / "credentials"))
+    publish_without_replacement = postgres.rename_without_replacement
+    attempted_stage_paths = []
+
+    def publish_after_denial(staging_directory_path, destination_directory_path):
+        """Reject only the first rename while observing ownership of the stopped stage.
+
+        Args:
+            staging_directory_path: Initialized database awaiting publication.
+            destination_directory_path: Final database location under the library root.
+        """
+        assert library_postgres_manager.is_library_locked
+        assert not (staging_directory_path / "postgres" / "postmaster.pid").exists()
+        attempted_stage_paths.append(staging_directory_path)
+        if len(attempted_stage_paths) == 1:
+            raise PermissionError(13, "Access denied", None, 5)
+        publish_without_replacement(staging_directory_path, destination_directory_path)
+
+    monkeypatch.setattr(postgres, "rename_without_replacement", publish_after_denial)
+    try:
+        opened_instance_id, _ = library_postgres_manager.open_library_database()
+        assert 2 <= len(attempted_stage_paths) <= 6
+        assert set(attempted_stage_paths) == {tmp_path / f".ap-init-{opened_instance_id}"}
+        assert postgres.read_library_instance_id(library_storage_layout) == opened_instance_id
+    finally:
+        library_postgres_manager.close_library_database()
+
+
+@pytest.mark.parametrize("database_publication_scenario", ["persistent", "competing", "replaced", "unrelated"])
+def test_database_publication_failure_preserves_stage_and_target(tmp_path, monkeypatch, database_publication_scenario):
+    """Bound retry delays and refuse to publish over changes made while waiting."""
+    library_root_path = tmp_path / "data"
+    library_root_path.mkdir()
+    library_storage_layout = LibraryStorageLayout(library_root_path)
+    library_postgres_manager = postgres.LibraryPostgresManager(library_storage_layout, PostgresCredentialStore(tmp_path / "credentials"))
+    staging_library_layout = LibraryStorageLayout(library_root_path, uuid4())
+    staged_cluster_path = staging_library_layout.postgres_data_directory
+    (staged_cluster_path / "global").mkdir(parents=True)
+    (staged_cluster_path / "global" / "pg_control").touch()
+    (staged_cluster_path / "PG_VERSION").write_text(str(library_postgres_manager.postgres_runtime_settings.postgres_major_version))
+    staging_library_layout.postgres_logs_directory.mkdir()
+    staging_library_layout.identity_document_path.write_text(
+        json.dumps({"instance_id": str(staging_library_layout.staging_instance_identifier)})
+    )
+    original_directory_binding = postgres.PostgresDirectoryBinding.capture_directory_binding(staged_cluster_path)
+    publication_failure_error = OSError(13, "Publication failed", None, 112 if database_publication_scenario == "unrelated" else 5)
+    publication_attempt_mock = Mock(side_effect=publication_failure_error)
+    diagnostic_message_mock = Mock()
+    observed_retry_delays = []
+
+    def record_publication_wait(retry_delay_seconds):
+        """Introduce a conflict during the simulated wait.
+
+        Args:
+            retry_delay_seconds: Delay requested by the database publisher.
+        """
+        observed_retry_delays.append(retry_delay_seconds)
+        if database_publication_scenario == "competing":
+            library_storage_layout.database_directory_path.mkdir()
+        elif database_publication_scenario == "replaced":
+            staged_cluster_path.rename(tmp_path / "original")
+            staged_cluster_path.mkdir()
+
+    monkeypatch.setattr(postgres, "sleep", record_publication_wait)
+    monkeypatch.setattr(postgres, "rename_without_replacement", publication_attempt_mock)
+    monkeypatch.setattr(postgres, "write_fallback_message", diagnostic_message_mock)
+    if database_publication_scenario in ("competing", "replaced"):
+        with pytest.raises(ValueError, match="target directory changed|Credential binding mismatch"):
+            library_postgres_manager._publish_stopped_database(staging_library_layout, original_directory_binding)
+        assert observed_retry_delays == [0.1]
+    else:
+        with pytest.raises(OSError) as raised_publication_error:
+            library_postgres_manager._publish_stopped_database(staging_library_layout, original_directory_binding)
+        assert raised_publication_error.value is publication_failure_error
+        assert observed_retry_delays == ([0.1, 0.2, 0.4, 0.8, 1.6] if database_publication_scenario == "persistent" else [])
+        diagnostic_message_mock.assert_called_once_with(
+            f"stage=publish_new_database winerror={publication_failure_error.winerror} attempts={len(observed_retry_delays) + 1}"
+        )
+    assert publication_attempt_mock.call_count == (6 if database_publication_scenario == "persistent" else 1)
+    assert staging_library_layout.identity_document_path.is_file()
+    assert library_storage_layout.database_directory_path.exists() == (database_publication_scenario == "competing")
 
 
 @pytest.mark.parametrize("publication_failure_mode", ["competing", "denied"])
@@ -179,17 +312,22 @@ def test_failed_publication_never_overwrites(tmp_path, monkeypatch, publication_
         (destination_directory_path / "original").write_bytes(b"keep")
         publish_without_replacement(staging_directory_path, destination_directory_path)
 
-    monkeypatch.setattr(postgres, "rename_without_replacement", create_competing_publication)
-
     async def verify_failed_publication_preserves_target():
         """Keep a competing database intact and expose no partial publication."""
-        async with run_test_application(build_test_application(library_root_path)) as failed_storage_application:
-            assert failed_storage_application.library_storage_manager.library_lifecycle_status == "unavailable"
-            assert not (library_root_path / "logs").exists()
+        with monkeypatch.context() as publication_failure_patch:
+            publication_failure_patch.setattr(postgres, "rename_without_replacement", create_competing_publication)
+            async with run_test_application(build_test_application(library_root_path)) as failed_storage_application:
+                assert failed_storage_application.library_storage_manager.library_lifecycle_status == "unavailable"
+                assert not (library_root_path / "logs").exists()
+                assert PostgresCredentialStore().read_pending_publication(library_root_path)
+                assert list(tmp_path.glob(".ap-init-*"))
+        async with run_test_application(build_test_application(library_root_path)) as retried_storage_application:
             if publication_failure_mode == "competing":
+                assert retried_storage_application.library_storage_manager.library_lifecycle_status == "unavailable"
                 assert (library_root_path / "database/original").read_bytes() == b"keep"
             else:
-                assert not (library_root_path / "database").exists()
+                assert retried_storage_application.library_storage_manager.library_lifecycle_status == "ready"
+                assert not PostgresCredentialStore().read_pending_publication(library_root_path)
 
     asyncio.run(verify_failed_publication_preserves_target())
 
@@ -229,19 +367,21 @@ def test_lease_drains_before_release_even_when_close_cancelled(tmp_path):
             async with run_test_application(build_test_application(tmp_path)) as contending_storage_application:
                 assert contending_storage_application.library_storage_manager.library_unavailable_reason == "storage_in_use"
             storage_close_task.cancel()
-            assert not (await asyncio.wait({storage_close_task}, timeout=0.05))[0]
+            await asyncio.sleep(0)
+            assert not storage_close_task.done()
         finally:
             lease_release_event.set()
         await lease_worker_task
         with pytest.raises(asyncio.CancelledError):
             await storage_close_task
-        await active_storage_application.close_application_lifecycle()
+        assert active_storage_application.library_storage_manager.library_lifecycle_status == "closed"
         async with run_test_application(build_test_application(tmp_path)) as reopened_storage_application:
             assert reopened_storage_application.library_storage_manager.library_lifecycle_status == "ready"
 
     asyncio.run(verify_cancelled_close_waits_for_lease_drain())
 
 
+@pytest.mark.usefixtures("runtime_without_database")
 def test_two_library_leases_wait_for_both_releases_before_close(tmp_path):
     async def verify_two_lease_drain():
         """Keep storage close pending until both admitted library leases exit."""

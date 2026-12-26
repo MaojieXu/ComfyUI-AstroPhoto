@@ -395,7 +395,7 @@ def recover_asset_renames(
                 marker_entry_path,
                 marker_file_identity,
             ).restore_rename_intent(database_transaction_manager)
-        except (OSError, ValueError, AstroPhotoError) as recovery_conflict_error:
+        except (OSError, ValueError) as recovery_conflict_error:
             asset_rename_logger.warning(
                 "asset.rename_recovery_conflict",
                 error=recovery_conflict_error,

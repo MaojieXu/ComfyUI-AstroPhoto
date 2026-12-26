@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { deletionBlocker } from '@/runtime/feedback'
 import { useI18n } from 'vue-i18n'
-import type { AssetDeletionImpact } from '@/api/media/mediaTypes'
+import type { AssetDeletionImpactResponse } from '@/api/media/mediaTypes'
 
-defineProps<{ impact: AssetDeletionImpact }>()
+defineProps<{ impact: AssetDeletionImpactResponse }>()
 const { t } = useI18n({ useScope: 'global' })
 const { t: label } = useI18n({
   useScope: 'local',
@@ -23,11 +23,11 @@ const { t: label } = useI18n({
 <template>
   <p>{{ t('deleteImpactSummary', { files: impact.managed_file_count, bytes: impact.estimated_bytes }) }}</p>
   <ul v-if="impact.blockers.length" role="alert">
-    <li v-for="blocker in impact.blockers" :key="blocker">{{ blocker === 'reference_limit_exceeded' ? label('incomplete') : t(deletionBlocker(blocker)) }}</li>
+    <li v-for="blockerCode in impact.blockers" :key="blockerCode">{{ blockerCode === 'reference_limit_exceeded' ? label('incomplete') : t(deletionBlocker(blockerCode)) }}</li>
   </ul>
   <template v-if="impact.references.length">
     <p>{{ label('results', { count: impact.references.length }) }}</p>
-    <ul><li v-for="item in impact.references" :key="item.id">{{ item.name }} · #{{ item.id }}</li></ul>
+    <ul><li v-for="reference in impact.references" :key="reference.id">{{ reference.name }} · #{{ reference.id }}</li></ul>
   </template>
 </template>
 

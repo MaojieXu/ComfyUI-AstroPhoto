@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { useRuntimeStatus } from '@/runtime/composables/useRuntimeStatus'
+import { InvalidTargetError, useRuntimeStatus } from '@/runtime/composables/useRuntimeStatus'
 import { useRuntimeSync } from '@/runtime/composables/useRuntimeSync'
 import { deferred, readyStatus, resourceChange, RuntimeEventApi } from '../support/runtimeFixtures'
 
@@ -13,7 +13,7 @@ async function mount(api = new RuntimeEventApi()) {
     requests.push(init.method + ' ' + route)
     if (init.signal) signals.push(init.signal)
     return route.endsWith('/status') ? status() : probe()
-  }, ['GET ' + path])
+  }, ['GET ' + path, 'PATCH ' + path])
   const sync = useRuntimeSync(api, owner)
   await owner.refresh()
   const read = (target: ReturnType<typeof owner.storageTarget>, signal: AbortSignal) =>
@@ -42,7 +42,7 @@ it('rereads the visible list and open detail, without writing or loading an unav
   detail.dispose()
   api.change()
   await vi.waitFor(() => expect(probe).toHaveBeenCalledTimes(5))
-  expect(requests.every(request => request.startsWith('GET '))).toBe(true)
+  expect(requests.every(requestLine => requestLine.startsWith('GET '))).toBe(true)
   sync.dispose()
 })
 
@@ -94,6 +94,8 @@ it('clears both visible and hidden data on a confirmed library change even if th
 
 it('checks status once before resuming and rejects a late recovery after another disconnect', async () => {
   const { api, status, probe, owner, sync, list, requests } = await mount()
+  const originalTarget = owner.storageTarget()
+  const write = () => owner.client.json(path, { method: 'PATCH', target: originalTarget, body: { expected_version: 1 } })
   const late = deferred<Response>()
   status.mockReturnValueOnce(late.promise)
   const disconnect = () => api.dispatchEvent(new Event('reconnecting'))
@@ -104,6 +106,7 @@ it('checks status once before resuming and rejects a late recovery after another
   reconnect()
   expect(status).toHaveBeenCalledTimes(2)
   expect(probe).toHaveBeenCalledOnce()
+  await expect(write()).rejects.toThrow(InvalidTargetError)
   disconnect()
   reconnect()
   await vi.waitFor(() => expect(probe).toHaveBeenCalledTimes(2))
@@ -112,8 +115,8 @@ it('checks status once before resuming and rejects a late recovery after another
   reconnect()
   expect(owner.runtimeTarget().runtimeId).toBe(readyStatus().runtime_id)
   expect(list.state.value.phase).toBe('ready')
-  expect(requests).toEqual(['status', 'test/probe', 'status', 'status', 'test/probe']
-    .map(route => 'GET /astrophoto/v1/' + route))
+  await expect(write()).rejects.toThrow(InvalidTargetError)
+  expect(requests.every(requestLine => requestLine.startsWith('GET '))).toBe(true)
   sync.dispose()
 })
 

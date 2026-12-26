@@ -10,12 +10,11 @@ from comfy_api.latest import io
 from ...app import AstroPhotoApplication
 from ...nodes import NodeRegistrationRecord
 from ...services import LibraryServiceRegistry
-from ...services.media.decoding.matrix import load_image_matrix
 from ...services.media.runtime import MediaLibraryService
 from ...services.nodes.execution import PublishedNodeExecutionResult
 from ...services.nodes.resources import resolve_matrix_source_record
 from ...services.nodes.results import AuthorizedSourceFile, ImageParameterTrialRecord, PublishedResultMetadata
-from ...storage.media.reading import open_verified_source
+from ...storage.matrices import read_image_array
 from .identifiers import convert_execution_to_cache_node_identifier
 from .views import build_execution_receipt, resolve_node_parameter_values
 
@@ -99,10 +98,9 @@ def run_native_image_operation(
                 working_parameter_values["source"],
             )
             authorized_source_file = source_file_signature[-1]
-            with open_verified_source(
+            raw_matrix_pixels = read_image_array(
                 authorized_source_file.source_filesystem_path, authorized_source_file.tracked_file_identity
-            ) as verified_source_stream:
-                raw_matrix_pixels = load_image_matrix(verified_source_stream)
+            )
             if (
                 resolve_source_signature(
                     active_library_services.library_media_runtime,
@@ -111,15 +109,16 @@ def run_native_image_operation(
                 != source_file_signature
             ):
                 raise RuntimeError("Source changed")
-            computed_output_pixels = raw_matrix_pixels.astype(
-                bound_application_instance.effective_runtime_settings.runtime_system_settings.runtime_image_settings.pixel_dtype_name,
-                copy=False,
-            )
-            if raw_matrix_pixels.dtype in (numpy.uint8, numpy.uint16):
-                computed_output_pixels /= numpy.iinfo(raw_matrix_pixels.dtype).max
-            elif raw_matrix_pixels.dtype.kind in "ui":
+            computed_output_pixels = raw_matrix_pixels.astype(numpy.float32, copy=False)
+            if raw_matrix_pixels.dtype.kind in "ui":
                 integer_dtype_limits = numpy.iinfo(raw_matrix_pixels.dtype)
-                display_value_bounds = (float(integer_dtype_limits.min), float(integer_dtype_limits.max))
+                computed_output_pixels -= float(integer_dtype_limits.min)
+                computed_output_pixels /= float(integer_dtype_limits.max - integer_dtype_limits.min)
+            if computed_output_pixels.shape[-1] < 3:
+                computed_output_pixels = numpy.repeat(computed_output_pixels[..., :1], 3, axis=-1)
+            else:
+                computed_output_pixels = computed_output_pixels[..., :3]
+            computed_output_pixels = numpy.ascontiguousarray(computed_output_pixels[None, ...])
         else:
             input_image_tensor = working_parameter_values["image"]
             if (

@@ -79,7 +79,7 @@ it('isolates a group across same-ID libraries and requires confirmation on retur
 
 it('keeps parent and quick-create inputs separate across disconnection', async () => {
   const { page, tree, reconnect, writes } = await mountPage(async () => Response.json(camera))
-  tree.vm.$emit('newSetup', page.get('input').element)
+  tree.vm.$emit('createEquipmentSetup', page.get('input').element)
   await flushPromises()
   await page.get('#setup-name').setValue('Parent')
   await page.get('#pick-camera').trigger('click')

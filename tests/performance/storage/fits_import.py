@@ -16,6 +16,7 @@ from tests.performance.support.scenario import (
     BenchmarkScenarioContext,
     BenchmarkScenarioDefinition,
 )
+from tests.support.media import measure_image_bytes, read_fixture_pixels
 
 from astrophoto.database import DatabaseTransactionManager
 from astrophoto.database.models import ManagedFileRecord, MediaAssetRecord
@@ -148,20 +149,20 @@ def _assert_fits_import_products(
     image_width_pixels: int,
     image_height_pixels: int,
 ) -> None:
-    """Verify persisted product rows, stored FITS headers, pixels and ordering.
+    """Verify persisted product rows, stored arrays, pixels and ordering.
 
     Args:
         benchmark_database_manager: Database manager used to read persisted import rows.
         media_runtime_service: Media runtime resolving managed relative keys to paths.
-        benchmark_storage_root: Benchmark storage root searched for published FITS files.
+        benchmark_storage_root: Benchmark storage root searched for published arrays.
         import_media_type: Imported media type, either image or sequence.
         expected_frame_values: Expected constant uint16 pixel value per original filename.
         image_width_pixels: Expected stored image width in pixels.
         image_height_pixels: Expected stored image height in pixels.
     """
-    published_fits_paths = sorted(benchmark_storage_root.rglob("*.fits"))
-    assert len(published_fits_paths) == len(expected_frame_values), (
-        len(published_fits_paths),
+    published_image_paths = sorted(benchmark_storage_root.rglob("*.zarr"))
+    assert len(published_image_paths) == len(expected_frame_values), (
+        len(published_image_paths),
         len(expected_frame_values),
     )
     with benchmark_database_manager.open_read_session() as database_read_session:
@@ -216,7 +217,7 @@ def _assert_fits_import_products(
         managed_file_bit_depth,
         managed_file_sample_type,
     ) in joined_media_file_rows:
-        assert managed_file_format == "fits"
+        assert managed_file_format == "zarr"
         assert managed_image_width_pixels == image_width_pixels
         assert managed_image_height_pixels == image_height_pixels
         assert image_channel_count == 1
@@ -228,12 +229,10 @@ def _assert_fits_import_products(
             managed_file_stored_name,
         )
         managed_file_path = media_runtime_service.managed_media_paths.resolve_managed_file_path(managed_relative_key)
-        with fits.open(managed_file_path, memmap=False) as fits_hdu_list:
-            assert len(fits_hdu_list) == 1
-            assert "OBJECT" not in fits_hdu_list[0].header
-            assert fits_hdu_list[0].data.dtype == numpy.uint16
-            assert fits_hdu_list[0].data.shape == (image_height_pixels, image_width_pixels)
-            assert numpy.all(fits_hdu_list[0].data == expected_frame_values[managed_file_original_name]), managed_file_original_name
+        stored_frame_pixels = read_fixture_pixels(managed_file_path)
+        assert stored_frame_pixels.dtype == numpy.uint16
+        assert stored_frame_pixels.shape == (image_height_pixels, image_width_pixels, 1)
+        assert numpy.all(stored_frame_pixels == expected_frame_values[managed_file_original_name]), managed_file_original_name
 
 
 def run_fits_import_benchmark(
@@ -364,7 +363,7 @@ def run_fits_import_benchmark(
                                     ),
                                 )
                             measured_phase_metrics["output_bytes"] = sum(
-                                published_fits_path.stat().st_size for published_fits_path in benchmark_storage_root.rglob("*.fits")
+                                measure_image_bytes(image_store_path) for image_store_path in benchmark_storage_root.rglob("*.zarr")
                             )
                             return import_completion_receipt
 

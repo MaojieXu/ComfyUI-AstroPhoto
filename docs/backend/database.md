@@ -16,8 +16,8 @@
 业务入口严格校验整数，像素合并倍数 `bin` 只接受正整数。ORM 使用 SQLAlchemy 原生 BigInteger，不加自定义绑定钩子。直接 SQL 写入会绕过输入模型，不能依赖 PostgreSQL 拒绝小数。
 
 - [models/__init__.py](../../src/astrophoto/database/models/__init__.py) 显式导入映射类。SQLAlchemy 的 create_all 与结构检查都依赖 DatabaseMappingBase.metadata，未导入的表可能同时被两者忽略。不要依赖路由副作用、目录扫描或独立模型注册器。
-- [集群](../../src/astrophoto/storage/library/postgres.py)取得根锁后创建或重开 PostgreSQL。当前用户的 DPAPI 凭据绑定实例 ID、`database/` 与 `database/postgres/` 两级目录身份。[发布及中断恢复](storage.md#初始化中断)由存储层负责。
-- [建表与验证](../../src/astrophoto/database/connection/schema.py) 在同一事务写入库身份、目录中各表列定义、约束和索引快照。重开时比较表集合和实时定义，结构或身份不同即拒绝。变更 ORM 时同步更新结构版本并测试新库与重开。
+- [集群](../../src/astrophoto/storage/library/postgres.py)取得根锁后检查本次所需工具。重开需要 `postgres` 和 `pg_ctl`，首次建库在创建暂存目录前另查 `initdb`。备份和恢复分别检查 `pg_dump` 与 `pg_restore`，环境诊断检查全套。当前用户的 DPAPI 凭据绑定实例 ID、`database/` 与 `database/postgres/` 两级目录身份。[发布及中断恢复](storage.md#初始化中断)由存储层负责。
+- [建表与验证](../../src/astrophoto/database/connection/schema.py)在同一事务写入库身份、目录中各表列定义、约束和索引快照。开库时一次读取身份与快照，再比较表集合及实时定义，结构或身份不同即拒绝。业务事务仍在各自连接上核实实例身份。变更 ORM 时同步更新结构版本并测试新库与重开。
 - 管理账户负责建表、授权和受控恢复。业务连接只能读写业务表、调用序列和读取身份，禁止修改身份、建库或建角色。存储配置见[后端配置](config.md)。
 
 ### 事务和通知
@@ -26,7 +26,7 @@
 
 会话不跨线程或请求复用。调用者通过[服务绑定](runtime.md#服务与操作作用域)取得服务，业务决定事务范围。生产环境不包含测试记录表。
 
-校验通过后由运行实例持有 `DatabaseTransactionManager(endpoint, library_instance_id=identity, database_change_listener=...)`。构造函数只准备 Engine 与 Session 工厂。所有调用结束后执行 `db.close_database_engines()`。每次操作在同一工作线程内创建、使用并关闭独立 Session。
+开库时由存储层持有通过校验的只读引擎，`DatabaseTransactionManager` 构造成功后接管该引擎并持有独立写入池。移交前失败由开库方释放，移交后由事务管理器执行 `close_database_engines()`。每次操作在同一工作线程内创建、使用并关闭独立 Session。
 
 ```python
 from sqlalchemy import select

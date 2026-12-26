@@ -26,6 +26,7 @@ from ...domain.operations import OperationCallerScope
 from ...schemas.assets import AssetDeletionImpactRecord, AssetDeletionInput, AssetDeletionReceiptRecord
 from ...storage.media import StagedAssetRemovalRecord, StagedFileDeletionRecord
 from ...storage.media import deletions as media_deletion_storage
+from ...storage.media.identity import read_media_directory_identity
 from ..assets.service import load_required_asset, load_versioned_asset
 from .manifest import _AssetDeletionState, _build_asset_deletion_scope, _read_asset_deletion_state
 from .operations import (
@@ -344,6 +345,7 @@ def _run_asset_delete(
     stage in place for recovery to reconcile against the deletion receipt.
     """
     staged_asset_removal: StagedAssetRemovalRecord | None = None
+    operation_stage_key = None
     is_asset_deletion_committed = False
     try:
         with media_runtime_service.media_operation_runner.acquire_library_binding() as storage_service_binding:
@@ -384,12 +386,20 @@ def _run_asset_delete(
                 operation_stage_key = operation_stage_key or media_runtime_service.managed_media_paths.allocate_removal_stage_key(
                     media_operation_id
                 )
+                original_directory_identity = read_media_directory_identity(
+                    media_runtime_service.managed_media_paths.resolve_asset_directory(
+                        asset_deletion_state.asset_media_type, asset_deletion_state.media_asset_name
+                    )
+                )
                 _update_operation_item(
                     media_runtime_service,
                     media_operation_id,
                     first_item_index,
                     operation_item_stage="staging",
-                    operation_item_intent={"stage_key": operation_stage_key},
+                    operation_item_intent={
+                        "stage_key": operation_stage_key,
+                        "removal_directory_identity": original_directory_identity.encode_directory_identity(),
+                    },
                 )
                 staged_asset_removal = media_deletion_storage.stage_asset_removal(
                     media_runtime_service.managed_media_paths,
@@ -398,6 +408,7 @@ def _run_asset_delete(
                     media_operation_id,
                     dict(asset_deletion_state.observed_file_entries),
                     requested_stage_key=operation_stage_key,
+                    expected_directory_identity=original_directory_identity,
                 )
                 _update_operation_item(media_runtime_service, media_operation_id, first_item_index, operation_item_stage="staged")
 
@@ -503,6 +514,7 @@ def _run_asset_delete(
             caught_operation_failure,
             deletion_operation_kind="delete",
             staged_deletion_record=staged_asset_removal,
+            operation_stage_key=operation_stage_key,
             is_deletion_committed=is_asset_deletion_committed,
         )
 
@@ -514,6 +526,7 @@ def _recover_failed_deletion(
     *,
     deletion_operation_kind: Literal["delete", "delete_frame"],
     staged_deletion_record: StagedAssetRemovalRecord | StagedFileDeletionRecord | None,
+    operation_stage_key: str | None,
     is_deletion_committed: bool,
 ) -> None:
     """Restore a known uncommitted stage or leave it for reconciliation.
@@ -524,6 +537,7 @@ def _recover_failed_deletion(
         caught_operation_failure: Worker failure to translate into the receipt.
         deletion_operation_kind: Action used for the error stage and fallback code.
         staged_deletion_record: Original identity returned by a successful move.
+        operation_stage_key: Preallocated path to check if a move failed before returning its record.
         is_deletion_committed: Whether the database confirmed the row deletion.
     """
     if isinstance(caught_operation_failure, AstroPhotoError) and (
@@ -534,6 +548,7 @@ def _recover_failed_deletion(
     if is_deletion_committed:
         _mark_cleanup_pending(media_runtime_service, media_operation_id)
         return
+    is_cleanup_pending = None
     try:
         if isinstance(staged_deletion_record, StagedAssetRemovalRecord):
             media_deletion_storage.restore_asset_removal(media_runtime_service.managed_media_paths, staged_deletion_record)
@@ -544,8 +559,17 @@ def _recover_failed_deletion(
                 staged_deletion_record.original_relative_key,
                 staged_deletion_record.expected_file_identity,
             )
-    except Exception:
-        _mark_cleanup_pending(media_runtime_service, media_operation_id)
+        elif operation_stage_key is not None:
+            # A failed post-move check may also have failed to roll back.
+            has_deletion_stage = (
+                media_deletion_storage.has_asset_directory_stage
+                if deletion_operation_kind == "delete"
+                else media_deletion_storage.has_staged_file
+            )
+            if has_deletion_stage(media_runtime_service.managed_media_paths, operation_stage_key):
+                is_cleanup_pending = True
+    except (OSError, ValueError, AstroPhotoError):
+        is_cleanup_pending = True
     fallback_error_code = f"{deletion_operation_kind}_failed"
     if isinstance(caught_operation_failure, AstroPhotoError):
         deletion_error_code = caught_operation_failure.application_error_code.value
@@ -557,6 +581,7 @@ def _recover_failed_deletion(
         media_runtime_service,
         media_operation_id,
         media_operation_status="failed",
+        is_cleanup_pending=is_cleanup_pending,
         operation_result_payload=None,
         operation_error_payload={
             "code": deletion_error_code,

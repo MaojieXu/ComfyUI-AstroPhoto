@@ -118,7 +118,7 @@ const relations = computed(() => !!props.owner.availableStorageTarget('asset_rel
   </SettingGroup>
   <SettingGroup v-if="capture.length" :title="t('assetCapture')"><ResourceDetailFields :items="capture" /></SettingGroup>
   <SettingGroup v-if="devices.length" :title="t('equipmentSnapshot')"><ResourceDetailFields :items="devices" /></SettingGroup>
-  <AssetFileList :asset :page="files" :library :owner :sync @append="$emit('append')" @copy="$emit('copy', $event)"
+  <AssetFileList :asset :asset-file-page="files" :library :owner :sync @append="$emit('append')" @copy="$emit('copy', $event)"
     @deleted="$emit('deleted', $event)" @operation-accepted="$emit('operationAccepted', $event)" />
   <SettingGroup v-if="relations" :title="t('assetReferences')">
     <section v-for="group in usage" :key="group.kind" class="usage">

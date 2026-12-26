@@ -271,7 +271,7 @@ class ImportPlanItem(ProtocolOutputModel):
     stored_file_name: SourceFilenameValue | None = Field(alias="stored_filename")
     duplicate_source_index: NonNegativeInt | None = Field(alias="duplicate_of")
     source_file_format: str | None = Field(alias="source_format")
-    planned_action_kind: Literal["checking", "copy", "to_fits", "to_npy", "to_ser", "blocked"] = Field(alias="action")
+    planned_action_kind: Literal["checking", "copy", "to_zarr", "to_ser", "blocked"] = Field(alias="action")
     internal_storage_format: str | None = Field(alias="internal_format")
     estimated_output_bytes: NonNegativeInt | None
     plan_warning_messages: list[str] = Field(alias="warnings")
@@ -309,12 +309,24 @@ class ImportPrefillSource(ProtocolOutputModel):
     source_row_version: Annotated[int, Field(strict=True, gt=0)] = Field(alias="row_version")
 
 
+class ImportPickerRequest(ProtocolInputModel):
+    """Request a native desktop selection without exposing host paths."""
+
+    base_import_preview_id: ImportPreviewId | None = Field(default=None, alias="preview_id")
+    append_target_sequence: SequenceAppendTarget | None = Field(default=None, alias="append_to")
+    selection_source_kind: Literal["files", "folder"] = Field(alias="kind")
+    imported_media_type: AssetMediaType = Field(alias="media_type")
+    dialog_language_code: Literal["zh", "en"] = Field(default="en", alias="language")
+
+
 class AssetImportPlanRecord(ProtocolOutputModel):
     """Describe a validated import preview and its blockers."""
 
     import_preview_identifier: ImportPreviewId = Field(alias="preview_id")
     import_plan_state: Literal["checking", "ready", "blocked"] = Field(alias="state")
     imported_media_type: AssetMediaType = Field(alias="media_type")
+    ignored_source_names: list[str] = Field(default_factory=list, alias="ignored_names")
+    selected_source_bytes: NonNegativeInt = Field(default=0, alias="selected_bytes")
     ignored_source_count: NonNegativeInt = Field(alias="ignored_count")
     input_file_count: NonNegativeInt
     planned_asset_count: NonNegativeInt
@@ -331,6 +343,14 @@ class AssetImportPlanRecord(ProtocolOutputModel):
     sequence_append_target: dict[str, object] | None = Field(default=None, alias="append_to")
     prefill_initial_values: ImportPrefillSnapshot | None | MISSING = Field(default=MISSING, alias="initial_values")
     prefill_source_records: list[ImportPrefillSource] | MISSING = Field(default=MISSING, alias="prefill_sources")
+
+
+class ImportPickerResponse(ProtocolOutputModel):
+    """Report cancellation separately from an empty or rejected selection."""
+
+    dialog_result_status: Literal["selected", "cancelled", "unavailable", "busy"] = Field(alias="status")
+    import_selection_plan: AssetImportPlanRecord | None = Field(default=None, alias="plan")
+    source_display_label: str | None = Field(default=None, alias="label")
 
 
 class AcceptedMediaOperation(ProtocolOutputModel):
@@ -357,6 +377,11 @@ class MediaOperationSummaryRecord(ProtocolOutputModel):
     media_operation_kind: MediaOperationKind = Field(alias="kind")
     operation_status_kind: OperationStatusKind = Field(alias="status")
     operation_phase_kind: OperationPhaseKind = Field(alias="phase")
+    prepared_file_count: NonNegativeInt | None = Field(default=None, alias="prepared")
+    imported_media_type: AssetMediaType | None = Field(default=None, alias="media_type")
+    completed_asset_count: NonNegativeInt | None = Field(default=None, alias="imported")
+    unsuccessful_asset_count: NonNegativeInt | None = Field(default=None, alias="unsuccessful")
+    operation_asset_name: str | None = Field(default=None, alias="asset_name")
     processed_item_count: NonNegativeInt = Field(alias="processed")
     total_item_count: NonNegativeInt | None = Field(alias="total")
     is_cancellation_requested: bool = Field(alias="cancel_requested")
@@ -395,6 +420,8 @@ class OperationCancellationReceipt(ProtocolOutputModel):
 
 class ImportUnitResult(ProtocolOutputModel):
     """Describe the result of one import unit."""
+
+    failed_source_name: str | None = Field(default=None, alias="filename")
 
     operation_unit_index: NonNegativeInt = Field(alias="unit_index")
     created_asset_identifier: ResourceIdentifierValue | None = Field(alias="asset_id")
@@ -468,6 +495,8 @@ class OperationLookupInput(ProtocolInputModel):
 
 class ImportCommitInput(ProtocolInputModel):
     """Commit one validated import preview exactly once."""
+
+    confirmed_import_request: MediaImportInput | None = Field(default=None, alias="selection")
 
     import_preview_identifier: ImportPreviewId = Field(alias="preview_id")
     operation_idempotency_key: OperationIdempotencyKey = Field(alias="idempotency_key")

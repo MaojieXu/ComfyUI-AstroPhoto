@@ -11,6 +11,7 @@ from pathlib import Path
 
 import numpy
 import psutil
+import zarr
 from astropy.io import fits
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5] / ".agents/skills/performance-analysis/scripts"))
@@ -319,16 +320,10 @@ def recover_import_scenario(experiment_folder_path, expanded_plan_entries):
         ).fetchall()
     if recorded_asset_count != 1 or import_operation_statuses != [("completed",)]:
         raise AssertionError((recorded_asset_count, import_operation_statuses))
-    matrix_file_paths = list(library_directory_path.rglob("*.npy"))
-    if len(matrix_file_paths) != 1:
-        raise AssertionError(matrix_file_paths)
-    imported_image_array = numpy.load(
-        matrix_file_paths[0], mmap_mode="r", allow_pickle=False
-    )
+    (image_store_path,) = library_directory_path.rglob("*.zarr")
+    imported_image_array = zarr.open_array(store=image_store_path, mode="r", config={"read_missing_chunks": False})[:][None, ...]
     original_fits_pixels = fits.getdata(IMPORT_SOURCE_IMAGE_PATH, ext=0)
-    numpy.testing.assert_array_equal(
-        imported_image_array[0, :, :, 0], original_fits_pixels
-    )
+    numpy.testing.assert_array_equal(imported_image_array[0, :, :, 0], original_fits_pixels)
 
     source_contract_record = read(experiment_folder_path.parent / "contract.json")
     save(
@@ -350,7 +345,7 @@ def recover_import_scenario(experiment_folder_path, expanded_plan_entries):
             shape=imported_image_array.shape,
             assets=recorded_asset_count,
             status=import_operation_statuses,
-            output_bytes=matrix_file_paths[0].stat().st_size,
+            output_bytes=sum(image_part_path.stat().st_size for image_part_path in image_store_path.iterdir()),
         ),
     )
     build_import_timeline(

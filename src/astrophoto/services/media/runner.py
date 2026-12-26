@@ -4,9 +4,9 @@ import asyncio
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
-from threading import BoundedSemaphore, Event, Lock
+from threading import BoundedSemaphore, Condition, Event, Lock
 
 from ...core.config.system import RuntimeMediaSettings
 from ...core.logging import get_module_logger
@@ -19,6 +19,11 @@ class MediaOperationControlState:
 
     operation_cancel_event: Event
     host_shutdown_event: Event
+    image_budget_condition: Condition = field(default_factory=Condition)
+    reserved_pixel_bytes: int = 0
+    stage_failure_event: Event = field(default_factory=Event)
+    failed_source_name: str | None = None
+    failed_source_index: int | None = None
 
     @property
     def is_stop_requested(self) -> bool:

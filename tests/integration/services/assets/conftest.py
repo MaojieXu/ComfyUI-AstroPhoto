@@ -87,9 +87,9 @@ def asset_record_factory(isolated_transaction_manager):
                         media_asset_id=created_asset_identifier,
                         managed_file_position=registered_file_position,
                         managed_file_original_filename=f"frame-{registered_file_position + 1}.fits",
-                        managed_file_stored_filename=f"frame-{registered_file_position + 1}.fits",
-                        stored_name_key=f"frame-{registered_file_position + 1}.fits",
-                        managed_file_format="fits",
+                        managed_file_stored_filename=f"frame-{registered_file_position + 1}.zarr",
+                        stored_name_key=f"frame-{registered_file_position + 1}.zarr",
+                        managed_file_format="zarr",
                         managed_file_size_bytes=100,
                         managed_file_pixel_representation="mono",
                         managed_file_registered_fingerprint={
@@ -99,7 +99,7 @@ def asset_record_factory(isolated_transaction_manager):
                             "inode": registered_file_position + 1,
                         },
                         managed_file_media_properties={},
-                        managed_file_conversion={"source_format": "fits", "conversion_method": "copy"},
+                        managed_file_conversion={"source_format": "fits", "conversion_method": "blosc_bitshuffle_lz4", "level": 1},
                     )
                 )
             database_write_transaction.database_write_session.flush()

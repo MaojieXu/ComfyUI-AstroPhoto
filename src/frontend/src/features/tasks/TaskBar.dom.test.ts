@@ -4,18 +4,19 @@ import { expect, it, vi } from 'vitest'
 import { createFrontendI18n } from '@/i18n'
 import { ApiError } from '@/api/errors'
 import type { TaskBarProps } from './model/task'
-import { mediaService } from '@/api/media/mediaService'
+import { buildTaskVisibilityKey } from './model/taskBarVisibility'
+import { createMediaService } from '@/api/media/mediaService'
 import TaskBar from './TaskBar.vue'
 
 type Owner = TaskBarProps['owner']
 type Sync = TaskBarProps['sync']
 
-vi.mock('@/api/media/mediaService', () => ({ mediaService: vi.fn() }))
+vi.mock('@/api/media/mediaService', () => ({ createMediaService: vi.fn() }))
 
-const target = { scope: 'storage' as const, runtimeId: 'runtime', instanceId: 'store' }
+const storageTarget = { scope: 'storage' as const, runtimeId: 'runtime', instanceId: 'store' }
 const operation = {
   operation_id: 7, kind: 'import' as const, status: 'queued' as const, phase: 'preparing', processed: 0, total: 1,
-  cancel_requested: false, cancellable: true, can_verify_export: false, cleanup_pending: false,
+  cancel_requested: false, cancellable: true, cleanup_pending: false,
   created_at_utc: '2026-12-18T10:00:00.000000Z', updated_at_utc: '2026-12-18T10:00:00.000000Z', error: null,
 }
 
@@ -28,37 +29,39 @@ it('reads accepted media tasks, displays detail and requests cancellation', asyn
     failed_count: 0, remaining_count: 0, created: [{ unit_index: 0, asset_id: 9 }], failed: [], remaining: [],
     next_cursor: null, total: 1, retryable_units: [],
   }))
-  vi.mocked(mediaService).mockReturnValue({ operations, cancelImport, operation: operationDetail, importReceipt } as never)
+  vi.mocked(createMediaService).mockReturnValue({ listOperations: operations, cancelImport, getOperation: operationDetail, importReceipt } as never)
   const owner = {
-    availableStorageTarget: () => target,
+    availableStorageTarget: () => storageTarget,
     state: computed(() => ({ phase: 'ready', snapshot: { runtime_id: 'runtime', storage: { instance_id: 'store' } } })),
     offline: computed(() => false),
     client: {},
   } as unknown as Owner
   const sync = { checkIdentity() {}, invalidateScope() {} } as unknown as Sync
-  const wrapper = mount(TaskBar, { props: { owner, sync, refreshKey: 0 }, global: { plugins: [createFrontendI18n('en')] } })
+  const taskBarWrapper = mount(TaskBar, { props: { owner, sync, refreshKey: 0 }, global: { plugins: [createFrontendI18n('en')] } })
   try {
-    await wrapper.get('button.toggle').trigger('click')
+    await taskBarWrapper.get('button.toggle').trigger('click')
     await flushPromises()
     expect(operations).toHaveBeenCalled()
-    expect(wrapper.text()).toContain('Import')
-    expect(wrapper.text()).toContain('Queued')
-    await wrapper.get('.task-open').trigger('click')
+    expect(taskBarWrapper.text()).toContain('Import')
+    expect(taskBarWrapper.text()).toContain('Queued')
+    await taskBarWrapper.get('.task-open').trigger('click')
     await flushPromises()
     expect(operationDetail).not.toHaveBeenCalled()
     expect(importReceipt).toHaveBeenCalledExactlyOnceWith(7)
-    expect(wrapper.get('dialog').element.open).toBe(true)
-    expect(wrapper.get('.task-detail').text()).toContain('1 created, 0 failed, 0 remaining.')
-    expect(wrapper.get('details').element.open).toBe(false)
-    expect(wrapper.get('details').text()).toContain('planned_asset_count')
-    await wrapper.get('dialog button[aria-label="Close"]').trigger('click')
-    expect(wrapper.get('dialog').element.open).toBe(false)
-    await wrapper.get('.task-item button:last-child').trigger('click')
+    expect(taskBarWrapper.get('dialog').element.open).toBe(true)
+    await taskBarWrapper.get('dialog').trigger('keydown', { key: 'Escape' })
+    expect(taskBarWrapper.get('.toggle').attributes('aria-expanded')).toBe('true')
+    expect(taskBarWrapper.get('.task-detail').text()).toContain('1 created, 0 failed, 0 remaining.')
+    expect(taskBarWrapper.get('details').element.open).toBe(false)
+    expect(taskBarWrapper.get('details').text()).toContain('planned_asset_count')
+    await taskBarWrapper.get('dialog button[aria-label="Close"]').trigger('click')
+    expect(taskBarWrapper.get('dialog').element.open).toBe(false)
+    await taskBarWrapper.get('.task-item button:last-child').trigger('click')
     await flushPromises()
     expect(cancelImport).toHaveBeenCalledWith(7)
-    expect(wrapper.text()).toContain('Cancelled')
+    expect(taskBarWrapper.text()).toContain('Cancelled')
   } finally {
-    wrapper.unmount()
+    taskBarWrapper.unmount()
   }
 })
 
@@ -69,39 +72,39 @@ it('looks up an uncertain import retry with the original key before allowing ano
   const importReceipt = vi.fn().mockResolvedValueOnce(original).mockResolvedValue(retried)
   const retryImport = vi.fn().mockRejectedValue(new Error('response lost'))
   const lookup = vi.fn().mockRejectedValueOnce(new Error('not found')).mockResolvedValue(retried)
-  vi.mocked(mediaService).mockReturnValue({ operations, importReceipt, retryImport, lookup } as never)
+  vi.mocked(createMediaService).mockReturnValue({ listOperations: operations, importReceipt, retryImport, lookup } as never)
   const owner = {
-    availableStorageTarget: () => target,
+    availableStorageTarget: () => storageTarget,
     state: computed(() => ({ phase: 'ready', snapshot: { runtime_id: 'runtime', storage: { instance_id: 'store' } } })),
     offline: computed(() => false),
     client: {},
   } as unknown as Owner
   const sync = { checkIdentity() {}, invalidateScope() {} } as unknown as Sync
-  const wrapper = mount(TaskBar, { props: { owner, sync, refreshKey: 0 }, global: { plugins: [createFrontendI18n('en')] } })
-  const button = (label: string) => {
-    const found = wrapper.findAll('button').find(item => item.text().includes(label))
+  const taskBarWrapper = mount(TaskBar, { props: { owner, sync, refreshKey: 0 }, global: { plugins: [createFrontendI18n('en')] } })
+  const findButton = (label: string) => {
+    const found = taskBarWrapper.findAll('button').find(candidate => candidate.text().includes(label))
     if (!found) throw new Error(`Button not found: ${label}`)
     return found
   }
 
   try {
-    await wrapper.get('button.toggle').trigger('click')
+    await taskBarWrapper.get('button.toggle').trigger('click')
     await flushPromises()
-    await wrapper.get('.task-open').trigger('click')
+    await taskBarWrapper.get('.task-open').trigger('click')
     await flushPromises()
-    await button('Retry 1 failed item(s)').trigger('click')
+    await findButton('Retry 1 failed item(s)').trigger('click')
     await flushPromises()
     const originalKey = retryImport.mock.calls[0][2]
     expect(lookup).toHaveBeenCalledWith('import', originalKey, 7)
-    expect(button('Retry 1 failed item(s)').attributes('disabled')).toBeDefined()
-    await wrapper.get('dialog button[aria-label="Close"]').trigger('click')
-    expect(wrapper.find('.task-detail').exists()).toBe(false)
-    await button('Check operation status').trigger('click')
+    expect(findButton('Retry 1 failed item(s)').attributes('disabled')).toBeDefined()
+    await taskBarWrapper.get('dialog button[aria-label="Close"]').trigger('click')
+    expect(taskBarWrapper.find('.task-detail').exists()).toBe(false)
+    await findButton('Check operation status').trigger('click')
     await flushPromises()
     expect(lookup).toHaveBeenLastCalledWith('import', originalKey, 7)
     expect(retryImport).toHaveBeenCalledTimes(1)
   } finally {
-    wrapper.unmount()
+    taskBarWrapper.unmount()
   }
 })
 
@@ -116,39 +119,39 @@ it('keeps the retry status accessible when a running lookup returns while collap
   const lookup = vi.fn().mockRejectedValueOnce(new Error('offline')).mockImplementationOnce(() => new Promise(resolve => {
     finishLookup = () => resolve({ ...operation, status: 'running' })
   }))
-  vi.mocked(mediaService).mockReturnValue({
-    operations, operation: operationDetail, importReceipt, retryImport, lookup,
+  vi.mocked(createMediaService).mockReturnValue({
+    listOperations: operations, getOperation: operationDetail, importReceipt, retryImport, lookup,
   } as never)
-  const wrapper = mountTasks({ availableStorageTarget: () => target, client: {} } as unknown as Owner)
+  const taskBarWrapper = mountTasks({ availableStorageTarget: () => storageTarget, client: {} } as unknown as Owner)
   try {
-    await wrapper.get('.toggle').trigger('click')
+    await taskBarWrapper.get('.toggle').trigger('click')
     await flushPromises()
-    await wrapper.get('.task-open').trigger('click')
+    await taskBarWrapper.get('.task-open').trigger('click')
     await flushPromises()
-    const retry = wrapper.findAll('.task-detail button').find(button => button.text().includes('Retry 1 failed'))
+    const retry = taskBarWrapper.findAll('.task-detail button').find(button => button.text().includes('Retry 1 failed'))
     if (!retry) throw new Error('Missing retry action')
     await retry.trigger('click')
     await flushPromises()
-    await wrapper.get('dialog button[aria-label="Close"]').trigger('click')
-    await wrapper.get('.retry-pending button').trigger('click')
-    await wrapper.get('.toggle').trigger('click')
+    await taskBarWrapper.get('dialog button[aria-label="Close"]').trigger('click')
+    await taskBarWrapper.get('.retry-pending button').trigger('click')
+    await taskBarWrapper.get('.toggle').trigger('click')
     finishLookup()
     await flushPromises()
     expect(operationDetail).not.toHaveBeenCalled()
     expect(importReceipt).toHaveBeenCalledTimes(1)
-    await wrapper.get('.toggle').trigger('click')
+    await taskBarWrapper.get('.toggle').trigger('click')
     await flushPromises()
-    expect(wrapper.get('dialog').element.open).toBe(false)
-    expect(wrapper.find('.task-detail').exists()).toBe(false)
-    expect(wrapper.get('.retry-pending').text()).toContain('Running')
-    await wrapper.get('.retry-pending button').trigger('click')
+    expect(taskBarWrapper.get('dialog').element.open).toBe(false)
+    expect(taskBarWrapper.find('.task-detail').exists()).toBe(false)
+    expect(taskBarWrapper.get('.retry-pending').text()).toContain('Running')
+    await taskBarWrapper.get('.retry-pending button').trigger('click')
     await flushPromises()
     expect(operationDetail).toHaveBeenLastCalledWith(7)
-    expect(wrapper.find('.retry-pending').exists()).toBe(false)
+    expect(taskBarWrapper.find('.retry-pending').exists()).toBe(false)
     expect(lookup).toHaveBeenCalledTimes(2)
     expect(retryImport).toHaveBeenCalledTimes(1)
   } finally {
-    wrapper.unmount()
+    taskBarWrapper.unmount()
   }
 })
 
@@ -156,22 +159,22 @@ it('does not claim zero tasks on a failed initial read and retains the last reli
   const operations = vi.fn().mockRejectedValueOnce(new Error('unavailable'))
     .mockResolvedValueOnce({ items: [operation], total: 1, active_count: 1, next_cursor: null })
     .mockRejectedValueOnce(new Error('offline'))
-  vi.mocked(mediaService).mockReturnValue({ operations } as never)
-  const owner = { availableStorageTarget: () => target, client: {} } as unknown as Owner
+  vi.mocked(createMediaService).mockReturnValue({ listOperations: operations } as never)
+  const owner = { availableStorageTarget: () => storageTarget, client: {} } as unknown as Owner
   const sync = { checkIdentity() {}, invalidateScope() {} } as unknown as Sync
-  const wrapper = mount(TaskBar, { props: { owner, sync, refreshKey: 0 }, global: { plugins: [createFrontendI18n('en')] } })
+  const taskBarWrapper = mount(TaskBar, { props: { owner, sync, refreshKey: 0 }, global: { plugins: [createFrontendI18n('en')] } })
   try {
     await flushPromises()
-    expect(wrapper.get('.toggle').text()).toContain('Could not read media tasks.')
-    await wrapper.get('.toggle').trigger('click')
+    expect(taskBarWrapper.get('.toggle').text()).toContain('Could not read media tasks.')
+    await taskBarWrapper.get('.toggle').trigger('click')
     await flushPromises()
-    expect(wrapper.get('.task-open').text()).toContain('Import #7')
-    await wrapper.get('button[aria-label="Refresh"]').trigger('click')
+    expect(taskBarWrapper.get('.task-open').text()).toContain('Import #7')
+    await taskBarWrapper.get('button[aria-label="Refresh"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[role="alert"]').text()).toContain('Refresh failed')
-    expect(wrapper.get('.task-open').text()).toContain('Import #7')
+    expect(taskBarWrapper.get('[role="alert"]').text()).toContain('Refresh failed')
+    expect(taskBarWrapper.get('.task-open').text()).toContain('Import #7')
   } finally {
-    wrapper.unmount()
+    taskBarWrapper.unmount()
   }
 })
 
@@ -181,79 +184,30 @@ it('removes the old retry action when the same operation ID is accepted but its 
     .mockRejectedValueOnce(new Error('receipt unavailable'))
     .mockResolvedValue({ ...operation, retryable_units: [] })
   const retryImport = vi.fn().mockResolvedValue({ operation_id: 7, kind: 'import', status: 'queued' })
-  vi.mocked(mediaService).mockReturnValue({ operations, importReceipt, retryImport } as never)
-  const owner = { availableStorageTarget: () => target, client: {} } as unknown as Owner
+  vi.mocked(createMediaService).mockReturnValue({ listOperations: operations, importReceipt, retryImport } as never)
+  const owner = { availableStorageTarget: () => storageTarget, client: {} } as unknown as Owner
   const sync = { checkIdentity() {}, invalidateScope() {} } as unknown as Sync
-  const wrapper = mount(TaskBar, { props: { owner, sync, refreshKey: 0 }, global: { plugins: [createFrontendI18n('en')] } })
+  const taskBarWrapper = mount(TaskBar, { props: { owner, sync, refreshKey: 0 }, global: { plugins: [createFrontendI18n('en')] } })
   try {
-    await wrapper.get('button.toggle').trigger('click')
+    await taskBarWrapper.get('button.toggle').trigger('click')
     await flushPromises()
-    await wrapper.get('.task-open').trigger('click')
+    await taskBarWrapper.get('.task-open').trigger('click')
     await flushPromises()
-    const retry = wrapper.findAll('button').find(button => button.text().includes('Retry 1 failed item(s)'))
+    const retry = taskBarWrapper.findAll('button').find(button => button.text().includes('Retry 1 failed item(s)'))
     if (!retry) throw new Error('Expected a retry action')
     await retry.trigger('click')
     await flushPromises()
     expect(importReceipt).toHaveBeenLastCalledWith(7)
-    expect(wrapper.find('.task-detail').exists()).toBe(false)
-    expect(wrapper.get('[role="alert"]').text()).toContain('Could not read media tasks.')
-    await wrapper.get('.task-open').trigger('click')
+    expect(taskBarWrapper.find('.task-detail').exists()).toBe(false)
+    expect(taskBarWrapper.get('[role="alert"]').text()).toContain('Could not read media tasks.')
+    await taskBarWrapper.get('.task-open').trigger('click')
     await flushPromises()
     expect(importReceipt).toHaveBeenCalledTimes(3)
-    expect(wrapper.get('.task-detail').text()).toContain('Import #7')
-    expect(wrapper.text()).not.toContain('Retry 1 failed item(s)')
+    expect(taskBarWrapper.get('.task-detail').text()).toContain('Import #7')
+    expect(taskBarWrapper.text()).not.toContain('Retry 1 failed item(s)')
     expect(retryImport).toHaveBeenCalledTimes(1)
   } finally {
-    wrapper.unmount()
-  }
-})
-
-it('verifies an unconfirmed export using a newly selected destination without exporting again', async () => {
-  const unconfirmed = { ...operation, operation_id: 15, kind: 'export' as const, status: 'unconfirmed' as const, cancellable: false, can_verify_export: true }
-  const completed = { ...unconfirmed, status: 'completed' as const, phase: 'finished', can_verify_export: false }
-  const operations = vi.fn(async () => ({ items: [unconfirmed], total: 1, active_count: 0, next_cursor: null }))
-  const operationDetail = vi.fn()
-  const exportDestination = vi.fn(async () => ({ destination: 'fresh-token', display_name: 'Export folder', expires_at_utc: '2026-12-18T10:05:00Z' }))
-  const verifyExport = vi.fn(async () => ({ operation_id: 15, kind: 'export', status: 'queued' }))
-  const files = { asset_id: 9, file_count: 2, copied_count: 2, verified_bytes: 2048, output_name: 'M42' }
-  const exportOperation = vi.fn().mockResolvedValueOnce({ ...unconfirmed, ...files }).mockResolvedValue({ ...completed, ...files })
-  const exportAsset = vi.fn()
-  vi.mocked(mediaService).mockReturnValue({ operations, operation: operationDetail, exportDestination, verifyExport, exportOperation, exportAsset } as never)
-  const owner = {
-    availableStorageTarget: () => target,
-    state: computed(() => ({ phase: 'ready', snapshot: { runtime_id: 'runtime', storage: { instance_id: 'store' } } })),
-    offline: computed(() => false),
-    client: {},
-  } as unknown as Owner
-  const sync = { checkIdentity() {}, invalidateScope() {} } as unknown as Sync
-  const wrapper = mount(TaskBar, { props: { owner, sync, refreshKey: 0 }, global: { plugins: [createFrontendI18n('en')] } })
-  const button = (label: string) => {
-    const found = wrapper.findAll('button').find(item => item.text().includes(label))
-    if (!found) throw new Error(`Button not found: ${label}`)
-    return found
-  }
-
-  try {
-    await wrapper.get('button.toggle').trigger('click')
-    await flushPromises()
-    await wrapper.get('.task-open').trigger('click')
-    await flushPromises()
-    expect(exportOperation).toHaveBeenCalledExactlyOnceWith(15)
-    expect(operationDetail).not.toHaveBeenCalled()
-    expect(wrapper.text()).toContain('Needs verification')
-    expect(wrapper.text()).toContain('does not compare contents')
-    await wrapper.get('input').setValue('D:/Export')
-    await button('Verify existing export').trigger('click')
-    await flushPromises()
-    expect(exportDestination).toHaveBeenCalledWith('D:/Export')
-    expect(verifyExport).toHaveBeenCalledWith(15, 'fresh-token')
-    expect(exportOperation).toHaveBeenCalledTimes(2)
-    expect(exportAsset).not.toHaveBeenCalled()
-    const detailText = wrapper.get('.task-detail').text()
-    expect(detailText).toContain('Completed')
-    expect(detailText).not.toContain('Queued ·')
-  } finally {
-    wrapper.unmount()
+    taskBarWrapper.unmount()
   }
 })
 
@@ -262,28 +216,122 @@ function mountTasks(owner: Owner) {
   return mount(TaskBar, { props: { owner, sync, refreshKey: 0 }, global: { plugins: [createFrontendI18n('en')] } })
 }
 
-it('shows a foreign export receipt without cancellation or verification controls', async () => {
-  const foreign = { ...operation, kind: 'export', status: 'unconfirmed', cancellable: false, retryable_units: [] }
-  const operations = vi.fn(async () => ({ items: [foreign], total: 1, active_count: 0, next_cursor: null }))
-  const exportOperation = vi.fn().mockResolvedValue({ ...foreign, file_count: 2, copied_count: 1, verified_bytes: 10 })
-  vi.mocked(mediaService).mockReturnValue({ operations, operation: vi.fn().mockResolvedValue(foreign), exportOperation } as never)
-  const wrapper = mountTasks({ availableStorageTarget: () => target, client: {} } as unknown as Owner)
+it('clears finished tasks across pages atomically and preserves other libraries and new receipts', async () => {
+  const originalLibrary = { ...storageTarget, instanceId: 'task-history' }
+  const connectedLibrary = shallowRef(originalLibrary)
+  const owner = { availableStorageTarget: () => connectedLibrary.value, client: {} } as unknown as Owner
+  const failedImport = { ...operation, status: 'failed', phase: 'finished', cancellable: false }
+  const olderTasks = ['completed', 'partial', 'cancelled', 'failed'].map((taskStatus, taskIndex) => ({
+    ...failedImport, status: taskStatus, operation_id: taskIndex + 1,
+  }))
+  const recentTasks = [failedImport]
+  let isHistoryUnavailable = true
+  const listOperations = vi.fn(async ({ after }: { after?: string }) => {
+    if (after && isHistoryUnavailable) throw new Error('History unavailable')
+    return { items: after ? olderTasks : recentTasks, total: 5, active_count: 0, next_cursor: after ? null : 'older' }
+  })
+  vi.mocked(createMediaService).mockReturnValue({ listOperations } as never)
+  let taskBar = mountTasks(owner)
   try {
-    await wrapper.get('.toggle').trigger('click')
+    await taskBar.get('.toggle').trigger('click')
     await flushPromises()
-    expect(wrapper.findAll('.task-item button')).toHaveLength(1)
-    await wrapper.get('.task-open').trigger('click')
+    const clearFinishedButton = taskBar.get('button[aria-label="Clear finished tasks"]')
+    await clearFinishedButton.trigger('click')
     await flushPromises()
-    expect(exportOperation).toHaveBeenCalledWith(7)
-    expect(wrapper.get('.task-detail').text()).toContain('Needs verification')
-    expect(wrapper.find('.export-verification').exists()).toBe(false)
+    expect(taskBar.get('[role="alert"]').text()).toContain('Refresh failed')
+    expect(taskBar.get('.toggle').text()).toContain('5 total')
+    expect(localStorage.getItem(buildTaskVisibilityKey(originalLibrary.instanceId))).toBeNull()
+    isHistoryUnavailable = false
+    await clearFinishedButton.trigger('click')
+    await flushPromises()
+    expect(taskBar.get('.toggle').text()).toContain('0 active · 0 total')
+    expect(taskBar.find('.task-list').exists()).toBe(false)
+    taskBar.unmount()
+    connectedLibrary.value = { ...originalLibrary, runtimeId: 'restarted' }
+    taskBar = mountTasks(owner)
+    await taskBar.get('.toggle').trigger('click')
+    await flushPromises()
+    expect(taskBar.get('.toggle').text()).toContain('0 total')
+    expect(listOperations.mock.calls.at(-1)?.[0].after).toBeUndefined()
+    connectedLibrary.value = { ...originalLibrary, instanceId: 'another-library' }
+    await flushPromises()
+    expect(taskBar.get('.toggle').text()).toContain('5 total')
+    expect(taskBar.get('.task-open').text()).toContain('Failed')
+    recentTasks[0] = { ...failedImport, updated_at_utc: '2026-12-19T10:00:00.000000Z', status: 'completed' }
+    connectedLibrary.value = originalLibrary
+    await flushPromises()
+    expect(taskBar.get('.toggle').text()).toContain('1 total')
+    expect(taskBar.get('.task-open').text()).toContain('Completed')
   } finally {
-    wrapper.unmount()
+    taskBar.unmount()
+    localStorage.removeItem(buildTaskVisibilityKey(originalLibrary.instanceId))
+  }
+})
+
+it('keeps a failed task on storage failure and reveals older active work after a successful dismissal', async () => {
+  const libraryTarget = { ...storageTarget, instanceId: 'task-visibility-quota' }
+  const failedTask = { ...operation, status: 'failed', phase: 'finished', cancellable: false }
+  const olderTask = { ...operation, operation_id: 6, status: 'running' }
+  const listOperations = vi.fn(async ({ after }: { after?: string }) => ({
+    items: after ? [olderTask] : [failedTask], total: 2, active_count: 1, next_cursor: after ? null : 'older',
+  }))
+  vi.mocked(createMediaService).mockReturnValue({ listOperations } as never)
+  const taskBar = mountTasks({ availableStorageTarget: () => libraryTarget, client: {} } as unknown as Owner)
+  try {
+    await taskBar.get('.toggle').trigger('click')
+    await flushPromises()
+    const dismissButton = taskBar.get('button[aria-label^="Remove "]')
+    vi.stubGlobal('localStorage', {
+      setItem() { throw new DOMException('Storage full', 'QuotaExceededError') },
+    })
+    try {
+      await dismissButton.trigger('click')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    expect(taskBar.get('[role="alert"]').text()).toContain('site storage')
+    expect(taskBar.get('.task-open').text()).toContain('Failed')
+    expect(taskBar.get('.toggle').text()).toContain('2 total')
+    await dismissButton.trigger('click')
+    await flushPromises()
+    expect(taskBar.find('[role="alert"]').exists()).toBe(false)
+    expect(taskBar.get('.toggle').text()).toContain('1 active · 1 total')
+    expect(taskBar.get('.task-open').text()).toContain('#6')
+    await taskBar.setProps({ refreshKey: 1 })
+    await flushPromises()
+    expect(taskBar.get('.task-open').text()).toContain('#6')
+  } finally {
+    taskBar.unmount()
+    localStorage.removeItem(buildTaskVisibilityKey(libraryTarget.instanceId))
+  }
+})
+
+it('keeps pending work and unverified receipts visible when clearing a mixed task list', async () => {
+  const libraryTarget = { ...storageTarget, instanceId: 'protected-tasks' }
+  const protectedTasks = ['queued', 'running', 'paused', 'unconfirmed', 'blocked', 'failed'].map((taskStatus, taskIndex) => ({
+    ...operation, status: taskStatus, operation_id: taskIndex + 1, cleanup_pending: taskStatus === 'failed',
+  }))
+  const taskRows = [...protectedTasks, { ...operation, status: 'failed', phase: 'finished', cancellable: false }]
+  const listOperations = vi.fn(async () => ({ items: taskRows, total: 7, active_count: 2, next_cursor: null }))
+  vi.mocked(createMediaService).mockReturnValue({ listOperations } as never)
+  const taskBar = mountTasks({ availableStorageTarget: () => libraryTarget, client: {} } as unknown as Owner)
+  try {
+    await taskBar.get('.toggle').trigger('click')
+    await flushPromises()
+    expect(taskBar.findAll('button[aria-label^="Remove "]')).toHaveLength(1)
+    await taskBar.get('button[aria-label="Clear finished tasks"]').trigger('click')
+    await flushPromises()
+    expect(taskBar.get('.toggle').text()).toContain('2 active · 6 total')
+    expect(taskBar.findAll('.task-open')).toHaveLength(6)
+    expect(taskBar.findAll('button[aria-label^="Remove "]')).toHaveLength(0)
+  } finally {
+    taskBar.unmount()
+    localStorage.removeItem(buildTaskVisibilityKey(libraryTarget.instanceId))
   }
 })
 
 it('isolates lost retries by instance and recovers the original key after reconnect and remount', async () => {
-  const current = shallowRef(target)
+  const current = shallowRef(storageTarget)
   const owner = { availableStorageTarget: () => current.value, client: {} } as unknown as Owner
   const original = { ...operation, status: 'partial', cancellable: false, retryable_units: [3] }
   const operations = vi.fn().mockResolvedValue({ items: [original], total: 1, active_count: 0, next_cursor: null })
@@ -295,50 +343,50 @@ it('isolates lost retries by instance and recovers the original key after reconn
     .mockResolvedValueOnce({ ...original, operation_id: 99 })
     .mockResolvedValueOnce(original)
   const importReceipt = vi.fn().mockResolvedValue(original)
-  vi.mocked(mediaService).mockReturnValue({
-    operations, importReceipt, retryImport, lookup,
+  vi.mocked(createMediaService).mockReturnValue({
+    listOperations: operations, importReceipt, retryImport, lookup,
   } as never)
-  let wrapper = mountTasks(owner)
+  let taskBarWrapper = mountTasks(owner)
   const retry = async () => {
-    await wrapper.get('.task-open').trigger('click')
+    await taskBarWrapper.get('.task-open').trigger('click')
     await flushPromises()
-    const button = wrapper.findAll('.task-detail button').find(item => item.text().includes('Retry 1 failed'))
+    const button = taskBarWrapper.findAll('.task-detail button').find(candidate => candidate.text().includes('Retry 1 failed'))
     if (!button) throw new Error('Missing retry')
     await button.trigger('click')
     await flushPromises()
   }
   try {
-    await wrapper.get('.toggle').trigger('click')
+    await taskBarWrapper.get('.toggle').trigger('click')
     await flushPromises()
     await retry()
     const key = retryImport.mock.calls[0][2]
-    current.value = { ...target, instanceId: 'other' }
+    current.value = { ...storageTarget, instanceId: 'other' }
     await flushPromises()
     loseResponse()
     await flushPromises()
-    expect(wrapper.find('.task-detail').exists()).toBe(false)
-    expect(wrapper.find('.retry-pending').exists()).toBe(false)
+    expect(taskBarWrapper.find('.task-detail').exists()).toBe(false)
+    expect(taskBarWrapper.find('.retry-pending').exists()).toBe(false)
     expect(lookup).not.toHaveBeenCalled()
     await retry()
     const otherKey = retryImport.mock.calls[1][2]
     expect(lookup).toHaveBeenCalledWith('import', otherKey, 7)
     expect(otherKey).not.toBe(key)
-    wrapper.unmount()
-    current.value = { ...target, runtimeId: 'reopened' }
-    wrapper = mountTasks(owner)
-    await wrapper.get('.toggle').trigger('click')
+    taskBarWrapper.unmount()
+    current.value = { ...storageTarget, runtimeId: 'reopened' }
+    taskBarWrapper = mountTasks(owner)
+    await taskBarWrapper.get('.toggle').trigger('click')
     await flushPromises()
-    await wrapper.get('.retry-pending button').trigger('click')
+    await taskBarWrapper.get('.retry-pending button').trigger('click')
     await flushPromises()
     expect(lookup).toHaveBeenLastCalledWith('import', key, 7)
     expect(importReceipt).not.toHaveBeenCalledWith(99)
-    await wrapper.get('.retry-pending button').trigger('click')
+    await taskBarWrapper.get('.retry-pending button').trigger('click')
     await flushPromises()
-    expect(wrapper.find('.retry-pending').exists()).toBe(false)
-    expect(vi.mocked(mediaService).mock.calls.at(-1)?.[1]).toBe(current.value)
+    expect(taskBarWrapper.find('.retry-pending').exists()).toBe(false)
+    expect(vi.mocked(createMediaService).mock.calls.at(-1)?.[1]).toBe(current.value)
     expect(retryImport).toHaveBeenCalledTimes(2)
   } finally {
-    wrapper.unmount()
+    taskBarWrapper.unmount()
   }
 })
 
@@ -356,29 +404,29 @@ it('previews replacement files for one original unit and retries only with the l
   const readPlan = vi.fn().mockResolvedValue(plan)
   const cancelPreview = vi.fn().mockResolvedValue(null)
   const commit = vi.fn()
-  vi.mocked(mediaService).mockReturnValue({
-    operations, importReceipt,
+  vi.mocked(createMediaService).mockReturnValue({
+    listOperations: operations, importReceipt,
     retryImport, preview, readPlan, cancelPreview, commit,
   } as never)
-  const wrapper = mountTasks({ availableStorageTarget: () => target, client: {} } as unknown as Owner)
+  const taskBarWrapper = mountTasks({ availableStorageTarget: () => storageTarget, client: {} } as unknown as Owner)
   const click = async (label: string) => {
-    const button = wrapper.findAll('.task-detail button').find(item => item.text().includes(label))
+    const button = taskBarWrapper.findAll('.task-detail button').find(candidate => candidate.text().includes(label))
     if (!button) throw new Error('Missing button ' + label)
     await button.trigger('click')
     await flushPromises()
   }
   try {
-    await wrapper.get('.toggle').trigger('click')
+    await taskBarWrapper.get('.toggle').trigger('click')
     await flushPromises()
-    await wrapper.get('.task-open').trigger('click')
+    await taskBarWrapper.get('.task-open').trigger('click')
     await flushPromises()
     await click('Retry 2 failed')
-    await wrapper.get('.retry-source textarea').setValue('D:/bad.fit')
+    await taskBarWrapper.get('.retry-source textarea').setValue('D:/bad.fit')
     await click('Start check')
-    expect(wrapper.get('.retry-source').text()).toContain('File cannot be read')
-    expect(wrapper.get('.retry-source').text()).not.toContain('unreadable')
-    expect(wrapper.text()).not.toContain('Retry 1 failed')
-    await wrapper.get('.retry-source textarea').setValue('D:/good.fit')
+    expect(taskBarWrapper.get('.retry-source').text()).toContain('File cannot be read')
+    expect(taskBarWrapper.get('.retry-source').text()).not.toContain('unreadable')
+    expect(taskBarWrapper.text()).not.toContain('Retry 1 failed')
+    await taskBarWrapper.get('.retry-source textarea').setValue('D:/good.fit')
     expect(cancelPreview).toHaveBeenCalledWith('old')
     await click('Start check')
     expect(preview.mock.calls[1][0]).toEqual({ media_type: 'image', source: { kind: 'host_paths', paths: ['D:/good.fit'] },
@@ -386,7 +434,7 @@ it('previews replacement files for one original unit and retries only with the l
     await click('Refresh check status')
     expect(readPlan.mock.calls[0][0]).toBe('replacement')
     expect(retryImport).toHaveBeenCalledTimes(1)
-    expect(wrapper.get('.retry-source').text()).toContain('Use D:/good.fit in place of item #2 in import #7?')
+    expect(taskBarWrapper.get('.retry-source').text()).toContain('Use D:/good.fit in place of item #2 in import #7?')
     await click('Confirm replacement and retry')
     expect(retryImport).toHaveBeenLastCalledWith(7, [2], expect.any(String), 'replacement')
     expect(retryImport.mock.calls[1][2]).not.toBe(retryImport.mock.calls[0][2])
@@ -394,21 +442,21 @@ it('previews replacement files for one original unit and retries only with the l
     expect(commit).not.toHaveBeenCalled()
     expect(importReceipt).toHaveBeenLastCalledWith(7)
   } finally {
-    wrapper.unmount()
+    taskBarWrapper.unmount()
   }
 })
 
 it('pauses polling while hidden and resumes at the current panel rate until unmount', async () => {
   const operations = vi.fn().mockResolvedValue({ items: [operation], total: 1, active_count: 1, next_cursor: null })
-  vi.mocked(mediaService).mockReturnValue({ operations } as never)
+  vi.mocked(createMediaService).mockReturnValue({ listOperations: operations } as never)
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
-  const wrapper = mountTasks({ availableStorageTarget: () => target, client: {} } as unknown as Owner)
+  const taskBarWrapper = mountTasks({ availableStorageTarget: () => storageTarget, client: {} } as unknown as Owner)
   try {
     await flushPromises()
     await vi.advanceTimersByTimeAsync(10000)
     expect(operations).toHaveBeenCalledTimes(2)
-    await wrapper.get('.toggle').trigger('click')
+    await taskBarWrapper.get('.toggle').trigger('click')
     await flushPromises()
     expect(operations).toHaveBeenCalledTimes(3)
     visibility.mockReturnValue('hidden')
@@ -422,7 +470,7 @@ it('pauses polling while hidden and resumes at the current panel rate until unmo
     await vi.advanceTimersByTimeAsync(2500)
     expect(operations).toHaveBeenCalledTimes(5)
   } finally {
-    wrapper.unmount()
+    taskBarWrapper.unmount()
     visibility.mockRestore()
     vi.useRealTimers()
   }
@@ -433,18 +481,18 @@ it('pauses polling while hidden and resumes at the current panel rate until unmo
 it.each([{ operation_id: 8 }, { kind: 'export' }])('rejects a mismatched import receipt %j', async mismatch => {
   const operations = vi.fn().mockResolvedValue({ items: [operation], total: 1, active_count: 1, next_cursor: null })
   const importReceipt = vi.fn().mockResolvedValue({ ...operation, ...mismatch, retryable_units: [0] })
-  vi.mocked(mediaService).mockReturnValue({ operations, importReceipt } as never)
-  const wrapper = mountTasks({ availableStorageTarget: () => target, client: {} } as unknown as Owner)
+  vi.mocked(createMediaService).mockReturnValue({ listOperations: operations, importReceipt } as never)
+  const taskBarWrapper = mountTasks({ availableStorageTarget: () => storageTarget, client: {} } as unknown as Owner)
   try {
-    await wrapper.get('.toggle').trigger('click')
+    await taskBarWrapper.get('.toggle').trigger('click')
     await flushPromises()
-    await wrapper.get('.task-open').trigger('click')
+    await taskBarWrapper.get('.task-open').trigger('click')
     await flushPromises()
     expect(importReceipt).toHaveBeenCalledExactlyOnceWith(7)
-    expect(wrapper.find('.task-detail').exists()).toBe(false)
-    expect(wrapper.get('[role="alert"]').text()).toContain('Could not read media tasks.')
+    expect(taskBarWrapper.find('.task-detail').exists()).toBe(false)
+    expect(taskBarWrapper.get('[role="alert"]').text()).toContain('Could not read media tasks.')
   } finally {
-    wrapper.unmount()
+    taskBarWrapper.unmount()
   }
 })
 
@@ -455,79 +503,79 @@ it('merges import diagnostics and takes retry permission from the latest receipt
   const importReceipt = vi.fn()
     .mockResolvedValueOnce({ ...summary, created: [{ unit_index: 0, asset_id: 42 }], failed: [], retryable_units: [1], next_cursor: 'next' })
     .mockResolvedValueOnce({ ...summary, created: [], failed: [{ unit_index: 1, code: 'FAILED' }], retryable_units: [], next_cursor: null })
-  vi.mocked(mediaService).mockReturnValue({ operations, importReceipt } as never)
-  const wrapper = mountTasks({ availableStorageTarget: () => target, client: {} } as unknown as Owner)
+  vi.mocked(createMediaService).mockReturnValue({ listOperations: operations, importReceipt } as never)
+  const taskBarWrapper = mountTasks({ availableStorageTarget: () => storageTarget, client: {} } as unknown as Owner)
   try {
-    await wrapper.get('.toggle').trigger('click')
+    await taskBarWrapper.get('.toggle').trigger('click')
     await flushPromises()
-    await wrapper.get('.task-open').trigger('click')
+    await taskBarWrapper.get('.task-open').trigger('click')
     await flushPromises()
-    expect(wrapper.text()).toContain('Retry 1 failed')
-    await wrapper.findAll('.task-detail button').find(button => button.text() === 'Load more')!.trigger('click')
+    expect(taskBarWrapper.text()).toContain('Retry 1 failed')
+    await taskBarWrapper.findAll('.task-detail button').find(button => button.text() === 'Load more')!.trigger('click')
     await flushPromises()
     expect(importReceipt.mock.calls).toEqual([[7], [7, 'next']])
-    expect(wrapper.text()).not.toContain('Retry 1 failed')
-    expect(wrapper.get('details').text()).toContain('42')
-    expect(wrapper.get('details').text()).toContain('FAILED')
+    expect(taskBarWrapper.text()).not.toContain('Retry 1 failed')
+    expect(taskBarWrapper.get('details pre').text()).toContain('42')
+    expect(taskBarWrapper.get('details pre').text()).toContain('FAILED')
   } finally {
-    wrapper.unmount()
+    taskBarWrapper.unmount()
   }
 })
 
 it('ignores a late import receipt after switching to a library with the same operation ID', async () => {
-  const current = shallowRef(target)
+  const current = shallowRef(storageTarget)
   const operations = vi.fn().mockResolvedValue({ items: [operation], total: 1, active_count: 1, next_cursor: null })
   const detail = { ...operation, retryable_units: [] }
   let finish!: () => void
   const importReceipt = vi.fn().mockImplementationOnce(() => new Promise(resolve => {
     finish = () => resolve({ ...detail, source: 'previous-library' })
   })).mockResolvedValue({ ...detail, source: 'current-library' })
-  vi.mocked(mediaService).mockReturnValue({
-    operations, operation: vi.fn().mockResolvedValue(detail), importReceipt,
+  vi.mocked(createMediaService).mockReturnValue({
+    listOperations: operations, getOperation: vi.fn().mockResolvedValue(detail), importReceipt,
   } as never)
-  const wrapper = mountTasks({ availableStorageTarget: () => current.value, client: {} } as unknown as Owner)
+  const taskBarWrapper = mountTasks({ availableStorageTarget: () => current.value, client: {} } as unknown as Owner)
   try {
-    await wrapper.get('.toggle').trigger('click')
+    await taskBarWrapper.get('.toggle').trigger('click')
     await flushPromises()
-    await wrapper.get('.task-open').trigger('click')
+    await taskBarWrapper.get('.task-open').trigger('click')
     await flushPromises()
-    current.value = { ...target, instanceId: 'other' }
+    current.value = { ...storageTarget, instanceId: 'other' }
     await flushPromises()
-    await wrapper.get('.task-open').trigger('click')
+    await taskBarWrapper.get('.task-open').trigger('click')
     await flushPromises()
     finish()
     await flushPromises()
-    expect(wrapper.get('details').text()).toContain('current-library')
-    expect(wrapper.text()).not.toContain('previous-library')
+    expect(taskBarWrapper.get('details').text()).toContain('current-library')
+    expect(taskBarWrapper.text()).not.toContain('previous-library')
   } finally {
-    wrapper.unmount()
+    taskBarWrapper.unmount()
   }
 })
 
 it('reaches an older operation using the server cursor and preserves loaded history on refresh', async () => {
-  const items = Array.from({ length: 50 }, (_, i) => ({ ...operation, operation_id: 51 - i }))
+  const recentOperations = Array.from({ length: 50 }, (_, i) => ({ ...operation, operation_id: 51 - i }))
   const operations = vi.fn(async ({ after }: { after?: string }) => ({
-    items: after ? [{ ...operation, kind: 'repair', operation_id: 1 }] : items,
+    items: after ? [{ ...operation, kind: 'repair', operation_id: 1 }] : recentOperations,
     total: 51, active_count: 1, next_cursor: after ? null : 'older',
   }))
   const detail = vi.fn().mockResolvedValue({ ...operation, kind: 'repair', operation_id: 1, retryable_units: [], result: { file_id: 8 } })
-  vi.mocked(mediaService).mockReturnValue({ operations, operation: detail, importReceipt: vi.fn() } as never)
-  const wrapper = mountTasks({ availableStorageTarget: () => target, client: {} } as unknown as Owner)
+  vi.mocked(createMediaService).mockReturnValue({ listOperations: operations, getOperation: detail, importReceipt: vi.fn() } as never)
+  const taskBarWrapper = mountTasks({ availableStorageTarget: () => storageTarget, client: {} } as unknown as Owner)
   try {
-    await wrapper.get('.toggle').trigger('click')
+    await taskBarWrapper.get('.toggle').trigger('click')
     await flushPromises()
-    await wrapper.get('.task-list li:last-child button').trigger('click')
+    await taskBarWrapper.get('.task-list li:last-child button').trigger('click')
     await flushPromises()
     expect(operations.mock.calls.at(-1)?.[0].after).toBe('older')
-    await wrapper.get('.task-panel-heading button').trigger('click')
+    await taskBarWrapper.get('.task-panel-heading button[aria-label="Refresh"]').trigger('click')
     await flushPromises()
-    expect(wrapper.findAll('.task-open')).toHaveLength(51)
-    await wrapper.findAll('.task-open')[50]!.trigger('click')
+    expect(taskBarWrapper.findAll('.task-open')).toHaveLength(51)
+    await taskBarWrapper.findAll('.task-open')[50]!.trigger('click')
     await flushPromises()
     expect(detail).toHaveBeenCalledExactlyOnceWith(1)
-    expect(wrapper.get('details').text()).toContain('file_id')
+    expect(taskBarWrapper.get('details').text()).toContain('file_id')
   } finally {
-    wrapper.unmount()
+    taskBarWrapper.unmount()
   }
 })
 
@@ -539,26 +587,26 @@ it('locks reselected append files to the original sequence and version', async (
     append_to: append, items: [], input_file_count: 1, planned_asset_count: 0, ignored_count: 0, blockers: [], warnings: [],
   })
   const retryImport = vi.fn().mockResolvedValue({ operation_id: 7, kind: 'import', status: 'queued' })
-  vi.mocked(mediaService).mockReturnValue({
-    operations: vi.fn().mockResolvedValue({ items: [row], total: 1, active_count: 0, next_cursor: null }),
+  vi.mocked(createMediaService).mockReturnValue({
+    listOperations: vi.fn().mockResolvedValue({ items: [row], total: 1, active_count: 0, next_cursor: null }),
     importReceipt: vi.fn().mockResolvedValue({ ...row, ...append, added_count: null, file_count: null, row_version: null }),
     preview, retryImport, cancelPreview: vi.fn().mockResolvedValue(null),
   } as never)
-  const wrapper = mountTasks({ availableStorageTarget: () => target, client: {} } as unknown as Owner)
+  const taskBarWrapper = mountTasks({ availableStorageTarget: () => storageTarget, client: {} } as unknown as Owner)
   try {
-    await wrapper.get('.toggle').trigger('click')
+    await taskBarWrapper.get('.toggle').trigger('click')
     await flushPromises()
-    await wrapper.get('.task-open').trigger('click')
+    await taskBarWrapper.get('.task-open').trigger('click')
     await flushPromises()
-    await wrapper.findAll('.task-detail button').find(button => button.text().includes('Enter file paths'))!.trigger('click')
-    await wrapper.get('.retry-source textarea').setValue('D:/frame.fit')
-    await wrapper.findAll('.retry-source button').find(button => button.text().includes('Start check'))!.trigger('click')
+    await taskBarWrapper.findAll('.task-detail button').find(button => button.text().includes('Enter file paths'))!.trigger('click')
+    await taskBarWrapper.get('.retry-source textarea').setValue('D:/frame.fit')
+    await taskBarWrapper.findAll('.retry-source button').find(button => button.text().includes('Start check'))!.trigger('click')
     await flushPromises()
     expect(preview.mock.calls[0][0]).toMatchObject({ media_type: 'sequence', append_to: append, retry_for: { operation_id: 7, unit_index: 0 } })
-    await wrapper.findAll('.retry-source button').at(-1)!.trigger('click')
+    await taskBarWrapper.findAll('.retry-source button').at(-1)!.trigger('click')
     await flushPromises()
     expect(retryImport).toHaveBeenCalledWith(7, [0], expect.any(String), 'new')
   } finally {
-    wrapper.unmount()
+    taskBarWrapper.unmount()
   }
 })

@@ -42,7 +42,7 @@ import type { TreeEntry } from './treeTypes'
 defineOptions({ inheritAttrs: false })
 const { item } = defineProps<{ item: FlattenedItem<TreeEntry<T>> }>()
 const emit = defineEmits<{
-  nodeClick: [node: TreeEntry<T>, event: MouseEvent]
+  selectTreeNode: [treeNode: TreeEntry<T>, clickEvent: MouseEvent]
   context: [node: TreeEntry<T>]
 }>()
 
@@ -53,7 +53,7 @@ function activateLeaf(event: KeyboardEvent) {
 function handleClick(event: MouseEvent, toggle: () => void, select: () => void) {
   select()
   if (item.hasChildren && item.value.type === 'folder') toggle()
-  emit('nodeClick', item.value, event)
+  emit('selectTreeNode', item.value, event)
 }
 </script>
 

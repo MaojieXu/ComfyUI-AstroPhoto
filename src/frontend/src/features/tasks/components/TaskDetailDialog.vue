@@ -1,46 +1,41 @@
 <script setup lang="ts">
-import { operationMessage } from '@/runtime/feedback'
+import { operationMessage, mediaReason } from '@/runtime/feedback'
 import RequestReference from '@/runtime/components/RequestReference.vue'
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { AppendReceipt, ExportReceipt, OperationSummary } from '@/api/media/mediaTypes'
-import { Button, Input } from '@/shared/ui'
+import type { AppendReceipt, OperationSummaryResponse } from '@/api/media/mediaTypes'
+import { Button } from '@/shared/ui'
 import { isImportReceipt, type TaskReceipt } from '../model/task'
 
 const props = defineProps<{
-  selected?: OperationSummary
+  selected?: OperationSummaryResponse
   receipt?: TaskReceipt
   busy: boolean
-  error?: unknown
-  canVerifyExport: boolean
+  detailError?: unknown
 }>()
 const emit = defineEmits<{
+  openImportedAsset: [assetId: number]
   close: []
-  verifyExport: []
   loadMore: []
-  refresh: [operation: OperationSummary]
+  refresh: [operation: OperationSummaryResponse]
 }>()
-const exportVerificationPath = defineModel<string>('exportVerificationPath', { required: true })
-const { t } = useI18n()
-const dialog = ref<HTMLDialogElement>()
+const { t, te } = useI18n({ useScope: 'global' })
+const taskDialog = ref<HTMLDialogElement>()
 
-watch(() => props.selected, item => {
-  if (!item) dialog.value?.close()
-  else if (!dialog.value?.open) dialog.value?.showModal()
+watch(() => props.selected, operation => {
+  if (!operation) taskDialog.value?.close()
+  else if (!taskDialog.value?.open) taskDialog.value?.showModal()
 }, { flush: 'post' })
 
-function isAppendReceipt(value: unknown): value is AppendReceipt {
-  return !!value && typeof value === 'object' && 'added_count' in value && 'asset_id' in value
-    && 'file_count' in value && 'row_version' in value
+function isAppendReceipt(receipt: unknown): receipt is AppendReceipt {
+  return !!receipt && typeof receipt === 'object' && 'added_count' in receipt && 'asset_id' in receipt
+    && 'file_count' in receipt && 'row_version' in receipt
 }
 
-function isExportReceipt(value: unknown): value is ExportReceipt {
-  return !!value && typeof value === 'object' && 'copied_count' in value && 'verified_bytes' in value && 'file_count' in value
-}
 </script>
 
 <template>
-  <dialog ref="dialog" class="task-dialog" :aria-label="selected && t('operation_' + selected.kind) + ' #' + selected.operation_id"
+  <dialog ref="taskDialog" class="task-dialog" :aria-label="selected && t('operation_' + selected.kind) + ' #' + selected.operation_id"
     @cancel.prevent="!busy && emit('close')">
     <section v-if="selected" class="task-detail" aria-live="polite">
       <header class="task-panel-heading">
@@ -48,20 +43,31 @@ function isExportReceipt(value: unknown): value is ExportReceipt {
         <Button type="button" size="icon" variant="muted-textonly" icon="icon-[lucide--x]" :aria-label="t('close')" :disabled="busy" @click="emit('close')" />
       </header>
       <p>{{ t('operationStatus_' + selected.status) }}<span v-if="selected.total !== null"> · {{ selected.processed }} / {{ selected.total }}</span></p>
-      <p v-if="error" role="alert" class="task-error">{{ t(operationMessage(error, 'taskReadFailed')) }} <RequestReference :error /></p>
+      <p v-if="detailError" role="alert" class="task-error">{{ t(operationMessage(detailError, 'taskReadFailed')) }} <RequestReference :error="detailError" /></p>
       <p v-else-if="selected.error" role="alert">{{ t(operationMessage(selected.error.code, 'taskProblem')) }}</p>
       <p v-if="selected.cleanup_pending" role="status">{{ t('cleanupPending') }}</p>
       <p v-if="isImportReceipt(receipt)" role="status">{{ t('importReceiptSummary', { created: receipt.created_count, failed: receipt.failed_count, remaining: receipt.remaining_count }) }}</p>
       <p v-else-if="isAppendReceipt(receipt) && receipt.added_count !== null && receipt.file_count !== null" role="status">{{ t('appendReceiptSummary', { added: receipt.added_count, asset: receipt.asset_id, files: receipt.file_count }) }}</p>
-      <p v-else-if="isExportReceipt(receipt)" role="status">{{ t('exportReceiptSummary', { copied: receipt.copied_count, files: receipt.file_count, bytes: receipt.verified_bytes }) }}</p>
+      <template v-if="isImportReceipt(receipt)">
+        <p v-if="selected.status === 'cancelled'">{{ t('taskCancelledCount', { count: receipt.remaining_count }) }}</p>
+        <Button v-if="receipt.created.length === 1 && receipt.created[0]?.asset_id" variant="secondary"
+          @click="emit('openImportedAsset', receipt.created[0].asset_id)">{{ t('taskViewImport') }}</Button>
+        <details v-else-if="receipt.created.length">
+          <summary>{{ t('taskViewImport') }}</summary>
+          <template v-for="createdAsset in receipt.created" :key="createdAsset.unit_index">
+            <Button v-if="createdAsset.asset_id" variant="secondary" size="sm" @click="emit('openImportedAsset', createdAsset.asset_id)">
+              {{ t('taskOpenAsset', { id: createdAsset.asset_id }) }}
+            </Button>
+          </template>
+        </details>
+        <details v-if="receipt.failed.length">
+          <summary>{{ t('taskFailedFiles') }} ({{ receipt.failed.length }})</summary>
+          <p v-for="failedFile in receipt.failed" :key="failedFile.unit_index">
+            {{ failedFile.filename || '#' + (failedFile.unit_index + 1) }} · {{ failedFile.reason_code ? t(mediaReason(failedFile.reason_code, te)) : t(operationMessage(failedFile.code || '', 'taskProblem')) }}
+          </p>
+        </details>
+      </template>
       <slot name="pending" />
-      <section v-if="selected.kind === 'export' && selected.status === 'unconfirmed' && selected.can_verify_export && canVerifyExport" class="export-verification">
-        <p>{{ t('exportVerificationHelp') }}</p>
-        <label>{{ t('verifyExportDirectory') }}<Input v-model="exportVerificationPath" :placeholder="t('absoluteLocalDirectory')" /></label>
-        <Button type="button" size="sm" variant="secondary" :disabled="busy || !exportVerificationPath.trim()" @click="emit('verifyExport')">
-          {{ t('verifyExportResult') }}
-        </Button>
-      </section>
       <Button v-if="selected.kind === 'import' && isImportReceipt(receipt) && receipt.next_cursor" type="button" size="sm" variant="secondary" :disabled="busy" @click="emit('loadMore')">{{ t('loadMore') }}</Button>
       <slot name="retry" />
       <Button type="button" size="sm" variant="secondary" :disabled="busy" @click="emit('refresh', selected)">{{ t('refresh') }}</Button>
@@ -81,7 +87,5 @@ function isExportReceipt(value: unknown): value is ExportReceipt {
 .task-detail { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; overflow-wrap: anywhere; }
 .task-detail p { margin: 0; }
 .task-detail summary { cursor: pointer; color: var(--muted-foreground); }
-.export-verification { display: grid; gap: 0.5rem; margin-block: 0.75rem; }
-.export-verification label { display: grid; gap: 0.25rem; }
 .task-detail pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-xs, 0.75rem); }
 </style>

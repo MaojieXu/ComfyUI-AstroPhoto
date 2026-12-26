@@ -2,12 +2,12 @@ import { expect, it } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 import { createApiClient } from '@/api/client'
 import { catalogSource } from '@/host/nodeCatalog'
-import { mountSidebar } from '@/features/sidebar/mountSidebar'
+import { mountTestSidebar } from '../support/mountTestSidebar'
 import '@/styles/index.css'
 
-const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
-const frames = async (count = 2) => {
-  for (let index = 0; index < count; index += 1) await frame()
+const waitForFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+const waitForFrames = async (count = 2) => {
+  for (let frameIndex = 0; frameIndex < count; frameIndex += 1) await waitForFrame()
 }
 
 function observeLongTasks() {
@@ -80,36 +80,36 @@ it('measures the real equipment sidebar readiness, search, filter, scroll and re
     const panel = document.createElement('aside')
     panel.style.cssText = 'width:360px;height:640px'
     document.body.append(panel)
-    const client = createApiClient(transport(items))
+    const apiClient = createApiClient(transport(items))
     const stopLongTasks = observeLongTasks()
     const started = performance.now()
-    const unmount = mountSidebar(panel, {
-      settings: new EventTarget(),
+    const unmount = mountTestSidebar(panel, {
+      hostSettingEvents: new EventTarget(),
       getLocale: () => 'en',
-      client,
+      apiClient,
       confirm: async () => false,
       catalog: catalogSource(async () => []),
     })
     await page.getByRole('tab', { name: 'Gear' }).click()
     await page.getByText('Camera', { exact: true }).click()
-    for (let attempt = 0; attempt < 120 && !panel.textContent?.includes('Camera 0'); attempt += 1) await frame()
+    for (let attempt = 0; attempt < 120 && !panel.textContent?.includes('Camera 0'); attempt += 1) await waitForFrame()
     expect(panel.textContent).toContain('Camera 0')
-    await frames()
+    await waitForFrames()
     const readyMs = performance.now() - started
     const body = panel.querySelector<HTMLElement>('#tabpanel-devices')!
 
     const scrollStarted = performance.now()
     body.scrollTop = body.scrollHeight
-    await frames()
+    await waitForFrames()
     const scrollMs = performance.now() - scrollStarted
 
     const search = page.getByPlaceholder('Search equipment…')
     const searchStarted = performance.now()
     await search.fill('Camera 99')
-    await frames(4)
+    await waitForFrames(4)
     const searchMs = performance.now() - searchStarted
     await search.fill('')
-    await frames(3)
+    await waitForFrames(3)
 
     const filterStarted = performance.now()
     await page.getByRole('button', { name: 'Filter equipment' }).click()
@@ -119,7 +119,7 @@ it('measures the real equipment sidebar readiness, search, filter, scroll and re
     inactiveItem.click()
     await userEvent.keyboard('{Escape}')
     await userEvent.keyboard('{Escape}')
-    await frames(4)
+    await waitForFrames(4)
     const filterMs = performance.now() - filterStarted
     const longTasks = stopLongTasks()
 
@@ -151,16 +151,16 @@ it('measures the real equipment sidebar readiness, search, filter, scroll and re
     const panel = document.createElement('aside')
     panel.style.cssText = 'width:320px;height:560px'
     document.body.append(panel)
-    const client = createApiClient(transport(items))
-    const unmount = mountSidebar(panel, {
-      settings: new EventTarget(),
+    const apiClient = createApiClient(transport(items))
+    const unmount = mountTestSidebar(panel, {
+      hostSettingEvents: new EventTarget(),
       getLocale: () => 'en',
-      client,
+      apiClient,
       confirm: async () => false,
       catalog: catalogSource(async () => []),
     })
     await page.getByRole('tab', { name: 'Gear' }).click()
-    await frames()
+    await waitForFrames()
     unmount()
     panel.remove()
   }

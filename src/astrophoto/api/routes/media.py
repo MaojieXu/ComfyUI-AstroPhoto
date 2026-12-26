@@ -3,19 +3,25 @@
 from __future__ import annotations
 
 from functools import partial
+from pathlib import Path
 
 from aiohttp import web
-from pydantic import Field, TypeAdapter
+from pydantic import Field, TypeAdapter, ValidationError
 
 from ...core.concurrency import run_blocking_work
 from ...core.constants import MAX_MEDIA_PLAN_ITEMS
+from ...core.errors.details import build_validation_failure
+from ...core.i18n import translate_public_message
 from ...core.logging import write_fallback_message
 from ...domain.operations import OperationCallerScope
+from ...host.source_dialog import select_host_source_path
 from ...schemas.media import (
     AcceptedMediaOperation,
     AssetImportPlanRecord,
     AssetImportReceiptRecord,
     ImportCommitInput,
+    ImportPickerRequest,
+    ImportPickerResponse,
     ImportPreviewId,
     MediaConversionCapabilityCatalog,
     MediaImportInput,
@@ -54,7 +60,7 @@ from ..dependencies import (
     RequestStorageScope,
     resolve_library_services,
 )
-from ..middleware.security import BrowserTargetKind, RequestAccessPolicy
+from ..middleware.security import BrowserTargetKind, CallerAccessKind, RequestAccessPolicy
 from ..request import HttpRequestData, build_invalid_request_error
 from ..response import build_json_response, encode_json_result
 from ..router import (
@@ -91,6 +97,48 @@ class UploadReleaseInput(ProtocolInputModel):
         max_length=MAX_MEDIA_PLAN_ITEMS,
         alias="upload_ids",
     )
+
+
+def _select_import_sources(http_request_context: HttpRequestContext, import_selection_request: ImportPickerRequest) -> ImportPickerResponse:
+    """Build a browser-owned manifest without returning absolute filesystem paths.
+
+    Args:
+        http_request_context: Library binding authorized for the local browser.
+        import_selection_request: Localized file or folder picker and intended media type.
+    """
+    native_picker_response = select_host_source_path(
+        import_selection_request.selection_source_kind,
+        translate_public_message("dialogs.select_source", import_selection_request.dialog_language_code),
+    )
+    selected_source_paths = native_picker_response["path"]
+    if not selected_source_paths:
+        return ImportPickerResponse(status=native_picker_response["status"])
+    if isinstance(selected_source_paths, str):
+        source_request_fields = {"kind": "host_directory", "directory": selected_source_paths}
+        source_display_label = Path(selected_source_paths).name
+    else:
+        source_request_fields = {"kind": "host_paths", "paths": list(selected_source_paths)}
+        source_display_label = Path(selected_source_paths[0]).name
+    try:
+        media_import_request = MediaImportInput.model_validate(
+            {
+                "source": source_request_fields,
+                "media_type": import_selection_request.imported_media_type,
+                "order": "explicit",
+                "append_to": import_selection_request.append_target_sequence,
+            }
+        )
+    except ValidationError as source_validation_error:
+        raise build_validation_failure(
+            MediaImportInput, source_validation_error, validation_field_location="body"
+        ) from source_validation_error
+    import_selection_plan = build_import_preview(
+        resolve_library_services(http_request_context).library_media_runtime,
+        media_import_request,
+        should_defer_probe=True,
+        base_import_preview_id=import_selection_request.base_import_preview_id,
+    )
+    return ImportPickerResponse(status="selected", label=source_display_label, plan=import_selection_plan)
 
 
 def build_import_routes() -> list[JsonHttpRouteDefinition | NativeHttpRouteDefinition]:
@@ -231,6 +279,17 @@ def build_import_routes() -> list[JsonHttpRouteDefinition | NativeHttpRouteDefin
         ),
         library_media_route_factory(
             http_method_name="POST",
+            route_path_template="/asset-imports/select",
+            caller_access_kind=CallerAccessKind.BROWSER,
+            body_input_model=ImportPickerRequest,
+            is_body_required=True,
+            response_output_model=ImportPickerResponse,
+            route_action_callback=lambda http_request_context, validated_http_input: _select_import_sources(
+                http_request_context, validated_http_input.validated_body_input
+            ),
+        ),
+        library_media_route_factory(
+            http_method_name="POST",
             route_path_template="/asset-imports/preview",
             body_input_model=MediaImportInput,
             maximum_body_byte_count=MEDIA_MANIFEST_JSON_LIMIT_BYTES,
@@ -275,6 +334,7 @@ def build_import_routes() -> list[JsonHttpRouteDefinition | NativeHttpRouteDefin
             http_method_name="POST",
             route_path_template="/asset-imports",
             body_input_model=ImportCommitInput,
+            maximum_body_byte_count=MEDIA_MANIFEST_JSON_LIMIT_BYTES,
             is_body_required=True,
             response_output_model=AcceptedMediaOperation,
             success_status_code=202,
@@ -282,6 +342,7 @@ def build_import_routes() -> list[JsonHttpRouteDefinition | NativeHttpRouteDefin
                 resolve_library_services(http_request_context).library_media_runtime,
                 validated_http_input.validated_body_input.import_preview_identifier,
                 validated_http_input.validated_body_input.operation_idempotency_key,
+                confirmed_import_request=validated_http_input.validated_body_input.confirmed_import_request,
                 operation_caller_scope=WORKBENCH_CALLER_SCOPE,
             ),
         ),

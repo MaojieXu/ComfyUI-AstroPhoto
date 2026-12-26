@@ -1,6 +1,7 @@
 """Exercise bound services, operation draining, upload cleanup, and shutdown retry."""
 
 import asyncio
+import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -11,17 +12,18 @@ from uuid import uuid4
 import pytest
 from filelock import FileLock, Timeout
 from tests.support.http import create_route_test_client
+from tests.support.logging import read_session_snapshot
+from tests.support.media import create_asset_file
 from tests.support.probe import IsolatedProbeService, ProbeRecordOutput
 
-from astrophoto.api.dependencies import RequestStorageScope
 from astrophoto.api.middleware.security import (
     INSTANCE_IDENTIFIER_HEADER,
     RequestAccessPolicy,
 )
 from astrophoto.api.router import HTTP_API_BASE_PATH, JsonHttpRouteDefinition
 from astrophoto.core.concurrency import run_blocking_work
-from astrophoto.core.logging import RuntimeLogHandler
-from astrophoto.database.connection.transactions import DatabaseTransactionManager
+from astrophoto.database.models.assets import MediaAssetRecord
+from astrophoto.services.assets.rename import AssetRenameTransaction
 from astrophoto.storage.media import uploads as media_upload_module
 
 
@@ -90,50 +92,6 @@ def test_http_uses_bound_service_and_rejects_wrong_target(host_application_facto
             await host_application_instance.close_application_lifecycle()
 
     asyncio.run(run_bound_service_scenario())
-
-
-def test_unavailable_optional_and_required_scopes(host_application_factory, tmp_path):
-    async def run_scope_unavailable_scenario():
-        """Verify optional scopes tolerate missing storage while required denies access."""
-        (tmp_path / "foreign").touch()
-        host_application_instance = host_application_factory(library_services_factory=IsolatedProbeService)
-        await host_application_instance.start_application_lifecycle()
-
-        def assert_missing_storage_context(
-            scoped_request_context,
-            request_call_record,
-        ):
-            """Assert that an unavailable storage scope has no library context.
-
-            Args:
-                scoped_request_context: Request context with optional storage scope.
-                request_call_record: Parsed request call record supplied by the router.
-            """
-            assert scoped_request_context.active_storage_binding is None
-
-        registered_route_entries = [
-            JsonHttpRouteDefinition(
-                http_method_name="GET",
-                route_path_template="/" + access_scope_value.value,
-                request_access_policy=RequestAccessPolicy.PUBLIC,
-                storage_request_scope=access_scope_value,
-                route_action_callback=assert_missing_storage_context,
-                response_output_model=None,
-                success_status_code=204,
-            )
-            for access_scope_value in RequestStorageScope
-        ]
-        async with create_route_test_client(
-            *registered_route_entries,
-            application_runtime_context=host_application_instance.application_runtime_context,
-        ) as test_http_client:
-            for access_scope_value in RequestStorageScope:
-                assert (await test_http_client.get(HTTP_API_BASE_PATH + "/" + access_scope_value.value)).status == (
-                    503 if access_scope_value == RequestStorageScope.STORAGE else 204
-                )
-        await host_application_instance.close_application_lifecycle()
-
-    asyncio.run(run_scope_unavailable_scenario())
 
 
 def test_drain_does_not_block_last_executor_thread(host_application_factory):
@@ -210,18 +168,8 @@ def test_failed_service_construction_releases_root(host_application_factory):
     async def run_failed_service_scenario():
         """Verify that failed assembly leaves the root available to a later owner."""
 
-        def raise_service_construction_error(
-            database_transaction_manager,
-            library_storage_layout,
-        ):
-            """Raise after verifying the failed service construction arguments.
-
-            Args:
-                database_transaction_manager: Transaction manager passed to the factory.
-                library_storage_layout: Library storage layout passed to the factory.
-            """
-            assert isinstance(database_transaction_manager, DatabaseTransactionManager)
-            assert library_storage_layout is host_application_instance.library_storage_manager.library_storage_layout
+        def raise_service_construction_error(_database_transaction_manager, _library_storage_layout):
+            """Fail after the application has acquired its database and root lock."""
             raise ValueError("invalid service")
 
         host_application_instance = host_application_factory(library_services_factory=raise_service_construction_error)
@@ -236,7 +184,9 @@ def test_failed_service_construction_releases_root(host_application_factory):
                 host_application_instance.library_storage_manager.library_storage_layout.library_lock_path,
                 timeout=0,
             ):
-                assert not (host_application_instance.library_storage_manager.library_storage_layout.postgres_data_directory / "postmaster.pid").exists()
+                assert not (
+                    host_application_instance.library_storage_manager.library_storage_layout.postgres_data_directory / "postmaster.pid"
+                ).exists()
         finally:
             await host_application_instance.close_application_lifecycle()
         assert host_application_instance.library_storage_manager.library_lifecycle_status == "closed"
@@ -244,222 +194,185 @@ def test_failed_service_construction_releases_root(host_application_factory):
     asyncio.run(run_failed_service_scenario())
 
 
-@pytest.mark.parametrize("failure_scenario_name", ["changed", "busy"])
-def test_startup_continues_after_one_expired_upload_cannot_be_removed(
-    host_application_factory,
-    monkeypatch,
-    failure_scenario_name,
-):
+def test_startup_expires_only_unchanged_idle_uploads(host_application_factory, monkeypatch):
+    """Skip inaccessible or replaced files and keep uploads younger than the configured TTL."""
+
     async def run_upload_cleanup_scenario():
-        """Verify startup tolerates one expired upload that cannot be removed."""
-        first_application_instance = host_application_factory()
-        await first_application_instance.start_application_lifecycle()
+        """Reopen a library with a mix of expired, busy, changed and fresh browser uploads."""
+        initial_host_application = host_application_factory()
+        await initial_host_application.start_application_lifecycle()
         try:
-            with first_application_instance.library_storage_manager.acquire_library_service_binding() as library_service_binding:
-                media_library_runtime = library_service_binding.active_library_services.library_media_runtime
-                assert media_library_runtime.media_operation_runner is first_application_instance.media_operation_runner
-                assert (
-                    media_library_runtime.managed_media_paths.library_storage_layout
-                    is first_application_instance.library_storage_manager.library_storage_layout
+            with initial_host_application.library_storage_manager.acquire_library_service_binding() as library_service_binding:
+                media_runtime_service = library_service_binding.active_library_services.library_media_runtime
+                changed_upload_path, busy_upload_path, expired_upload_path, fresh_upload_path = (
+                    media_upload_module.prepare_upload_path(media_runtime_service.managed_media_paths, str(uuid4())) for _ in range(4)
                 )
-                skipped_upload_path, expired_upload_path = (
-                    media_upload_module.prepare_upload_path(
-                        media_library_runtime.managed_media_paths,
-                        str(uuid4()),
-                    )
-                    for _ in range(2)
-                )
-                for upload_file_path in (skipped_upload_path, expired_upload_path):
-                    upload_file_path.write_bytes(b"old")
-                    os.utime(upload_file_path, (1, 1))
+                fresh_upload_path.write_bytes(b"recent")
+                for candidate_upload_path in (changed_upload_path, busy_upload_path, expired_upload_path):
+                    candidate_upload_path.write_bytes(b"expired")
+                    os.utime(candidate_upload_path, (1, 1))
         finally:
-            await first_application_instance.close_application_lifecycle()
+            await initial_host_application.close_application_lifecycle()
 
-        original_iterdir_method = Path.iterdir
-        original_unlink_method = Path.unlink
-        original_read_regular_file_stat = media_upload_module.read_regular_file_stat
-        recorded_upload_attempts = []
+        delete_owned_file = media_upload_module.delete_owned_file
 
-        def list_ordered_directory_entries(upload_directory_path):
-            """List expired upload paths in deterministic test order.
+        def delete_with_concurrent_changes(candidate_upload_path, original_upload_identity):
+            """Inject changes between scan and actual removal.
 
             Args:
-                upload_directory_path: Directory requested by the upload cleanup pass.
-
-            Returns:
-                Ordered iterator over the directory entries.
+                candidate_upload_path: Candidate selected by the expiry policy.
+                original_upload_identity: Identity from the initial scan.
             """
-            if upload_directory_path == skipped_upload_path.parent:
-                return iter((skipped_upload_path, expired_upload_path))
-            return original_iterdir_method(upload_directory_path)
-
-        def inspect_upload_file_stat(
-            candidate_file_path,
-            *,
-            is_single_link_required=False,
-        ):
-            """Inspect one upload path and optionally replace the first skipped file.
-
-            Args:
-                candidate_file_path: Upload path inspected for cleanup.
-                is_single_link_required: Whether the path must be a single hard link.
-
-            Returns:
-                File stat record returned by the original inspector.
-            """
-            inspected_file_info = original_read_regular_file_stat(
-                candidate_file_path,
-                is_single_link_required=is_single_link_required,
-            )
-            if candidate_file_path == skipped_upload_path and failure_scenario_name == "changed" and not recorded_upload_attempts:
-                recorded_upload_attempts.append(candidate_file_path)
-                candidate_file_path.write_bytes(b"replacement")
-            return inspected_file_info
-
-        def remove_upload_file(
-            candidate_file_path,
-            *unlink_operation_arguments,
-            **removal_keyword_arguments,
-        ):
-            """Remove one upload path or simulate a busy file lock.
-
-            Args:
-                candidate_file_path: Upload path requested for removal.
-                unlink_operation_arguments: Positional arguments for Path.unlink.
-                removal_keyword_arguments: Keyword arguments for Path.unlink.
-
-            Returns:
-                Result returned by the original Path.unlink method.
-            """
-            if candidate_file_path == skipped_upload_path and failure_scenario_name == "busy":
-                recorded_upload_attempts.append(candidate_file_path)
+            if candidate_upload_path == changed_upload_path:
+                candidate_upload_path.write_bytes(b"replacement")
+            if candidate_upload_path == busy_upload_path:
                 raise PermissionError("busy")
-            return original_unlink_method(
-                candidate_file_path,
-                *unlink_operation_arguments,
-                **removal_keyword_arguments,
-            )
+            delete_owned_file(candidate_upload_path, original_upload_identity)
 
-        monkeypatch.setattr(Path, "iterdir", list_ordered_directory_entries)
-        monkeypatch.setattr(Path, "unlink", remove_upload_file)
-        monkeypatch.setattr(
-            media_upload_module,
-            "read_regular_file_stat",
-            inspect_upload_file_stat,
-        )
-        reopened_application_instance = host_application_factory()
-        await reopened_application_instance.start_application_lifecycle()
+        monkeypatch.setattr(media_upload_module, "delete_owned_file", delete_with_concurrent_changes)
+        reopened_host_application = host_application_factory()
+        await reopened_host_application.start_application_lifecycle()
         try:
-            assert reopened_application_instance.library_storage_manager.library_lifecycle_status == "ready"
-            assert recorded_upload_attempts == [skipped_upload_path]
-            assert skipped_upload_path.read_bytes() == (b"replacement" if failure_scenario_name == "changed" else b"old")
+            assert reopened_host_application.library_storage_manager.library_lifecycle_status == "ready"
+            assert changed_upload_path.read_bytes() == b"replacement"
+            assert busy_upload_path.read_bytes() == b"expired"
+            assert fresh_upload_path.read_bytes() == b"recent"
             assert not expired_upload_path.exists()
         finally:
-            await reopened_application_instance.close_application_lifecycle()
+            await reopened_host_application.close_application_lifecycle()
 
     asyncio.run(run_upload_cleanup_scenario())
 
 
-@pytest.mark.parametrize("failing_release_stage_name", ["db", "log", "lock"])
-def test_cleanup_failure_retains_lock_and_retries_remaining_steps(
-    host_application_factory,
-    tmp_path,
-    monkeypatch,
-    capsys,
-    failing_release_stage_name,
+@pytest.mark.parametrize(("stage_directory_name", "expected_storage_state"), [("uploads", "ready"), ("renames", "unavailable")])
+def test_startup_isolates_unreadable_recovery_directory(
+    host_application_factory, monkeypatch, stage_directory_name, expected_storage_state
 ):
-    async def run_staged_cleanup_scenario():
-        """Verify a cleanup stage failure retains the root lock for retry."""
-        host_application_instance = host_application_factory(library_services_factory=IsolatedProbeService)
-        await host_application_instance.start_application_lifecycle()
-        recorded_release_events = []
+    """Keep the runtime available without opening an unchecked library."""
+    original_directory_iterator = Path.iterdir
 
-        def wrap_release_method(
-            managed_resource_class,
-            method_name_text,
-            release_stage_name,
-        ):
-            """Wrap one release method to fail its first call for a chosen stage.
+    def list_staging_entries(scanned_directory_path):
+        """Reject enumeration of one staging directory.
 
-            Args:
-                managed_resource_class: Class owning the resource release method.
-                method_name_text: Name of the release method to replace.
-                release_stage_name: Release stage name recorded by the wrapper.
-            """
-            original_release_method = getattr(managed_resource_class, method_name_text)
+        Args:
+            scanned_directory_path: Directory visited during startup.
+        """
+        if scanned_directory_path.name == stage_directory_name and scanned_directory_path.parent.name == "staging":
+            raise PermissionError("denied")
+        return original_directory_iterator(scanned_directory_path)
 
-            def release_managed_resource(
-                managed_resource_instance,
-                *resource_release_arguments,
-                **release_keyword_arguments,
-            ):
-                """Record one release call and inject the scheduled failure.
+    async def start_with_unreadable_directory():
+        """Reopen an isolated root with an inaccessible staging directory."""
+        initial_host_application = host_application_factory()
+        await initial_host_application.start_application_lifecycle()
+        await initial_host_application.close_application_lifecycle()
+        recovery_staging_directory = (
+            initial_host_application.effective_runtime_settings.library_root_path / "runtime" / "staging" / stage_directory_name
+        )
+        recovery_staging_directory.mkdir(parents=True, exist_ok=True)
+        monkeypatch.setattr(Path, "iterdir", list_staging_entries)
+        reopened_host_application = host_application_factory()
+        await reopened_host_application.start_application_lifecycle()
+        try:
+            with reopened_host_application.request_application_operation() as is_operation_admitted:
+                assert is_operation_admitted
+            library_storage_manager = reopened_host_application.library_storage_manager
+            assert library_storage_manager.library_lifecycle_status == expected_storage_state
+            if expected_storage_state == "unavailable":
+                assert library_storage_manager.library_instance_identifier is None
+                with FileLock(library_storage_manager.library_storage_layout.library_lock_path, timeout=0):
+                    assert not reopened_host_application.is_cache_available
+        finally:
+            await reopened_host_application.close_application_lifecycle()
 
-                Args:
-                    managed_resource_instance: Resource receiving the release call.
-                    resource_release_arguments: Positional release arguments.
-                    release_keyword_arguments: Keyword release arguments.
+    asyncio.run(start_with_unreadable_directory())
 
-                Returns:
-                    Result returned by the original release method.
-                """
-                # FileLock.__del__ also calls release on unlocked contenders.
-                if isinstance(managed_resource_instance, FileLock) and not managed_resource_instance.is_locked:
-                    return original_release_method(
-                        managed_resource_instance,
-                        *resource_release_arguments,
-                        **release_keyword_arguments,
+
+def test_startup_logs_only_verified_rename_conflicts(host_application_factory):
+    """Exercise the real log setup order and keep unverified paths out of diagnostics."""
+
+    async def run_rename_conflict_scenario():
+        """Create conflicting rename markers and read the new session's diagnostics."""
+        initial_host_application = host_application_factory()
+        await initial_host_application.start_application_lifecycle()
+        try:
+            with initial_host_application.library_storage_manager.acquire_library_service_binding() as library_service_binding:
+                media_runtime_service = library_service_binding.active_library_services.library_media_runtime
+                isolated_transaction_manager = media_runtime_service.database_transaction_manager
+                managed_media_paths = media_runtime_service.managed_media_paths
+                verified_rename_asset_id, _, _ = create_asset_file(isolated_transaction_manager, managed_media_paths)
+                with isolated_transaction_manager.open_write_transaction() as database_write_transaction:
+                    managed_asset_record = database_write_transaction.database_write_session.get(MediaAssetRecord, verified_rename_asset_id)
+                    asset_rename_transaction = AssetRenameTransaction.prepare_rename_intent(
+                        database_write_transaction.database_write_session,
+                        isolated_transaction_manager,
+                        managed_media_paths,
+                        managed_asset_record,
+                        "PrivateName",
                     )
-                recorded_release_events.append(release_stage_name)
-                if release_stage_name == failing_release_stage_name and recorded_release_events.count(release_stage_name) == 1:
-                    raise OSError("busy")
-                return original_release_method(
-                    managed_resource_instance,
-                    *resource_release_arguments,
-                    **release_keyword_arguments,
-                )
+                    managed_asset_record.asset_row_version += 1
+                invalid_marker_path = asset_rename_transaction.marker_document_path.with_name(f"{verified_rename_asset_id + 1}.json")
+                invalid_marker_path.write_bytes(asset_rename_transaction.marker_document_path.read_bytes())
+        finally:
+            await initial_host_application.close_application_lifecycle()
 
-            monkeypatch.setattr(
-                managed_resource_class,
-                method_name_text,
-                release_managed_resource,
-            )
+        reopened_host_application = host_application_factory()
+        await reopened_host_application.start_application_lifecycle()
+        try:
+            recorded_log_events = read_session_snapshot(reopened_host_application._runtime_log_handler)[1]
+            rename_conflict_rows = [
+                json.loads(recorded_log_line)
+                for recorded_log_line in recorded_log_events.splitlines()
+                if b"asset.rename_recovery_conflict" in recorded_log_line
+            ]
+            assert len(rename_conflict_rows) == 2
+            assert {conflict_log_record["attributes"].get("resource_id") for conflict_log_record in rename_conflict_rows} == {
+                verified_rename_asset_id,
+                None,
+            }
+            assert all(conflict_log_record["attributes"]["error_code"] == "INTERNAL_ERROR" for conflict_log_record in rename_conflict_rows)
+            assert b"PrivateName" not in recorded_log_events and b".json" not in recorded_log_events
+            assert asset_rename_transaction.marker_document_path.exists() and invalid_marker_path.exists()
+        finally:
+            await reopened_host_application.close_application_lifecycle()
 
-        wrap_release_method(
-            DatabaseTransactionManager,
-            "close_database_engines",
-            "db",
-        )
-        wrap_release_method(RuntimeLogHandler, "close", "log")
-        wrap_release_method(FileLock, "release", "lock")
-        with pytest.raises(OSError, match="busy"):
+    asyncio.run(run_rename_conflict_scenario())
+
+
+@pytest.mark.parametrize("failing_release_stage_name", ["close_canvas_cache", "close_database", "stop_postgres", "release_root"])
+def test_cleanup_failure_retains_lock_and_retries_remaining_steps(host_application_factory, tmp_path, capsys, failing_release_stage_name):
+    """A failed release must preserve exclusive ownership until a successful retry."""
+
+    async def run_staged_cleanup_scenario():
+        """Inject one resource failure and observe the actual root lock and server."""
+        host_application_instance = host_application_factory()
+        await host_application_instance.start_application_lifecycle()
+        library_storage_manager = host_application_instance.library_storage_manager
+        library_postgres_manager = library_storage_manager._library_postgres_manager
+        library_storage_layout = library_storage_manager.library_storage_layout
+        release_target_resource, release_method_name = {
+            "close_canvas_cache": (host_application_instance.canvas_result_cache, "close_canvas_cache"),
+            "close_database": (library_storage_manager._database_transaction_manager, "close_database_engines"),
+            "stop_postgres": (library_postgres_manager.postgres_server_controller, "stop_postgres_server"),
+            "release_root": (library_postgres_manager._library_root_lock, "release"),
+        }[failing_release_stage_name]
+        try:
+            with patch.object(release_target_resource, release_method_name, side_effect=OSError(str(tmp_path))):
+                with pytest.raises(OSError):
+                    await host_application_instance.close_application_lifecycle()
+            fallback_diagnostic_output = capsys.readouterr().err
+            assert f"stage={failing_release_stage_name}" in fallback_diagnostic_output
+            assert host_application_instance.application_runtime_context.application_runtime_identifier in fallback_diagnostic_output
+            assert str(tmp_path) not in fallback_diagnostic_output
+            assert library_storage_manager.library_lifecycle_status == "closing"
+            with pytest.raises(Timeout):
+                FileLock(library_storage_layout.library_lock_path, timeout=0).acquire()
+        finally:
             await host_application_instance.close_application_lifecycle()
-        fallback_diagnostic_text = capsys.readouterr().err
-        assert {
-            "db": "close_database",
-            "log": "close_session",
-            "lock": "release_root",
-        }[failing_release_stage_name] in fallback_diagnostic_text
-        assert host_application_instance.application_runtime_context.application_runtime_identifier in fallback_diagnostic_text and str(tmp_path) not in fallback_diagnostic_text
-        assert host_application_instance.library_storage_manager.library_lifecycle_status == "closing"
-        with pytest.raises(Timeout):
-            FileLock(
-                host_application_instance.library_storage_manager.library_storage_layout.library_lock_path,
-                timeout=0,
-            ).acquire()
-        await host_application_instance.close_application_lifecycle()
-        assert host_application_instance.library_storage_manager.library_lifecycle_status == "closed"
-        expected_release_stage_names = ["db", "log", "lock"]
-        assert (
-            recorded_release_events
-            == expected_release_stage_names[: expected_release_stage_names.index(failing_release_stage_name) + 1]
-            + expected_release_stage_names[expected_release_stage_names.index(failing_release_stage_name) :]
-        )
-        with FileLock(
-            host_application_instance.library_storage_manager.library_storage_layout.library_lock_path,
-            timeout=0,
-        ):
-            assert host_application_instance.library_storage_manager.library_instance_identifier is None
+        with FileLock(library_storage_layout.library_lock_path, timeout=0):
+            assert library_storage_manager.library_lifecycle_status == "closed"
+            assert not (library_storage_layout.postgres_data_directory / "postmaster.pid").exists()
+            assert not (tmp_path / "cache").exists()
 
     asyncio.run(run_staged_cleanup_scenario())
 

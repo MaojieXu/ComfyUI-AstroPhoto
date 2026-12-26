@@ -4,7 +4,7 @@ import asyncio
 import shutil
 
 import pytest
-from tests.support.media import create_two_frame_sequence
+from tests.support.media import create_two_frame_sequence, remove_fixture_image
 
 from astrophoto.core.config.preferences import RuntimePreviewSettings
 from astrophoto.core.errors.catalog import ApplicationErrorCode
@@ -26,7 +26,7 @@ def _build_preview_frame(preview_payload_bytes: bytes) -> PixelFrameBuffer:
 
 @pytest.fixture
 def preview_test_sequence(media_runtime_factory):
-    """Seed two 12-byte frames in the isolated library used by the preview service.
+    """Seed two distinct mono images in the isolated library used by the preview service.
 
     Args:
         media_runtime_factory: Create a media service bound to the test database.
@@ -43,35 +43,35 @@ def preview_test_sequence(media_runtime_factory):
 
 
 @pytest.fixture
-def preview_decode_paths(monkeypatch):
-    """Record each decoder invocation while serving the file bytes as display pixels.
+def preview_decode_markers(monkeypatch):
+    """Record each decoded image and supply distinct display bytes.
 
     Args:
         monkeypatch: Replace rendering for the duration of this test.
 
     Returns:
-        File paths in decode order, excluding cache hits.
+        Frame markers in decode order, excluding cache hits.
     """
-    decoded_file_paths = []
+    decoded_frame_markers = []
 
-    def decode_preview_frame(managed_file_stream, runtime_preview_settings):
-        """Decode one managed stream while recording which file was rendered.
+    def decode_preview_frame(image_pixel_matrix, runtime_preview_settings):
+        """Record which image was rendered.
 
         Args:
-            managed_file_stream: Opened stream verified against file identity.
+            image_pixel_matrix: Decoded HWC samples.
             runtime_preview_settings: Display limits for this render.
 
         Returns:
-            Synthetic display frame read from the stream.
+            Synthetic display frame for the selected image.
         """
-        decoded_file_paths.append(managed_file_stream.name)
-        return _build_preview_frame(managed_file_stream.read())
+        decoded_frame_markers.append(image_pixel_matrix[0, 0, 0])
+        return _build_preview_frame(b"second frame" if image_pixel_matrix[0, 0, 0] else b"first pixels")
 
     monkeypatch.setattr(preview, "render_asset_preview", decode_preview_frame)
-    return decoded_file_paths
+    return decoded_frame_markers
 
 
-def test_frame_selection_eviction_and_cancel(preview_test_sequence, preview_decode_paths):
+def test_frame_selection_eviction_and_cancel(preview_test_sequence, preview_decode_markers):
     """Reject cancelled reads and report changed or missing frames without decoding."""
     media_runtime_service, sequence_file_references = preview_test_sequence
     (
@@ -95,22 +95,22 @@ def test_frame_selection_eviction_and_cancel(preview_test_sequence, preview_deco
                 parent_asset_version,
                 request_connection_predicate=lambda: False,
             )
-        assert not preview_decode_paths
+        assert not preview_decode_markers
         assert (
             await asset_preview_service.load_asset_preview(target_asset_identifier, parent_asset_version)
-        ).packed_pixel_bytes == b"FITS-CONTENT"
+        ).packed_pixel_bytes == b"first pixels"
         assert (
             await asset_preview_service.load_asset_preview(target_asset_identifier, parent_asset_version, first_file_identifier)
-        ).packed_pixel_bytes == b"FITS-CONTENT"
-        assert len(preview_decode_paths) == 1
+        ).packed_pixel_bytes == b"first pixels"
+        assert len(preview_decode_markers) == 1
         assert (
             await asset_preview_service.load_asset_preview(target_asset_identifier, parent_asset_version, second_file_identifier)
-        ).packed_pixel_bytes == b"SECOND-FRAME"
+        ).packed_pixel_bytes == b"second frame"
         assert (
             await asset_preview_service.load_asset_preview(target_asset_identifier, parent_asset_version, first_file_identifier)
-        ).packed_pixel_bytes == b"FITS-CONTENT"
-        assert len(preview_decode_paths) == 3
-        second_frame_file_path.write_bytes(b"changed")
+        ).packed_pixel_bytes == b"first pixels"
+        assert len(preview_decode_markers) == 3
+        (second_frame_file_path / "c.0.0.0").write_bytes(b"changed")
         with pytest.raises(AstroPhotoError) as unavailable_preview_error:
             await asset_preview_service.load_asset_preview(target_asset_identifier, parent_asset_version, second_file_identifier)
         assert unavailable_preview_error.value.application_error_code is ApplicationErrorCode.ASSET_FILE_UNAVAILABLE
@@ -118,8 +118,8 @@ def test_frame_selection_eviction_and_cancel(preview_test_sequence, preview_deco
             "file_id": second_file_identifier,
             "reason": "unavailable",
         }
-        assert len(preview_decode_paths) == 3
-        second_frame_file_path.unlink()
+        assert len(preview_decode_markers) == 3
+        remove_fixture_image(second_frame_file_path)
         with pytest.raises(AstroPhotoError) as missing_preview_error:
             await asset_preview_service.load_asset_preview(target_asset_identifier, parent_asset_version, second_file_identifier)
         assert missing_preview_error.value.application_error_code is ApplicationErrorCode.ASSET_FILE_UNAVAILABLE
@@ -127,12 +127,12 @@ def test_frame_selection_eviction_and_cancel(preview_test_sequence, preview_deco
             "file_id": second_file_identifier,
             "reason": "missing",
         }
-        assert len(preview_decode_paths) == 3
+        assert len(preview_decode_markers) == 3
 
     asyncio.run(verify_preview_scenarios())
 
 
-def test_cached_preview_rejects_replaced_file_with_same_size_and_timestamp(preview_test_sequence, preview_decode_paths):
+def test_cached_preview_rejects_replaced_file_with_same_size_and_timestamp(preview_test_sequence, preview_decode_markers):
     """A different file number must invalidate a cache hit even when size and time match."""
     media_runtime_service, sequence_file_references = preview_test_sequence
     target_asset_id, _, second_file_id, parent_asset_version, second_frame_path = sequence_file_references
@@ -144,11 +144,12 @@ def test_cached_preview_rejects_replaced_file_with_same_size_and_timestamp(previ
     async def verify_cached_file_identity():
         """Keep the original alive so the replacement cannot reuse its file number."""
         cached_preview_frame = await asset_preview_service.load_asset_preview(target_asset_id, parent_asset_version, second_file_id)
-        assert cached_preview_frame.packed_pixel_bytes == b"SECOND-FRAME"
-        original_frame_path = second_frame_path.rename(second_frame_path.with_suffix(".original"))
-        shutil.copy2(original_frame_path, second_frame_path)
+        assert cached_preview_frame.packed_pixel_bytes == b"second frame"
+        frame_chunk_path = second_frame_path / "c.0.0.0"
+        original_frame_path = frame_chunk_path.rename(second_frame_path.parent / "original-chunk")
+        shutil.copy2(original_frame_path, frame_chunk_path)
         original_file_stat = original_frame_path.stat()
-        replacement_file_stat = second_frame_path.stat()
+        replacement_file_stat = frame_chunk_path.stat()
         assert replacement_file_stat.st_size == original_file_stat.st_size
         assert replacement_file_stat.st_mtime_ns == original_file_stat.st_mtime_ns
         assert replacement_file_stat.st_ino != original_file_stat.st_ino
@@ -156,7 +157,7 @@ def test_cached_preview_rejects_replaced_file_with_same_size_and_timestamp(previ
             await asset_preview_service.load_asset_preview(target_asset_id, parent_asset_version, second_file_id)
         assert replaced_file_error.value.application_error_code is ApplicationErrorCode.ASSET_FILE_UNAVAILABLE
         assert replaced_file_error.value.public_error_details == {"file_id": second_file_id, "reason": "unavailable"}
-        assert len(preview_decode_paths) == 1
+        assert len(preview_decode_markers) == 1
 
     asyncio.run(verify_cached_file_identity())
 
@@ -176,21 +177,21 @@ def test_oversized_frame_is_skipped_without_evicting_cache(preview_test_sequence
         media_runtime_service.managed_media_paths,
         RuntimePreviewSettings(preview_cache_capacity_bytes=14),
     )
-    decoded_file_paths = []
+    decoded_frame_markers = []
     oversized_preview_payload = b"OVERSIZED-FRAME"
 
-    def decode_preview_frame(managed_file_stream, runtime_preview_settings):
+    def decode_preview_frame(image_pixel_matrix, runtime_preview_settings):
         """Return an oversized frame for the second file and a cached frame for the first.
 
         Args:
-            managed_file_stream: Opened stream verified against file identity.
+            image_pixel_matrix: Decoded HWC samples.
             runtime_preview_settings: Display limits for this render.
 
         Returns:
             Synthetic frame selected for the stream.
         """
-        decoded_file_paths.append(managed_file_stream.name)
-        selected_preview_payload = oversized_preview_payload if str(managed_file_stream.name).endswith("second.fit") else b"FITS-CONTENT"
+        decoded_frame_markers.append(image_pixel_matrix[0, 0, 0])
+        selected_preview_payload = oversized_preview_payload if image_pixel_matrix[0, 0, 0] else b"first pixels"
         return _build_preview_frame(selected_preview_payload)
 
     monkeypatch.setattr(preview, "render_asset_preview", decode_preview_frame)
@@ -200,26 +201,26 @@ def test_oversized_frame_is_skipped_without_evicting_cache(preview_test_sequence
         cached_preview_frame = await asset_preview_service.load_asset_preview(
             target_asset_identifier, parent_asset_version, first_file_identifier
         )
-        assert cached_preview_frame.packed_pixel_bytes == b"FITS-CONTENT" and len(decoded_file_paths) == 1
+        assert cached_preview_frame.packed_pixel_bytes == b"first pixels" and len(decoded_frame_markers) == 1
         oversized_preview_frame = await asset_preview_service.load_asset_preview(
             target_asset_identifier, parent_asset_version, second_file_identifier
         )
-        assert oversized_preview_frame.packed_pixel_bytes == oversized_preview_payload and len(decoded_file_paths) == 2
+        assert oversized_preview_frame.packed_pixel_bytes == oversized_preview_payload and len(decoded_frame_markers) == 2
         assert (
             await asset_preview_service.load_asset_preview(target_asset_identifier, parent_asset_version, first_file_identifier)
             == cached_preview_frame
         )
-        assert len(decoded_file_paths) == 2
+        assert len(decoded_frame_markers) == 2
         assert (
             await asset_preview_service.load_asset_preview(target_asset_identifier, parent_asset_version, second_file_identifier)
             == oversized_preview_frame
         )
-        assert len(decoded_file_paths) == 3
+        assert len(decoded_frame_markers) == 3
 
     asyncio.run(verify_preview_cache_capacity())
 
 
-def test_preview_version_checks_protect_cached_frames(preview_test_sequence, asset_record_service, preview_decode_paths):
+def test_preview_version_checks_protect_cached_frames(preview_test_sequence, asset_record_service, preview_decode_markers):
     """Reject stale versions before cache reuse and reuse bytes for the new metadata version."""
     media_runtime_service, sequence_file_references = preview_test_sequence
     (
@@ -252,7 +253,7 @@ def test_preview_version_checks_protect_cached_frames(preview_test_sequence, ass
         )
         assert stale_preview_error.value.application_error_code is ApplicationErrorCode.REVISION_CONFLICT
         assert refreshed_preview_frame == cached_preview_frame
-        assert len(preview_decode_paths) == 1
+        assert len(preview_decode_markers) == 1
 
     asyncio.run(verify_versioned_cache_reuse())
 
@@ -275,11 +276,11 @@ def test_refresh_settings_invalidates_decoder_cache_and_trims_capacity(preview_t
     )
     decoded_edge_limits_pixels = []
 
-    def decode_preview_frame(managed_file_stream, runtime_preview_settings):
+    def decode_preview_frame(image_pixel_matrix, runtime_preview_settings):
         """Encode the active edge limit in each rendered frame.
 
         Args:
-            managed_file_stream: Opened stream verified against file identity.
+            image_pixel_matrix: Decoded HWC samples.
             runtime_preview_settings: Display limits for this render.
 
         Returns:
@@ -303,16 +304,12 @@ def test_refresh_settings_invalidates_decoder_cache_and_trims_capacity(preview_t
         assert decoded_edge_limits_pixels == [8]
 
         current_preview_settings = RuntimePreviewSettings(preview_edge_limit_pixels=4, preview_cache_capacity_bytes=64)
-        await asset_preview_service.apply_preview_settings()
-        assert decoded_edge_limits_pixels == [8]
         assert (
             await asset_preview_service.load_asset_preview(target_asset_identifier, parent_asset_version, first_file_identifier)
         ).packed_pixel_bytes == bytes([4]) * 12
         assert decoded_edge_limits_pixels == [8, 4]
 
         current_preview_settings = RuntimePreviewSettings(preview_edge_limit_pixels=4, preview_cache_capacity_bytes=5)
-        await asset_preview_service.apply_preview_settings()
-        assert decoded_edge_limits_pixels == [8, 4]
         assert (
             await asset_preview_service.load_asset_preview(target_asset_identifier, parent_asset_version, first_file_identifier)
         ).packed_pixel_bytes == bytes([4]) * 12

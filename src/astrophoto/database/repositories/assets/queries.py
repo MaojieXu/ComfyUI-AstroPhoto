@@ -268,7 +268,7 @@ def _load_asset_file_counts(
             registered_file_count=int(registered_file_count),
             excluded_file_count=int(excluded_file_count),
             registered_size_bytes=int(registered_size_bytes),
-            has_matrix_format=minimum_file_format == "npy",
+            has_matrix_format=minimum_file_format == "zarr",
         )
         for (
             selected_asset_id,

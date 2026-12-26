@@ -1,26 +1,27 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { observeCanvases, type Snapshot } from './canvasCache'
+import { deferred } from '../../tests/support/runtimeFixtures'
 import type { Host } from './types'
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 const owned = 'RegisteredNode'
 const ordinary = 'LoadImage'
-const node = (id: number, type = owned, title = 'Input') => ({ title, id, type, isSubgraphNode: () => false })
+const createNode = (id: number, nodeType = owned, title = 'Input') => ({ title, id, type: nodeType, isSubgraphNode: () => false })
 type Tab = { path: string; activeState?: object }
 
 function setup() {
   vi.useFakeTimers()
   const activeWorkflow: Tab = { path: 'workflows/Unsaved Workflow.json' }
   const other: Tab = { path: 'workflows/night/M31.json' }
-  let afterAction: () => void = () => {}
+  let notifyActionCompleted: () => void = () => {}
   const workflow = {
     activeWorkflow, openWorkflows: [activeWorkflow, other], isBusy: false,
     $onAction(hook: (action: { after: (cb: () => void) => void }) => void) {
-      hook({ after: cb => { afterAction = cb } })
+      hook({ after: cb => { notifyActionCompleted = cb } })
     },
   }
-  const nodes: ReturnType<typeof node>[] = []
+  const nodes: ReturnType<typeof createNode>[] = []
   const api = new EventTarget()
   const host = { api, extensionManager: { workflow }, rootGraphOrUndefined: { nodes }, isGraphReady: true }
   const publish = vi.fn<(snapshot: Snapshot) => Promise<unknown>>().mockResolvedValue({ canvas_id: 7 })
@@ -32,46 +33,67 @@ function setup() {
     api.dispatchEvent(new Event('graphChanged'))
     await vi.runAllTimersAsync()
   }
-  return { cache, nodes, workflow, publish, api, afterAction, change, other }
+  return { cache, nodes, workflow, publish, api, notifyActionCompleted, change, other }
 }
 
 it('flushes a new node before prompt serialization and rejects closed scopes', async () => {
-  const { nodes, cache, publish, afterAction } = setup()
-  nodes.push(node(1))
-  expect(await cache.scope()).toBe(7)
-  expect(await cache.scope()).toBe(7)
+  const { nodes, cache, publish, notifyActionCompleted } = setup()
+  nodes.push(createNode(1))
+  expect(await cache.getScope()).toBe(7)
+  expect(await cache.getScope()).toBe(7)
   expect(publish).toHaveBeenCalledTimes(1)
   nodes.pop()
-  afterAction()
-  await expect(cache.scope()).rejects.toThrow()
+  notifyActionCompleted()
+  await expect(cache.getScope()).rejects.toThrow()
 })
 
 it('rejects an unacknowledged scope and refreshes the number on reconnect', async () => {
-  const { nodes, cache, publish } = setup()
-  vi.spyOn(console, 'warn').mockImplementation(() => {})
-  nodes.push(node(1))
+  const { nodes, cache, publish, notifyActionCompleted } = setup()
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  nodes.push(createNode(1))
   publish.mockResolvedValueOnce({ canvas_id: null })
-  await expect(cache.scope()).rejects.toThrow()
-  expect(await cache.scope()).toBe(7)
+  await expect(cache.getScope()).rejects.toThrow()
+  expect(warn).not.toHaveBeenCalled()
+  expect(await cache.getScope()).toBe(7)
+  const pendingCanvasSync = deferred<unknown>()
+  publish.mockReturnValueOnce(pendingCanvasSync.promise)
+  nodes.push(createNode(2))
+  notifyActionCompleted()
+  await vi.advanceTimersByTimeAsync(80)
+  cache.disconnect()
+  expect(cache.findOwner(7)).toBeUndefined()
+  pendingCanvasSync.resolve({ canvas_id: 9 })
+  await vi.runAllTimersAsync()
+  expect(cache.findOwner(9)).toBeUndefined()
+  await expect(cache.getScope()).rejects.toThrow()
+  publish.mockRejectedValueOnce(new Error('offline'))
+  cache.reconnect()
+  await expect(cache.getScope()).rejects.toThrow()
+  expect(cache.findOwner(7)).toBeUndefined()
   publish.mockResolvedValueOnce({ canvas_id: 8 })
   cache.reconnect()
-  expect(await cache.scope()).toBe(8)
+  expect(await cache.getScope()).toBe(8)
+  publish.mockClear()
+  cache.reconnect()
+  await vi.runAllTimersAsync()
+  expect(await cache.getScope()).toBe(8)
+  expect(publish).not.toHaveBeenCalled()
 })
 
 it('ignores empty, unloaded and ordinary tabs even with a misleading title', async () => {
   const { nodes, change, publish, other } = setup()
   await vi.runAllTimersAsync()
-  nodes.push(node(1, ordinary, 'AstroPhoto Cache Test'))
-  other.activeState = { nodes: [node(3, 'AstroPhotoFake')] }
+  nodes.push(createNode(1, ordinary, 'AstroPhoto Cache Test'))
+  other.activeState = { nodes: [createNode(3, 'AstroPhotoFake')] }
   await change()
   expect(publish).not.toHaveBeenCalled()
 })
 
 it('mirrors every mixed node, then closes only after the last owned instance disappears', async () => {
   const { nodes, change, api, publish, cache } = setup()
-  nodes.push(node(1, ordinary))
+  nodes.push(createNode(1, ordinary))
   for (const id of [4, 9]) {
-    nodes.push(node(id))
+    nodes.push(createNode(id))
     api.dispatchEvent(new Event('graphChanged'))
   }
   await vi.runAllTimersAsync()
@@ -86,24 +108,25 @@ it('mirrors every mixed node, then closes only after the last owned instance dis
   nodes.pop()
   await change()
   expect(publish).toHaveBeenLastCalledWith({ canvas: 'Unsaved Workflow' })
-  nodes.push(node(4))
+  nodes.push(createNode(4))
   await change()
+  cache.disconnect()
   cache.reconnect()
   await vi.runAllTimersAsync()
   expect(publish).toHaveBeenCalledTimes(5)
 })
 
 it('preserves titles and tracks rename, switching and closure', async () => {
-  const { workflow, nodes, other, afterAction, publish, change } = setup()
+  const { workflow, nodes, other, notifyActionCompleted, publish, change } = setup()
   workflow.isBusy = true
-  nodes.push(node(7))
+  nodes.push(createNode(7))
   await change()
   expect(publish).not.toHaveBeenCalled()
   workflow.isBusy = false
   await change()
   workflow.activeWorkflow.path = 'workflows/M31.json'
   nodes[0].title = 'Custom'
-  afterAction()
+  notifyActionCompleted()
   await vi.runAllTimersAsync()
   expect(publish).toHaveBeenLastCalledWith({
     previous: 'Unsaved Workflow', canvas: 'M31', nodes: [{ name: 'Custom', id: '7', type: owned }],
@@ -113,14 +136,14 @@ it('preserves titles and tracks rename, switching and closure', async () => {
   await change()
   expect(publish).toHaveBeenCalledTimes(2)
   workflow.openWorkflows.shift()
-  afterAction()
+  notifyActionCompleted()
   await vi.runAllTimersAsync()
   expect(publish).toHaveBeenLastCalledWith({ canvas: 'M31' })
 })
 
 it('finds registered nodes inside live and restored subgraphs', async () => {
   const { nodes, other, change, publish } = setup()
-  const group = { ...node(3, 'group'), isSubgraphNode: () => true, subgraph: { nodes: [node(2)] } }
+  const group = { ...createNode(3, 'group'), isSubgraphNode: () => true, subgraph: { nodes: [createNode(2)] } }
   nodes.push(group)
   other.activeState = {
     nodes: [{ id: 1, type: 'group' }],
@@ -136,7 +159,7 @@ it('finds registered nodes inside live and restored subgraphs', async () => {
 
 it('closes a restored unloaded tab without deleting its cache during restoration', async () => {
   const { workflow, publish, change, nodes } = setup()
-  nodes.push(node(1))
+  nodes.push(createNode(1))
   await change()
   expect(publish).toHaveBeenCalledOnce()
   workflow.openWorkflows.pop()
@@ -149,7 +172,7 @@ it('closes a restored unloaded tab without deleting its cache during restoration
 it('continues updating other canvases while one close fails and retries on the next change', async () => {
   const { workflow, publish, change, nodes, other } = setup()
   const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
-  other.activeState = { nodes: [node(1)] }
+  other.activeState = { nodes: [createNode(1)] }
   await change()
   workflow.openWorkflows.pop()
   let failures = 2
@@ -158,7 +181,7 @@ it('continues updating other canvases while one close fails and retries on the n
     return { canvas_id: 7 }
   })
   for (const id of [1, 2]) {
-    nodes.push(node(id))
+    nodes.push(createNode(id))
     await change()
     expect(publish.mock.calls.at(-1)?.[0]).toHaveProperty('nodes.length', id)
   }
@@ -171,13 +194,17 @@ it('continues updating other canvases while one close fails and retries on the n
 })
 
 it('isolates a failed update and only resends the unconfirmed snapshot', async () => {
-  const { nodes, other, publish, change } = setup()
+  const { nodes, other, publish, change, cache: canvasCache } = setup()
   vi.spyOn(console, 'warn').mockImplementation(() => {})
-  nodes.push(node(1))
-  other.activeState = { nodes: [node(2)] }
+  nodes.push(createNode(1))
+  other.activeState = { nodes: [createNode(2)] }
+  await change()
+  nodes.push(createNode(3))
+  publish.mockClear()
   publish.mockRejectedValueOnce(new Error('locked'))
   await change()
-  expect(publish.mock.calls.map(([body]) => body.canvas)).toEqual(['Unsaved Workflow', 'night/M31'])
+  expect(canvasCache.findOwner(7)).toBe(other)
+  expect(publish.mock.calls.map(([body]) => body.canvas)).toEqual(['Unsaved Workflow'])
   publish.mockClear()
   await change()
   expect(publish.mock.calls.map(([body]) => body.canvas)).toEqual(['Unsaved Workflow'])
@@ -185,27 +212,27 @@ it('isolates a failed update and only resends the unconfirmed snapshot', async (
 
 it('keeps frontend-only node titles on tab switch and respects explicit titles', async () => {
   const { workflow, publish, change, nodes, other } = setup()
-  nodes.push(node(1), node(2, 'MarkdownNote', 'Markdown Note'))
+  nodes.push(createNode(1), createNode(2, 'MarkdownNote', 'Markdown Note'))
   await change()
   const live = workflow.activeWorkflow
-  live.activeState = { nodes: [node(1), { id: 2, type: 'MarkdownNote' }] }
+  live.activeState = { nodes: [createNode(1), { id: 2, type: 'MarkdownNote' }] }
   workflow.activeWorkflow = other
   nodes.length = 0
   await change()
   expect(publish).toHaveBeenCalledOnce()
-  live.activeState = { nodes: [node(1), { id: 2, type: 'MarkdownNote', title: 'Notes' }] }
+  live.activeState = { nodes: [createNode(1), { id: 2, type: 'MarkdownNote', title: 'Notes' }] }
   await change()
   expect(publish.mock.calls.at(-1)?.[0]).toHaveProperty('nodes.1.name', 'Notes')
 })
 
 it('orders removal behind an outstanding write', async () => {
-  const { nodes, afterAction, publish } = setup()
-  nodes.push(node(1))
+  const { nodes, notifyActionCompleted, publish } = setup()
+  nodes.push(createNode(1))
   let release!: () => void
   publish.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve({ canvas_id: 7 }) }))
   await vi.advanceTimersByTimeAsync(80)
   nodes.pop()
-  afterAction()
+  notifyActionCompleted()
   await vi.advanceTimersByTimeAsync(80)
   expect(publish).toHaveBeenCalledOnce()
   release()

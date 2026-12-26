@@ -107,12 +107,11 @@ def test_shutdown_rejects_new_requests_and_drains_real_http(host_application_fac
         )
         host_web_application.add_routes(host_route_table)
         async with TestClient(TestServer(host_web_application)) as http_test_client:
-            await host_application_instance.start_application_lifecycle()
             active_http_request_task = asyncio.create_task(http_test_client.get(HTTP_API_BASE_PATH + "/check"))
             try:
                 assert await asyncio.to_thread(request_entered_event.wait, 3)
                 await host_web_application.shutdown()
-                application_closing_task = asyncio.create_task(host_application_instance.close_application_lifecycle())
+                application_closing_task = asyncio.create_task(host_web_application.cleanup())
                 assert (await http_test_client.get(HTTP_API_BASE_PATH + "/check")).status == 503
                 assert not application_closing_task.done()
             finally:
@@ -120,29 +119,29 @@ def test_shutdown_rejects_new_requests_and_drains_real_http(host_application_fac
             await asyncio.wait_for(application_closing_task, 3)
             assert request_exited_event.is_set()
             assert (await active_http_request_task).status == 204
-        await host_application_instance.close_application_lifecycle()
         with pytest.raises(RuntimeError, match="restart"):
             await host_application_instance.start_application_lifecycle()
 
     asyncio.run(run_http_drain_scenario())
 
 
+@pytest.mark.usefixtures("runtime_without_database")
 def test_runner_cleanup_releases_session_file(host_application_factory, tmp_path):
     async def run_runner_cleanup_scenario():
-        """Exercise aiohttp runner cleanup releasing the session log file."""
-        for _ in range(2):
-            host_web_application = web.Application()
-            host_application_instance = host_application_factory()
-            install_host_extension(host_web_application, web.RouteTableDef(), host_application_instance)
-            aiohttp_test_runner = web.AppRunner(host_web_application)
-            await aiohttp_test_runner.setup()
-            with host_application_instance.request_application_operation() as is_operation_admitted:
-                assert is_operation_admitted
+        """Release the new log file through the actual aiohttp cleanup context."""
+        host_web_application = web.Application()
+        host_application_instance = host_application_factory()
+        install_host_extension(host_web_application, web.RouteTableDef(), host_application_instance)
+        aiohttp_test_runner = web.AppRunner(host_web_application)
+        await aiohttp_test_runner.setup()
+        try:
+            session_log_file_path = host_application_instance._runtime_log_handler.session_log_path
+            assert session_log_file_path.parent == tmp_path / "logs" and session_log_file_path.is_file()
+        finally:
             await aiohttp_test_runner.cleanup()
-            with host_application_instance.request_application_operation() as is_operation_admitted:
-                assert not is_operation_admitted
-            for session_log_file_path in (tmp_path / "logs").iterdir():
-                session_log_file_path.unlink()
+        with host_application_instance.request_application_operation() as is_operation_admitted:
+            assert not is_operation_admitted
+        session_log_file_path.unlink()
 
     asyncio.run(run_runner_cleanup_scenario())
 
@@ -150,7 +149,8 @@ def test_runner_cleanup_releases_session_file(host_application_factory, tmp_path
 def test_unknown_root_keeps_runtime_available_without_logging(host_application_factory, tmp_path):
     async def run_unknown_root_scenario():
         """Exercise operation admission when the configured data root is invalid."""
-        (tmp_path / "logs").touch()
+        unowned_file_path = tmp_path / "external.fits"
+        unowned_file_path.write_bytes(b"original")
         host_application_instance = host_application_factory()
         host_web_application = web.Application()
         install_host_extension(host_web_application, web.RouteTableDef(), host_application_instance)
@@ -160,5 +160,8 @@ def test_unknown_root_keeps_runtime_available_without_logging(host_application_f
         with host_application_instance.request_application_operation() as is_operation_admitted:
             assert is_operation_admitted
         await aiohttp_test_runner.cleanup()
+        assert unowned_file_path.read_bytes() == b"original"
+        assert not (tmp_path / "database").exists()
+        assert not (tmp_path / "logs").exists()
 
     asyncio.run(run_unknown_root_scenario())

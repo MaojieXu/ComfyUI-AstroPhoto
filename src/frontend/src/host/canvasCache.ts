@@ -55,6 +55,8 @@ export function observeCanvases(
   // Workflow objects survive host renames. Only readable names go over the wire.
   // A missing key means the host restored a tab but has not yet loaded its graph.
   const tracked = new Map<Workflow, { canvas: string; key?: string; id?: number }>()
+  let offline = false
+  let generation = 0
   let activePath: string | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   let pending = Promise.resolve()
@@ -73,6 +75,7 @@ export function observeCanvases(
     try {
       const response = await publish(body)
       if (!('nodes' in body)) return true
+      if (isRecord(response) && response.canvas_id === null) return null
       if (!isRecord(response) || typeof response.canvas_id !== 'number' || !Number.isSafeInteger(response.canvas_id))
         throw new Error('Invalid canvas scope')
       return response.canvas_id
@@ -83,7 +86,8 @@ export function observeCanvases(
   }
 
   async function scan() {
-    if (store.isBusy || host.configuringGraph) return
+    if (offline || store.isBusy || host.configuringGraph) return
+    const started = generation
     const nextPath = store.activeWorkflow?.path
     const switched = nextPath !== activePath
     activePath = nextPath
@@ -115,13 +119,17 @@ export function observeCanvases(
     const failedCloses = new Set<string>()
     for (const [workflow, last] of tracked) {
       if (open.has(workflow) && !removed.has(workflow)) continue
-      if (await send({ canvas: last.canvas })) tracked.delete(workflow)
+      const closed = await send({ canvas: last.canvas })
+      if (started !== generation) return
+      if (closed) tracked.delete(workflow)
       else failedCloses.add(last.canvas)
     }
     for (const { workflow, body, key } of changes) {
       if (failedCloses.has(body.canvas)) continue
       const id = await send(body)
+      if (started !== generation) return
       if (typeof id === 'number') tracked.set(workflow, { canvas: body.canvas, key, id })
+      else if (id === null) tracked.set(workflow, { canvas: body.canvas })
       else {
         const last = tracked.get(workflow)
         if (last) tracked.set(workflow, { canvas: last.canvas, key: '' })
@@ -134,29 +142,37 @@ export function observeCanvases(
     store.$onAction(({ after }: { after: (callback: () => void) => void }) => after(schedule))
   }
   schedule()
+  function disconnect() {
+    if (offline) return
+    offline = true
+    generation++
+    for (const canvasState of tracked.values()) {
+      delete canvasState.id
+      if (canvasState.key !== undefined) canvasState.key = ''
+    }
+  }
   return {
     schedule,
-    owner(id: number) {
+    disconnect,
+    findOwner(id: number) {
       return store.openWorkflows.find(workflow => tracked.get(workflow)?.id === id)
     },
-    async scope() {
+    async getScope() {
       const workflow = store.activeWorkflow
-      if (!workflow || store.isBusy || host.configuringGraph) throw new Error('Canvas unavailable')
+      if (offline || !workflow || store.isBusy || host.configuringGraph) throw new Error('Canvas unavailable')
       if (!tracked.get(workflow)?.id || timer) {
         clearTimeout(timer)
         timer = undefined
-        const request = pending.then(scan)
-        pending = request.catch(() => {})
-        await request
+        const syncRequest = pending.then(scan)
+        pending = syncRequest.catch(() => {})
+        await syncRequest
       } else await pending
       const id = tracked.get(workflow)?.id
       if (!id || workflow !== store.activeWorkflow) throw new Error('Canvas changed or unavailable')
       return id
     },
     reconnect() {
-      pending = pending.then(() => {
-        for (const last of tracked.values()) if (last.key !== undefined) last.key = ''
-      })
+      offline = false
       schedule()
     },
   }

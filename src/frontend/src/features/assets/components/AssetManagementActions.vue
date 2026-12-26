@@ -1,119 +1,87 @@
 <script setup lang="ts">
-import { useHostNotifications } from '@/host/notifications'
 import { operationMessage } from '@/runtime/feedback'
 import RequestReference from '@/runtime/components/RequestReference.vue'
-import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { knownRejection } from '@/api/errors'
 import { Button, Input, Menu, type MenuItem } from '@/shared/ui'
 import type { AssetDetail, AssetFile, Owner, Sync } from '../model/types'
-import type { AssetDeletionImpact, OperationDetail, RepairPreview } from '@/api/media/mediaTypes'
+import type { AssetDeletionImpactResponse, OperationDetailResponse, RepairPreview } from '@/api/media/mediaTypes'
 import { useAssetFileReceipts } from '../composables/useAssetFileReceipts'
-import { mediaService } from '@/api/media/mediaService'
+import { createMediaService } from '@/api/media/mediaService'
 import AssetDeletionSummary from './AssetDeletionSummary.vue'
 
 const props = defineProps<{ asset: AssetDetail; files: AssetFile[]; owner: Owner; sync: Sync }>()
 const emit = defineEmits<{ deleted: [cleanupPending: boolean]; operationAccepted: [operationId: number] }>()
 const { t } = useI18n()
 const busy = ref(false)
-const failure = ref<unknown>()
-const notify = useHostNotifications()
-const impact = ref<AssetDeletionImpact>()
-const action = ref<'delete' | 'export' | 'repair'>()
-const dialog = ref<HTMLDialogElement>()
+const actionFailure = ref<unknown>()
+const impact = ref<AssetDeletionImpactResponse>()
+const activeAction = ref<'delete' | 'repair'>()
+const actionDialog = ref<HTMLDialogElement>()
 const actions = ref<HTMLElement>()
 const missingFiles = computed(() => props.files.filter(file => file.read_state === 'missing'))
-const items = computed<MenuItem[]>(() => {
-  const entries: MenuItem[] = []
-  if (props.owner.availableStorageTarget('asset_open_folder'))
-    entries.push({ label: t('openFolder'), icon: 'icon-[lucide--folder-open]', command: openFolder })
-  if (!props.owner.availableStorageTarget('tasks')) return entries
-  if (props.owner.availableStorageTarget('asset_export'))
-    entries.push({ label: t('assetExport_' + props.asset.media_type), icon: 'icon-[lucide--folder-output]', command: () => begin('export') })
+const actionItems = computed<MenuItem[]>(() => {
+  const actionEntries: MenuItem[] = []
+  if (!props.owner.availableStorageTarget('tasks')) return actionEntries
   if (props.owner.availableStorageTarget('asset_repair') && missingFiles.value.length)
-    entries.push({ label: t('operation_repair'), icon: 'icon-[lucide--file-check]', command: () => begin('repair') })
+    actionEntries.push({ label: t('operation_repair'), icon: 'icon-[lucide--file-check]', command: () => begin('repair') })
   if (props.owner.availableStorageTarget('asset_delete')) {
-    if (entries.length) entries.push({ separator: true })
-    entries.push({ label: t('deleteAsset'), icon: 'icon-[lucide--trash-2]', variant: 'destructive', command: () => begin('delete') })
+    if (actionEntries.length) actionEntries.push({ separator: true })
+    actionEntries.push({ label: t('deleteAsset'), icon: 'icon-[lucide--trash-2]', variant: 'destructive', command: () => begin('delete') })
   }
-  return entries
+  return actionEntries
 })
-const exportPath = ref('')
-const destination = ref<{ destination: string; display_name: string; expires_at_utc: string }>()
-const repairPath = ref<Record<number, string>>({})
+const repairPaths = ref<Record<number, string>>({})
 const repairTarget = computed(() => props.owner.availableStorageTarget('asset_repair'))
 const checked = shallowRef<{ preview: RepairPreview; path: string; key: string }>()
-watch([repairTarget, () => props.asset.id, () => props.asset.row_version, repairPath], () => {
+watch([repairTarget, () => props.asset.id, () => props.asset.row_version, repairPaths], () => {
   checked.value = undefined
 }, { deep: true, flush: 'sync' })
 const receipts = useAssetFileReceipts(props.owner, props.sync)
-const pending = computed(() => receipts.visible.value.find(item =>
-  item.assetId === props.asset.id && item.frameId === undefined))
-const blocked = computed(() => !!pending.value || receipts.visible.value.some(item =>
-  item.assetId === props.asset.id && item.kind === 'delete'))
+const pending = computed(() => receipts.visibleRequests.value.find(receiptRequest =>
+  receiptRequest.assetId === props.asset.id && receiptRequest.frameId === undefined))
+const blocked = computed(() => !!pending.value || receipts.visibleRequests.value.some(receiptRequest =>
+  receiptRequest.assetId === props.asset.id && receiptRequest.operationKind === 'delete'))
 
-function begin(kind: NonNullable<typeof action.value>) {
+function begin(actionKind: NonNullable<typeof activeAction.value>) {
   if (busy.value || blocked.value) return
-  failure.value = undefined
-  action.value = kind
-  if (kind === 'delete') void inspectDelete()
+  actionFailure.value = undefined
+  activeAction.value = actionKind
+  if (actionKind === 'delete') void inspectDelete()
 }
 
 function dismiss() {
   if (busy.value) return
-  failure.value = undefined
-  action.value = undefined
+  actionFailure.value = undefined
+  activeAction.value = undefined
 }
 
-watch(action, value => {
-  if (value) dialog.value?.showModal()
+watch(activeAction, selectedAction => {
+  if (selectedAction) actionDialog.value?.showModal()
   else {
-    dialog.value?.close()
+    actionDialog.value?.close()
     impact.value = undefined
-    destination.value = undefined
     checked.value = undefined
     actions.value?.querySelector<HTMLButtonElement>('.more-actions')?.focus()
   }
 }, { flush: 'post' })
 
-function api() {
-  const target = props.owner.availableStorageTarget('assets')
-  if (!target) throw new Error('Asset storage is unavailable')
-  return mediaService(props.owner.client, target)
-}
-
-let opening: AbortController | undefined
-onScopeDispose(() => opening?.abort())
-
-async function openFolder() {
-  const target = props.owner.availableStorageTarget('asset_open_folder')
-  if (!target || busy.value) return
-  const assetId = props.asset.id
-  const controller = new AbortController()
-  opening = controller
-  busy.value = true
-  failure.value = undefined
-  try {
-    const result = await mediaService(props.owner.client, target).openFolder(assetId, controller.signal)
-    if (result.opened) return
-  } catch (cause) {
-    if (cause instanceof DOMException && cause.name === 'AbortError') return
-  } finally {
-    busy.value = false
-  }
-  if (!controller.signal.aborted && props.owner.availableStorageTarget('asset_open_folder') === target && props.asset.id === assetId)
-    notify?.('error', t('folderUnavailable'))
+function getAssetsService() {
+  const storageTarget = props.owner.availableStorageTarget('assets')
+  if (!storageTarget) throw new Error('Asset storage is unavailable')
+  return createMediaService(props.owner.client, storageTarget)
 }
 
 async function inspectDelete() {
   if (!props.owner.availableStorageTarget('asset_delete') || !props.owner.availableStorageTarget('tasks') || blocked.value || busy.value) return
   busy.value = true
-  failure.value = undefined
+  actionFailure.value = undefined
   impact.value = undefined
   try {
-    impact.value = await api().deletionImpact(props.asset.id)
+    impact.value = await getAssetsService().getAssetDeletionImpact(props.asset.id)
   } catch (cause) {
-    failure.value = cause
+    actionFailure.value = cause
   } finally {
     busy.value = false
   }
@@ -121,141 +89,100 @@ async function inspectDelete() {
 
 async function deleteAsset() {
   const preview = impact.value
-  const target = props.owner.availableStorageTarget('asset_delete')
-  if (!target || !props.owner.availableStorageTarget('tasks') || blocked.value || !preview?.allowed
+  const storageTarget = props.owner.availableStorageTarget('asset_delete')
+  if (!storageTarget || !props.owner.availableStorageTarget('tasks') || blocked.value || !preview?.allowed
     || !preview.confirmation || busy.value || preview.asset_id !== props.asset.id || preview.row_version !== props.asset.row_version) return
   busy.value = true
-  failure.value = undefined
-  const request = receipts.begin(target, props.asset, 'delete')
-  const { key } = request
+  actionFailure.value = undefined
+  const deleteRequest = receipts.begin(storageTarget, props.asset, 'delete')
+  const { key } = deleteRequest
   try {
-    const receipt = await mediaService(props.owner.client, target).deleteAsset(props.asset.id, preview.row_version, preview.confirmation, key)
-    action.value = undefined
+    const receipt = await createMediaService(props.owner.client, storageTarget).deleteAsset(props.asset.id, preview.row_version, preview.confirmation, key)
+    activeAction.value = undefined
     if (!receipt.deleted) {
       impact.value = undefined
-      receipts.finish(request, receipt.operation_id)
+      receipts.finish(deleteRequest, receipt.operation_id)
       emit('operationAccepted', receipt.operation_id)
       return
     }
-    receipts.finish(request)
+    receipts.finish(deleteRequest)
     impact.value = undefined
     emit('deleted', receipt.cleanup_pending)
     emit('operationAccepted', receipt.operation_id)
     props.sync.invalidateScope('library')
   } catch (cause) {
-    failure.value = cause
+    actionFailure.value = cause
     impact.value = undefined
-    if (!knownRejection(cause)) action.value = undefined
-    reconcile(await receipts.recover(request, cause))
-  } finally {
-    busy.value = false
-  }
-}
-
-async function prepareDestination() {
-  if (!props.owner.availableStorageTarget('asset_export') || !props.owner.availableStorageTarget('tasks') || blocked.value || busy.value || !exportPath.value.trim()) return
-  busy.value = true
-  failure.value = undefined
-  destination.value = undefined
-  try {
-    destination.value = await api().exportDestination(exportPath.value.trim())
-  } catch (cause) {
-    failure.value = cause
-  } finally {
-    busy.value = false
-  }
-}
-
-async function exportAsset() {
-  const target = props.owner.availableStorageTarget('asset_export')
-  if (!target || !props.owner.availableStorageTarget('tasks') || blocked.value || !destination.value || busy.value) return
-  busy.value = true
-  failure.value = undefined
-  const request = receipts.begin(target, props.asset, 'export')
-  const { key } = request
-  try {
-    const accepted = await mediaService(props.owner.client, target).exportAsset(
-      props.asset.id, props.asset.row_version, destination.value.destination, key,
-    )
-    receipts.finish(request)
-    destination.value = undefined
-    exportPath.value = ''
-    action.value = undefined
-    emit('operationAccepted', accepted.operation_id)
-  } catch (cause) {
-    failure.value = cause
-    if (!knownRejection(cause)) action.value = undefined
-    reconcile(await receipts.recover(request, cause))
+    if (!knownRejection(cause)) activeAction.value = undefined
+    reconcile(await receipts.recover(deleteRequest, cause))
   } finally {
     busy.value = false
   }
 }
 
 async function inspectRepair(file: AssetFile) {
-  const target = repairTarget.value
-  const path = repairPath.value[file.file_id]?.trim()
-  if (!target || !props.owner.availableStorageTarget('tasks') || blocked.value || !path || busy.value) return
+  const storageTarget = repairTarget.value
+  const path = repairPaths.value[file.file_id]?.trim()
+  if (!storageTarget || !props.owner.availableStorageTarget('tasks') || blocked.value || !path || busy.value) return
   busy.value = true
-  failure.value = undefined
+  actionFailure.value = undefined
   checked.value = undefined
   const key = crypto.randomUUID()
   try {
-    const preview = await mediaService(props.owner.client, target).previewRepair(
+    const preview = await createMediaService(props.owner.client, storageTarget).previewRepair(
       props.asset.id, file.file_id, props.asset.row_version, path, key,
     )
-    if (target !== repairTarget.value) return
+    if (storageTarget !== repairTarget.value) return
     if (preview.asset_id !== props.asset.id || preview.expected_version !== props.asset.row_version || preview.file_id !== file.file_id)
       throw new TypeError('Unexpected repair target')
     checked.value = { preview, key, path }
   } catch (cause) {
-    failure.value = cause
+    actionFailure.value = cause
   } finally {
     busy.value = false
   }
 }
 
 async function repair(file: AssetFile) {
-  const target = repairTarget.value
-  if (!target || !props.owner.availableStorageTarget('tasks') || blocked.value || busy.value
+  const storageTarget = repairTarget.value
+  if (!storageTarget || !props.owner.availableStorageTarget('tasks') || blocked.value || busy.value
     || checked.value?.preview.file_id !== file.file_id || file.read_state !== 'missing') return
   const { key, preview, path } = checked.value
   checked.value = undefined
   busy.value = true
-  failure.value = undefined
-  const request = receipts.begin(target, props.asset, 'repair', undefined, key)
+  actionFailure.value = undefined
+  const repairRequest = receipts.begin(storageTarget, props.asset, 'repair', undefined, key)
   try {
-    const accepted = await mediaService(props.owner.client, target).repairFile(
+    const accepted = await createMediaService(props.owner.client, storageTarget).repairFile(
       preview.asset_id, preview.file_id, preview.expected_version, path, key, preview.confirmation,
     )
-    receipts.finish(request, accepted.operation_id)
-    repairPath.value = { ...repairPath.value, [file.file_id]: '' }
-    action.value = undefined
+    receipts.finish(repairRequest, accepted.operation_id)
+    repairPaths.value = { ...repairPaths.value, [file.file_id]: '' }
+    activeAction.value = undefined
     emit('operationAccepted', accepted.operation_id)
   } catch (cause) {
-    failure.value = cause
-    if (!knownRejection(cause)) action.value = undefined
-    reconcile(await receipts.recover(request, cause))
+    actionFailure.value = cause
+    if (!knownRejection(cause)) activeAction.value = undefined
+    reconcile(await receipts.recover(repairRequest, cause))
   } finally {
     busy.value = false
   }
 }
 
 async function verifyPending() {
-  const request = pending.value
-  if (!request || busy.value) return
-  failure.value = undefined
-  reconcile(await receipts.verify(request))
+  const pendingRequest = pending.value
+  if (!pendingRequest || busy.value) return
+  actionFailure.value = undefined
+  reconcile(await receipts.verify(pendingRequest))
 }
 
-function reconcile(operation?: OperationDetail) {
+function reconcile(operation?: OperationDetailResponse) {
   if (!operation) return
-  failure.value = undefined
+  actionFailure.value = undefined
   if (operation.kind === 'delete' && operation.status === 'completed') {
     emit('deleted', operation.cleanup_pending)
-  } else if (operation.kind === 'export') {
-    exportPath.value = ''
   } else if (operation.kind === 'repair') {
-    repairPath.value = {}
+    repairPaths.value = {}
   }
   emit('operationAccepted', operation.operation_id)
 }
@@ -263,8 +190,8 @@ function reconcile(operation?: OperationDetail) {
 
 <template>
   <section ref="actions" class="asset-management-actions">
-    <div v-if="items.length" class="asset-action-row">
-      <Menu :items align="end">
+    <div v-if="actionItems.length" class="asset-action-row">
+      <Menu :items="actionItems" align="end">
         <template #trigger>
           <Button type="button" class="more-actions" size="icon" :title="t('moreActions')" :aria-label="t('moreActions')" variant="muted-textonly" icon="icon-[lucide--ellipsis]"
             :disabled="busy || blocked" />
@@ -272,19 +199,15 @@ function reconcile(operation?: OperationDetail) {
       </Menu>
     </div>
 
-    <dialog ref="dialog" class="action-dialog" :aria-label="action && t('operation_' + action)" @cancel.prevent="dismiss">
-      <div v-if="action" class="action-content">
+    <dialog ref="actionDialog" class="action-dialog" :aria-label="activeAction && t('operation_' + activeAction)" @cancel.prevent="dismiss">
+      <div v-if="activeAction" class="action-content">
         <header>
-          <h2 class="ap-heading">{{ action === 'delete' ? t('deleteAsset') : t('operation_' + action) }}</h2>
+          <h2 class="ap-heading">{{ activeAction === 'delete' ? t('deleteAsset') : t('operation_' + activeAction) }}</h2>
           <p>{{ asset.name }}</p>
         </header>
-        <template v-if="action === 'export'">
-          <p v-if="destination">{{ t('exportToDirectory', { name: destination.display_name }) }}</p>
-          <label v-else>{{ t('exportDirectory') }}<Input v-model="exportPath" :disabled="busy" :placeholder="t('absoluteLocalDirectory')" /></label>
-        </template>
-        <template v-else-if="action === 'repair'">
+        <template v-if="activeAction === 'repair'">
           <div v-for="file in missingFiles" :key="file.file_id" class="repair-item">
-            <label>{{ t('repairFile', { name: file.name }) }}<Input v-model="repairPath[file.file_id]" :disabled="busy" :placeholder="t('absoluteLocalFile')" /></label>
+            <label>{{ t('repairFile', { name: file.name }) }}<Input v-model="repairPaths[file.file_id]" :disabled="busy" :placeholder="t('absoluteLocalFile')" /></label>
             <template v-if="checked?.preview.file_id === file.file_id">
               <p>{{ t('repairSource', { path: checked.path, name: checked.preview.filename }) }}</p>
               <p>{{ t('repairCompatibility', { ...checked.preview }) }}
@@ -292,7 +215,7 @@ function reconcile(operation?: OperationDetail) {
               </p>
               <Button type="button" size="md" :disabled="busy" @click="repair(file)">{{ t('confirmRepair') }}</Button>
             </template>
-            <Button v-else type="button" size="md" variant="secondary" :disabled="busy || !repairPath[file.file_id]?.trim()" @click="inspectRepair(file)">{{ t('checkRepair') }}</Button>
+            <Button v-else type="button" size="md" variant="secondary" :disabled="busy || !repairPaths[file.file_id]?.trim()" @click="inspectRepair(file)">{{ t('checkRepair') }}</Button>
           </div>
         </template>
         <template v-else-if="impact">
@@ -301,16 +224,12 @@ function reconcile(operation?: OperationDetail) {
           <p v-else-if="impact.allowed" role="alert">{{ t('permanentDeleteWarning') }}</p>
         </template>
         <p v-else-if="busy" role="status">{{ t('loading') }}</p>
-        <p v-if="failure" role="alert" class="asset-action-error">{{ t(operationMessage(failure)) }} <RequestReference :error="failure" /></p>
+        <p v-if="actionFailure" role="alert" class="asset-action-error">{{ t(operationMessage(actionFailure)) }} <RequestReference :error="actionFailure" /></p>
         <footer class="asset-action-row">
           <Button type="button" size="md" variant="muted-textonly" :disabled="busy" @click="dismiss">{{ t('cancel') }}</Button>
-          <template v-if="action === 'export'">
-            <Button v-if="destination" type="button" size="md" :disabled="busy" @click="exportAsset">{{ t('confirmExport') }}</Button>
-            <Button v-else type="button" size="md" :disabled="busy || !exportPath.trim()" @click="prepareDestination">{{ t('checkExportDirectory') }}</Button>
-          </template>
-          <Button v-else-if="impact?.allowed && impact.confirmation" type="button" size="md" variant="destructive"
+          <Button v-if="impact?.allowed && impact.confirmation" type="button" size="md" variant="destructive"
             :disabled="busy || impact.row_version !== asset.row_version || impact.asset_id !== asset.id" @click="deleteAsset">{{ t('confirmPermanentDelete') }}</Button>
-          <Button v-else-if="action === 'delete' && !impact && failure" type="button" size="md" variant="secondary" :disabled="busy" @click="inspectDelete">{{ t('reviewAssetDelete') }}</Button>
+          <Button v-else-if="activeAction === 'delete' && !impact && actionFailure" type="button" size="md" variant="secondary" :disabled="busy" @click="inspectDelete">{{ t('reviewAssetDelete') }}</Button>
         </footer>
       </div>
     </dialog>
@@ -318,7 +237,7 @@ function reconcile(operation?: OperationDetail) {
       <p>{{ t('operationResultUnknown') }}</p>
       <Button type="button" size="sm" variant="secondary" :disabled="busy || pending.busy" @click="verifyPending">{{ t('checkOperationStatus') }}</Button>
     </div>
-    <p v-if="failure && !action && !pending" role="alert" class="asset-action-error">{{ t(operationMessage(failure)) }} <RequestReference :error="failure" /></p>
+    <p v-if="actionFailure && !activeAction && !pending" role="alert" class="asset-action-error">{{ t(operationMessage(actionFailure)) }} <RequestReference :error="actionFailure" /></p>
   </section>
 </template>
 

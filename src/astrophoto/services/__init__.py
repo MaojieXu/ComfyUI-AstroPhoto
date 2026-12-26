@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ..core.config.system import RuntimeCacheSettings
+from ..core.config.system import RUNTIME_DEFAULT_PREVIEW_LIMITS, RuntimeCacheSettings, RuntimePreviewLimits
 from ..database.connection.transactions import DatabaseTransactionManager
 from ..storage.library.layout import LibraryStorageLayout
 from ..storage.media import ManagedMediaPaths
@@ -39,7 +39,7 @@ def build_library_services(
     media_operation_runner: AssetOperationRunner,
     environment_settings_service: EnvironmentSettingsService | None = None,
     runtime_cache_settings: RuntimeCacheSettings | None = None,
-    is_image_demo_enabled: bool = False,
+    preview_runtime_limits: RuntimePreviewLimits = RUNTIME_DEFAULT_PREVIEW_LIMITS,
 ) -> LibraryServiceRegistry:
     """Assemble services after the library opens and subscribe to runtime budget changes.
 
@@ -50,7 +50,7 @@ def build_library_services(
         media_operation_runner: Application-owned worker pool.
         environment_settings_service: Preferences and media budget publisher when available.
         runtime_cache_settings: Limits for cached node results.
-        is_image_demo_enabled: Whether the host permits the native image path.
+        preview_runtime_limits: Node preview cache and resize limits.
     """
     equipment_cursor_tokens = EquipmentTokenCodec(application_runtime_id, database_transaction_manager.library_instance_id)
     managed_media_paths = ManagedMediaPaths(library_storage_layout)
@@ -65,10 +65,7 @@ def build_library_services(
         asset_record_service=asset_record_service,
         managed_media_paths=managed_media_paths,
         media_operation_runner=media_operation_runner,
-        is_image_demo_enabled=is_image_demo_enabled,
-        media_runtime_settings=environment_settings_service.runtime_settings_manager.get_runtime_settings().effective_media_settings
-        if environment_settings_service
-        else media_operation_runner.media_runtime_settings,
+        media_runtime_settings=media_operation_runner.media_runtime_settings,
     )
     if environment_settings_service:
         environment_settings_service.runtime_settings_manager.register_media_listener(library_media_runtime.apply_media_settings)
@@ -88,5 +85,5 @@ def build_library_services(
             if environment_settings_service
             else None,
         ),
-        CanvasResultCache(library_storage_layout.library_root_path, runtime_cache_settings),
+        CanvasResultCache(library_storage_layout.library_root_path, runtime_cache_settings, preview_runtime_limits),
     )

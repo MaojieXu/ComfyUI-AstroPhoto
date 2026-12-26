@@ -4,8 +4,6 @@ import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
-from astrophoto.database.connection.engine import create_database_engine
-from astrophoto.database.connection.schema import validate_database_schema
 from astrophoto.database.models import EquipmentProfileRecord, EquipmentSetupLinkRecord, EquipmentSetupRecord
 
 
@@ -58,7 +56,7 @@ def construct_equipment_member(
     )
 
 
-def test_profiles_and_ordered_members_reopen_and_delete_in_one_direction(isolated_transaction_manager, application_database_endpoint):
+def test_profiles_and_ordered_members_persist_and_delete_in_one_direction(isolated_transaction_manager):
     camera_equipment_record = construct_equipment_record("Main")
     camera_equipment_record.equipment_profile_specifications = {"cfa_pattern": "RGGB"}
     first_accessory_record = construct_equipment_record("A", "optical_accessory")
@@ -107,11 +105,6 @@ def test_profiles_and_ordered_members_reopen_and_delete_in_one_direction(isolate
         first_setup_identifier = first_setup_record.equipment_profile_id
         second_setup_identifier = second_setup_record.equipment_profile_id
 
-    read_only_engine = create_database_engine(application_database_endpoint, is_read_only=True)
-    try:
-        validate_database_schema(read_only_engine, "first")
-    finally:
-        read_only_engine.dispose()
     with isolated_transaction_manager.open_read_session() as equipment_database_session:
         saved_equipment_record = equipment_database_session.get(EquipmentProfileRecord, camera_record_identifier)
         assert saved_equipment_record.equipment_profile_specifications == {"cfa_pattern": "RGGB"}

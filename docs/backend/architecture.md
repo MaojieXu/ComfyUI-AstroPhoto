@@ -70,7 +70,7 @@ ComfyUI → 节点入口 ────────────┘           └�
 | [database/connection/errors.py](../../src/astrophoto/database/connection/errors.py) | PostgreSQL 结果码和异常链 | 约束冲突的业务语义 |
 | [database/connection/transactions.py](../../src/astrophoto/database/connection/transactions.py) | 读写事务、提交结果、提交后通知 | 业务范围、可查询凭据、宿主消息投递 |
 | [database/postgres/backup.py](../../src/astrophoto/database/postgres/backup.py) | 只读来源、一致性复制、副本复验 | 暂存目录清理、恢复编排与素材文件备份 |
-| [schemas/common.py](../../src/astrophoto/schemas/common.py) | 公共输入、查询、输出和标识符模型 | 具体业务字段及约束 |
+| [schemas/schema_models.py](../../src/astrophoto/schemas/schema_models.py) | 公共输入、查询、输出和标识符模型 | 具体业务字段及约束 |
 | [api/registry.py](../../src/astrophoto/api/registry.py) | 组合正式与显式注入的路由 | 请求执行和宿主装配 |
 | [api/router.py](../../src/astrophoto/api/router.py) | 路由声明、注册与调度 | 宿主启动和卸载 |
 | [api/request.py](../../src/astrophoto/api/request.py) | 请求体预算、解析与输入校验 | 业务规则和原生文件流 |
@@ -101,7 +101,7 @@ ComfyUI → 节点入口 ────────────┘           └�
 
 ## 架构检查
 
-运行 `..\..\.venv\Scripts\python.exe scripts/check_architecture.py`。按输出文件、行号、规则和导入目标排查。先纠正职责归属，再处理导入。新边界在[反例测试](../../tests/unit/architecture/)同时加入应通过和应拒绝的最小样本。
+运行 `..\..\.venv\Scripts\python.exe scripts/check_architecture.py`。按输出文件、行号、规则和导入目标排查。先纠正职责归属，再处理导入。检查器规则变化时，核对[已有正反例](../../tests/unit/architecture/)能否分别识别误放与误拒，按[测试准入](../testing/design.md#测试准入)补独立缺口。
 
 - ARCH001～004 分别限制 Core 反向导入、领域规则依赖协议、Repository 调用服务、服务依赖协议或宿主。
 - ARCH005～007 限制软件直接访问数据库、具体节点调用宿主、公共节点框架反向依赖软件。依赖由 `host/` 装配，具体声明读取 `astrophoto.nodes` 公开接口。

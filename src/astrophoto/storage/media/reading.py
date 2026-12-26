@@ -22,7 +22,6 @@ from .identity import (
     list_directory_entries,
     move_owned_file,
     read_media_file_identity,
-    read_regular_file_stat,
     remove_partial_file,
     verify_open_identity,
     verify_written_file,
@@ -108,7 +107,7 @@ def inspect_file_presence(
         asset_file_name: Registered name of one member.
     """
     try:
-        read_regular_file_stat(
+        read_media_file_identity(
             managed_media_paths.resolve_managed_file_path(
                 managed_media_paths.build_asset_relative_key(asset_media_type, asset_directory_name, asset_file_name)
             ),
@@ -134,7 +133,7 @@ def read_managed_file_identity(managed_media_paths: ManagedMediaPaths, storage_r
 def list_asset_entries(
     managed_media_paths: ManagedMediaPaths, asset_media_type: AssetMediaType, asset_directory_name: str
 ) -> list[tuple[str, MediaFileIdentity]]:
-    """List immediate regular files only, rejecting links and all subdirectories.
+    """List regular files and complete image arrays, rejecting links and unknown directories.
 
     Args:
         managed_media_paths: Checked paths for the active library.
@@ -214,6 +213,12 @@ def copy_managed_file(
     source_file_path = managed_media_paths.resolve_managed_file_path(storage_relative_key)
     destination_file_path = _resolve_export_entry(managed_media_paths, export_destination_dir, export_file_name)
     assert_file_destination_available(destination_file_path)
+
+    if expected_file_identity.image_part_identities:
+        from .staging import write_image_directory
+
+        exported_file_identity = write_image_directory(destination_file_path, source_file_path, expected_file_identity)
+        return ExportedMediaFile(destination_file_path.name, exported_file_identity)
 
     temporary_file_path = destination_file_path.with_name(f".ap-export-{uuid.uuid4().hex}.tmp")
     copied_file_bytes = 0

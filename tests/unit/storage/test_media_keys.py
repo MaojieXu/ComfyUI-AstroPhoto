@@ -28,10 +28,10 @@ def test_stage_key_rejects_noncanonical_identifiers(operation_id_text):
 
 def test_storage_name_collisions_preserve_stem_and_target_extension():
     assert ManagedMediaPaths.allocate_asset_directory_name("M42", occupied_storage_names={"m42", "m42 (2)"}) == "M42 (3)"
-    assert ManagedMediaPaths.allocate_stored_filename("Light_1.fit", target_file_extension=".fits") == "Light_1.fits"
+    assert ManagedMediaPaths.allocate_stored_filename("Light_1.fit", target_file_extension=".zarr") == "Light_1.zarr"
     assert (
-        ManagedMediaPaths.allocate_stored_filename("Light_1.fit", target_file_extension=".fits", occupied_storage_names={"light_1.fits"})
-        == "Light_1 (2).fits"
+        ManagedMediaPaths.allocate_stored_filename("Light_1.fit", target_file_extension=".zarr", occupied_storage_names={"light_1.zarr"})
+        == "Light_1 (2).zarr"
     )
 
 
@@ -39,11 +39,11 @@ def test_storage_name_collisions_preserve_stem_and_target_extension():
     ("source_file_name", "target_file_extension", "occupied_storage_names", "expected_file_name"),
     [
         ("Light.001.FIT", None, {"light.001.fit", "light.001 (2).fit"}, "Light.001 (3).FIT"),
-        ("Light.001.FIT", ".FITS", {"light.001.fits", "light.001 (3).fits"}, "Light.001 (2).fits"),
-        ("Light.001.FIT", ".FITS", {"light.001.fit"}, "Light.001.fits"),
+        ("Light.001.FIT", ".ZARR", {"light.001.zarr", "light.001 (3).zarr"}, "Light.001 (2).zarr"),
+        ("Light.001.FIT", ".ZARR", {"light.001.fit"}, "Light.001.zarr"),
         (".hidden", None, {".hidden"}, ".hidden (2)"),
         ("frame", None, {"frame"}, "frame (2)"),
-        ("Frame", ".fits", {"frame.fits"}, "Frame (2).fits"),
+        ("Frame", ".zarr", {"frame.zarr"}, "Frame (2).zarr"),
     ],
 )
 def test_file_name_allocation_uses_first_gap_after_conversion(

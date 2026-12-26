@@ -8,6 +8,7 @@ from astrophoto.core.config.system import RUNTIME_DEFAULT_POSTGRES_SETTINGS
 from astrophoto.database import DatabaseTransactionManager
 from astrophoto.database.postgres.cluster import PostgresServerController
 from astrophoto.database.postgres.credentials import PostgresCredentialStore
+from astrophoto.database.postgres.platform import POSTGRES_SERVER_TOOLS, resolve_postgres_tools
 from astrophoto.storage.library.layout import LibraryStorageLayout
 from astrophoto.storage.library.postgres import LibraryPostgresManager, validate_library_postgres_layout
 
@@ -49,6 +50,7 @@ def open_postgres_connection(
     """
     library_storage_layout = LibraryStorageLayout(library_storage_root.resolve())
     postgres_credential_store = PostgresCredentialStore()
+    library_storage_layout.validate_library_storage_volume()
     library_instance_identifier = validate_library_postgres_layout(library_storage_layout)
     postgres_credential_record = postgres_credential_store.load_postgres_credentials(
         library_instance_identifier,
@@ -58,6 +60,7 @@ def open_postgres_connection(
         library_storage_layout.postgres_data_directory,
         library_storage_layout.postgres_logs_directory,
         RUNTIME_DEFAULT_POSTGRES_SETTINGS,
+        postgres_tool_paths_by_name=resolve_postgres_tools(POSTGRES_SERVER_TOOLS),
     )
     postgres_server_controller.postgres_process_handle = postgres_server_controller.read_postgres_process_status()
     postgres_library_runtime: LibraryPostgresManager | None = None

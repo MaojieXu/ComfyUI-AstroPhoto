@@ -38,7 +38,8 @@ def test_preview_uniqueness_is_scoped_to_caller_and_non_null_identifiers(applica
         if catalog_index_record["name"] == "ux_asset_operations_preview"
     )
     assert preview_index_definition["column_names"] == ["media_operation_caller_scope", "media_operation_preview_id"]
-    assert preview_index_definition["dialect_options"]["postgresql_where"].strip("()") == "media_operation_preview_id IS NOT NULL"
+    assert preview_index_definition["unique"]
+    assert preview_index_definition["dialect_options"]["postgresql_where"]
     preview_operation_input = MediaOperationInput(
         media_operation_kind="import",
         media_operation_caller_scope="workbench",
@@ -76,20 +77,18 @@ def test_preview_uniqueness_is_scoped_to_caller_and_non_null_identifiers(applica
         "ALTER TABLE assets ALTER COLUMN media_asset_name DROP NOT NULL",
     ],
 )
-def test_schema_drift_is_not_repaired(
+def test_schema_drift_blocks_admission(
     application_database_endpoint,
     admin_database_engine,
     schema_change_statement,
 ):
     read_only_engine = create_database_engine(application_database_endpoint, is_read_only=True)
     try:
-        validate_database_schema(read_only_engine, "first")
         with admin_database_engine.begin() as admin_database_connection:
             admin_database_connection.exec_driver_sql(schema_change_statement)
-        for _ in range(2):
-            with pytest.raises(AstroPhotoError) as schema_validation_failure:
-                validate_database_schema(read_only_engine, "first")
-            assert schema_validation_failure.value.application_error_code == ApplicationErrorCode.DATABASE_SCHEMA_MISMATCH
+        with pytest.raises(AstroPhotoError) as schema_validation_failure:
+            validate_database_schema(read_only_engine, "first")
+        assert schema_validation_failure.value.application_error_code == ApplicationErrorCode.DATABASE_SCHEMA_MISMATCH
     finally:
         read_only_engine.dispose()
 

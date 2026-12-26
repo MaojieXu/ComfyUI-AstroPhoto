@@ -481,11 +481,12 @@ def _run_export_operation(
                     raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
                 _update_operation_item(media_runtime_service, media_operation_id, operation_item_index, operation_item_stage="copying")
                 source_file_identity = MediaFileIdentity.decode_file_identity(operation_item_intent["file_identity"])
+                stored_file_path = Path(str(operation_item_intent["stored_filename"]))
                 exported_media_file = media_file_reading.copy_managed_file(
                     media_runtime_service.managed_media_paths,
                     str(operation_item_intent["relative_key"]),
                     temporary_export_directory,
-                    str(operation_item_intent["stored_filename"]),
+                    stored_file_path.name,
                     source_file_identity,
                 )
                 staged_files_by_name[exported_media_file.export_file_name] = exported_media_file.exported_file_identity
@@ -576,8 +577,7 @@ def _run_export_operation(
                 )
                 for exported_file_name, staged_file_identity in staged_files_by_name.items():
                     staged_export_path = temporary_export_directory / exported_file_name
-                    media_file_identity_codec.assert_file_identity(staged_export_path, staged_file_identity)
-                    staged_export_path.unlink()
+                    media_file_identity_codec.delete_owned_file(staged_export_path, staged_file_identity)
                 temporary_export_directory.rmdir()
             except (OSError, ValueError):
                 _mark_cleanup_pending(media_runtime_service, media_operation_id)

@@ -68,6 +68,22 @@ _EXTENSIONS_BY_FORMAT = {
 }
 
 
+def get_media_suffixes(is_video_selection: bool) -> set[str]:
+    """Return candidate extensions without opening any source file.
+
+    Args:
+        is_video_selection: Whether to include video containers instead of still images.
+    """
+    video_format_names = {"ser", "avi", "mov", "mp4"}
+    accepted_source_suffixes = {
+        source_filename_extension
+        for media_format_name, media_format_extensions in _EXTENSIONS_BY_FORMAT.items()
+        if (media_format_name in video_format_names) == is_video_selection
+        for source_filename_extension in media_format_extensions
+    }
+    return accepted_source_suffixes if is_video_selection else accepted_source_suffixes | CAMERA_RAW_EXTENSIONS
+
+
 def detect_media_format(file_header_bytes: bytes, media_filename_suffix: str) -> str:
     """Identify signatures, giving RAW suffixes priority over TIFF and ISO containers.
 

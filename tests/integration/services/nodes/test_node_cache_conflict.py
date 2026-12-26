@@ -1,12 +1,15 @@
-"""Verify canvas renames and node replacements preserve unrelated cached outputs."""
+"""Verify cache ownership across canvas edits and interpreter shutdown."""
 
-from unittest.mock import Mock
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
 
 import pytest
 
 from astrophoto.core.config.system import RuntimeCacheSettings
 from astrophoto.core.errors.exceptions import AstroPhotoError
-from astrophoto.services.nodes import results as node_result_service
 from astrophoto.services.nodes.cache import (
     CanvasCacheNodeRecord,
     CanvasCacheSnapshotRecord,
@@ -30,6 +33,25 @@ def _build_canvas_snapshot(target_canvas_title: str, previous_canvas_title: str 
         previous=previous_canvas_title,
         nodes=[CanvasCacheNodeRecord(id="1", name="Stretch", type="Test")],
     )
+
+
+def test_interpreter_exit_without_aiohttp_cleanup(tmp_path):
+    """Verify a normal interpreter exit reclaims an active cache without host cleanup."""
+    subprocess.run(
+        [sys.executable, "-m", "tests.integration.services.nodes.test_node_cache_conflict"],
+        cwd=tmp_path,
+        env=dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path)),
+        check=True,
+        timeout=30,
+    )
+    assert not list(tmp_path.glob("*/cache"))
+
+
+if __name__ == "__main__":
+    canvas_cache_service = CanvasResultCache(Path(tempfile.mkdtemp(dir=Path.cwd())))
+    canvas_cache_service.start_canvas_cache(frozenset({"Test"}))
+    canvas_cache_service.sync_canvas_cache(_build_canvas_snapshot("M31"))
+    assert (canvas_cache_service.cache_storage_root / "M31").is_dir()
 
 
 def test_canvas_cache_conflict_preserves_previous_result(tmp_path):
@@ -65,7 +87,7 @@ def test_canvas_cache_conflict_preserves_previous_result(tmp_path):
         canvas_cache_service.close_canvas_cache()
 
 
-def test_canvas_rename_without_graph_preserves_node_names_until_type_replacement(tmp_path, monkeypatch):
+def test_canvas_rename_without_graph_preserves_node_names_until_type_replacement(tmp_path):
     """Keep escaped labels on rename and remove only the node whose type changed."""
     canvas_cache_service = CanvasResultCache(tmp_path, RuntimeCacheSettings(minimum_free_bytes=0))
     canvas_cache_service.start_canvas_cache(frozenset({"Test", "Other"}))
@@ -80,8 +102,6 @@ def test_canvas_rename_without_graph_preserves_node_names_until_type_replacement
         (source_canvas_path / retained_directory_name / "keep").write_bytes(b"retained")
         (source_canvas_path / "Stretch #1" / "old").write_bytes(b"replaced")
 
-        node_state_factory = Mock(wraps=node_result_service.CanvasNodeCacheState)
-        monkeypatch.setattr(node_result_service, "CanvasNodeCacheState", node_state_factory)
         renamed_canvas_scope = canvas_cache_service.sync_canvas_cache(CanvasCacheSnapshotRecord(canvas="M42", previous="M31", nodes=None))
         assert renamed_canvas_scope == original_canvas_scope
         assert canvas_cache_service.read_cache_inventory().model_dump(by_alias=True) == {
@@ -95,6 +115,5 @@ def test_canvas_rename_without_graph_preserves_node_names_until_type_replacement
         assert (renamed_canvas_path / retained_directory_name / "keep").read_bytes() == b"retained"
         assert not (renamed_canvas_path / "Stretch #1").exists()
         assert list((renamed_canvas_path / "Crop #1").iterdir()) == []
-        node_state_factory.assert_called_once_with(renamed_canvas_path / "Crop #1", "Other")
     finally:
         canvas_cache_service.close_canvas_cache()

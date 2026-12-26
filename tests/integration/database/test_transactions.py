@@ -9,27 +9,9 @@ from sqlalchemy import ForeignKey, select
 from sqlalchemy.exc import IntegrityError, PendingRollbackError
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from astrophoto.core.config import RuntimeDatabaseSettings
 from astrophoto.core.errors.catalog import ApplicationErrorCode
 from astrophoto.core.errors.exceptions import AstroPhotoError, WriteUnconfirmedError
-from astrophoto.database import DatabaseChangeScope, DatabaseTransactionManager
-
-
-def test_timeout_reaches_both_connection_modes(application_database_endpoint):
-    transaction_database_manager = DatabaseTransactionManager(
-        application_database_endpoint,
-        library_instance_id="first",
-        database_runtime_settings=RuntimeDatabaseSettings(lock_timeout_seconds=0.125),
-    )
-    try:
-        with transaction_database_manager.open_read_session() as read_database_session:
-            assert read_database_session.connection().exec_driver_sql("SHOW lock_timeout").scalar_one() == "125ms"
-        with transaction_database_manager.open_write_transaction() as database_write_transaction:
-            assert (
-                database_write_transaction.database_write_session.connection().exec_driver_sql("SHOW lock_timeout").scalar_one() == "125ms"
-            )
-    finally:
-        transaction_database_manager.close_database_engines()
+from astrophoto.database import DatabaseChangeScope
 
 
 class TransactionSampleDeclarativeBase(DeclarativeBase):

@@ -4,7 +4,7 @@ import { createFrontendI18n } from '@/i18n'
 import type { AssetFile, AssetSummary, Owner } from '../model/types'
 import AssetPreviewCard from './AssetPreviewCard.vue'
 
-const summary = (id: number, name: string): AssetSummary => ({
+const buildAssetSummary = (id: number, name: string): AssetSummary => ({
   id, name, media_type: 'sequence', role: 'capture', is_calibrated: false, frame_type: 'light', origin: 'imported',
   row_version: 1, file_count: 2, excluded_count: 0, created_at_utc: '2026-12-18T00:00:00.000000Z',
   updated_at_utc: '2026-12-18T00:00:00.000000Z', target: 'NGC 7000', captured_at: '2026-12-18T00:00:00.000000Z',
@@ -14,7 +14,7 @@ const summary = (id: number, name: string): AssetSummary => ({
 
 function render(overrides: Partial<AssetSummary>, locale: 'zh' | 'en' = 'zh') {
   return mount(AssetPreviewCard, {
-    props: { owner: { state: { value: { snapshot: { preview: { hover_enabled: true, max_edge: 512, hover_delay_ms: 120 } } } }, availableStorageTarget: () => undefined } as unknown as Owner, asset: { ...summary(1, 'M31'), ...overrides } },
+    props: { owner: { state: { value: { snapshot: { preview: { hover_enabled: true, max_edge: 512, hover_delay_ms: 120 } } } }, availableStorageTarget: () => undefined } as unknown as Owner, asset: { ...buildAssetSummary(1, 'M31'), ...overrides } },
     global: { plugins: [createFrontendI18n(locale)] },
   })
 }
@@ -62,14 +62,14 @@ it.each([
 
 it('keeps file availability separate from exclusion and shows only per-frame data', async () => {
   const file: AssetFile = {
-    file_id: 42, position: 5, name: 'second.fit', stored_filename: 'second.fit', file_format: 'fits',
+    file_id: 42, position: 5, name: 'second.fit', stored_filename: 'second.zarr', file_format: 'zarr',
     size_bytes: 2048, excluded: true, read_state: 'unchecked',
     media_properties: { width: 6248, height: 4176, bit_depth: 16, channels: 1, pixel_representation: null, sample_type: null },
     conversion: { source_format: 'fits', conversion_method: 'copy', decoder_name: null, decoder_version: null },
   }
   const card = render({})
   await card.setProps({ frame: { file, ordinal: 2 } })
-  for (const label of ['暂无可用预览', 'second.fit', 'M31', '2 / 2', '已排除', 'FITS', '6248 × 4176', '16 bit', '2 KiB', 'Main Camera', '300'])
+  for (const label of ['暂无可用预览', 'second.fit', 'M31', '2 / 2', '已排除', 'ZARR', '6248 × 4176', '16 bit', '2 KiB', 'Main Camera', '300'])
     expect(card.text()).toContain(label)
   expect(card.text()).not.toContain('总曝光')
   await card.setProps({ frame: { file: { ...file, read_state: 'missing' }, ordinal: 2 } })

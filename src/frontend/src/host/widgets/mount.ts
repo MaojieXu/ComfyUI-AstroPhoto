@@ -235,7 +235,7 @@ export function mountNode(NodeView: Component, host: Host, node: LGraphNode, sco
       resource && resourceFields.length ? h(resource.component, {
         fields: resourceFields, revision: revision.value, task: importTask.value, upstream: upstream.value,
         ...resource.props, write: actions.write,
-        members: (port: string, signal: AbortSignal) => inputMembers({ node, host, scope, definitions }, port, resource.names, signal),
+        loadResourceMembers: (inputPort: string, signal: AbortSignal) => inputMembers({ node, host, scope, definitions }, inputPort, resource.names, signal),
       }) : undefined,
       ...sessions.map(({ state, actions }, i) => h(NodeView, {
         title: node.title, viewerId: definition.viewers[i].id, zh: zh.value,

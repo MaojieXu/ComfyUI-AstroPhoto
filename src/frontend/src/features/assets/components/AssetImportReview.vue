@@ -9,23 +9,23 @@ import type { AssetImportFlow } from '../composables/useAssetImport'
 
 const props = defineProps<{
   flow: AssetImportFlow
-  combining: boolean
-  reason: (code: string) => string
-  size: (bytes: number) => string
+  isCombiningImages: boolean
+  formatMediaReason: (code: string) => string
+  formatBytes: (bytes: number) => string
 }>()
 const duplicatesId = useId()
 const { t } = useI18n()
 const flow = computed(() => props.flow)
-const affected = computed(() => flow.value.activeItems.filter(item => item.blockers.length))
-const duplicates = computed(() => !props.combining && (flow.value.keepDuplicates || flow.value.activeItems.some(item =>
-  item.duplicate_of != null || item.blockers.includes('duplicate_requires_selection'))))
+const blockedItems = computed(() => flow.value.activeItems.filter(importItem => importItem.blockers.length))
+const duplicates = computed(() => !props.isCombiningImages && (flow.value.shouldKeepDuplicates || flow.value.activeItems.some(importItem =>
+  importItem.duplicate_of != null || importItem.blockers.includes('duplicate_requires_selection'))))
 const calibration = computed(() => flow.value.plan?.blockers.find(code => ['confirm_calibrated', 'confirm_uncalibrated'].includes(code)))
 const warnings = computed(() => {
-  const values = new Set(flow.value.plan?.warnings)
-  for (const item of flow.value.activeItems) {
-    if (item.source_format === 'fits' && (item.action === 'to_fits' || item.action === 'to_npy')) values.add('primary')
+  const warningCodes = new Set(flow.value.plan?.warnings)
+  for (const importItem of flow.value.activeItems) {
+    if (importItem.source_format === 'fits' && importItem.action === 'to_zarr') warningCodes.add('primary')
   }
-  return [...values].map(code => code === 'primary' ? t('importFitsNote') : props.reason(code))
+  return [...warningCodes].map(code => code === 'primary' ? t('importFitsNote') : props.formatMediaReason(code))
 })
 </script>
 
@@ -40,32 +40,32 @@ const warnings = computed(() => {
           <p v-if="flow.mediaType === 'sequence'">{{ t('importFinalName', { name: flow.activeItems[0]?.asset_name }) }}</p>
         </div>
         <div v-if="!flow.plan.allowed" role="alert">
-          <strong v-if="affected.length">{{ t('importWarningCount', { count: affected.length }) }}</strong>
-          <p v-for="code in flow.plan.blockers" :key="code">{{ reason(code) }}</p>
-          <Button v-if="!flow.plan.append_to && !affected.length && flow.plan.blockers.some(code => code.includes('equipment'))"
+          <strong v-if="blockedItems.length">{{ t('importWarningCount', { count: blockedItems.length }) }}</strong>
+          <p v-for="code in flow.plan.blockers" :key="code">{{ formatMediaReason(code) }}</p>
+          <Button v-if="!flow.plan.append_to && !blockedItems.length && flow.plan.blockers.some(code => code.includes('equipment'))"
             size="sm" variant="secondary" :disabled="!flow.canReview" @click="flow.editPlanDetails()">{{ t('importFill') }}</Button>
           <p v-if="flow.plan.blockers.includes('insufficient_space') && flow.plan.estimated_peak_bytes != null && flow.plan.available_bytes != null">
-            {{ t('importSpace', { need: size(flow.plan.estimated_peak_bytes), free: size(flow.plan.available_bytes) }) }}
+            {{ t('importSpace', { need: formatBytes(flow.plan.estimated_peak_bytes), free: formatBytes(flow.plan.available_bytes) }) }}
           </p>
           <Button v-if="calibration" variant="secondary" size="sm" :disabled="!flow.canReview"
-            @click="flow.isCalibrated = calibration === 'confirm_calibrated'; flow.rerecheck()">
+            @click="flow.isCalibrated = calibration === 'confirm_calibrated'; flow.refreshEditedPlan()">
             {{ t('confirmSharedCalibration') }}
           </Button>
         </div>
-        <p v-for="warning in warnings" :key="warning">{{ warning }}</p>
+        <p v-for="warningTextKey in warnings" :key="warningTextKey">{{ warningTextKey }}</p>
       </template>
-      <FormItem v-if="duplicates" :id="duplicatesId" v-slot="{ control }" size="compact"
+      <FormItem v-if="duplicates" :id="duplicatesId" v-slot="{ control: duplicateSwitchControl }" size="compact"
         :label="t('keepDuplicates')" :tooltip="t('helpDuplicates')">
-        <Switch v-bind="control" v-model="flow.keepDuplicates" :aria-label="t('keepDuplicates')" :disabled="flow.busy" />
+        <Switch v-bind="duplicateSwitchControl" v-model="flow.shouldKeepDuplicates" :aria-label="t('keepDuplicates')" :disabled="flow.busy" />
       </FormItem>
-      <details v-if="combining && flow.plan.prefill_sources?.length" :open="flow.plan.prefill_sources.length <= 3">
+      <details v-if="isCombiningImages && flow.plan.prefill_sources?.length" :open="flow.plan.prefill_sources.length <= 3">
         <AssetSummaryRow>{{ t('copiedValuesFrom', { count: flow.plan.prefill_sources.length }) }}</AssetSummaryRow>
-        <span v-for="source in flow.plan.prefill_sources" :key="source.asset_id">
-          {{ source.name || t('assetNumber', { id: source.asset_id }) }} · {{ t('rowVersion', { version: source.row_version }) }}
+        <span v-for="prefillSource in flow.plan.prefill_sources" :key="prefillSource.asset_id">
+          {{ prefillSource.name || t('assetNumber', { id: prefillSource.asset_id }) }} · {{ t('rowVersion', { version: prefillSource.row_version }) }}
         </span>
       </details>
     </div>
-    <AssetImportFiles :flow review />
+    <AssetImportFiles :flow is-reviewing-plan />
   </template>
 </template>
 

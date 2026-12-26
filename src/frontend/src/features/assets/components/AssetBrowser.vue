@@ -23,7 +23,7 @@ import { assetSource } from '../model/nodeSource'
 const props = defineProps<{
   owner: Owner; sync: Sync; library: ReturnType<typeof useAssetLibrary>; active: boolean; importOpen: boolean
 }>()
-const emit = defineEmits<{ batchEdit: []; startImport: []; combineImages: [] }>()
+const emit = defineEmits<{ openBatchEditor: []; startImport: []; combineImages: [] }>()
 const { t } = useI18n()
 const notify = useHostNotifications()
 const { start: startDrag, cancel: cancelDrag, preview: dragPreview } = useNodeDrag(() => notify?.('error', t('nodeSourceUnavailable')))
@@ -34,25 +34,25 @@ const {
   selectingImages, selectedImages, canCopy, hiddenCount, sequenceOperation, resultHint, resultBusy,
   beginSelection, finishSelection, toggleImageSelection, showResult,
 } = library.selection
-const supported = computed(() => !!props.owner.availableStorageTarget('assets'))
+const isAssetStorageAvailable = computed(() => !!props.owner.availableStorageTarget('assets'))
 const filtersOpen = ref(false)
 const filterMenu = useTemplateRef<InstanceType<typeof AssetFilterMenu>>('filterMenu')
 const tags = computed(() => filterMenu.value?.tags ?? [])
-const filtered = computed(() => tags.value.length > 0)
-const canEdit = computed(() => !!props.owner.availableStorageTarget('asset_edit') && supported.value)
+const hasActiveFilters = computed(() => tags.value.length > 0)
+const canEdit = computed(() => !!props.owner.availableStorageTarget('asset_edit') && isAssetStorageAvailable.value)
 const canImport = computed(() => !!props.owner.availableStorageTarget('asset_import') && !!props.owner.availableStorageTarget('tasks'))
-const emptyImages = computed(() => !filtered.value && !library.query.value.trim() && library.data('image')?.total === 0)
+const emptyImages = computed(() => !hasActiveFilters.value && !library.query.value.trim() && library.data('image')?.total === 0)
 const createItems = computed<MenuItem[]>(() => [
   { label: t('importAssets'), disabled: !canImport.value, command: () => emit('startImport') },
   { label: t(emptyImages.value ? 'assetNoImages' : 'selectImagesToCombine'), disabled: !canCopy.value || emptyImages.value, command: beginSelection },
-  { label: t('batchEdit'), disabled: !canEdit.value, command: () => emit('batchEdit') },
+  { label: t('batchEdit'), disabled: !canEdit.value, command: () => emit('openBatchEditor') },
 ])
 
 const types: Record<MediaType, string> = {
   sequence: 'icon-[lucide--images]', image: 'icon-[lucide--image]', video: 'icon-[lucide--film]',
 }
 const labels: Record<MediaType, string> = { sequence: 'sequences', image: 'images', video: 'videos' }
-const preview = shallowRef<{ anchor: HTMLElement; panel?: HTMLElement; asset: AssetSummary; frame?: LibraryRow['frame'] }>()
+const preview = shallowRef<{ anchor: HTMLElement; scrollPanel?: HTMLElement; asset: AssetSummary; frame?: LibraryRow['frame'] }>()
 const shownTypes = computed<readonly MediaType[]>(() => selectingImages.value ? ['image'] : visibleTypes.value.length ? visibleTypes.value : media)
 
 interface LibraryRow {
@@ -64,35 +64,35 @@ interface LibraryRow {
 }
 const sequenceTree = useSequenceTree(props.owner, library, computed(() =>
   active.value && !selected.value && shownTypes.value.includes('sequence')))
-function members(asset: AssetSummary): TreeEntry<LibraryRow>[] | undefined {
+function getSequenceMembers(asset: AssetSummary): TreeEntry<LibraryRow>[] | undefined {
   if (asset.media_type !== 'sequence') return
   const branch = sequenceTree.branches.get(asset.id)
-  const children: TreeEntry<LibraryRow>[] = (branch?.page?.items ?? []).map((file, index) => ({
+  const children: TreeEntry<LibraryRow>[] = (branch?.page?.items ?? []).map((file, frameIndex) => ({
     key: 'frame-' + asset.id + '-' + file.file_id, type: 'node', label: file.name, icon: types.image,
-    data: { parent: asset, frame: { file, ordinal: index + 1 } },
+    data: { parent: asset, frame: { file, ordinal: frameIndex + 1 } },
   }))
   if (!branch?.page || branch.page.next_cursor || !children.length) {
     const pending = !branch || !!branch.request
-    const action = branch?.failed ? 'retry' : pending ? 'loadingAssets' : children.length ? 'loadMore' : 'noAssets'
-    children.push({ key: 'more-' + asset.id, type: 'node', label: t(action), icon: 'icon-[lucide--ellipsis]',
+    const loadActionLabel = branch?.failed ? 'retry' : pending ? 'loadingAssets' : children.length ? 'loadMore' : 'noAssets'
+    children.push({ key: 'more-' + asset.id, type: 'node', label: t(loadActionLabel), icon: 'icon-[lucide--ellipsis]',
       data: { loadId: !pending && (branch.failed || children.length) ? asset.id : undefined } })
   }
   return children
 }
 
-const tree = computed<TreeEntry<LibraryRow>[]>(() => media.flatMap(kind => {
-  if (!shownTypes.value.includes(kind)) return []
-  const page = library.data(kind)
-  const state = library.sections.get(kind)?.value
-  if (!page && state?.phase === 'unavailable') return []
-  const children = (page?.items ?? []).map(asset => ({
-    key: `asset-${asset.id}`, children: members(asset), label: asset.name, type: 'node' as const, icon: types[asset.media_type], data: { asset, count: asset.file_count },
+const assetTree = computed<TreeEntry<LibraryRow>[]>(() => media.flatMap(mediaType => {
+  if (!shownTypes.value.includes(mediaType)) return []
+  const assetPage = library.data(mediaType)
+  const sectionState = library.sections.get(mediaType)?.value
+  if (!assetPage && sectionState?.phase === 'unavailable') return []
+  const children = (assetPage?.items ?? []).map(asset => ({
+    key: `asset-${asset.id}`, children: getSequenceMembers(asset), label: asset.name, type: 'node' as const, icon: types[asset.media_type], data: { asset, count: asset.file_count },
   }))
-  return [{ key: kind, label: t(labels[kind]), type: 'folder', icon: 'icon-[lucide--folder]', data: { count: page?.total ?? 0 }, children }]
+  return [{ key: mediaType, label: t(labels[mediaType]), type: 'folder', icon: 'icon-[lucide--folder]', data: { count: assetPage?.total ?? 0 }, children }]
 }))
 
 const root = computed((): TreeEntry<LibraryRow> => ({
-  key: 'asset-library', label: t('assetLibrary'), type: 'folder', icon: 'icon-[lucide--folder]', children: tree.value,
+  key: 'asset-library', label: t('assetLibrary'), type: 'folder', icon: 'icon-[lucide--folder]', children: assetTree.value,
 }))
 
 function openNode(node: TreeEntry<LibraryRow>) {
@@ -116,27 +116,27 @@ function canDragAsset(node: TreeEntry<LibraryRow>) {
 function dragAsset(node: TreeEntry<LibraryRow>, event: DragEvent) {
   const asset = node.data?.asset ?? node.data?.parent
   const file = node.data?.frame?.file
-  const target = props.owner.availableStorageTarget('assets')
-  if (!asset || file?.excluded || selectingImages.value || !target) return event.preventDefault()
-  const id = asset.source_node_type ?? (!file && asset.media_type === 'sequence' ? 'AstroPhotoFolderSource' : 'AstroPhotoFileSource')
+  const assetTarget = props.owner.availableStorageTarget('assets')
+  if (!asset || file?.excluded || selectingImages.value || !assetTarget) return event.preventDefault()
+  const id = file ? 'AstroPhotoImageSource' : asset.source_node_type ?? (asset.media_type === 'sequence' ? 'AstroPhotoFolderSource' : 'AstroPhotoFileSource')
   preview.value = undefined
-  startDrag(event, { id, title: file?.name ?? asset.name, source: assetSource(target.instanceId, asset.id, file?.file_id) })
+  startDrag(event, { id, title: file?.name ?? asset.name, source: assetSource(assetTarget.instanceId, asset.id, file?.file_id) })
 }
 
 function updatePreview(node: TreeEntry<LibraryRow> | undefined, anchor: EventTarget | null) {
   if (!node && preview.value?.anchor !== anchor) return
   const asset = node?.data?.asset ?? node?.data?.parent
-  if (dragPreview.value || !asset || !(anchor instanceof HTMLElement) || !active.value || !supported.value || filtersOpen.value || importOpen.value) {
+  if (dragPreview.value || !asset || !(anchor instanceof HTMLElement) || !active.value || !isAssetStorageAvailable.value || filtersOpen.value || importOpen.value) {
     preview.value = undefined
     return
   }
-  preview.value = { anchor, panel: anchor.closest<HTMLElement>('.ap-panel') ?? undefined, asset, frame: node?.data?.frame }
+  preview.value = { anchor, scrollPanel: anchor.closest<HTMLElement>('.ap-panel') ?? undefined, asset, frame: node?.data?.frame }
 }
 
-watch([active, supported, selected, filtersOpen, importOpen, library.expanded, tree], () => {
+watch([active, isAssetStorageAvailable, selected, filtersOpen, importOpen, library.expanded, assetTree], () => {
   preview.value = undefined
 })
-watch([active, supported, selected, importOpen, selectingImages, library.instance], cancelDrag)
+watch([active, isAssetStorageAvailable, selected, importOpen, selectingImages, library.instance], cancelDrag)
 
 const listElement = useTemplateRef('listElement')
 let listOffset = 0
@@ -153,13 +153,13 @@ watch(selected, (id, previous) => {
     const key = returnKey
     returnKey = undefined
     void nextTick(() => {
-      const list = listElement.value
-      if (!list) return
-      list.scrollTop = listOffset
+      const assetList = listElement.value
+      if (!assetList) return
+      assetList.scrollTop = listOffset
       if (!key) return
       requestAnimationFrame(() => {
-        if (list !== listElement.value || !active.value || selected.value) return
-        const label = list.querySelector<HTMLElement>('[data-asset-key="' + CSS.escape(key) + '"]')
+        if (assetList !== listElement.value || !active.value || selected.value) return
+        const label = assetList.querySelector<HTMLElement>('[data-asset-key="' + CSS.escape(key) + '"]')
         label?.closest<HTMLElement>('[role="treeitem"]')?.focus({ preventScroll: true })
       })
     })
@@ -173,30 +173,30 @@ watch(active, visible => {
   else disconnectSentinels()
 })
 
-function setSentinel(kind: MediaType, element: Element | null) {
-  if (!(element instanceof HTMLElement)) {
-    intersections.get(kind)?.disconnect()
-    intersections.delete(kind)
-    sentinels.delete(kind)
+function setSentinel(mediaType: MediaType, sentinelElement: Element | null) {
+  if (!(sentinelElement instanceof HTMLElement)) {
+    intersections.get(mediaType)?.disconnect()
+    intersections.delete(mediaType)
+    sentinels.delete(mediaType)
     return
   }
-  sentinels.set(kind, element)
-  connectSentinel(kind, element)
+  sentinels.set(mediaType, sentinelElement)
+  connectSentinel(mediaType, sentinelElement)
 }
 
-function connectSentinel(kind: MediaType, element: HTMLElement) {
-  intersections.get(kind)?.disconnect()
+function connectSentinel(mediaType: MediaType, sentinelElement: HTMLElement) {
+  intersections.get(mediaType)?.disconnect()
   if (!active.value || typeof IntersectionObserver === 'undefined') return
-  const root = element.closest<HTMLElement>('[data-tree-scroll]')
-  const observer = new IntersectionObserver(entries => {
-    if (intersections.get(kind) === observer && entries.some(entry => entry.isIntersecting)) void library.loadMore(kind)
+  const root = sentinelElement.closest<HTMLElement>('[data-tree-scroll]')
+  const observer = new IntersectionObserver(intersectionEntries => {
+    if (intersections.get(mediaType) === observer && intersectionEntries.some(intersection => intersection.isIntersecting)) void library.loadMore(mediaType)
   }, { root, rootMargin: '120px 0px' })
-  intersections.set(kind, observer)
-  observer.observe(element)
+  intersections.set(mediaType, observer)
+  observer.observe(sentinelElement)
 }
 
 function connectSentinels() {
-  for (const [kind, element] of sentinels) connectSentinel(kind, element)
+  for (const [mediaType, sentinelElement] of sentinels) connectSentinel(mediaType, sentinelElement)
 }
 
 function disconnectSentinels() {
@@ -210,12 +210,12 @@ onScopeDispose(disconnectSentinels)
 <template>
   <NodeDragPreview v-if="dragPreview" v-bind="dragPreview" />
   <div v-show="!selected" class="asset-tools">
-    <ResourceToolbar v-model:query="library.query.value" :placeholder="t('assetSearchShort')" :disabled="!supported">
+    <ResourceToolbar v-model:query="library.query.value" :placeholder="t('assetSearchShort')" :disabled="!isAssetStorageAvailable">
       <template #filter>
-        <AssetFilterMenu ref="filterMenu" v-model:open="filtersOpen" v-model:media="visibleTypes" :selecting="selectingImages" :library :owner :sync :disabled="!supported" />
+        <AssetFilterMenu ref="filterMenu" v-model:open="filtersOpen" v-model:media="visibleTypes" :selecting="selectingImages" :library :owner :sync :disabled="!isAssetStorageAvailable" />
       </template>
       <template #sort>
-        <ResourceSortMenu :fields="['created', 'captured', 'updated', 'name'] as const" v-model:sort="library.sort.value" v-model:direction="library.direction.value" :disabled="!supported" />
+        <ResourceSortMenu :fields="['created', 'captured', 'updated', 'name'] as const" v-model:sort="library.sort.value" v-model:direction="library.direction.value" :disabled="!isAssetStorageAvailable" />
       </template>
       <template v-if="!selectingImages" #add>
         <Button v-if="canImport && !canCopy && !canEdit" size="icon" variant="secondary" icon="icon-[lucide--plus]" :title="t('importAssets')" :aria-label="t('importAssets')" @click="emit('startImport')" />
@@ -239,9 +239,9 @@ onScopeDispose(disconnectSentinels)
       <Button size="sm" variant="muted-textonly" @click="finishSelection()">{{ t('cancel') }}</Button>
     </div>
     <RuntimeFeedback :runtime="props.owner.state.value" :offline="props.owner.offline.value" :query="library.sections.get('sequence')?.value" capability="assets" :actions="{ retry: library.refresh, checkStatus: props.sync.checkIdentity }" />
-    <p v-if="!supported" class="px-3 py-2 text-muted-foreground">{{ t('assetUnavailable') }}</p>
+    <p v-if="!isAssetStorageAvailable" class="px-3 py-2 text-muted-foreground">{{ t('assetUnavailable') }}</p>
     <div v-else ref="listElement" class="asset-tree resource-browser" data-tree-scroll>
-      <TreeExplorerV2 v-model:expanded-keys="library.expanded.value" :root :aria-label="t('assetLibrary')" @node-click="openNode"
+      <TreeExplorerV2 v-model:expanded-keys="library.expanded.value" :root :aria-label="t('assetLibrary')" @select-tree-node="openNode"
         :drag-node="selectingImages ? undefined : dragAsset" :can-drag="canDragAsset"
         @preview="updatePreview">
         <template #label="{ node }">
@@ -254,24 +254,24 @@ onScopeDispose(disconnectSentinels)
             :aria-label="t('selectImage', { name: node.data.asset.name })" @click.stop @change="toggleImageSelection(node.data.asset)" />
         </template>
       </TreeExplorerV2>
-      <ResourcePreview v-if="preview && owner.state.value.snapshot?.preview?.hover_enabled !== false" :anchor="preview.anchor" :panel="preview.panel" @close="preview = undefined">
+      <ResourcePreview v-if="preview && owner.state.value.snapshot?.preview?.hover_enabled !== false" :anchor="preview.anchor" :panel="preview.scrollPanel" @close="preview = undefined">
         <AssetPreviewCard :owner :asset="preview.asset" :frame="preview.frame" />
       </ResourcePreview>
-      <div v-for="kind in shownTypes" :key="kind" class="asset-state">
-        <div v-if="library.expanded.value.includes(kind) && library.data(kind)?.next_cursor"
-          :ref="element => setSentinel(kind, element as Element | null)" aria-hidden="true" class="page-sentinel" />
-        <span v-if="library.sections.get(kind)?.value.phase === 'loading' && !library.data(kind)">{{ t('loadingAssets') }}</span>
-        <span v-else-if="library.sections.get(kind)?.value.phase === 'failed'">{{ t('assetGroupFailed', { type: t(labels[kind], { count: 2 }) }) }}</span>
-        <Button v-if="library.sections.get(kind)?.value.phase === 'failed'" size="sm" variant="secondary" @click="library.retrySection(kind)">{{ t('retry') }}</Button>
-        <Button v-else-if="library.expanded.value.includes(kind) && library.loadMoreError.value[kind]" size="sm" variant="secondary" @click="library.retryLoadMore(kind)">{{ t(labels[kind]) }} · {{ t('retry') }}</Button>
-        <span v-else-if="library.expanded.value.includes(kind) && library.data(kind)?.next_cursor">
-          <Button size="sm" variant="muted-textonly" :disabled="library.loadMoreBusy.value === kind" @click="library.loadMore(kind)">
+      <div v-for="mediaTypeKey in shownTypes" :key="mediaTypeKey" class="asset-state">
+        <div v-if="library.expanded.value.includes(mediaTypeKey) && library.data(mediaTypeKey)?.next_cursor"
+          :ref="sentinelElement => setSentinel(mediaTypeKey, sentinelElement as Element | null)" aria-hidden="true" class="page-sentinel" />
+        <span v-if="library.sections.get(mediaTypeKey)?.value.phase === 'loading' && !library.data(mediaTypeKey)">{{ t('loadingAssets') }}</span>
+        <span v-else-if="library.sections.get(mediaTypeKey)?.value.phase === 'failed'">{{ t('assetGroupFailed', { type: t(labels[mediaTypeKey], { count: 2 }) }) }}</span>
+        <Button v-if="library.sections.get(mediaTypeKey)?.value.phase === 'failed'" size="sm" variant="secondary" @click="library.retrySection(mediaTypeKey)">{{ t('retry') }}</Button>
+        <Button v-else-if="library.expanded.value.includes(mediaTypeKey) && library.loadMoreError.value[mediaTypeKey]" size="sm" variant="secondary" @click="library.retryLoadMore(mediaTypeKey)">{{ t(labels[mediaTypeKey]) }} · {{ t('retry') }}</Button>
+        <span v-else-if="library.expanded.value.includes(mediaTypeKey) && library.data(mediaTypeKey)?.next_cursor">
+          <Button size="sm" variant="muted-textonly" :disabled="library.loadMoreBusy.value === mediaTypeKey" @click="library.loadMore(mediaTypeKey)">
             {{ t('loadMore') }}
           </Button>
         </span>
       </div>
     </div>
-    <p v-if="supported && shownTypes.every(kind => library.data(kind)?.total === 0)" class="px-3 py-2 text-muted-foreground">{{ t(library.query.value || filtered ? 'noResults' : 'noAssets') }}</p>
+    <p v-if="isAssetStorageAvailable && shownTypes.every(mediaType => library.data(mediaType)?.total === 0)" class="px-3 py-2 text-muted-foreground">{{ t(library.query.value || hasActiveFilters ? 'noResults' : 'noAssets') }}</p>
 
     <div v-if="selectingImages" class="selection">
       <span role="status">{{ t('assetSelected', { count: selectedImages.length }) }}

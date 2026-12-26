@@ -8,7 +8,7 @@ from ..models import DatabaseMappingBase, LibraryIdentityRecord
 from .engine import PostgresConnectionSettings, create_database_engine
 from .errors import translate_database_errors
 
-DATABASE_CATALOG_REVISION = 3
+DATABASE_CATALOG_REVISION = 1
 DATABASE_CATALOG_SNAPSHOT_QUERY = """
 SELECT c.relname, a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull::text,
        pg_get_expr(d.adbin,d.adrelid)
@@ -57,7 +57,18 @@ def verify_database_identity(database_schema_connection: Connection, library_ins
         AstroPhotoError: The transaction reached a different library.
     """
     database_identity_query = select(LibraryIdentityRecord.library_instance_id).where(LibraryIdentityRecord.library_identity_id == 1)
-    if database_schema_connection.scalar(database_identity_query) != library_instance_id:
+    _check_library_identity(database_schema_connection.scalar(database_identity_query), library_instance_id, operation_stage_name)
+
+
+def _check_library_identity(stored_instance_id: str | None, library_instance_id: str, operation_stage_name: str) -> None:
+    """Reject an absent or mismatched identity before using a connection.
+
+    Args:
+        stored_instance_id: Identity read within the active transaction.
+        library_instance_id: Identity of the locked library.
+        operation_stage_name: Diagnostic stage for the owning operation.
+    """
+    if stored_instance_id != library_instance_id:
         raise AstroPhotoError(
             ApplicationErrorCode.DATABASE_IDENTITY_MISMATCH,
             failure_diagnostic_evidence=OperationFailureEvidence(operation_stage_name, "identity_mismatch"),
@@ -75,8 +86,12 @@ def validate_database_schema(database_schema_engine: Engine, library_instance_id
         AstroPhotoError: The identity, mapped table set or snapshot differs.
     """
     with translate_database_errors("validate_database"), database_schema_engine.connect() as database_schema_connection:
-        verify_database_identity(database_schema_connection, library_instance_id, operation_stage_name="validate_database")
-        stored_catalog_snapshot = database_schema_connection.scalar(select(LibraryIdentityRecord.library_identity_structure))
+        stored_instance_id, stored_catalog_snapshot = database_schema_connection.execute(
+            select(LibraryIdentityRecord.library_instance_id, LibraryIdentityRecord.library_identity_structure).where(
+                LibraryIdentityRecord.library_identity_id == 1
+            )
+        ).one_or_none() or (None, None)
+        _check_library_identity(stored_instance_id, library_instance_id, "validate_database")
         if set(inspect(database_schema_connection).get_table_names(schema="public")) != set(
             DatabaseMappingBase.metadata.tables
         ) or stored_catalog_snapshot != _read_catalog_snapshot(database_schema_connection):

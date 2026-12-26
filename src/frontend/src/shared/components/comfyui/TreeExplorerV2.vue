@@ -29,7 +29,7 @@
             @focusout="emit('preview', undefined, $event.currentTarget)"
             @vue:mounted="focusMounted"
             :item="item as FlattenedItem<TreeEntry<T>>"
-            @node-click="(node, event) => emit('nodeClick', node, event)"
+            @select-tree-node="(treeNode, clickEvent) => emit('selectTreeNode', treeNode, clickEvent)"
             @context="node => emit('context', node)"
           >
             <template #icon="{ node }">
@@ -64,7 +64,7 @@ defineProps<{
 }>()
 const expandedKeys = defineModel<string[]>('expandedKeys', { required: true })
 const emit = defineEmits<{
-  nodeClick: [node: TreeEntry<T>, event: MouseEvent]
+  selectTreeNode: [treeNode: TreeEntry<T>, clickEvent: MouseEvent]
   context: [node: TreeEntry<T>]
   preview: [node: TreeEntry<T> | undefined, anchor: EventTarget | null]
 }>()

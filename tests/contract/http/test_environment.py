@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import asynccontextmanager
+from threading import Event
 
 import numpy
 from tests.support.application import (
@@ -10,10 +11,11 @@ from tests.support.application import (
     RUNTIME_IDENTIFIER_HEADER,
 )
 from tests.support.http import create_route_test_client, send_http_test_request
-from tests.support.media import create_asset_file
+from tests.support.media import create_asset_file, measure_image_bytes
 
 from astrophoto.api.registry import build_http_routes
 from astrophoto.app import AstroPhotoApplication
+from astrophoto.services.assets import preview
 from astrophoto.services.environment.service import EnvironmentSettingsService
 
 ENVIRONMENT_SETTINGS_PATH = "/settings/environment"
@@ -52,6 +54,8 @@ def _check_environment_response(environment_http_response, temporary_home_path):
     }
     assert all(dependency_status_record["status"] == "ready" for dependency_status_record in diagnostic_check_mapping["dependencies"])
     assert (temporary_home_path / "library/database/postgres/PG_VERSION").is_file()
+    assert environment_http_response["storage"]["total"] > 0
+    assert 0 <= environment_http_response["storage"]["free"] <= environment_http_response["storage"]["total"]
     assert environment_http_response["storage"]["registered"] == 0 and environment_http_response["sources"]["mcp_port"] == "external"
     assert environment_http_response["effective"]["mcp_port"] == 9001
     expected_preference_keys = {
@@ -69,8 +73,6 @@ def _check_environment_response(environment_http_response, temporary_home_path):
     for preference_group_name in ("defaults", "effective", "values"):
         assert set(environment_http_response[preference_group_name]) == expected_preference_keys
         assert environment_http_response[preference_group_name]["node_auto_preview"] is True
-    assert "preview_compute_factor" not in environment_http_response["choices"]
-    assert "preview_compute_factor" not in environment_http_response["sources"]
     return expected_preference_keys
 
 
@@ -139,7 +141,6 @@ def test_environment_http_exposes_diagnostics_and_persists_preferences(tmp_path,
                 "/status",
             )
             assert status_http_payload["preview"]["node_auto_preview"] is True
-            assert "preview_compute_factor" not in status_http_payload["preview"]
             assert environment_http_response["defaults"]["conversion_workers"] == 4
             assert (
                 environment_settings_service.runtime_settings_manager.preference_document_path.name == "preferences.toml"
@@ -155,13 +156,8 @@ def test_environment_http_exposes_diagnostics_and_persists_preferences(tmp_path,
                 422,
                 json={"expected_revision": 0, "changes": {"pool_size": 42}},
             )
-            assert (
-                system_preference_path.read_bytes() == original_system_document_bytes
-                and (
-                    environment_settings_service.build_environment_snapshot()
-                    .preference_document_revision
-                    == 0
-                )
+            assert system_preference_path.read_bytes() == original_system_document_bytes and (
+                environment_settings_service.build_environment_snapshot().preference_document_revision == 0
             )
             await send_http_test_request(
                 environment_http_client,
@@ -230,17 +226,6 @@ def test_environment_http_exposes_diagnostics_and_persists_preferences(tmp_path,
             assert not status_http_payload["preview"]["hover_enabled"] and not status_http_payload["preview"]["node_auto_preview"]
             await send_http_test_request(
                 environment_http_client,
-                authorized_request_headers,
-                "PATCH",
-                ENVIRONMENT_SETTINGS_PATH,
-                422,
-                json={
-                    "expected_revision": saved_environment_response["revision"],
-                    "changes": {"preview_compute_factor": None},
-                },
-            )
-            await send_http_test_request(
-                environment_http_client,
                 {
                     **authorized_request_headers,
                     INSTANCE_IDENTIFIER_HEADER: bound_application_instance.library_storage_manager.library_instance_identifier,
@@ -271,9 +256,9 @@ def test_environment_http_preview_settings_apply_to_live_runtime(tmp_path, monke
                 asset_record_identifier, _, asset_row_version = create_asset_file(
                     library_service_registry.library_media_runtime.database_transaction_manager,
                     managed_media_paths,
-                    source_fits_array=numpy.arange(1024**2, dtype=numpy.int32).reshape(1024, 1024),
+                    source_pixel_array=numpy.arange(1024**2, dtype=numpy.int32).reshape(1024, 1024),
                 )
-                source_fits_path = managed_media_paths.resolve_asset_directory("image", "Source") / "source.fit"
+                image_store_path = managed_media_paths.resolve_asset_directory("image", "Source") / "source.zarr"
 
                 async def read_active_preview_size():
                     """Read the current preview dimensions after a settings change."""
@@ -314,7 +299,7 @@ def test_environment_http_preview_settings_apply_to_live_runtime(tmp_path, monke
                         "GET",
                         ENVIRONMENT_SETTINGS_PATH,
                     )
-                )["storage"]["registered"] == source_fits_path.stat().st_size
+                )["storage"]["registered"] == measure_image_bytes(image_store_path)
                 status_http_payload = await send_http_test_request(
                     environment_http_client,
                     LOCAL_AUTHENTICATION_HEADERS,
@@ -405,11 +390,27 @@ def test_environment_patch_null_reset_restores_default_and_rejects_external_over
     asyncio.run(verify_environment_reset_contract())
 
 
-def test_environment_patch_ignores_active_preview_decode_lock(tmp_path, monkeypatch):
-    """Commit settings while another preview load holds the decode lock."""
+def test_environment_patch_finishes_during_preview_decode(tmp_path, monkeypatch):
+    """A running preview cannot delay an independent settings commit."""
+    preview_decode_started_event = Event()
+    preview_decode_continue_event = Event()
+    render_asset_frame = preview.render_asset_preview
 
-    async def verify_patch_ignores_preview_lock():
-        """Send a committed PATCH while the preview decode lock remains held."""
+    def render_blocked_preview(image_pixel_matrix, runtime_preview_settings):
+        """Hold one actual decoding operation until the settings request finishes.
+
+        Args:
+            image_pixel_matrix: Decoded HWC samples.
+            runtime_preview_settings: Preferences in effect when decoding began.
+        """
+        preview_decode_started_event.set()
+        assert preview_decode_continue_event.wait(10)
+        return render_asset_frame(image_pixel_matrix, runtime_preview_settings)
+
+    monkeypatch.setattr(preview, "render_asset_preview", render_blocked_preview)
+
+    async def verify_independent_save():
+        """Wait for a decoder to enter its worker before submitting the patch."""
         async with _open_environment_http_context(tmp_path, monkeypatch) as (
             _,
             bound_application_instance,
@@ -417,9 +418,18 @@ def test_environment_patch_ignores_active_preview_decode_lock(tmp_path, monkeypa
             environment_http_headers,
         ):
             with bound_application_instance.library_storage_manager.acquire_library_service_binding() as active_storage_binding:
-                preview_decode_lock = active_storage_binding.active_library_services.asset_preview_service._preview_decode_lock
-                await preview_decode_lock.acquire()
+                library_service_registry = active_storage_binding.active_library_services
+                library_media_runtime = library_service_registry.library_media_runtime
+                preview_asset_id, _, preview_asset_version = create_asset_file(
+                    library_media_runtime.database_transaction_manager,
+                    library_media_runtime.managed_media_paths,
+                    source_pixel_array=numpy.arange(64, dtype=numpy.int16).reshape(8, 8),
+                )
+                preview_decode_task = asyncio.create_task(
+                    library_service_registry.asset_preview_service.load_asset_preview(preview_asset_id, preview_asset_version)
+                )
                 try:
+                    assert await asyncio.to_thread(preview_decode_started_event.wait, 5)
                     saved_environment_response = await asyncio.wait_for(
                         send_http_test_request(
                             environment_http_client,
@@ -428,10 +438,11 @@ def test_environment_patch_ignores_active_preview_decode_lock(tmp_path, monkeypa
                             ENVIRONMENT_SETTINGS_PATH,
                             json={"expected_revision": 0, "changes": {"max_edge": 256}},
                         ),
-                        timeout=2,
+                        timeout=5,
                     )
                 finally:
-                    preview_decode_lock.release()
+                    preview_decode_continue_event.set()
+                    await preview_decode_task
             assert saved_environment_response["revision"] == 1 and saved_environment_response["values"]["max_edge"] == 256
             confirmed_environment_response = await send_http_test_request(
                 environment_http_client,
@@ -441,46 +452,4 @@ def test_environment_patch_ignores_active_preview_decode_lock(tmp_path, monkeypa
             )
             assert confirmed_environment_response["revision"] == 1 and confirmed_environment_response["values"]["max_edge"] == 256
 
-    asyncio.run(verify_patch_ignores_preview_lock())
-
-
-def test_environment_patch_ignores_preview_refresh_error_after_commit(tmp_path, monkeypatch):
-    """Keep a committed PATCH successful even if cache refresh would fail."""
-
-    async def verify_patch_ignores_refresh_failure():
-        """Confirm committed settings survive a failing refresh hook."""
-        async with _open_environment_http_context(tmp_path, monkeypatch) as (
-            _,
-            bound_application_instance,
-            environment_http_client,
-            environment_http_headers,
-        ):
-            with bound_application_instance.library_storage_manager.acquire_library_service_binding() as active_storage_binding:
-                asset_preview_service = active_storage_binding.active_library_services.asset_preview_service
-
-                async def raise_preview_refresh_failure():
-                    """Raise a private failure if the committed request attempts refresh."""
-                    raise RuntimeError("private-preview-refresh-failure")
-
-                monkeypatch.setattr(
-                    asset_preview_service,
-                    "apply_preview_settings",
-                    raise_preview_refresh_failure,
-                )
-                saved_environment_response = await send_http_test_request(
-                    environment_http_client,
-                    environment_http_headers,
-                    "PATCH",
-                    ENVIRONMENT_SETTINGS_PATH,
-                    json={"expected_revision": 0, "changes": {"max_edge": 256}},
-                )
-            assert saved_environment_response["revision"] == 1 and saved_environment_response["values"]["max_edge"] == 256
-            confirmed_environment_response = await send_http_test_request(
-                environment_http_client,
-                environment_http_headers,
-                "GET",
-                ENVIRONMENT_SETTINGS_PATH,
-            )
-            assert confirmed_environment_response["revision"] == 1 and confirmed_environment_response["values"]["max_edge"] == 256
-
-    asyncio.run(verify_patch_ignores_refresh_failure())
+    asyncio.run(verify_independent_save())

@@ -1,11 +1,12 @@
 """Asset records, managed files, and provenance constraints on PostgreSQL."""
 
 import pytest
-from sqlalchemy import inspect, select
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from astrophoto.database.connection.engine import create_database_engine
+from astrophoto.core.errors.catalog import ApplicationErrorCode
+from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.database.connection.schema import validate_database_schema
 from astrophoto.database.models import AssetSourceRecord, EquipmentProfileRecord, ManagedFileRecord, MediaAssetRecord
 
@@ -37,9 +38,9 @@ def construct_managed_file_record(asset_record_identifier: int, **managed_file_o
         "media_asset_id": asset_record_identifier,
         "managed_file_position": 0,
         "managed_file_original_filename": "frame.fits",
-        "managed_file_stored_filename": "frame.fits",
-        "stored_name_key": "frame.fits",
-        "managed_file_format": "fits",
+        "managed_file_stored_filename": "frame.zarr",
+        "stored_name_key": "frame.zarr",
+        "managed_file_format": "zarr",
         "managed_file_size_bytes": 1,
         "managed_file_pixel_representation": "unknown",
         "managed_file_registered_fingerprint": {"size_bytes": 1, "modified_ns": 2, "device": 3, "inode": 4},
@@ -50,34 +51,43 @@ def construct_managed_file_record(asset_record_identifier: int, **managed_file_o
     return ManagedFileRecord(**managed_file_fields)
 
 
-def test_fresh_database_registers_asset_tables_and_reopens_without_changing_equipment(
-    application_database_engine, application_database_endpoint
-):
-    schema_table_names = set(inspect(application_database_engine).get_table_names())
-    assert {"assets", "managed_files", "asset_sources"} <= schema_table_names
-    assert {"equipment", "equipment_setups", "equipment_setup_members"} <= schema_table_names
-    validate_database_schema(application_database_engine, "first")
-
+def test_committed_asset_and_file_are_visible_without_equipment(application_database_engine):
     with Session(application_database_engine) as asset_database_session, asset_database_session.begin():
         saved_asset_record = construct_asset_record()
         asset_database_session.add(saved_asset_record)
         asset_database_session.flush()
         asset_database_session.add(construct_managed_file_record(saved_asset_record.media_asset_id))
-        assert asset_database_session.scalar(select(EquipmentProfileRecord.equipment_profile_id).limit(1)) is None
 
-    reopened_database_engine = create_database_engine(application_database_endpoint, is_read_only=True)
-    try:
-        validate_database_schema(reopened_database_engine, "first")
-        with Session(reopened_database_engine) as reopened_database_session:
-            assert reopened_database_session.scalar(select(MediaAssetRecord.media_asset_name)) == "Nebula"
-            assert reopened_database_session.scalar(select(ManagedFileRecord.managed_file_registered_fingerprint)) == {
-                "size_bytes": 1,
-                "modified_ns": 2,
-                "device": 3,
-                "inode": 4,
-            }
-    finally:
-        reopened_database_engine.dispose()
+    with Session(application_database_engine) as asset_read_session:
+        assert asset_read_session.scalar(select(EquipmentProfileRecord.equipment_profile_id).limit(1)) is None
+        assert asset_read_session.scalar(select(MediaAssetRecord.media_asset_name)) == "Nebula"
+        assert asset_read_session.scalar(select(ManagedFileRecord.managed_file_registered_fingerprint)) == {
+            "size_bytes": 1,
+            "modified_ns": 2,
+            "device": 3,
+            "inode": 4,
+        }
+
+
+def test_schema_rejection_preserves_existing_asset_references(application_database_engine, admin_database_engine):
+    """A foreign table must prevent admission without losing either side of a reference."""
+    with Session(application_database_engine) as asset_database_session, asset_database_session.begin():
+        saved_asset_record = construct_asset_record()
+        asset_database_session.add(saved_asset_record)
+        asset_database_session.flush()
+        saved_asset_identifier = saved_asset_record.media_asset_id
+
+    with admin_database_engine.begin() as admin_database_connection:
+        admin_database_connection.exec_driver_sql("CREATE TABLE external_links (asset_id bigint REFERENCES assets(media_asset_id))")
+        admin_database_connection.execute(text("INSERT INTO external_links VALUES (:asset_id)"), {"asset_id": saved_asset_identifier})
+
+    with pytest.raises(AstroPhotoError) as schema_validation_failure:
+        validate_database_schema(application_database_engine, "first")
+    assert schema_validation_failure.value.application_error_code == ApplicationErrorCode.DATABASE_SCHEMA_MISMATCH
+    with admin_database_engine.connect() as admin_database_connection:
+        assert admin_database_connection.exec_driver_sql(
+            "SELECT media_asset_name, asset_id FROM assets JOIN external_links ON media_asset_id = asset_id"
+        ).one() == ("Nebula", saved_asset_identifier)
 
 
 def test_name_key_is_unique_per_media_type(application_database_engine):
@@ -147,39 +157,39 @@ def test_managed_file_constraints_and_asset_cascade(application_database_engine)
         construct_managed_file_record(
             owned_asset_identifier,
             managed_file_position=-1,
-            managed_file_stored_filename="negative-position.fits",
-            stored_name_key="negative-position.fits",
+            managed_file_stored_filename="negative-position.zarr",
+            stored_name_key="negative-position.zarr",
         ),
         construct_managed_file_record(
             owned_asset_identifier,
             managed_file_position=0,
-            managed_file_stored_filename="duplicate-position.fits",
-            stored_name_key="duplicate-position.fits",
+            managed_file_stored_filename="duplicate-position.zarr",
+            stored_name_key="duplicate-position.zarr",
         ),
         construct_managed_file_record(
             owned_asset_identifier,
             managed_file_position=1,
-            managed_file_stored_filename="frame.fits",
-            stored_name_key="frame.fits",
+            managed_file_stored_filename="frame.zarr",
+            stored_name_key="frame.zarr",
         ),
         construct_managed_file_record(
             owned_asset_identifier,
             managed_file_position=2,
-            managed_file_stored_filename="..\\outside.fits",
-            stored_name_key="outside.fits",
+            managed_file_stored_filename="..\\outside.zarr",
+            stored_name_key="outside.zarr",
         ),
         construct_managed_file_record(
             owned_asset_identifier,
             managed_file_position=3,
-            managed_file_stored_filename="zero-width.fits",
-            stored_name_key="zero-width.fits",
+            managed_file_stored_filename="zero-width.zarr",
+            stored_name_key="zero-width.zarr",
             image_width_pixels=0,
         ),
         construct_managed_file_record(
             owned_asset_identifier,
             managed_file_position=4,
-            managed_file_stored_filename="bad-pixel-format.fits",
-            stored_name_key="bad-pixel-format.fits",
+            managed_file_stored_filename="bad-pixel-format.zarr",
+            stored_name_key="bad-pixel-format.zarr",
             managed_file_pixel_representation="bayer",
         ),
     ]
@@ -280,8 +290,8 @@ def test_asset_and_file_ids_are_not_reissued_after_deletion(application_database
         second_asset_id = second_asset_record.media_asset_id
         second_file_record = construct_managed_file_record(
             second_asset_record.media_asset_id,
-            managed_file_stored_filename="second.fits",
-            stored_name_key="second.fits",
+            managed_file_stored_filename="second.zarr",
+            stored_name_key="second.zarr",
         )
         asset_database_session.add(second_file_record)
         asset_database_session.flush()

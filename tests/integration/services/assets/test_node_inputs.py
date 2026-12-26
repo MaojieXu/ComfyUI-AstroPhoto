@@ -6,7 +6,7 @@ from tests.support.media import create_asset_file, create_two_frame_sequence
 from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.database.models import ManagedFileRecord
 from astrophoto.services.nodes.execution import ManagedAssetMemberRecord, resolve_managed_member_paths
-from astrophoto.services.nodes.resources import list_source_file_members, resolve_asset_node_source
+from astrophoto.services.nodes.resources import list_source_file_members, resolve_asset_node_source, resolve_matrix_source_record
 
 
 def test_folder_source_reads_ordered_identities_and_rechecks_exclusions(media_runtime_factory, service_select_recorder):
@@ -22,14 +22,18 @@ def test_folder_source_reads_ordered_identities_and_rechecks_exclusions(media_ru
         isolated_transaction_manager._database_read_engine, "from assets", "from managed_files"
     ) as node_source_queries:
         ordered_source_members = list_source_file_members(media_runtime_service, folder_source_record.source_input_locator, True)
-    assert [source_member_record.member_display_filename for source_member_record in ordered_source_members] == ["source.fit", "second.fit"]
+    assert [source_member_record.member_display_filename for source_member_record in ordered_source_members] == [
+        "source.zarr",
+        "second.zarr",
+    ]
     assert ordered_source_members[1].node_result_reference.read_verified_source_path() == second_frame_path
-    media_runtime_service.is_image_demo_enabled = True
-    for selected_file_id in (None, first_file_id):
-        with pytest.raises(AstroPhotoError) as incompatible_image_error:
-            resolve_asset_node_source(media_runtime_service, sequence_asset_id, selected_file_id)
-        assert incompatible_image_error.value.application_error_code == "RESOURCE_NOT_FOUND"
-    media_runtime_service.is_image_demo_enabled = False
+    assert first_member_source.registered_node_type == "AstroPhotoImageSource"
+    _, selected_frame_id, frame_source_record = resolve_matrix_source_record(
+        media_runtime_service, first_member_source.source_input_locator
+    )
+    assert selected_frame_id == first_file_id and frame_source_record.read_verified_source_path() == second_frame_path.with_name(
+        "source.zarr"
+    )
     with isolated_transaction_manager.open_write_transaction() as database_write_transaction:
         database_write_transaction.database_write_session.get_one(ManagedFileRecord, first_file_id).is_file_excluded = True
     with pytest.raises(AstroPhotoError) as excluded_member_error:
@@ -59,7 +63,7 @@ def test_managed_node_inputs_resolve_current_frames_and_reject_invalid_selection
     with service_select_recorder(isolated_transaction_manager._database_read_engine, "managed_files") as node_member_queries:
         resolved_member_paths = resolve_managed_member_paths(media_runtime_service, {first_asset_member, second_asset_member})
     assert resolved_member_paths[second_asset_member] == second_frame_path
-    assert resolved_member_paths[first_asset_member].is_file()
+    assert resolved_member_paths[first_asset_member].is_dir()
     assert len(node_member_queries) == 1
     assert "managed_file_conversion" not in node_member_queries[0]
     assert "asset_exposure_seconds" not in node_member_queries[0]
@@ -80,7 +84,7 @@ def test_managed_node_inputs_resolve_current_frames_and_reject_invalid_selection
     with pytest.raises(AstroPhotoError) as excluded_file_error:
         resolve_managed_member_paths(media_runtime_service, {first_asset_member})
     assert excluded_file_error.value.application_error_code == "INVALID_REQUEST"
-    second_frame_path.write_bytes(b"changed")
+    (second_frame_path / "c.0.0.0").write_bytes(b"changed")
     with pytest.raises(AstroPhotoError) as changed_file_error:
         resolve_managed_member_paths(media_runtime_service, {second_asset_member})
     assert changed_file_error.value.application_error_code == "ASSET_FILE_UNAVAILABLE"

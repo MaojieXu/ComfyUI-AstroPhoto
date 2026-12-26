@@ -5,12 +5,14 @@ import os
 import stat
 import subprocess
 from collections.abc import Mapping
-from importlib.metadata import distribution
+from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 
 from ...core.filesystem.paths import resolve_checked_path
 
-POSTGRES_TOOL_NAMES = ("postgres", "initdb", "pg_ctl", "pg_dump", "pg_restore")
+POSTGRES_SERVER_TOOLS = ("postgres", "pg_ctl")
+POSTGRES_INITIALIZATION_TOOLS = (*POSTGRES_SERVER_TOOLS, "initdb")
+POSTGRES_TOOL_NAMES = (*POSTGRES_INITIALIZATION_TOOLS, "pg_dump", "pg_restore")
 _POSTGRES_COMMAND_GRACE_SECONDS = 5
 _WINDOWS_DATA_BUFFER_CLASS = type(
     "WindowsDataBuffer",
@@ -43,8 +45,11 @@ def resolve_credential_directory() -> Path:
     return resolve_local_app_data_directory() / "AstroPhoto" / "credentials"
 
 
-def resolve_postgres_tools() -> dict[str, Path]:
-    """Locate packaged PostgreSQL executables without the vendor lifecycle wrapper.
+def resolve_postgres_tools(required_tool_names: tuple[str, ...] = POSTGRES_TOOL_NAMES) -> dict[str, Path]:
+    """Locate the executables required by the calling operation.
+
+    Args:
+        required_tool_names: Server, initialization or archive tools. Diagnostics inspect all tools.
 
     Returns:
         Executable paths keyed by PostgreSQL tool name.
@@ -52,11 +57,14 @@ def resolve_postgres_tools() -> dict[str, Path]:
     Raises:
         FileNotFoundError: A required executable is absent, empty or not a regular file.
     """
-    embedded_postgres_package = distribution("embedded-postgres")
+    try:
+        embedded_postgres_package = distribution("embedded-postgres")
+    except PackageNotFoundError as missing_distribution_error:
+        raise FileNotFoundError("Embedded PostgreSQL is unavailable") from missing_distribution_error
     postgres_binary_directory = Path(embedded_postgres_package.locate_file("embedded_postgres/pginstall/bin"))
     postgres_tool_paths_by_name = {
         postgres_tool_name: resolve_checked_path(postgres_binary_directory / f"{postgres_tool_name}.exe")
-        for postgres_tool_name in POSTGRES_TOOL_NAMES
+        for postgres_tool_name in required_tool_names
     }
     for postgres_tool_path in postgres_tool_paths_by_name.values():
         try:
@@ -129,7 +137,7 @@ def run_postgres_command(
 
     Raises:
         subprocess.CalledProcessError: The child exits unsuccessfully and raising is requested.
-        subprocess.TimeoutExpired: The child exceeds the configured timeout.
+        TimeoutError: The child exceeds the configured timeout.
     """
     process_environment_map = {
         inherited_environment_key: inherited_environment_value
@@ -145,15 +153,17 @@ def run_postgres_command(
     error_output_target = subprocess.PIPE if is_error_output_captured else subprocess.DEVNULL
     # Give pg_ctl time to report its own timeout before terminating the child.
     effective_timeout_seconds = None if command_timeout_seconds is None else command_timeout_seconds + _POSTGRES_COMMAND_GRACE_SECONDS
-    finished_child_process = subprocess.run(
-        postgres_command_parts,
-        input=stdin_prompt_bytes,
-        stdin=None if stdin_prompt_bytes else subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=error_output_target,
-        creationflags=platform_creation_flags,
-        timeout=effective_timeout_seconds,
-        env=process_environment_map,
-        check=should_raise_on_error,
-    )
-    return finished_child_process.returncode
+    try:
+        return subprocess.run(
+            postgres_command_parts,
+            input=stdin_prompt_bytes,
+            stdin=None if stdin_prompt_bytes else subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=error_output_target,
+            creationflags=platform_creation_flags,
+            timeout=effective_timeout_seconds,
+            env=process_environment_map,
+            check=should_raise_on_error,
+        ).returncode
+    except subprocess.TimeoutExpired as command_timeout_error:
+        raise TimeoutError("PostgreSQL command timed out") from command_timeout_error

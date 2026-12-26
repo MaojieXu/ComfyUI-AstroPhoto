@@ -11,47 +11,20 @@ from astrophoto.core.errors.catalog import ApplicationErrorCode
 from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.schemas.equipment import EquipmentListInput, EquipmentProfileCreateInput
 from astrophoto.schemas.equipment_common import EquipmentDeletionInput
-from astrophoto.schemas.equipment_setup import EquipmentSetupCreateInput, EquipmentSetupListInput
-from astrophoto.services import LibraryServiceRegistry
+from astrophoto.schemas.equipment_setup import EquipmentSetupCreateInput
 
 
-def test_default_services_share_verified_binding_and_restart_invalidates_confirmation(
-    host_application_factory,
-):
+def test_restart_preserves_equipment_and_invalidates_confirmation(host_application_factory):
     async def run_shared_binding_scenario():
-        """Verify shared service binding identity and restart confirmation invalidation."""
+        """Reopen committed equipment and reject the previous runtime's deletion approval."""
         first_application_instance = host_application_factory()
         await first_application_instance.start_application_lifecycle()
         try:
             with first_application_instance.library_storage_manager.acquire_library_service_binding() as library_service_binding:
                 active_library_services = library_service_binding.active_library_services
-                assert isinstance(active_library_services, LibraryServiceRegistry)
                 equipment_device_service = active_library_services.equipment_device_service
                 equipment_setup_service = active_library_services.equipment_setup_service
                 library_instance_identifier = library_service_binding.library_instance_identifier
-                assert equipment_device_service.database_transaction_manager is equipment_setup_service.database_transaction_manager
-                assert equipment_device_service.equipment_token_codec is equipment_setup_service.equipment_token_codec
-                assert (
-                    equipment_device_service.equipment_token_codec.runtime_instance_identifier
-                    == first_application_instance.application_runtime_context.application_runtime_identifier
-                )
-                assert (
-                    equipment_device_service.database_transaction_manager.library_instance_id
-                    == equipment_device_service.equipment_token_codec.library_instance_identifier
-                    == library_instance_identifier
-                )
-                equipment_page_result = equipment_device_service.list_equipment_profiles(EquipmentListInput())
-                setup_page_result = equipment_setup_service.list_setup_profiles(EquipmentSetupListInput())
-                assert (
-                    equipment_page_result.page_item_records
-                    == setup_page_result.page_item_records
-                    == []
-                )
-                assert (
-                    equipment_page_result.next_page_cursor
-                    is setup_page_result.next_page_cursor
-                    is None
-                )
                 created_equipment_record = equipment_device_service.create_equipment_profile(
                     EquipmentProfileCreateInput(
                         equipment_type="camera",

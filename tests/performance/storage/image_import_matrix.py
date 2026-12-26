@@ -24,6 +24,7 @@ from tests.performance.support.scenario import (
     BenchmarkScenarioContext,
     BenchmarkScenarioDefinition,
 )
+from tests.support.media import measure_image_bytes, read_fixture_pixels
 
 from astrophoto.database.models import ManagedFileRecord, MediaAssetRecord
 from astrophoto.schemas.media import HostPathsSource, MediaImportInput
@@ -43,17 +44,12 @@ _REQUIRED_STAGE_NODES = frozenset(
         "workflow.import.preview",
         "workflow.import.commit",
         "workflow.import.execute",
-        "workflow.import.conversion_window",
         "workflow.import.stage_members",
         "workflow.import.prepare_file",
-        "media.convert",
-        "media.convert_to_fits",
         "media.read_pixels",
         "media.native_pixels",
-        "media.fits_create_hdu",
-        "media.fits_read_raw",
         "file.source_fingerprint",
-        "file.write_stage",
+        "file.write_image_array",
         "file.stream_write",
         "file.os.fsync",
         "file.create_asset_stage",
@@ -71,10 +67,10 @@ _REQUIRED_STAGE_NODES = frozenset(
     }
 )
 _FORMAT_STAGE_NODES = {
-    "fits-uint16": frozenset({"media.astropy_hdu_data", "media.fits_encode"}),
-    "dng-uint16": frozenset({"media.rawpy_open", "media.raw_image_visible", "media.fits_encode"}),
-    "tiff-uint16": frozenset({"media.tifffile_asarray", "media.fits_encode"}),
-    "png-uint16": frozenset({"media.pillow_open", "media.pillow_tobytes", "media.fits_encode"}),
+    "fits-uint16": frozenset({"media.astropy_hdu_data"}),
+    "dng-uint16": frozenset({"media.rawpy_open", "media.raw_image_visible"}),
+    "tiff-uint16": frozenset({"media.tifffile_asarray"}),
+    "png-uint16": frozenset({"media.pillow_open", "media.pillow_tobytes"}),
 }
 
 
@@ -248,7 +244,7 @@ def _read_import_product_rows(isolated_benchmark_media: IsolatedMediaEnvironment
         ]
 
 
-def _verify_fits_import_products(
+def _verify_image_import_products(
     isolated_benchmark_media: IsolatedMediaEnvironment,
     *,
     import_media_type: str,
@@ -258,7 +254,7 @@ def _verify_fits_import_products(
     image_height_pixels: int,
     is_full_pixel_check: bool,
 ) -> None:
-    """Verify published FITS products, metadata, ordering and decoded pixels.
+    """Verify published arrays, metadata, ordering and decoded pixels.
 
     Args:
         isolated_benchmark_media: Isolated benchmark media fixture owning storage and database.
@@ -267,11 +263,11 @@ def _verify_fits_import_products(
         base_frame_pixels: Shared base pixels used to derive each frame expectation.
         image_width_pixels: Expected stored image width in pixels.
         image_height_pixels: Expected stored image height in pixels.
-        is_full_pixel_check: Whether decoded FITS pixels are compared sample by sample.
+        is_full_pixel_check: Whether decoded image pixels are compared sample by sample.
     """
     total_frame_count = len(dataset_source_paths)
-    published_fits_paths = list(isolated_benchmark_media.benchmark_storage_root.rglob("*.fits"))
-    assert len(published_fits_paths) == total_frame_count, (len(published_fits_paths), total_frame_count)
+    published_image_paths = list(isolated_benchmark_media.benchmark_storage_root.rglob("*.zarr"))
+    assert len(published_image_paths) == total_frame_count, (len(published_image_paths), total_frame_count)
     import_product_rows = _read_import_product_rows(isolated_benchmark_media)
     assert len(import_product_rows) == total_frame_count, (len(import_product_rows), total_frame_count)
     imported_media_asset_ids = {import_product_row[0] for import_product_row in import_product_rows}
@@ -289,7 +285,6 @@ def _verify_fits_import_products(
         assert ordered_source_filenames == source_filename_list
     else:
         assert all(import_product_row[3] == 0 for import_product_row in import_product_rows)
-    expected_fits_file_bytes = _calculate_fits_size_bytes(image_width_pixels, image_height_pixels)
     for (
         _,
         media_asset_type,
@@ -305,32 +300,31 @@ def _verify_fits_import_products(
         managed_file_bit_depth,
         managed_file_sample_type,
     ) in import_product_rows:
-        assert managed_file_format == "fits"
+        assert managed_file_format == "zarr"
         assert managed_image_width_pixels == image_width_pixels
         assert managed_image_height_pixels == image_height_pixels
         assert image_channel_count == 1
         assert managed_file_bit_depth == 16
         assert managed_file_sample_type == "uint16"
-        assert managed_file_size_bytes == expected_fits_file_bytes
         managed_relative_key = isolated_benchmark_media.media_runtime_service.managed_media_paths.build_asset_relative_key(
             media_asset_type,
             media_asset_name,
             managed_file_stored_name,
         )
-        managed_file_path = isolated_benchmark_media.media_runtime_service.managed_media_paths.resolve_managed_file_path(managed_relative_key)
-        assert managed_file_path.stat().st_size == expected_fits_file_bytes
+        managed_file_path = isolated_benchmark_media.media_runtime_service.managed_media_paths.resolve_managed_file_path(
+            managed_relative_key
+        )
+        assert measure_image_bytes(managed_file_path) == managed_file_size_bytes
         if not is_full_pixel_check:
             continue
         expected_frame_pixels = _calculate_expected_frame_pixels(
             base_frame_pixels,
             source_filename_to_index[managed_file_original_name],
         )
-        with fits.open(managed_file_path, memmap=False) as fits_hdu_list:
-            assert len(fits_hdu_list) == 1
-            assert "OBJECT" not in fits_hdu_list[0].header
-            assert fits_hdu_list[0].data.dtype == numpy.uint16
-            assert fits_hdu_list[0].data.shape == (image_height_pixels, image_width_pixels)
-            assert numpy.array_equal(fits_hdu_list[0].data, expected_frame_pixels)
+        stored_frame_pixels = read_fixture_pixels(managed_file_path)
+        assert stored_frame_pixels.dtype == numpy.uint16
+        assert stored_frame_pixels.shape == (image_height_pixels, image_width_pixels, 1)
+        numpy.testing.assert_array_equal(stored_frame_pixels[:, :, 0], expected_frame_pixels)
 
 
 def _validate_stage_profile(
@@ -362,12 +356,6 @@ def _validate_stage_profile(
         _FORMAT_STAGE_NODES[image_format_label],
         {expected_workflow_node},
     )
-    if benchmark_scenario_context.scale_parameter_mapping.get("clean_fits"):
-        conversion_profile_nodes = {
-            profile_node_name for profile_node_name in required_profile_nodes if profile_node_name.startswith("media.")
-        }
-        assert not conversion_profile_nodes.intersection(function_metric_records), f"{variant_display_label}: clean FITS was re-encoded"
-        required_profile_nodes = required_profile_nodes.difference(conversion_profile_nodes).union({"file.stage_copy"})
     missing_profile_nodes = sorted(required_profile_nodes.difference(function_metric_records))
     assert not missing_profile_nodes, f"{variant_display_label}: missing stage nodes {missing_profile_nodes}"
 
@@ -438,7 +426,6 @@ def _run_matrix_import_trial(
             )
             measured_phase_metrics = {
                 "input_bytes": input_payload_bytes,
-                "output_bytes": _calculate_fits_size_bytes(image_width_pixels, image_height_pixels) * total_frame_count,
             }
             import_media_request = MediaImportInput(
                 media_type=import_media_type,
@@ -489,7 +476,10 @@ def _run_matrix_import_trial(
                         created_asset_entry.asset_file_count == 1
                         for created_asset_entry in import_completion_receipt.created_unit_results
                     )
-                _verify_fits_import_products(
+                measured_phase_metrics["output_bytes"] = sum(
+                    measure_image_bytes(image_store_path) for image_store_path in isolated_benchmark_media.benchmark_storage_root.rglob("*.zarr")
+                )
+                _verify_image_import_products(
                     isolated_benchmark_media,
                     import_media_type=import_media_type,
                     dataset_source_paths=dataset_source_paths,

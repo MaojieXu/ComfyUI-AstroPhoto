@@ -1,115 +1,81 @@
 <script setup lang="ts">
-import { nextTick, onUnmounted, ref, useTemplateRef, watch } from 'vue'
+import { nextTick, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { ApiClient } from '@/api/client'
 import { Button, Tab, TabList, TooltipProvider } from '@/shared/ui'
 import AssetsPage from '../assets/AssetsPage.vue'
 import EquipmentPage from '../equipment/EquipmentPage.vue'
 import McpConnectionPopover from '../mcp/components/McpConnectionPopover.vue'
 import type { HostEvents } from '@/host/types'
-import { useRuntimeStatus } from '@/runtime/composables/useRuntimeStatus'
-import { useRuntimeSync } from '@/runtime/composables/useRuntimeSync'
+import type { createSidebarRuntime } from './mountSidebar'
 import NodesPage from '../nodes/NodesPage.vue'
 import SettingsPage from '../settings/SettingsPage.vue'
 import TaskBar from '../tasks/TaskBar.vue'
-import type { PreviewPreferences } from '@/runtime/services/runtimeStatus'
 import SidebarLayout from './SidebarLayout.vue'
 
 defineOptions({ name: 'AstroPhotoSidebar' })
-const props = defineProps<{ client: ApiClient; events?: HostEvents; previewChanged?: (value: PreviewPreferences) => void }>()
-const storageRoutes = ['/equipment', '/equipment-setups'].flatMap(base => [
-  'GET ' + base, 'POST ' + base, 'GET ' + base + '/:id', 'PATCH ' + base + '/:id',
-  'DELETE ' + base + '/:id', 'GET ' + base + '/:id/usage', 'GET ' + base + '/:id/deletion-impact',
-])
-storageRoutes.push(
-  'POST /nodes/pick-source',
-  'POST /settings/environment/open-folder',
-  'GET /assets',
-  'GET /assets/:id',
-  'GET /assets/:id/preview',
-  'GET /assets/:id/files',
-  'PATCH /assets/:id',
-  'PATCH /assets/:id/files/:id',
-  'GET /assets/:id/references',
-  'GET /assets/:id/provenance',
-  'GET /media/capabilities',
-  'PUT /asset-uploads/:upload_uuid',
-  'POST /asset-uploads/release',
-  'POST /asset-imports/preview',
-  'GET /asset-imports/preview/:preview_id',
-  'DELETE /asset-imports/preview/:preview_id',
-  'POST /asset-imports',
-  'GET /asset-imports/:operation_id',
-  'POST /asset-imports/:operation_id/retry',
-  'POST /asset-imports/:operation_id/cancel',
-  'POST /asset-export-destinations',
-  'POST /assets/:id/exports',
-  'GET /asset-exports/:operation_id',
-  'POST /asset-exports/:operation_id/cancel',
-  'POST /asset-exports/:operation_id/verify',
-  'GET /storage/operations',
-  'GET /storage/operations/:operation_id',
-  'POST /storage/operations/lookup',
-  'POST /assets/:id/open-folder',
-  'GET /assets/:id/files/:id/deletion-impact',
-  'DELETE /assets/:id/files/:id',
-  'GET /assets/:id/deletion-impact',
-  'DELETE /assets/:id',
-  'POST /assets/:id/files/:id/repairs',
-)
-const connection = useRuntimeStatus(props.client.transport, storageRoutes)
-const sync = useRuntimeSync(props.events, connection)
-watch(() => connection.state.value.snapshot?.preview, preview => {
-  if (preview) props.previewChanged?.(preview)
-})
-sync.checkIdentity()
-onUnmounted(sync.dispose)
+const props = defineProps<{
+  connection: ReturnType<typeof createSidebarRuntime>['connection']
+  sync: ReturnType<typeof createSidebarRuntime>['sync']
+  events?: HostEvents
+}>()
+const { connection, sync } = props
 const { t } = useI18n()
 const tabs = ['nodes', 'assets', 'devices'] as const
 type TabId = typeof tabs[number]
 const active = ref<TabId>('nodes')
 const taskRefreshKey = ref(0)
 const settingsPage = useTemplateRef('settingsPage')
-const settings = ref<'environment' | 'settings' | 'software' | null>(null)
+const settingsPageName = ref<'environment' | 'settings' | 'software' | null>(null)
+const assetsPage = useTemplateRef('assetsPage')
+async function openImportedAsset(assetId: number) {
+  const storageTarget = connection.availableStorageTarget('assets')
+  if (!storageTarget) return
+  if (settingsPageName.value) await back(true)
+  if (settingsPageName.value) return
+  await navigate('assets')
+  await nextTick()
+  if (active.value === 'assets' && connection.availableStorageTarget('assets')?.instanceId === storageTarget.instanceId)
+    assetsPage.value?.[0]?.openImportedAsset(assetId)
+}
 const equipment = useTemplateRef('equipment')
 const panels = useTemplateRef('panels')
 let trigger: HTMLElement | null = null
-let switching = false
+let isSwitchingTab = false
 
-async function navigate(target: string) {
-  if (target === active.value || switching) return
-  switching = true
+async function navigate(destination: string) {
+  if (destination === active.value || isSwitchingTab) return
+  isSwitchingTab = true
   try {
     const focus = document.activeElement
     if (active.value === 'devices' && !await equipment.value?.[0]?.canLeave()) return
-    if (target === 'settings') {
+    if (destination === 'settings') {
       trigger = focus instanceof HTMLElement ? focus : null
-      settings.value = target
-    } else if (tabs.some(tab => tab === target)) {
-      active.value = target as TabId
+      settingsPageName.value = destination
+    } else if (tabs.some(tab => tab === destination)) {
+      active.value = destination as TabId
     }
   } finally {
-    switching = false
+    isSwitchingTab = false
   }
 }
 
-async function back(close = false) {
+async function back(shouldCloseSettings = false) {
   if (settingsPage.value && !await settingsPage.value.canLeave()) return
-  if (!close && (settings.value === 'software' || settings.value === 'environment')) {
-    settings.value = 'settings'
+  if (!shouldCloseSettings && (settingsPageName.value === 'software' || settingsPageName.value === 'environment')) {
+    settingsPageName.value = 'settings'
     return
   }
-  settings.value = null
+  settingsPageName.value = null
   await nextTick()
   trigger?.focus({ preventScroll: true })
 }
 
 function scrollToTop() {
-  const panel = panels.value?.find(el => el.id === 'tabpanel-devices')
-  if (panel) panel.scrollTop = 0
+  const equipmentPanel = panels.value?.find(el => el.id === 'tabpanel-devices')
+  if (equipmentPanel) equipmentPanel.scrollTop = 0
 }
 
-function operationAccepted() {
+function refreshAcceptedOperations() {
   taskRefreshKey.value++
 }
 </script>
@@ -121,18 +87,18 @@ function operationAccepted() {
         <McpConnectionPopover :owner="connection" :events="props.events" />
         <Button
           size="icon" variant="muted-textonly" icon="icon-[lucide--settings]"
-          :title="t('settings')" :aria-label="t('settings')" :aria-pressed="!!settings"
-          @click="settings ? back(true) : navigate('settings')"
+          :title="t('settings')" :aria-label="t('settings')" :aria-pressed="!!settingsPageName"
+          @click="settingsPageName ? back(true) : navigate('settings')"
         />
       </template>
       <template #navigation>
-        <TabList v-show="!settings" :model-value="active" class="ap-tabs" :aria-label="t('gallery')" @update:model-value="navigate">
+        <TabList v-show="!settingsPageName" :model-value="active" class="ap-tabs" :aria-label="t('gallery')" @update:model-value="navigate">
           <Tab v-for="key in tabs" :key="key" :value="key">{{ t(key) }}</Tab>
         </TabList>
       </template>
       <div
         v-for="key in tabs"
-        v-show="!settings && active === key"
+        v-show="!settingsPageName && active === key"
         :id="'tabpanel-' + key"
         :key="key"
         ref="panels"
@@ -143,16 +109,16 @@ function operationAccepted() {
         :aria-labelledby="'tab-' + key"
       >
         <KeepAlive>
-          <NodesPage v-if="!settings && active === key && key === 'nodes'" />
-          <AssetsPage v-else-if="!settings && active === key && key === 'assets'" :owner="connection" :sync @operation-accepted="operationAccepted" />
-          <EquipmentPage v-else-if="!settings && active === key && key === 'devices'"
-            ref="equipment" :owner="connection" :sync @top="scrollToTop"
+          <NodesPage v-if="!settingsPageName && active === key && key === 'nodes'" />
+          <AssetsPage ref="assetsPage" v-else-if="!settingsPageName && active === key && key === 'assets'" :owner="connection" :sync @operation-accepted="refreshAcceptedOperations" />
+          <EquipmentPage v-else-if="!settingsPageName && active === key && key === 'devices'"
+            ref="equipment" :owner="connection" :sync @scroll-to-top="scrollToTop"
           />
         </KeepAlive>
       </div>
-      <SettingsPage v-if="settings" :key="settings" ref="settingsPage" :owner="connection" :page="settings"
-        @open-environment="settings = 'environment'" @cancel="settings = 'settings'" @back="back()" @open-software="settings = 'software'" />
-      <template #footer><TaskBar :owner="connection" :sync :refresh-key="taskRefreshKey" /></template>
+      <SettingsPage v-if="settingsPageName" :key="settingsPageName" ref="settingsPage" :owner="connection" :page="settingsPageName"
+        @open-environment="settingsPageName = 'environment'" @cancel="settingsPageName = 'settings'" @back="back()" @open-software="settingsPageName = 'software'" />
+      <template #footer><TaskBar @open-imported-asset="openImportedAsset" :owner="connection" :sync :refresh-key="taskRefreshKey" /></template>
     </SidebarLayout>
   </TooltipProvider>
 </template>

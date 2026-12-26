@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy
 from PIL import Image
 
+from ....core.config.system import RUNTIME_DEFAULT_PREVIEW_LIMITS
 from ...media.pixels import PixelFrameBuffer
 from ..working_fits import FitsHeaderAlias, FitsSampleScaleProcessor, build_fits_sample_scale, has_top_down_rows
 from .frames import (
@@ -27,7 +28,6 @@ from .stretch import (
 PREVIEW_STRETCH_TARGETS = {"normal": 0.25, "strong": STRONG_STRETCH_TARGET}
 _OVERVIEW_PARALLEL_MIN_SAMPLES = 8_000_000
 _OVERVIEW_BAND_ROWS = 256
-_OVERVIEW_MAX_WORKERS = 4
 
 
 def _read_image_shape(opened_preview_image: OpenedPreviewImageAlias) -> tuple[int, ...]:
@@ -188,6 +188,8 @@ def _render_box_overview(
     source_pixel_values: PixelArrayAlias,
     target_width_pixels: int,
     target_height_pixels: int,
+    *,
+    resize_worker_count: int,
 ) -> PixelArrayAlias:
     """Keep BOX's horizontal then vertical rounding, with no vertical strip seams.
 
@@ -195,11 +197,16 @@ def _render_box_overview(
         source_pixel_values: Byte pixels in top-down row order.
         target_width_pixels: Requested overview width in pixels.
         target_height_pixels: Requested overview height in pixels.
+        resize_worker_count: Maximum parallel workers for a large overview.
 
     Returns:
         Downsampled byte pixel array.
     """
-    if source_pixel_values.size < _OVERVIEW_PARALLEL_MIN_SAMPLES or target_width_pixels * 2 > source_pixel_values.shape[1]:
+    if (
+        resize_worker_count == 1
+        or source_pixel_values.size < _OVERVIEW_PARALLEL_MIN_SAMPLES
+        or target_width_pixels * 2 > source_pixel_values.shape[1]
+    ):
         return numpy.asarray(Image.fromarray(source_pixel_values).resize((target_width_pixels, target_height_pixels), Image.Resampling.BOX))
     reduced_pixel_values = numpy.empty((len(source_pixel_values), target_width_pixels, *source_pixel_values.shape[2:]), dtype=numpy.uint8)
 
@@ -215,7 +222,7 @@ def _render_box_overview(
             Image.fromarray(pixel_band_values).resize((target_width_pixels, len(pixel_band_values)), Image.Resampling.BOX)
         )
 
-    with ThreadPoolExecutor(max_workers=_OVERVIEW_MAX_WORKERS) as overview_resize_executor:
+    with ThreadPoolExecutor(max_workers=resize_worker_count) as overview_resize_executor:
         list(overview_resize_executor.map(render_horizontal_band, range(0, len(source_pixel_values), _OVERVIEW_BAND_ROWS)))
     return numpy.asarray(Image.fromarray(reduced_pixel_values).resize((target_width_pixels, target_height_pixels), Image.Resampling.BOX))
 
@@ -227,6 +234,7 @@ def _render_matrix_display_view(
     display_sample_scale: FitsSampleScaleProcessor,
     viewport_pixel_bounds: list[int] | None,
     pyramid_level_index: int,
+    resize_worker_count: int,
 ) -> PixelArrayAlias:
     """Expose a display view over the selected image matrix.
 
@@ -237,6 +245,7 @@ def _render_matrix_display_view(
         display_sample_scale: Conversion from stored samples to display values.
         viewport_pixel_bounds: Optional crop rectangle or overview dimensions.
         pyramid_level_index: Pyramid downsampling level.
+        resize_worker_count: Maximum parallel workers for a large overview.
 
     Returns:
         Encoded pixel panel for the requested view.
@@ -287,6 +296,7 @@ def _render_matrix_display_view(
                 rendered_pixel_values,
                 (image_width_pixels + pyramid_step_pixels - 1) // pyramid_step_pixels,
                 (image_height_pixels + pyramid_step_pixels - 1) // pyramid_step_pixels,
+                resize_worker_count=resize_worker_count,
             )
             if display_pixel_cache:
                 display_pixel_cache.store_cached_pixels(pyramid_cache_key, rendered_pixel_values)
@@ -305,6 +315,7 @@ def render_preview_pixels(
     baseline_value_bounds: tuple[float, float] | None = None,
     viewport_pixel_bounds: list[int] | None = None,
     pyramid_level_index: int = 0,
+    resize_worker_count: int = RUNTIME_DEFAULT_PREVIEW_LIMITS.resize_worker_count,
 ) -> tuple[PixelFrameBuffer, bool]:
     """Return display pixels and whether baseline channels differ.
 
@@ -317,6 +328,7 @@ def render_preview_pixels(
         baseline_value_bounds: Optional explicit baseline display bounds.
         viewport_pixel_bounds: Optional crop rectangle or overview dimensions.
         pyramid_level_index: Pyramid downsampling level.
+        resize_worker_count: Maximum parallel workers for a large overview.
 
     Returns:
         Display frame and whether the baseline channels differ.
@@ -359,6 +371,7 @@ def render_preview_pixels(
                     display_sample_scale,
                     viewport_pixel_bounds,
                     pyramid_level_index,
+                    resize_worker_count,
                 )
                 image_height_pixels, image_width_pixels = rendered_pixel_values.shape[:2]
             else:
@@ -381,7 +394,9 @@ def render_preview_pixels(
         if viewport_display_ratio < 1:
             image_width_pixels = max(1, round(image_width_pixels * viewport_display_ratio))
             image_height_pixels = max(1, round(image_height_pixels * viewport_display_ratio))
-            rendered_pixel_values = _render_box_overview(rendered_pixel_values, image_width_pixels, image_height_pixels)
+            rendered_pixel_values = _render_box_overview(
+                rendered_pixel_values, image_width_pixels, image_height_pixels, resize_worker_count=resize_worker_count
+            )
     rendered_display_frame = PixelFrameBuffer(
         image_width_pixels,
         image_height_pixels,

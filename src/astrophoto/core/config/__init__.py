@@ -1,6 +1,7 @@
 """Public startup settings. Importing this package does not read the environment."""
 
 from .manager import (
+    McpStartupConfiguration,
     RuntimeAppSettings,
     RuntimeMcpSettings,
     RuntimeSettingsManager,
@@ -10,6 +11,7 @@ from .manager import (
 from .system import RuntimeDatabaseSettings, RuntimeLoggingSettings, RuntimeMediaSettings
 
 __all__ = [
+    "McpStartupConfiguration",
     "RuntimeAppSettings",
     "RuntimeSettingsManager",
     "RuntimeDatabaseSettings",

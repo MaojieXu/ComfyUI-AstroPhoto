@@ -23,10 +23,13 @@ from scripts import ci_tests
 from scripts.pytest_collection import WORKLOAD_MARKERS
 
 ROOT = Path(__file__).resolve().parents[1]
-QUICK = ("tests/unit", "tests/packaging")
+PUBLIC_ROOTS = ("tests/unit", "tests/packaging", "tests/integration", "tests/contract")
 # Scope names are chosen by the developer. Additional consumers can be named explicitly.
 SCOPES = {
     "assets": (
+        "unit/domain/test_assets.py",
+        "unit/schemas/test_assets.py",
+        "unit/services/assets",
         "integration/services/assets",
         "integration/database/test_assets.py",
         "integration/database/repositories/assets",
@@ -38,6 +41,11 @@ SCOPES = {
         "contract/mcp/test_reference_recovery.py",
     ),
     "equipment": (
+        "unit/domain/test_equipment.py",
+        "unit/schemas/test_equipment.py",
+        "unit/schemas/test_equipment_common.py",
+        "unit/schemas/test_equipment_setup.py",
+        "unit/services/equipment",
         "integration/services/equipment",
         "integration/database/test_equipment.py",
         "integration/database/repositories/equipment",
@@ -50,6 +58,10 @@ SCOPES = {
         "contract/mcp/test_setup_selectors.py",
     ),
     "media": (
+        "unit/services/media",
+        "unit/storage/test_media_keys.py",
+        "unit/api/test_media_queries.py",
+        "unit/mcp/test_media_inputs.py",
         "integration/services/media",
         "integration/storage/media",
         "integration/database/test_media_operations.py",
@@ -60,23 +72,33 @@ SCOPES = {
         "contract/http/test_ser_import.py",
         "contract/mcp/test_media.py",
     ),
-    "environment": ("integration/services/environment", "integration/core/config", "contract/http/test_environment.py"),
-    "core": ("integration/core",),
-    "database": ("integration/database",),
-    "storage": ("integration/storage",),
-    "zarr": ("integration/storage/test_zarr_settings.py", "integration/storage/test_npy_matrix_properties.py"),
+    "environment": (
+        "unit/services/environment",
+        "integration/services/environment",
+        "integration/core/config",
+        "contract/http/test_environment.py",
+    ),
+    "core": ("unit/core", "integration/core"),
+    "database": ("unit/database", "integration/database"),
+    "storage": ("unit/storage", "integration/storage"),
+    "zarr": ("integration/storage/test_image_arrays.py",),
     "nodes": (
+        "unit/nodes",
+        "unit/services/nodes",
+        "unit/host/test_node_localization.py",
         "integration/services/nodes",
         "integration/storage/nodes",
-        "integration/host",
+        "integration/host/test_node_registry.py",
+        "integration/host/test_node_results.py",
+        "integration/host/test_node_views.py",
         "contract/http/test_canvas_cache.py",
         "contract/http/test_node_render.py",
     ),
-    "host": ("integration/host", "integration/runtime"),
+    "host": ("unit/host", "integration/host"),
     "runtime": ("integration/runtime", "contract/http/test_status.py"),
-    "http": ("integration/api", "contract/http"),
-    "mcp": ("integration/mcp", "contract/mcp"),
-    "protocols": ("integration/protocols", "integration/runtime"),
+    "http": ("unit/api", "integration/api", "contract/http"),
+    "mcp": ("unit/mcp", "integration/mcp", "contract/mcp"),
+    "protocols": ("integration/protocols",),
 }
 
 
@@ -89,14 +111,77 @@ class Task:
     tool: str = "pytest"
 
 
-def public_targets(scopes: list[str], extra: list[str]) -> tuple[str, ...]:
-    """Merge C1 and the selected public scopes without collecting a nested path twice."""
-    paths = [*QUICK, *(f"tests/{path}" for scope in scopes if scope in SCOPES for path in SCOPES[scope]), *extra]
-    selected: list[Path] = []
-    for path in sorted(dict.fromkeys(map(Path, paths)), key=lambda item: len(item.parts)):
-        if not any(parent in selected for parent in path.parents):
-            selected.append(path)
-    return tuple(path.as_posix() for path in selected)
+def merge_targets(targets: list[str]) -> tuple[str, ...]:
+    """Keep explicit parents once, preserving distinct pytest nodes and parameter IDs."""
+    unique = dict.fromkeys(targets)
+    selected = []
+    for target in unique:
+        filename = target.partition("::")[0]
+        if any(parent.as_posix() in unique for parent in Path(filename).parents):
+            continue
+        node, bracket, _ = target.partition("[")
+        if bracket and node in unique:
+            continue
+        parts = node.split("::")
+        if not any("::".join(parts[:end]) in unique for end in range(1, len(parts))):
+            selected.append(target)
+    return tuple(selected)
+
+
+def resolve_test_path(base: Path, path: Path) -> Path:
+    """Keep explicit selections within the checkout and out of independent workloads."""
+    target = base / path
+    if path.anchor or ".." in path.parts or WORKLOAD_MARKERS.intersection(part.lower() for part in path.parts):
+        raise ValueError(f"invalid test path: {path}")
+    if target.resolve() != target or not target.exists():
+        raise ValueError(f"missing or redirected test path: {path}")
+    return target
+
+
+def python_target(value: str, *, allow_directory: bool) -> tuple[str, str]:
+    """Validate the file part without treating pytest node IDs as filesystem paths."""
+    filename, separator, node = value.partition("::")
+    path = Path(filename)
+    target = resolve_test_path(ROOT, path)
+    suite = next((name for name, selection in ci_tests.SOFTWARE.items() if Path(selection[0]) in path.parents), "")
+    if not suite and not any(Path(root) in path.parents for root in PUBLIC_ROOTS):
+        raise ValueError(f"select a test below a supported test root: {value}")
+    if target.is_dir():
+        if not allow_directory or separator:
+            raise ValueError(f"select a test file or node: {value}")
+    elif not target.is_file() or not (path.match("test_*.py") or path.match("*_test.py")):
+        raise ValueError(f"invalid pytest file: {value}")
+    if separator:
+        names, bracket, parameters = node.partition("[")
+        if not all(name.isidentifier() for name in names.split("::")) or (bracket and not parameters.endswith("]")):
+            raise ValueError(f"invalid pytest node: {value}")
+    return suite, path.as_posix() + separator + node
+
+
+def local_tasks(args: argparse.Namespace) -> list[Task]:
+    """Create only requested Python and frontend jobs. Empty pytest arguments would collect the entire suite."""
+    targets = [f"tests/{path}" for scope in args.scopes for path in SCOPES.get(scope, ())]
+    software: dict[str, list[str]] = {name: [] for name in ci_tests.SOFTWARE}
+    for value in args.include:
+        suite, target = python_target(value, allow_directory=args.tier == "targeted")
+        (software[suite] if suite else targets).append(target)
+    tasks = [Task(args.tier, merge_targets(targets))] if targets else []
+    for name, paths in software.items():
+        if name in args.scopes:
+            tasks.append(Task(name, tuple(ci_tests.selection(name))))
+        elif paths:
+            tasks.append(Task(name, merge_targets(paths)))
+    if args.frontend:
+        files = []
+        for value in args.frontend:
+            path = Path(value)
+            target = resolve_test_path(ROOT / "src/frontend", path)
+            in_frontend = path.is_relative_to("src") or path.is_relative_to("tests/integration")
+            if not in_frontend or not target.is_file() or not path.name.endswith(".test.ts"):
+                raise ValueError(f"invalid frontend test file: {value}")
+            files.append(path.as_posix())
+        tasks.append(Task("frontend", ("test", *dict.fromkeys(files)), "pnpm"))
+    return tasks
 
 
 def project_checks() -> list[Task]:
@@ -121,50 +206,46 @@ def project_checks() -> list[Task]:
 def plan(argv: list[str]) -> tuple[argparse.Namespace, list[Task]]:
     """Require an explicit tier and never escalate an empty or unknown scope to full."""
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("tier", choices=("quick", "targeted", "public", "full"))
-    parser.add_argument("scopes", nargs="*", help=", ".join((*SCOPES, *ci_tests.SOFTWARE)))
-    parser.add_argument("--include", action="append", default=[], metavar="tests/integration/...")
+    parser.add_argument(
+        "tier", choices=("quick", "targeted", "public", "full"), help="C1 files/nodes, C2 modules or paths, C3 public or full"
+    )
+    parser.add_argument("scopes", nargs="*", help="targeted only: " + ", ".join((*SCOPES, *ci_tests.SOFTWARE)))
+    parser.add_argument(
+        "--include",
+        action="append",
+        default=[],
+        metavar="FILE[::NODE]",
+        help="Repeat for pytest targets. Only targeted accepts directories.",
+    )
     parser.add_argument("--frontend", action="append", default=[], metavar="src/...test.ts")
     parser.add_argument("--serial", action="store_true", help="Use the unsplit public suite for public/full.")
     parser.add_argument("--plan", action="store_true", help="Print the plan without collecting tests or writing files.")
     args = parser.parse_args(argv)
-    if args.serial and args.tier not in ("public", "full"):
-        parser.error("--serial is only for public/full")
-    if (args.tier == "targeted") != bool(args.scopes or args.include or args.frontend):
-        parser.error("only targeted accepts and requires module names or test paths")
-    for scope in args.scopes:
-        if scope not in SCOPES and scope not in ci_tests.SOFTWARE:
-            parser.error(f"unknown module: {scope}")
-    for frontend, values in ((False, args.include), (True, args.frontend)):
-        base = ROOT / "src/frontend" if frontend else ROOT
-        valid_roots = ("src", "tests/integration") if frontend else ("tests/integration", "tests/contract")
-        for value in values:
-            path = Path(value)
-            target = base / path
-            if (
-                path.anchor
-                or ".." in path.parts
-                or WORKLOAD_MARKERS.intersection(part.lower() for part in path.parts)
-                or not any(path.is_relative_to(root) for root in valid_roots)
-                or target.resolve() != target
-                or not target.exists()
-                or (frontend and not (target.is_file() and value.endswith(".test.ts")))
-                or (not frontend and target.is_file() and not (path.match("test_*.py") or path.match("*_test.py")))
-            ):
-                parser.error(f"invalid targeted test path: {value}")
     if args.tier in ("quick", "targeted"):
-        tasks = [Task(args.tier, public_targets(args.scopes, args.include))]
-    elif args.serial:
+        if args.serial:
+            parser.error("--serial is only for public/full")
+        if args.tier == "quick" and args.scopes:
+            parser.error("quick accepts only explicit files or pytest nodes")
+        for scope in args.scopes:
+            if scope not in SCOPES and scope not in ci_tests.SOFTWARE:
+                parser.error(f"unknown module: {scope}")
+        try:
+            tasks = local_tasks(args)
+        except ValueError as error:
+            parser.error(str(error))
+        if not tasks:
+            parser.error("select --include or --frontend, or specify a module for targeted")
+        return args, tasks
+
+    if args.scopes or args.include or args.frontend:
+        parser.error("public/full do not accept local selections")
+    if args.serial:
         tasks = [Task("all", tuple(ci_tests.selection("all")))]
     else:
         tasks = [Task("inventory", ("--collect-only", *ci_tests.selection("all")))]
         tasks.extend(Task(group, tuple(ci_tests.selection(group))) for group in ("core", "business"))
-    for suite in ci_tests.SOFTWARE:
-        if args.tier == "full" or suite in args.scopes:
-            tasks.append(Task(suite, tuple(ci_tests.selection(suite))))
-    if args.frontend:
-        tasks.append(Task("frontend", ("test", *dict.fromkeys(Path(path).as_posix() for path in args.frontend)), "pnpm"))
     if args.tier == "full":
+        tasks.extend(Task(suite, tuple(ci_tests.selection(suite))) for suite in ci_tests.SOFTWARE)
         tasks.extend(project_checks())
     return args, tasks
 
@@ -196,12 +277,13 @@ def check_bundle(directory: Path) -> None:
     for name in ("main.js", "assets/main.css"):
         if not (actual / name).is_file() or not (actual / name).stat().st_size:
             raise ValueError(f"Missing or empty output: {name}")
-    for root, other in ((actual, expected), (expected, actual)):
-        for path in root.rglob("*"):
-            if path.is_file():
-                relative = path.relative_to(root)
-                if not (other / relative).is_file() or path.read_bytes() != (other / relative).read_bytes():
-                    raise ValueError(f"Bundle differs: {relative}")
+    built_files = {path.relative_to(actual) for path in actual.rglob("*") if path.is_file()}
+    tracked_files = {path.relative_to(expected) for path in expected.rglob("*") if path.is_file()}
+    if different_files := built_files ^ tracked_files:
+        raise ValueError(f"Bundle differs: {min(different_files)}")
+    for relative in sorted(built_files):
+        if (actual / relative).read_bytes() != (expected / relative).read_bytes():
+            raise ValueError(f"Bundle differs: {relative}")
 
 
 def run_task(task: Task, output: Path) -> dict:

@@ -14,8 +14,9 @@ description: 创建或维护获准的 Feature，按需交接、闭环、归档�
 路径为 `.agents/notes/<状态>/<性质>/YYYY-MM-DD_主题/`。状态为 active、completed、paused、abandoned，性质为 feature、bugfix、refactor、research。新任务进入 active，同一目标的配套工作留在原记录。
 
 - notes 只放 Markdown。附件、运行报告、日志原件与临时文件放 .artifact。
-- 单一问题用现有一段或一份主文即可。新建简单 Feature 可只用 plan.md。已有 log.md 足够时直接沿用。
+- 单一问题沿用已有记录。新建简单 Feature 可只用 plan.md。已有 log.md 足够时直接沿用。
 - 按阅读需要才拆分。plan.md 管需求、决定、批次和验收状态。design.md 存独立技术推导。acceptance.md 或 verification.md 选已有一份存详细证据。多模块才考虑 README.md 导航。
+- 新建或更新实施计划时，按[实施计划标准](../../../docs/feature-design.md#12-实施计划)逐个 Phase 核对内容和字数，修订后重新统计，全部达标再交付。实施进度、技术推导和验证证据单独记录，不计入阶段正文。
 - 复杂结构需要示例时查[记录范例](references/records.md)。不因模板新建空文件，不强制重排历史记录。
 
 ## 3. 需求与决定

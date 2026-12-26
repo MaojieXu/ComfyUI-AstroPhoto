@@ -1,5 +1,6 @@
 """Manage packaged PostgreSQL without using the distributor's lifecycle wrapper."""
 
+import errno
 import socket
 import stat
 from pathlib import Path
@@ -12,8 +13,9 @@ from psycopg import sql
 from ...core.config.system import RuntimePostgresSettings
 from ...core.filesystem.operations import write_atomic_bytes
 from ...core.filesystem.paths import resolve_checked_path
+from ...core.logging import write_fallback_message
 from .credentials import PostgresCredentialRecord
-from .platform import resolve_postgres_tools, run_postgres_command
+from .platform import run_postgres_command
 from .processes import PostgresProcessRecord, inspect_postgres_process
 
 
@@ -31,6 +33,24 @@ def _select_postgres_listener_port(postgres_listener_host: str) -> int:
         return int(port_probe_socket.getsockname()[1])
 
 
+def _is_listener_port_occupied(listener_host_address: str, candidate_listener_port: int) -> bool:
+    """Retry a failed launch only when its port has actually become unavailable.
+
+    Args:
+        listener_host_address: Configured local address.
+        candidate_listener_port: Port selected for the unsuccessful launch.
+    """
+    with socket.socket() as port_probe_socket:
+        try:
+            port_probe_socket.bind((listener_host_address, candidate_listener_port))
+        except OSError as port_binding_error:
+            if port_binding_error.errno == errno.EACCES:
+                port_probe_socket.settimeout(0.25)
+                return port_probe_socket.connect_ex((listener_host_address, candidate_listener_port)) == 0
+            return port_binding_error.errno == errno.EADDRINUSE
+    return False
+
+
 class PostgresServerController:
     """Own a single PostgreSQL server under the caller's exclusive root lock."""
 
@@ -39,18 +59,22 @@ class PostgresServerController:
         postgres_data_directory: Path,
         postgres_log_directory: Path,
         postgres_runtime_settings: RuntimePostgresSettings,
+        *,
+        postgres_tool_paths_by_name: dict[str, Path],
     ):
-        """Bind checked paths and resolve the packaged toolchain without launching it.
+        """Bind checked paths and the caller's tools without launching a process.
 
         Args:
             postgres_data_directory: PostgreSQL cluster data directory.
             postgres_log_directory: Directory receiving PostgreSQL server logs.
             postgres_runtime_settings: Startup, connection and authentication limits.
+            postgres_tool_paths_by_name: Verified tools shared by one library open operation.
         """
         self.postgres_data_directory = resolve_checked_path(postgres_data_directory)
         self.postgres_log_directory = resolve_checked_path(postgres_log_directory)
         self.postgres_runtime_settings = postgres_runtime_settings
-        self.postgres_tool_paths_by_name = resolve_postgres_tools()
+        self.postgres_tool_paths_by_name = postgres_tool_paths_by_name
+        self._unconfirmed_launch_token: str | None = None
         self.postgres_process_handle: PostgresProcessRecord | None = None
 
     def initialize_postgres_cluster(self, postgres_administrator_password: str) -> None:
@@ -93,7 +117,7 @@ class PostgresServerController:
         Raises:
             RuntimeError: This controller already tracks a process handle.
         """
-        if self.postgres_process_handle is not None:
+        if self.postgres_process_handle is not None or self._unconfirmed_launch_token is not None:
             raise RuntimeError("Cluster already in use")
         self.postgres_process_handle = self.read_postgres_process_status()
         if self.postgres_process_handle:
@@ -130,25 +154,34 @@ class PostgresServerController:
         else:
             if not stat.S_ISREG(postgres_log_stat_info.st_mode) or postgres_log_stat_info.st_nlink != 1:
                 raise ValueError("Shared PostgreSQL log")
-        return run_postgres_command(
-            [
-                self.postgres_tool_paths_by_name["pg_ctl"],
-                "-D",
-                self.postgres_data_directory,
-                "-w",
-                "-t",
-                str(postgres_runtime_policy.startup_timeout_seconds),
-                "-l",
-                postgres_log_path,
-                "-o",
-                postgres_server_options,
-                "start",
-            ],
-            postgres_runtime_policy.startup_timeout_seconds,
-        )
+        self._unconfirmed_launch_token = postgres_launch_token
+        try:
+            return run_postgres_command(
+                [
+                    self.postgres_tool_paths_by_name["pg_ctl"],
+                    "-D",
+                    self.postgres_data_directory,
+                    "-w",
+                    "-t",
+                    str(postgres_runtime_policy.startup_timeout_seconds),
+                    "-l",
+                    postgres_log_path,
+                    "-o",
+                    postgres_server_options,
+                    "start",
+                ],
+                postgres_runtime_policy.startup_timeout_seconds,
+            )
+        except (FileNotFoundError, PermissionError):
+            # Windows rejected process creation before pg_ctl could run.
+            self._unconfirmed_launch_token = None
+            raise
 
-    def start_postgres_server(self) -> PostgresProcessRecord:
+    def start_postgres_server(self, *, should_recover_orphan: bool = False) -> PostgresProcessRecord:
         """Verify each candidate after binding and never connect to a competing server.
+
+        Args:
+            should_recover_orphan: Retire an identified orphan under the exclusive library lock.
 
         Returns:
             Verified handle for the newly started PostgreSQL process.
@@ -156,22 +189,27 @@ class PostgresServerController:
         Raises:
             RuntimeError: The server is already running, fails to start or does not confirm identity.
         """
-        if self.postgres_process_handle or self.read_postgres_process_status():
+        if should_recover_orphan:
+            self.recover_postgres_process()
+        elif self.postgres_process_handle or self._unconfirmed_launch_token or self.read_postgres_process_status():
             raise RuntimeError("Cluster already running")
         for _ in range(self.postgres_runtime_settings.listener_port_attempt_count):
             selected_listener_port = _select_postgres_listener_port(self.postgres_runtime_settings.listener_host_address)
             generated_launch_token = uuid4().hex
-            try:
-                startup_return_code = self._launch_postgres_process(selected_listener_port, generated_launch_token)
-            finally:
-                live_process_handle = self.read_postgres_process_status()
-                if live_process_handle and live_process_handle.postgres_launch_token == generated_launch_token:
-                    self.postgres_process_handle = live_process_handle
-            if self.postgres_process_handle is not None:
-                if startup_return_code or self.postgres_process_handle.postgres_listener_port != selected_listener_port:
+            startup_return_code = self._launch_postgres_process(selected_listener_port, generated_launch_token)
+            live_process_handle = self.read_postgres_process_status()
+            if live_process_handle is not None:
+                if live_process_handle.postgres_launch_token != generated_launch_token:
+                    raise RuntimeError("Unexpected PostgreSQL launch identity")
+                self.postgres_process_handle = live_process_handle
+                self._unconfirmed_launch_token = None
+                if startup_return_code or live_process_handle.postgres_listener_port != selected_listener_port:
                     raise RuntimeError("PostgreSQL did not confirm startup")
-                return self.postgres_process_handle
-            if live_process_handle or not startup_return_code or (self.postgres_data_directory / "postmaster.pid").exists():
+                return live_process_handle
+            if not startup_return_code or (self.postgres_data_directory / "postmaster.pid").exists():
+                raise RuntimeError("PostgreSQL startup unconfirmed")
+            self._unconfirmed_launch_token = None
+            if not _is_listener_port_occupied(self.postgres_runtime_settings.listener_host_address, selected_listener_port):
                 break
         raise RuntimeError("PostgreSQL failed to start")
 
@@ -181,6 +219,12 @@ class PostgresServerController:
         Raises:
             RuntimeError: Ownership changed or shutdown cannot be confirmed.
         """
+        if self._unconfirmed_launch_token is not None:
+            launched_process_handle = self.read_postgres_process_status()
+            if launched_process_handle is None or launched_process_handle.postgres_launch_token != self._unconfirmed_launch_token:
+                raise RuntimeError("PostgreSQL startup ownership unconfirmed")
+            self.postgres_process_handle = launched_process_handle
+            self._unconfirmed_launch_token = None
         if self.postgres_process_handle is None:
             return
         live_process_handle = self.read_postgres_process_status()
@@ -194,6 +238,7 @@ class PostgresServerController:
         if live_process_handle != self.postgres_process_handle:
             raise RuntimeError("PostgreSQL ownership changed")
         shutdown_timeout_seconds = self.postgres_runtime_settings.shutdown_timeout_seconds
+        shutdown_command_error: TimeoutError | None = None
         try:
             run_postgres_command(
                 [
@@ -209,13 +254,15 @@ class PostgresServerController:
                 ],
                 shutdown_timeout_seconds,
             )
-        finally:
-            if not (self.postgres_data_directory / "postmaster.pid").exists() and not psutil.pid_exists(
-                live_process_handle.postgres_process_identifier
-            ):
-                self.postgres_process_handle = None
-        if self.postgres_process_handle:
+        except TimeoutError as command_execution_error:
+            shutdown_command_error = command_execution_error
+        if (self.postgres_data_directory / "postmaster.pid").exists() or psutil.pid_exists(live_process_handle.postgres_process_identifier):
+            if shutdown_command_error:
+                raise shutdown_command_error
             raise RuntimeError("PostgreSQL shutdown unconfirmed")
+        self.postgres_process_handle = None
+        if shutdown_command_error:
+            write_fallback_message("stage=stop_postgres reason=timeout_after_exit")
 
     def connect_postgres_database(
         self,

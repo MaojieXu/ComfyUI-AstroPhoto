@@ -48,7 +48,7 @@ def finish_media_upload(
         operation_caller_scope: Caller scope that owns the preview or operation.
     """
     # Demo uploads are process-local. Only the published matrix must survive a restart.
-    completed_upload_file = media_upload_writer.finish_upload_file(is_durable_write=not media_runtime_service.is_image_demo_enabled)
+    completed_upload_file = media_upload_writer.finish_upload_file()
     upload_expires_at_utc = datetime.now(UTC) + media_runtime_service.media_runtime_settings.import_preview_lifetime
     with media_runtime_service._media_state_lock:
         media_runtime_service._browser_uploads_by_id[completed_upload_file.browser_upload_id] = _BrowserUploadRecord(

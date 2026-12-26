@@ -85,7 +85,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           uv pip check
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          .\.venv\Scripts\python.exe -c "import numpy, scipy, astropy, astroalign, photutils, skimage, PIL, tifffile, fitsio, rawpy, imagecodecs, av, fastmcp, sqlalchemy"
+          .\.venv\Scripts\python.exe -c "import numpy, scipy, astropy, astroalign, photutils, skimage, PIL, tifffile, zarr, rawpy, imagecodecs, av, fastmcp, sqlalchemy"
       - run: uv sync --locked --python ${{ matrix.python }}
       - run: uv run --frozen --python ${{ matrix.python }} --with pytest-xdist==3.9.0 python scripts/ci_tests.py ${{ matrix.group }} -n 2 --dist loadfile --durations=10
 

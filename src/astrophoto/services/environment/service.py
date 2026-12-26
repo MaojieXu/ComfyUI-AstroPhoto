@@ -37,12 +37,9 @@ def validate_library_replacement_root(current_library_root: Path, proposed_libra
     if current_library_root in proposed_library_root.parents or proposed_library_root in current_library_root.parents:
         raise ValueError("Nested data directory")
     library_storage_layout = LibraryStorageLayout(proposed_library_root)
-    try:
-        library_storage_layout.validate_library_storage_volume()
-        if not can_initialize_library(library_storage_layout):
-            validate_library_postgres_layout(library_storage_layout)
-    except (SQLAlchemyError, AstroPhotoError) as library_validation_error:
-        raise ValueError("Unavailable library") from library_validation_error
+    library_storage_layout.validate_library_storage_volume()
+    if not can_initialize_library(library_storage_layout):
+        validate_library_postgres_layout(library_storage_layout)
     existing_parent_dir = next(
         (candidate_parent_dir for candidate_parent_dir in proposed_library_root.parents if candidate_parent_dir.exists()), None
     )
@@ -103,7 +100,7 @@ class EnvironmentSettingsService:
             else:
                 preference_sources_by_wire_name[preference_wire_name] = "default"
         effective_media_settings = resolved_preference_values.resolve_media_settings(
-            runtime_settings_manager.get_runtime_settings().runtime_system_settings.media_runtime_limits
+            runtime_settings_manager.get_runtime_settings().runtime_system_settings
         )
         return EnvironmentPreferencesResponse(
             preference_document_revision=saved_preference_file.preference_document_revision,

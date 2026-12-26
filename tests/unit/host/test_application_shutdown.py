@@ -1,140 +1,95 @@
-"""Exercise ordered application release stages and retryable failure handling."""
+"""Verify failed startup and cancellation against an isolated application lifetime."""
 
 import asyncio
-from types import SimpleNamespace
+from threading import Event
+from unittest.mock import Mock, patch
 
 import pytest
 
 from astrophoto.app import AstroPhotoApplication
+from astrophoto.core.config import RuntimeAppSettings
+from astrophoto.mcp.lifecycle import McpListenerController
+from astrophoto.nodes import ExternalProgramDefinition, LocalizedTextValue, SoftwareBundleDefinition
 
 
-def build_release_probe(failure_stage_name: str | None):
-    """Build an application instance whose resources record release stages.
+@pytest.mark.usefixtures("runtime_without_database")
+def test_startup_failure_preserves_unfinished_software_cleanup(tmp_path, capsys):
+    """Keep the original startup error and retry only the adapter still holding a session."""
+    host_application_instance = AstroPhotoApplication(RuntimeAppSettings(library_root_path=tmp_path), is_trusted_local_host=True)
+    first_shutdown_callback = Mock()
+    second_shutdown_callback = Mock(side_effect=[OSError("private release path"), None])
+    installed_software_bundles = tuple(
+        SoftwareBundleDefinition(
+            software_bundle_id,
+            LocalizedTextValue(software_bundle_id, software_bundle_id),
+            LocalizedTextValue("Probe", "Probe"),
+            (),
+            external_program_definition=ExternalProgramDefinition(
+                "https://example.org/", lambda: None, lambda _: ("not_found", None), str, program_shutdown_callback
+            ),
+        )
+        for software_bundle_id, program_shutdown_callback in (("first", first_shutdown_callback), ("second", second_shutdown_callback))
+    )
+    host_application_instance.software_registry_service.register_software_bundles(installed_software_bundles, ())
 
-    Args:
-        failure_stage_name: Release stage that raises once, or None for full success.
+    async def verify_cleanup_retry():
+        """Reclaim both sessions without repeating a successful external side effect."""
+        media_recovery_error = RuntimeError("recovery interrupted")
+        with patch("astrophoto.app.recover_startup_operations", side_effect=media_recovery_error):
+            with pytest.raises(OSError) as software_cleanup_failure:
+                await host_application_instance.start_application_lifecycle()
+        assert software_cleanup_failure.value.__cause__ is media_recovery_error
+        with host_application_instance.request_application_operation() as is_operation_admitted:
+            assert not is_operation_admitted
+        await host_application_instance.close_application_lifecycle()
+        assert host_application_instance.library_storage_manager.library_lifecycle_status == "closed"
 
-    Returns:
-        Application instance and mutable release observation state.
-    """
-    recorded_release_events: list[str] = []
-    scheduled_failure_stages = [failure_stage_name] if failure_stage_name is not None else []
-    release_observation_state = {"is_root_released": False}
+    asyncio.run(verify_cleanup_retry())
+    first_shutdown_callback.assert_called_once_with()
+    assert second_shutdown_callback.call_count == 2
+    fallback_diagnostic_output = capsys.readouterr().err
+    assert "stage=shutdown_software" in fallback_diagnostic_output and "private release path" not in fallback_diagnostic_output
 
-    def process_release_stage(stage_operation_name: str, release_stage_callback) -> None:
-        """Record one release stage and fail it once when scheduled.
+
+@pytest.mark.usefixtures("runtime_without_database")
+def test_close_during_recovery_withdraws_admission_even_when_cancelled(tmp_path):
+    """Do not expose a node lease or start a listener while a close waits for recovery."""
+    mcp_listener_controller = Mock(spec=McpListenerController)
+    host_application_instance = AstroPhotoApplication(
+        RuntimeAppSettings(library_root_path=tmp_path), is_trusted_local_host=True, mcp_listener_instance=mcp_listener_controller
+    )
+    recovery_started_event, recovery_release_event = Event(), Event()
+
+    def wait_for_recovery_release(_library_media_runtime):
+        """Pause startup before the recovered library can be published.
 
         Args:
-            stage_operation_name: Release stage identifier used in diagnostics.
-            release_stage_callback: Callback performing the actual resource release.
+            _library_media_runtime: Private media service under recovery.
         """
-        recorded_release_events.append(stage_operation_name)
-        if stage_operation_name in scheduled_failure_stages:
-            scheduled_failure_stages.remove(stage_operation_name)
-            raise OSError("private release path")
-        release_stage_callback()
+        recovery_started_event.set()
+        assert recovery_release_event.wait(5)
 
-    def mark_root_lock_released() -> None:
-        """Record that the library root lock was released."""
-        release_observation_state["is_root_released"] = True
+    async def verify_interrupted_startup():
+        """Cancel the caller while the storage worker still owns the startup lock."""
+        with patch("astrophoto.app.recover_startup_operations", wait_for_recovery_release):
+            application_startup_task = asyncio.create_task(host_application_instance.start_application_lifecycle())
+            try:
+                assert await asyncio.to_thread(recovery_started_event.wait, 3)
+                with host_application_instance.library_storage_manager.request_library_service_binding() as current_library_binding:
+                    assert current_library_binding is None
+                application_close_task = asyncio.create_task(host_application_instance.close_application_lifecycle())
+                await asyncio.sleep(0)
+                assert host_application_instance.is_stopping_requests
+                application_close_task.cancel()
+                await asyncio.sleep(0)
+                assert not application_close_task.done()
+            finally:
+                recovery_release_event.set()
+            await application_startup_task
+            with pytest.raises(asyncio.CancelledError):
+                await application_close_task
+        mcp_listener_controller.start_listener_task.assert_not_called()
+        assert host_application_instance.library_storage_manager.library_lifecycle_status == "closed"
+        assert not (tmp_path / "cache").exists()
 
-    async def wait_for_active_library_leases() -> None:
-        """Wait for active library leases to drain."""
-
-    async def wait_for_media_workers() -> None:
-        """Wait for active media workers to drain."""
-
-    host_application_instance = object.__new__(AstroPhotoApplication)
-    host_application_instance.software_registry_service = SimpleNamespace(
-        shutdown_software_programs=lambda: process_release_stage("shutdown_software", lambda: None)
-    )
-    host_application_instance.library_storage_manager = SimpleNamespace(
-        stop_accepting_library_requests=lambda: None,
-        wait_for_active_library_leases=wait_for_active_library_leases,
-        close_library_database_engines=lambda: process_release_stage("close_database", lambda: None),
-        release_library_root_lock=lambda: process_release_stage("release_root", mark_root_lock_released),
-    )
-    host_application_instance.media_operation_runner = SimpleNamespace(
-        stop_media_admission=lambda: None,
-        wait_for_workers=wait_for_media_workers,
-    )
-    host_application_instance.workflow_router_service = None
-    host_application_instance.mcp_listener_controller = None
-    host_application_instance._canvas_result_cache = SimpleNamespace(
-        close_canvas_cache=lambda: process_release_stage("close_canvas_cache", lambda: None)
-    )
-    host_application_instance._runtime_log_handler = SimpleNamespace(close=lambda: process_release_stage("close_session", lambda: None))
-    host_application_instance._is_application_started = True
-    host_application_instance._is_stopping_requests = False
-    host_application_instance._active_operation_count = 0
-    host_application_instance._idle_activity_event = asyncio.Event()
-    host_application_instance._idle_activity_event.set()
-    host_application_instance._application_lifecycle_lock = asyncio.Lock()
-    host_application_instance.application_runtime_context = SimpleNamespace(
-        application_runtime_identifier="unit-runtime-identifier"
-    )
-    release_observation_state["recorded_events"] = recorded_release_events
-    return host_application_instance, release_observation_state
-
-
-@pytest.mark.parametrize(
-    "failure_stage_name",
-    ["shutdown_software", "close_canvas_cache", "close_database", "close_session", "release_root"],
-)
-def test_application_close_stage_failure_preserves_resources_for_retry(failure_stage_name, capsys):
-    expected_release_stages = [
-        "shutdown_software",
-        "close_canvas_cache",
-        "close_database",
-        "close_session",
-        "release_root",
-    ]
-    failed_stage_position = expected_release_stages.index(failure_stage_name)
-    host_application_instance, release_observation_state = build_release_probe(failure_stage_name)
-    cache_resource_reference = host_application_instance._canvas_result_cache
-    log_resource_reference = host_application_instance._runtime_log_handler
-
-    async def run_close_retry() -> None:
-        """Exercise one failed close and a successful retry on the same instance."""
-        with pytest.raises(OSError, match="private release path"):
-            await host_application_instance.close_application_lifecycle()
-        first_diagnostic_output = capsys.readouterr().err
-        assert f"stage={failure_stage_name}" in first_diagnostic_output
-        assert host_application_instance.application_runtime_context.application_runtime_identifier in first_diagnostic_output
-        assert "OSError" in first_diagnostic_output
-        assert "private release path" not in first_diagnostic_output
-        assert release_observation_state["recorded_events"] == expected_release_stages[: failed_stage_position + 1]
-        assert release_observation_state["is_root_released"] is False
-        assert (host_application_instance._canvas_result_cache is cache_resource_reference) == (
-            failed_stage_position <= expected_release_stages.index("close_canvas_cache")
-        )
-        assert (host_application_instance._runtime_log_handler is log_resource_reference) == (
-            failed_stage_position <= expected_release_stages.index("close_session")
-        )
-        await host_application_instance.close_application_lifecycle()
-
-    asyncio.run(run_close_retry())
-    assert release_observation_state["is_root_released"] is True
-    assert host_application_instance._canvas_result_cache is None
-    assert host_application_instance._runtime_log_handler is None
-    assert host_application_instance._is_application_started is False
-    assert release_observation_state["recorded_events"][-1] == "release_root"
-    assert release_observation_state["recorded_events"].count("close_database") == (
-        2 if failed_stage_position >= expected_release_stages.index("close_database") else 1
-    )
-
-
-def test_application_close_without_cache_closes_database_before_root():
-    host_application_instance, release_observation_state = build_release_probe(None)
-    host_application_instance._canvas_result_cache = None
-    host_application_instance._runtime_log_handler = None
-
-    asyncio.run(host_application_instance.close_application_lifecycle())
-
-    assert release_observation_state["recorded_events"] == [
-        "shutdown_software",
-        "close_database",
-        "release_root",
-    ]
-    assert release_observation_state["is_root_released"] is True
-    assert host_application_instance._is_application_started is False
+    asyncio.run(verify_interrupted_startup())

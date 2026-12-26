@@ -96,6 +96,9 @@ class _ImportPlanSnapshot:
     prefilled_import_defaults: ImportPrefillSnapshot | None = None
     prefill_asset_sources: tuple[ImportPrefillSource, ...] = ()
     consumed_operation_id: int | None = None
+    ignored_source_names: tuple[str, ...] = ()
+    is_deferred_selection: bool = False
+    is_native_selection: bool = False
 
     @property
     def is_independent_image_import(self) -> bool:

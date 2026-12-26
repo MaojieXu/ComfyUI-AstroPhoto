@@ -22,7 +22,7 @@ const props = defineProps<{
   devicesAvailable: boolean
 }>()
 const emit = defineEmits<{
-  newSetup: [button: HTMLElement]
+  createEquipmentSetup: [triggerButton: HTMLElement]
   setup: [id: number, button: HTMLElement, key: string]
   open: [id: number, button: HTMLElement, key: string]
   create: [kind: DeviceKind, button: HTMLElement]
@@ -50,7 +50,7 @@ const empty = computed(() => {
 })
 const createItems = computed<MenuItem[]>(() => [
   ...(props.setupsAvailable ? [
-    { label: t('newSetup'), command: () => { if (add.value) emit('newSetup', add.value.$el) } },
+    { label: t('newSetup'), command: () => { if (add.value) emit('createEquipmentSetup', add.value.$el) } },
     { separator: true as const },
   ] : []),
   ...kinds.map(kind => ({
@@ -145,7 +145,7 @@ defineExpose({ restoreFocus, restoreScroll, scrollOffset })
     <div v-else-if="empty" class="notice" role="status">
       {{ t(filtered ? 'noResults' : 'noDevices') }}
     </div>
-    <TreeExplorerV2 v-model:expanded-keys="expanded" :root :aria-label="t('devices')" @node-click="open" @preview="showPreview">
+    <TreeExplorerV2 v-model:expanded-keys="expanded" :root :aria-label="t('devices')" @select-tree-node="open" @preview="showPreview">
       <template #icon="{ node }">
         <span v-if="node.type === 'folder' && !node.children?.length" aria-hidden="true" class="arrow-space size-4 shrink-0" />
         <i :class="node.icon" class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />

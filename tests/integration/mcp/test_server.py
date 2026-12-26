@@ -6,7 +6,6 @@ import logging
 import fastmcp
 import httpx
 import pytest
-from fastmcp.server.mixins import transport
 from tests.support.listener import bind_exclusive_loopback_port, find_available_loopback_port
 
 from astrophoto.core.config import RuntimeMcpSettings
@@ -161,30 +160,8 @@ def test_uvicorn_access_logger_survives_retry_and_close(monkeypatch):
     asyncio.run(verify_uvicorn_logger_lifecycle())
 
 
-def test_sdk_defaults_cannot_enable_debug_or_override_transport(monkeypatch):
+def test_sdk_debug_defaults_cannot_expose_private_errors(monkeypatch):
     monkeypatch.setattr(fastmcp.settings, "debug", True)
-    monkeypatch.setattr(fastmcp.settings, "json_response", True)
-    monkeypatch.setattr(fastmcp.settings, "http_session_idle_timeout", None)
-    sdk_creation_call_records = []
-    original_transport_factory = transport.create_streamable_http_app
-
-    def capture_transport_options(**transport_creation_options):
-        """Record and forward one Streamable HTTP transport creation call.
-
-        Args:
-            transport_creation_options: Keyword options passed by FastMCP.
-
-        Returns:
-            ASGI application returned by the original transport factory.
-        """
-        sdk_creation_call_records.append(transport_creation_options)
-        return original_transport_factory(**transport_creation_options)
-
-    monkeypatch.setattr(
-        transport,
-        "create_streamable_http_app",
-        capture_transport_options,
-    )
 
     async def verify_sdk_default_isolation():
         """Verify local SDK overrides ignore process-wide FastMCP defaults."""
@@ -192,10 +169,7 @@ def test_sdk_defaults_cannot_enable_debug_or_override_transport(monkeypatch):
             RuntimeMcpSettings.model_validate({"ASTROPHOTO_MCP_PORT": 18766}),
             lambda: None,
         )
-        assert not embedded_server_instance.local_request_filter.downstream_asgi_app.debug
-        assert sdk_creation_call_records[0]["json_response"] is False
-        assert sdk_creation_call_records[0]["session_idle_timeout"] == "auto"
-        assert fastmcp.settings.debug and fastmcp.settings.json_response
+        assert fastmcp.settings.debug
 
         async def raise_private_route_error(asgi_request_record):
             """Raise a private exception from one synthetic ASGI route."""

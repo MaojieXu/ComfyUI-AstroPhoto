@@ -3,10 +3,11 @@
 from pathlib import Path
 from unittest.mock import patch
 
+import numpy
 import pytest
 from tests.support.media import create_test_asset_directory
 
-from astrophoto.storage.media import ManagedMediaPaths, MediaFileIdentity, reading
+from astrophoto.storage.media import ManagedMediaPaths, MediaFileIdentity, reading, staging
 from astrophoto.storage.media import identity as media_file_identity_module
 
 
@@ -51,21 +52,16 @@ def test_directory_identity_rejects_absence_regular_file_and_redirected_parent(t
 
 def test_directory_scan_and_inspection_never_open_media(managed_media_paths, monkeypatch):
     media_directory_path = create_test_asset_directory(managed_media_paths, "image", "Ha")
-    media_file_path = media_directory_path / "frame.fits"
-    media_file_path.write_bytes(b"original")
-    media_file_stat = media_file_path.stat()
+    media_file_path = media_directory_path / "frame.zarr"
+    expected_file_identity = staging.write_image_directory(media_file_path, numpy.ones((2, 2), dtype=numpy.uint16), None)
 
     def assert_no_content_read(*open_positional_arguments, **open_keyword_arguments):
         """Fail if metadata inspection opens a file."""
         pytest.fail("Unexpected content read")
 
     monkeypatch.setattr(type(media_file_path), "open", assert_no_content_read)
-    expected_file_identity = media_file_identity_module.MediaFileIdentity(
-        media_file_stat.st_size, media_file_stat.st_mtime_ns, media_file_stat.st_dev, media_file_stat.st_ino
-    )
-    assert reading.read_source_fingerprint(media_file_path) == expected_file_identity
     assert reading.inspect_asset_entries(managed_media_paths, "image", "Ha") == [(media_file_path.name, expected_file_identity)]
-    assert reading.read_managed_file_identity(managed_media_paths, "storage/images/Ha/frame.fits") == expected_file_identity
+    assert reading.read_managed_file_identity(managed_media_paths, "storage/images/Ha/frame.zarr") == expected_file_identity
 
 
 def test_source_fingerprint_rejects_replacement_during_preflight(tmp_path):
@@ -166,8 +162,8 @@ def test_verify_export_directory_is_read_only_and_requires_the_exact_file_manife
 
 def test_scan_rejects_hard_links(managed_media_paths, tmp_path):
     media_directory_path = create_test_asset_directory(managed_media_paths, "image", "Ha")
-    source_file_path = tmp_path / "other.fits"
-    source_file_path.write_bytes(b"original")
-    (media_directory_path / "frame.fits").hardlink_to(source_file_path)
+    media_file_path = media_directory_path / "frame.zarr"
+    staging.write_image_directory(media_file_path, numpy.ones((2, 2), dtype=numpy.uint16), None)
+    (tmp_path / "other").hardlink_to(media_file_path / "c.0.0.0")
     with pytest.raises(ValueError, match="owned regular file"):
         reading.list_asset_entries(managed_media_paths, "image", "Ha")

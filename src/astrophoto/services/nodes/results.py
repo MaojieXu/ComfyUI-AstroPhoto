@@ -11,7 +11,7 @@ from shutil import disk_usage
 from threading import Condition, Event
 from typing import Literal
 
-from ...core.config.system import RuntimeCacheSettings
+from ...core.config.system import RUNTIME_DEFAULT_PREVIEW_LIMITS, RuntimeCacheSettings, RuntimePreviewLimits
 from ...core.filesystem.paths import resolve_checked_path
 from ...core.logging import write_fallback_message
 from ...nodes import NodeRegistrationRecord
@@ -204,15 +204,19 @@ class CanvasNodeCacheState:
 class NodeResultStore:
     """Own bounded node outputs, working conversions, and result leases in memory."""
 
-    def __init__(self, runtime_cache_settings: RuntimeCacheSettings) -> None:
+    def __init__(
+        self, runtime_cache_settings: RuntimeCacheSettings, preview_runtime_limits: RuntimePreviewLimits = RUNTIME_DEFAULT_PREVIEW_LIMITS
+    ) -> None:
         """Create an empty result store using the configured cache limits.
 
         Args:
             runtime_cache_settings: Cache byte limit and minimum free-space settings.
+            preview_runtime_limits: Node preview cache and resize limits.
         """
         from .preview.frames import PreviewDisplayCache
 
-        self.preview_display_cache = PreviewDisplayCache()
+        self.preview_display_cache = PreviewDisplayCache(preview_runtime_limits)
+        self.resize_worker_count = preview_runtime_limits.resize_worker_count
         self.runtime_cache_settings = runtime_cache_settings
         self.state_condition_lock = Condition()
         # Fingerprints, result generations and conversion stages share one sequence for the session.

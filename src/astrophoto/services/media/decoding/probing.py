@@ -12,7 +12,7 @@ from PIL import Image
 
 from ....core.filesystem.paths import resolve_checked_path
 from ....domain.assets import AssetMediaType
-from .fits import estimate_fits_output_bytes, inspect_fits_structure
+from .fits import inspect_fits_structure
 from .formats import (
     CAMERA_RAW_FORMATS,
     HEIF_MEDIA_FORMATS,
@@ -137,9 +137,8 @@ def probe_media_input(
         if source_file_format in STATIC_RASTER_FORMATS or source_file_format in CAMERA_RAW_FORMATS or source_file_format == "fits":
             if expected_media_type not in _IMAGE_ASSET_TYPES:
                 return create_blocked_probe(source_file_format, "wrong_media_type")
-            can_copy_primary_fits = False
             if source_file_format == "fits":
-                media_probe_facts, can_copy_primary_fits = inspect_fits_structure(
+                media_probe_facts = inspect_fits_structure(
                     source_file_path,
                     file_size_bytes,
                 )
@@ -167,18 +166,17 @@ def probe_media_input(
             ):
                 source_sample_bit_depth = media_probe_facts.sample_bit_depth
             return MediaProbeResult(
-                "to_fits",
+                "to_zarr",
                 source_file_format,
-                "fits",
+                "zarr",
                 media_probe_facts.pixel_value_representation,
                 source_sample_bit_depth,
                 "unknown",
                 media_probe_facts.media_format_properties,
-                estimate_fits_output_bytes(media_probe_facts.estimated_decoded_bytes),
+                media_probe_facts.estimated_decoded_bytes,
                 probe_warning_codes,
                 (),
                 media_probe_facts,
-                can_copy_fits=can_copy_primary_fits,
             )
 
         if source_file_format == "unknown":

@@ -97,6 +97,6 @@ Agent 连接[内置 MCP](../modules/mcp.md)，先调用 `usage_guide` 和 `list_
 
 两种 `WRITE_UNCONFIRMED` 都先核对结果。按返回的 `operation_id`、`record_id` 或 `resource_id` 查证，保留请求编号，不自动重放写入。
 
-## 独立 IMAGE 实验
+## 图像素材与原生 IMAGE
 
-单张 FITS 预检支持 `action=to_npy`、`internal_format=npy`，素材概要可返回 `source_node_type=AstroPhotoImageSource`。节点 `POST /nodes/render` 的 `X-AstroPhoto-Pixel-Format` 对矩阵为 `uint8`，对文件为 `uint16le`。按宽、高、通道与样本字节数核对响应。MCP 的 node_preview 操作沿用原参数，矩阵返回 PNG8。
+外部图像预检使用 `action=to_zarr`、`internal_format=zarr`，素材概要可返回 `source_node_type=AstroPhotoImageSource`。节点 `POST /nodes/render` 的 `X-AstroPhoto-Pixel-Format` 对矩阵为 `uint8`，对文件为 `uint16le`。按宽、高、通道与样本字节数核对响应。MCP 的 node_preview 操作沿用原参数，矩阵返回 PNG8。

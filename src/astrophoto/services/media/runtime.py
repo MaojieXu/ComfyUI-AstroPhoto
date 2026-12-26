@@ -46,7 +46,6 @@ class MediaLibraryService:
         managed_media_paths: ManagedMediaPaths,
         media_operation_runner: AssetOperationRunner,
         media_runtime_settings: RuntimeMediaSettings,
-        is_image_demo_enabled: bool = False,
     ) -> None:
         """Keep temporary grants and plans private to this library.
 
@@ -56,10 +55,8 @@ class MediaLibraryService:
             managed_media_paths: Library paths used for file handoffs.
             media_operation_runner: Application worker pool.
             media_runtime_settings: Initial limits for planning and uploads.
-            is_image_demo_enabled: Whether native image imports are enabled.
         """
         self.database_transaction_manager = database_transaction_manager
-        self.is_image_demo_enabled = is_image_demo_enabled
         self.asset_record_service = asset_record_service
         self.managed_media_paths = managed_media_paths
         self.media_operation_runner = media_operation_runner
@@ -70,6 +67,9 @@ class MediaLibraryService:
         self._export_targets_by_operation: dict[int, _ExportAuthorizationRecord] = {}
         self._repair_sources_by_operation: dict[int, tuple[Path, MediaFileIdentity]] = {}
         self._media_state_lock = threading.RLock()
+        self.import_submission_condition = threading.Condition(self._media_state_lock)
+        self.pending_import_submissions: set[str] = set()
+        self.prepared_counts_by_operation: dict[int, int] = {}
 
     def apply_media_settings(self, media_runtime_settings: RuntimeMediaSettings) -> None:
         """Update live limits without rewriting snapshots of earlier conversion budgets.

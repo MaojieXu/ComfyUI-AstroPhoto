@@ -49,16 +49,28 @@ class ChunkedBytesStream(BytesIO):
 
 
 def test_unreadable_directory_aborts_cleanup_before_deletion(tmp_path, monkeypatch):
-    directory_scan_error = PermissionError("Access denied")
-    remove_tree_callback = Mock()
+    protected_directory_path = tmp_path / "unreadable"
+    protected_directory_path.mkdir()
+    original_file_path = tmp_path / "keep"
+    original_file_path.write_bytes(b"original")
+    original_directory_scan = local_filesystem_operations.os.scandir
 
-    monkeypatch.setattr(local_filesystem_operations.os, "scandir", Mock(side_effect=directory_scan_error))
-    monkeypatch.setattr(local_filesystem_operations.shutil, "rmtree", remove_tree_callback)
-    with pytest.raises(PermissionError) as captured_scan_error:
-        local_filesystem_operations.remove_directory_tree_without_links(tmp_path)
+    def scan_readable_directory(requested_directory_path):
+        """Deny traversal of one nested directory.
 
-    assert captured_scan_error.value is directory_scan_error
-    remove_tree_callback.assert_not_called()
+        Args:
+            requested_directory_path: Entry selected by the filesystem walker.
+        """
+        if Path(requested_directory_path) == protected_directory_path:
+            raise PermissionError("Access denied")
+        return original_directory_scan(requested_directory_path)
+
+    with monkeypatch.context() as scan_permission_patch:
+        scan_permission_patch.setattr(local_filesystem_operations.os, "scandir", scan_readable_directory)
+        with pytest.raises(PermissionError, match="Access denied"):
+            local_filesystem_operations.remove_directory_tree_without_links(tmp_path)
+    assert protected_directory_path.is_dir()
+    assert original_file_path.read_bytes() == b"original"
 
 
 def test_file_read_rejects_numeric_overflow(tmp_path):

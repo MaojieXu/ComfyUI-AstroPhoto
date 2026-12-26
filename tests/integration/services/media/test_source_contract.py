@@ -80,7 +80,11 @@ def test_conversion_retry_reselects_source_without_hashing(media_runtime_factory
     with isolated_transaction_manager.open_read_session() as database_read_session:
         managed_file_record = database_read_session.scalar(select(ManagedFileRecord))
         assert "source_sha256" not in managed_file_record.managed_file_conversion
-        assert set(managed_file_record.managed_file_registered_fingerprint) == {"size_bytes", "modified_ns", "device", "inode"}
+        assert set(managed_file_record.managed_file_registered_fingerprint) == {
+            image_part_prefix + identity_field_name
+            for image_part_prefix in ("", "metadata_", "chunk_")
+            for identity_field_name in ("size_bytes", "modified_ns", "device", "inode")
+        }
 
 
 def test_library_plan_cannot_change_into_append_or_external_source(media_runtime_factory, isolated_transaction_manager, fixture_fits_probe):
@@ -93,7 +97,7 @@ def test_library_plan_cannot_change_into_append_or_external_source(media_runtime
     )
     managed_image_directory = media_runtime_service.managed_media_paths.resolve_asset_directory("image", "Existing")
     for source_request_record in [
-        {"kind": "host_paths", "paths": [str(managed_image_directory / "source.fit")]},
+        {"kind": "host_paths", "paths": [str(managed_image_directory / "source.zarr")]},
         {"kind": "host_directory", "directory": str(managed_image_directory)},
     ]:
         with pytest.raises(AstroPhotoError) as managed_source_error:

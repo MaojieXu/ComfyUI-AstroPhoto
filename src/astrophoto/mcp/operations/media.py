@@ -144,7 +144,7 @@ class FlatMediaImportInput(ProtocolInputModel):
     requested_display_name: DisplayNameValue | None = Field(default=None, alias="name")
     named_source_items: list[NamedSourceItem] | None = Field(default=None, alias="names")
     target_directory_name: DisplayNameValue | None = Field(default=None, alias="directory_name")
-    source_order_mode: Literal["natural", "explicit"] = Field(default="natural", alias="order")
+    source_order_mode: Literal["natural", "explicit"] = Field(default="explicit", alias="order")
     should_keep_duplicates: bool = Field(default=False, alias="keep_duplicates")
     asset_frame_type: FrameTypeKind | None = Field(default=None, alias="frame_type")
     asset_role_kind: AssetRoleKind = Field(default="unknown", alias="role")
@@ -290,13 +290,14 @@ def build_media_operations(
         construct_domain_operation(
             storage_operation_name="asset_import_preview",
             storage_operation_description=(
-                "Check selected sources. For replacement, bind retry_for to one failed operation_id and unit_index. Review ignored data and order before submitting."
+                "List matching local files in selection order. Decode after confirmation. For replacement, bind retry_for to one failed operation_id and unit_index. Review ignored data and order before submitting."
             ),
             storage_operation_model=FlatMediaImportInput,
             operation_output_model=AssetImportPlanRecord,
             storage_domain_action=lambda library_service_registry, validated_operation_input: build_import_preview(
                 library_service_registry.library_media_runtime,
                 validated_operation_input.convert_to_shared_input(library_service_registry),
+                should_defer_probe=True,
                 operation_caller_scope="agent",
             ),
             is_read_only=False,

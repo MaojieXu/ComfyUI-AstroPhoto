@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 
 import numpy
 import pytest
+import zarr
 from astropy.io import fits
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -93,7 +94,7 @@ def test_image_difference_counts_samples_across_row_blocks():
 
 @pytest.mark.parametrize("is_agent_case", [False, True])
 def test_offline_report_tracks_each_completed_preview_once(tmp_path, monkeypatch, is_agent_case):
-    """Reconstruct both report modes using recorded times, a tiny NPY and a mock catalog."""
+    """Reconstruct both report modes using recorded times, a tiny Zarr array and a mock catalog."""
     import image_atom_report
 
     case_workspace_path = tmp_path / "image-example"
@@ -102,18 +103,17 @@ def test_offline_report_tracks_each_completed_preview_once(tmp_path, monkeypatch
     source_image_path = tmp_path / "source.fit"
     source_pixel_values = numpy.arange(15, dtype=numpy.float32).reshape(3, 5)
     fits.writeto(source_image_path, source_pixel_values)
-    matrix_file_path = library_directory_path / "matrix.npy"
-    numpy.save(matrix_file_path, source_pixel_values[None, ..., None])
-    matrix_size_bytes = matrix_file_path.stat().st_size
+    image_store_path = library_directory_path / "matrix.zarr"
+    zarr.create_array(store=image_store_path, data=source_pixel_values[..., None], zarr_format=3)
+    matrix_size_bytes = sum(image_part_path.stat().st_size for image_part_path in image_store_path.rglob("*") if image_part_path.is_file())
     database_connection_mock = MagicMock()
     query_result_mock = database_connection_mock.return_value.__enter__.return_value.execute.return_value
     query_result_mock.fetchone.return_value = (1,)
-    query_result_mock.fetchall.return_value = [("npy", matrix_size_bytes, 0, "float32")]
+    query_result_mock.fetchall.return_value = [("zarr", matrix_size_bytes, 0, "float32")]
     monkeypatch.setattr(image_atom_report, "open_postgres_connection", database_connection_mock)
     monkeypatch.setattr(image_atom_report, "PERFORMANCE_ARTIFACT_ROOT_PATH", tmp_path)
     monkeypatch.setattr(image_atom_report, "ORIGINAL_IMAGE_FILE_PATH", source_image_path)
     monkeypatch.setattr(image_atom_report, "EXPECTED_MATRIX_SHAPE", (1, 3, 5, 1))
-    monkeypatch.setattr(image_atom_report, "EXPECTED_MATRIX_FILE_BYTES", matrix_size_bytes)
     for report_collection_name in ("measured_sample_rows", "measured_timeline_rows", "measured_case_rows", "measured_resource_rows"):
         monkeypatch.setattr(image_atom_report, report_collection_name, [])
     (case_workspace_path / "closed.json").write_text("[1,0]")
@@ -202,7 +202,9 @@ def test_offline_tuning_and_architecture_share_browser_window(tmp_path, monkeypa
     output_image_pixels = numpy.full_like(source_image_pixels, 0.5)
     source_image_path = tmp_path / "source.fit"
     fits.writeto(source_image_path, source_image_pixels[0].transpose(2, 0, 1))
-    numpy.save(library_directory_path / "matrix.npy", source_image_pixels)
+    zarr.create_array(
+        store=library_directory_path / "matrix.zarr", data=source_image_pixels[0], zarr_format=3, config={"write_empty_chunks": True}
+    )
     numpy.save(workspace_directory_path / "output.npy", output_image_pixels)
     (workspace_directory_path / "pixels.bin").write_bytes(bytes([128]) * 45)
     (workspace_directory_path / "last.png").touch()

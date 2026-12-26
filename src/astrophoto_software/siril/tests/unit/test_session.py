@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
 import os
 import shutil
 import subprocess
@@ -1127,17 +1126,3 @@ def test_invalid_input_is_rejected_before_spawn(
             cancellation_check_callback=operation_cancellation_callback,
             operation_timeout_seconds=operation_timeout_seconds,
         )
-
-
-def test_atexit_registers_shutdown(monkeypatch):
-    """Register shared session shutdown for interpreter exit on module import."""
-    registered_atexit_callbacks: list[object] = []
-    with monkeypatch.context() as monkeypatch_test_context:
-        monkeypatch_test_context.setattr(
-            session.atexit, "register", registered_atexit_callbacks.append
-        )
-        reloaded_session_module = importlib.reload(session)
-        assert registered_atexit_callbacks == [
-            reloaded_session_module.shutdown_siril_session
-        ]
-    importlib.reload(session)

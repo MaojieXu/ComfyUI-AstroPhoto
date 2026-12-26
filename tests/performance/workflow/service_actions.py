@@ -112,9 +112,9 @@ def create_asset_fixture(managed_media_bundle, seed_asset_notifications: list[Da
                 media_asset_id=managed_asset_record.media_asset_id,
                 managed_file_position=seed_asset_position,
                 managed_file_original_filename=f"frame_{seed_asset_position}.fits",
-                managed_file_stored_filename=f"frame_{seed_asset_position}.fits",
-                stored_name_key=f"frame_{seed_asset_position}.fits",
-                managed_file_format="fits",
+                managed_file_stored_filename=f"frame_{seed_asset_position}.zarr",
+                stored_name_key=f"frame_{seed_asset_position}.zarr",
+                managed_file_format="zarr",
                 managed_file_size_bytes=128,
                 image_width_pixels=16,
                 image_height_pixels=16,
@@ -129,7 +129,7 @@ def create_asset_fixture(managed_media_bundle, seed_asset_notifications: list[Da
                     "inode": seed_asset_position + 1,
                 },
                 managed_file_media_properties={"array_shape": [16, 16]},
-                managed_file_conversion={"source_format": "fits", "conversion_method": "copy"},
+                managed_file_conversion={"source_format": "fits", "conversion_method": "blosc_bitshuffle_lz4", "level": 1},
             )
             database_write_transaction.database_write_session.add(managed_file_record)
             managed_file_records.append(managed_file_record)

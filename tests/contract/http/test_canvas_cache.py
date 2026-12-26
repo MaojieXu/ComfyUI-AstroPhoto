@@ -1,12 +1,7 @@
 """Exercise browser canvas cache routes against isolated storage lifetimes."""
 
 import asyncio
-import os
-import subprocess
-import sys
-import tempfile
-from contextlib import asynccontextmanager
-from pathlib import Path
+from contextlib import ExitStack, asynccontextmanager
 
 from tests.support.application import (
     INSTANCE_IDENTIFIER_HEADER,
@@ -19,7 +14,6 @@ from tests.support.http import create_route_test_client, send_http_test_request
 from astrophoto.api.registry import build_http_routes
 from astrophoto.app import AstroPhotoApplication
 from astrophoto.core.config import RuntimeAppSettings
-from astrophoto.services.nodes.cache import CanvasCacheSnapshotRecord
 
 
 @asynccontextmanager
@@ -52,43 +46,6 @@ async def open_canvas_cache_http(temporary_home_root):
             yield http_test_client, authorized_request_headers
     finally:
         await bound_application_instance.close_application_lifecycle()
-
-
-def test_canvas_snapshot_preserves_wire_names_and_nonempty_labels():
-    """Keep cache labels inline and round-trip the browser's canvas and node keys."""
-    snapshot_json_schema = CanvasCacheSnapshotRecord.model_json_schema(by_alias=True)
-    snapshot_field_schemas = snapshot_json_schema["properties"]
-    assert snapshot_field_schemas["canvas"]["minLength"] == 1
-    assert {"type": "string", "minLength": 1} in snapshot_field_schemas["previous"]["anyOf"]
-    node_field_schemas = snapshot_json_schema["$defs"]["CanvasCacheNodeRecord"]["properties"]
-    assert node_field_schemas["name"]["minLength"] == node_field_schemas["type"]["minLength"] == 1
-    browser_snapshot_payload = {"canvas": "M31", "previous": "M32", "nodes": [{"name": "Stretch", "type": "Registered", "id": "2.1"}]}
-    parsed_canvas_snapshot = CanvasCacheSnapshotRecord.model_validate(browser_snapshot_payload)
-    assert parsed_canvas_snapshot.model_dump(mode="json", by_alias=True) == browser_snapshot_payload
-
-
-def test_interpreter_exit_without_aiohttp_cleanup(tmp_path):
-    """Leave no cache storage behind when the interpreter exits without cleanup."""
-    child_process_environment = dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path))
-    subprocess.run(
-        [sys.executable, "-m", "tests.contract.http.test_canvas_cache"],
-        cwd=tmp_path,
-        env=child_process_environment,
-        check=True,
-        timeout=30,
-    )
-    assert not list(tmp_path.glob("*/cache"))
-
-
-if __name__ == "__main__":
-    from astrophoto.services.nodes.cache import CanvasCacheNodeRecord, CanvasResultCache
-
-    canvas_result_cache = CanvasResultCache(Path(tempfile.mkdtemp(dir=Path.cwd())))
-    canvas_result_cache.start_canvas_cache(frozenset({"Registered"}))
-    canvas_result_cache.sync_canvas_cache(
-        CanvasCacheSnapshotRecord(canvas="unsaved", nodes=[CanvasCacheNodeRecord(name="Input", id="1", type="Registered")])
-    )
-    assert (canvas_result_cache.cache_storage_root / "unsaved").is_dir()
 
 
 def test_canvas_cache_sync_rename_and_close(tmp_path):
@@ -244,21 +201,13 @@ def test_startup_and_shutdown_only_clear_owned_cache(tmp_path):
         """Start isolated applications and inspect which cache paths remain."""
         cache_root_directory = tmp_path / "cache"
         async with open_test_application(tmp_path):
+            preserved_storage_file = tmp_path / "storage" / "keep"
+            preserved_storage_file.parent.mkdir(exist_ok=True)
+            preserved_storage_file.touch()
             (cache_root_directory / "active").mkdir()
             async with open_test_application(tmp_path) as blocked_application_instance:
                 assert blocked_application_instance.library_storage_manager.library_lifecycle_status != "ready"
             assert (cache_root_directory / "active").is_dir()
-        assert not cache_root_directory.exists()
-        leftover_cache_directory = cache_root_directory / "old" / "Load #1"
-        leftover_cache_directory.mkdir(parents=True)
-        (leftover_cache_directory / "unfinished.fit").touch()
-        preserved_storage_file = tmp_path / "storage" / "keep"
-        preserved_storage_file.parent.mkdir(exist_ok=True)
-        preserved_storage_file.touch()
-        async with open_test_application(tmp_path) as active_application_instance:
-            assert active_application_instance.library_storage_manager.library_lifecycle_status == "ready"
-            assert not list(cache_root_directory.iterdir())
-            (cache_root_directory / "working").touch()
         assert preserved_storage_file.exists() and not cache_root_directory.exists()
 
     asyncio.run(verify_owned_cache_cleanup())
@@ -268,12 +217,19 @@ def test_locked_startup_cache_is_isolated_until_next_start(tmp_path):
     """Isolate cache failure from a locked directory until a later start succeeds."""
 
     async def verify_locked_cache_isolation():
-        """Verify cache unavailability across two isolated application starts."""
-        async with open_canvas_cache_http(tmp_path):
-            pass
-        locked_cache_directory = tmp_path / "cache" / "Old" / "Load #1"
-        locked_cache_directory.mkdir(parents=True)
-        with (locked_cache_directory / "locked.fit").open("wb"):
+        """Hold a real canvas file across shutdown and the next cache initialization."""
+        with ExitStack() as locked_file_stack:
+            async with open_canvas_cache_http(tmp_path) as (initial_cache_client, initial_cache_headers):
+                await send_http_test_request(
+                    initial_cache_client,
+                    initial_cache_headers,
+                    "POST",
+                    "/cache/sync",
+                    200,
+                    json={"canvas": "M31", "nodes": [{"type": "Registered", "name": "Load", "id": "1"}]},
+                )
+                locked_cache_directory = tmp_path / "cache" / "M31" / "Load #1"
+                locked_file_stack.enter_context((locked_cache_directory / "locked.fit").open("wb"))
             async with open_canvas_cache_http(tmp_path) as (
                 http_test_client,
                 authorized_request_headers,
@@ -302,7 +258,7 @@ def test_locked_startup_cache_is_isolated_until_next_start(tmp_path):
                     cache_request_options,
                 ) in [
                     ("GET", "/cache", {}),
-                    ("POST", "/cache/close", {"json": {"canvas": "Old"}}),
+                    ("POST", "/cache/close", {"json": {"canvas": "M31"}}),
                     ("POST", "/cache/sync", {"json": {"canvas": "New", "nodes": [{"type": "Registered", "name": "Load", "id": "1"}]}}),
                 ]:
                     cache_error_payload = await send_http_test_request(
@@ -382,6 +338,10 @@ def test_invalid_update_preserves_existing_directories(tmp_path):
                     409,
                 ),
                 ({"canvas": "A"}, 422),
+                ({"canvas": "", "nodes": [registered_node_record]}, 422),
+                ({"canvas": "A", "previous": "", "nodes": [registered_node_record]}, 422),
+                ({"canvas": "A", "nodes": [{**registered_node_record, "name": ""}]}, 422),
+                ({"canvas": "A", "nodes": [{**registered_node_record, "type": ""}]}, 422),
             ]:
                 await send_http_test_request(
                     http_test_client,

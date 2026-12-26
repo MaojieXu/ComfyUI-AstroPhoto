@@ -151,6 +151,15 @@ def _select_public_details(application_input_error: AstroPhotoError, public_fiel
         and error_detail_reason in _EQUIPMENT_CONFLICT_REASONS
     ):
         return {"reason": error_detail_reason}
+    if application_error_code == ApplicationErrorCode.REVISION_CONFLICT and error_detail_reason == "import_name_conflict":
+        suggested_asset_name = public_error_details.get("suggested_name")
+        conflicting_source_index = public_error_details.get("source_index")
+        if (
+            isinstance(suggested_asset_name, str)
+            and not any(public_token_character in suggested_asset_name for public_token_character in ("/", "\\", ":"))
+            and type(conflicting_source_index) is int
+        ):
+            return {"reason": error_detail_reason, "suggested_name": suggested_asset_name, "source_index": conflicting_source_index}
     if application_error_code == ApplicationErrorCode.REVISION_CONFLICT and error_detail_reason in (
         "save_as_required",
         "import_settings_changed",

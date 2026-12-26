@@ -1,4 +1,4 @@
-import { computed, shallowRef, watch } from 'vue'
+import { computed, reactive, shallowRef, watch } from 'vue'
 import type { RequestTarget } from '@/api/types'
 import { subscribeRuntimeEvents, type ChangeScope } from '@/host/runtimeEvents'
 import { InvalidTargetError, type useRuntimeStatus } from './useRuntimeStatus'
@@ -22,10 +22,10 @@ interface Consumer {
 
 export function useRuntimeSync(api: EventApi | undefined, owner: Owner) {
   // Count accepted hints, not server revisions. A write can finish after a newer hint.
-  const changes: Record<ChangeScope, number> = { equipment: 0, library: 0 }
+  const changes = reactive<Record<ChangeScope, number>>({ equipment: 0, library: 0 })
   const consumers = new Set<Consumer>()
   const { offline } = owner
-  let sawConnectionEvent = false
+  const connectionEvent = shallowRef<'disconnected' | 'reconnected'>()
   let disposed = false
 
   function currentStorage() {
@@ -54,19 +54,16 @@ export function useRuntimeSync(api: EventApi | undefined, owner: Owner) {
     checkIdentity,
     changed: invalidateScope,
     disconnected() {
-      sawConnectionEvent = true
       owner.setOffline(true)
+      connectionEvent.value = 'disconnected'
     },
     reconnected() {
       // A sidebar opened during an outage may miss the disconnect event.
-      if (sawConnectionEvent && !offline.value) return
-      sawConnectionEvent = true
+      if (connectionEvent.value === 'reconnected' && !offline.value) return
       if (offline.value) owner.setOffline(false)
-      else {
-        if (owner.state.value.phase === 'ready') return
-        owner.invalidate()
-      }
-      checkIdentity()
+      else if (owner.state.value.phase !== 'ready') owner.invalidate()
+      connectionEvent.value = 'reconnected'
+      if (owner.state.value.phase !== 'ready') checkIdentity()
     },
   })
 
@@ -84,42 +81,42 @@ export function useRuntimeSync(api: EventApi | undefined, owner: Owner) {
     const state = shallowRef<ReadState<T>>({ phase: 'unavailable' })
     let visible = false
     let target: Storage | undefined
-    let running: AbortController | undefined
+    let activeReadController: AbortController | undefined
     let dirty = false
     let reusable = false
 
     function cancel() {
-      const previous = running
-      running = undefined
+      const previous = activeReadController
+      activeReadController = undefined
       dirty = false
       previous?.abort()
     }
 
     function refresh() {
       reusable = false
-      if (!visible || !target || running) {
-        if (running) dirty = true
+      if (!visible || !target || activeReadController) {
+        if (activeReadController) dirty = true
         return
       }
       const controller = new AbortController()
-      running = controller
+      activeReadController = controller
       const bound = target
       const data = state.value.phase === 'unavailable' ? undefined : state.value.data
       state.value = { phase: 'loading', data }
       // Fold synchronous notifications into one read. During I/O keep one trailing read.
       queueMicrotask(async () => {
-        if (running !== controller) return
+        if (activeReadController !== controller) return
         dirty = false
         try {
           const result = await read(bound, controller.signal)
-          if (running === controller && !dirty && bound === currentStorage())
+          if (activeReadController === controller && !dirty && bound === currentStorage())
             state.value = { phase: 'ready', data: result }
         } catch (error) {
-          if (running === controller && !dirty && bound === currentStorage())
+          if (activeReadController === controller && !dirty && bound === currentStorage())
             state.value = { phase: 'failed', data, error }
         } finally {
-          if (running === controller) {
-            running = undefined
+          if (activeReadController === controller) {
+            activeReadController = undefined
             if (dirty) refresh()
           }
         }
@@ -185,5 +182,5 @@ export function useRuntimeSync(api: EventApi | undefined, owner: Owner) {
     owner.dispose()
   }
 
-  return { observe, invalidateScope, checkIdentity, offline, dispose, changeCount: (scope: ChangeScope) => changes[scope] }
+  return { observe, invalidateScope, checkIdentity, offline, connectionEvent, dispose, changeCount: (scope: ChangeScope) => changes[scope] }
 }

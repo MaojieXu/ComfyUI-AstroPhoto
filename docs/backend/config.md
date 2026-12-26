@@ -13,7 +13,7 @@
 
 两份文件用 UTF-8，每份最多 64 KiB。启动先校验两份文件，成功开库后按当前模型补齐所有缺失字段和英文注释。保留已有值和手写注释，不增加偏好版本号。完整文件再次启动不重写。手工值与当前默认值相同也会保留，后续默认值变化不会替换它。拼写错误、类型不符、非法组合或 TOML 损坏会拒绝加载，保留原文件。没有旧版 JSON 读取、迁移或回退。
 
-系统参数和用户偏好各有唯一归属。两份文件共享写锁，单文件原子发布。启动时发现磁盘值与已加载快照冲突会停止写入。中断后下次启动再次检查缺项。请停机手改，不要填写数据库口令或访问密钥。
+系统参数和用户偏好各有唯一归属。两份文件共享写锁，单文件原子发布。开库后发现外部改动或无法补齐配置时，扩展停止启动并释放资源。修正文件或写入权限后重启宿主，系统会再次检查缺项。请停机手改，不要填写数据库口令或访问密钥。
 
 配置模型声明字段、默认值和约束。[数据库启动](../../src/astrophoto/database/postgres/cluster.py)选择候选端口，[引擎](../../src/astrophoto/database/connection/engine.py)设置连接池，[矩阵存储](../../src/astrophoto/storage/matrices.py)按实际形状构造 Zarr 参数。读取配置不会启动数据库或创建数组。
 
@@ -43,11 +43,15 @@ pool_size = 3
 max_overflow = 2
 max_connections = 100
 
+[preview]
+display_cache_bytes = 167772160
+resize_workers = 4
+stretch_curve_cache_entries = 64
+
 [zarr]
-format = 3
-tile = 512
-zstd_level = 3
-concurrency = 4
+compression_codec = "lz4"
+compression_level = 1
+compression_shuffle = "bitshuffle"
 
 [logging]
 retained_sessions = 10
@@ -62,9 +66,13 @@ max_workers = 1
 import_checkpoint_files = 64
 ```
 
-图像计算契约固定为 Float32 BHWC，入库像素仍保留原精度。HTTP 与 AstroPhoto Node SDK 当前契约版本均为 1。协议、图像格式、Zarr 格式、数据库主版本和认证方式必须匹配实现，填入其他值会阻止启动。改版本号不会升级数据或切换协议。端口自动选择尝试次数可调，至少一次。
+图像计算契约固定为 Float32 BHWC，入库像素仍保留原精度。HTTP 与 AstroPhoto Node SDK 当前契约版本均为 1。协议、图像格式、数据库主版本和认证方式必须匹配实现，填入其他值会阻止启动。改版本号不会升级数据或切换协议。端口自动选择尝试次数可调，至少一次。
 
-连接预算至少容纳两个池子的常规连接和溢出连接，并预留五个连接。只允许本机回环、SCRAM 认证及受支持的主版本。Zarr 的分块和无损压缩配置可加载，缺块拒读、禁止覆盖等规则固定。当前素材存储尚未切换至 Zarr。
+连接预算至少容纳两个池子的常规连接和溢出连接，并预留五个连接。只允许本机回环、SCRAM 认证及受支持的主版本。
+
+系统 `[preview]` 控制节点预览。所有画布共享 160 MiB 像素缓存和 64 组拉伸曲线缓存，两项分别设为 0 可关闭对应缓存。每次大图缩放默认最多使用 4 个线程，设为 1 时串行处理。重启后生效。`preferences.toml` 的同名节保留个人预览偏好。
+
+停服后修改 `system.toml` 的 `[zarr]`，下次启动时生效。Blosc 算法可选 `lz4`、`lz4hc`、`blosclz`、`zlib`、`zstd`，级别为 0 到 9 的整数，重排方式可选 `noshuffle`、`shuffle`、`bitshuffle`。仅新编码的图像使用这些参数，库内复制保留原编码，读取按各自的 `zarr.json` 解码。[Zarr V3 布局](storage.md#图像数组与文件身份)固定为每帧一块。
 
 ### preferences.toml
 
@@ -93,7 +101,7 @@ enabled = true
 path = 'C:\Siril\bin\siril-cli.exe'
 ```
 
-`[application].data_home` 默认指向启动根，表示下次启动打开的素材库。前端保存后保留完整字段。恢复默认会写回当前默认值。来源标记按外部覆盖、与默认值不同、等于默认值区分。进程端口覆盖不写回文件。软件分组来自宿主实际注册的清单，记录启用状态，外部程序路径为空表示自动检测。未安装的软件条目保留。
+`[application].data_home` 默认指向启动根，表示下次启动打开的素材库。路径中的用户主目录符号 `~` 在加载或保存时展开，补齐文档时写入绝对路径。禁止 `..` 路径分量。配置根和素材库根可以相同或彼此独立，不能互为上下级。手工编辑与界面保存遵守同一规则。恢复默认会写回当前默认值。来源标记按外部覆盖、与默认值不同、等于默认值区分。进程端口覆盖不写回文件。软件分组来自宿主实际注册的清单，记录启用状态，外部程序路径为空表示自动检测。未安装的软件条目保留。
 
 - MCP 端口依次采用开发启动参数 `-McpPort`、非空 `ASTROPHOTO_MCP_PORT`、偏好、默认 8765。环境变量接受 1–65535 的 ASCII 十进制数字。端口占用不会阻止主应用启动。监听地址和路径固定。
 - `ASTROPHOTO_MCP_GRACEFUL_SHUTDOWN_SECONDS` 默认 5 秒，影响 Uvicorn 的关闭等待。重试沿用当前监听器配置。
@@ -103,7 +111,7 @@ path = 'C:\Siril\bin\siril-cli.exe'
 | 模块 | 职责 |
 |---|---|
 | [manager.py](../../src/astrophoto/core/config/manager.py) | 每个宿主独立拥有 RuntimeSettingsManager，加载、校验、提交、声明界面约束并通知媒体服务 |
-| [system.py](../../src/astrophoto/core/config/system.py) | 定义 RuntimeSettingsBase，校验图像和协议契约，管理 PostgreSQL、Zarr、日志、缓存及后台媒体限额 |
+| [system.py](../../src/astrophoto/core/config/system.py) | 定义 RuntimeSettingsBase，校验图像和协议契约，管理 PostgreSQL、日志、缓存及后台媒体限额 |
 | [preferences.py](../../src/astrophoto/core/config/preferences.py) | 偏好分表、补齐软件默认值、HTTP 字段映射、软件启用及路径 |
 | [constants.py](../../src/astrophoto/core/constants.py) | 协议端点、HTTP 预算、设备和文件保护规则 |
 | [toml.py](../../src/astrophoto/core/config/toml.py) | 受限读取、全量生成、缺项和英文注释补齐、写入互斥、版本及外部变更校验、原子发布 |
@@ -116,8 +124,8 @@ path = 'C:\Siril\bin\siril-cli.exe'
 - 环境页通过 `PATCH /settings/environment` 将要重置的字段设为 `null`。全部重置只提交可编辑的环境字段，保留软件开关和路径。提交外部覆盖字段会被拒绝。
 - `validate_preference_changes()` 只构造候选文档，复用未变分组。`update_preference_changes()` 检查共享版本号，在文件锁内比较磁盘文档，原子写入成功后才替换快照。手工修改即使没有增加版本号，也会触发冲突。
 - `build_preferences_schema()` 从偏好模型生成字段类型、说明、范围、可选值、默认值、只读和重启标记。环境详情 GET 通过 `preference_schema` 返回，端口输入框使用其中的上下限。系统配置不向写接口开放。
-- `set_software_enabled_state()` 与 `set_software_executable_path()` 共用偏好写锁和版本检查。相同值跳过写入，清空程序路径恢复自动探测。媒体预算由 `resolve_media_settings()` 合并系统上限与用户偏好，服务装配直接读取生效快照。
-- `register_media_listener()` 用于宿主生命周期内的同步媒体预算更新。回调在提交后按顺序执行，只更新内存，不能再次提交配置。回调异常记录为通知失败，已写入的版本继续有效。预览异步刷新与软件切换沿用各自的事件入口。
+- `set_software_enabled_state()` 与 `set_software_executable_path()` 共用偏好写锁和版本检查。相同值跳过写入，清空程序路径恢复自动探测。媒体预算由 `resolve_media_settings()` 合并系统上限与用户偏好，服务装配时媒体运行时和任务执行器共享同一份生效预算。
+- `register_media_listener()` 用于宿主生命周期内的同步媒体预算更新。回调在提交后按顺序执行，只更新内存，不能再次提交配置。回调异常记录为通知失败，已写入的版本继续有效。预览在下一次读取时应用当前设置并调整缓存。
 
 ### 媒体导入
 
@@ -125,7 +133,7 @@ import_checkpoint_files（默认 64）控制新建、追加和库内复制的批
 
 [RuntimeMediaSettings](../../src/astrophoto/core/config/system.py) 由 RuntimeAppSettings.effective_media_settings 注入任务运行器和 MediaLibraryService。max_workers 管理业务任务，默认 1。conversion_workers 管理单批图像转换窗口，默认 4，最大 8。多个业务任务按 max_workers 分摊并行名额，至少串行处理一张。单张直接在当前后台线程执行。
 
-conversion_memory_bytes 默认 2 GiB，按任务数和 conversion_buffer_factor（默认 4）分摊，以批内最大解码尺寸计算同时驻留的图像数。max_decoded_bytes 默认 512 MiB，预检同时检查单张和分摊预算。该预算是工作集估算，不能当作进程 RSS 硬上限。max_upload_bytes 限制上传，FITS 暂存按实际编码长度写入。公开范围见下节。
+conversion_memory_bytes 默认 2 GiB，按任务数和 conversion_buffer_factor（默认 4）分摊，以批内最大解码尺寸计算同时驻留的图像数。max_decoded_bytes 默认 512 MiB，预检同时检查单张和分摊预算。该预算是工作集估算，不能当作进程 RSS 硬上限。max_upload_bytes 限制上传，图像暂存按实际 Zarr 编码长度写入。公开范围见下节。
 
 ## 环境配置
 
@@ -134,7 +142,7 @@ conversion_memory_bytes 默认 2 GiB，按任务数和 conversion_buffer_factor�
 - 偏好通过本机浏览器 GET/PATCH `/astrophoto/v1/settings/environment` 读取和保存。写请求携带 expected_revision 和 changes，省略保留、null 恢复，版本冲突先重读。发现磁盘已被其他实例或人工改动时停止写入，重启加载最新文件。POST 同路径下的 `/open-folder` 仅打开当前实例，禁止客户端传路径。统计使用所在卷容量和登记文件字节总和，不递归扫描。
 - 转换并发、内存预算和单张解码上限仅调整图像导入。预检保存不可变快照，参数变化后未提交的图像重新检查，已排队及执行中的任务继续沿用原值。视频帧保持内部上限。素材悬停开关、延迟、最大边长、缓存额度在保存后更新。缓存按尺寸失效、按容量驱逐。
 - 可编辑选项来自 [Preferences](../../src/astrophoto/core/config/preferences.py)。GET 的只读 `diagnostics` 显示当前 PostgreSQL 运行库版本、读取可用性、pg_database_size 返回的库大小、素材目录和依赖检查结果。目录切换生效前仍显示当前库。未打开的库不报告用量。配置服务不暴露任意文件管理、清理或 MCP 写入入口。
-- PostgreSQL 由 [LibraryStorageLifecycleManager](../../src/astrophoto/storage/library/runtime.py) 统一启停。仅绑定本机回环，凭据经 DPAPI 加密存入当前用户 `%LOCALAPPDATA%/AstroPhoto/credentials/`。启动口令使用标准输入管道。身份或凭据损坏时拒绝重建。Zarr 仍仅检查依赖，未接管素材存储。
+- PostgreSQL 由 [LibraryStorageLifecycleManager](../../src/astrophoto/storage/library/runtime.py) 统一启停。仅绑定本机回环，凭据经 DPAPI 加密存入当前用户 `%LOCALAPPDATA%/AstroPhoto/credentials/`。启动口令使用标准输入管道。身份或凭据损坏时拒绝重建。
 
 ## 新增和修改
 

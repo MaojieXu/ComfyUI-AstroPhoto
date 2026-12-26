@@ -9,7 +9,7 @@ from typing import ClassVar, Self
 from pydantic import Field, SerializerFunctionWrapHandler, ValidationInfo, field_serializer, field_validator
 
 from ..constants import DEFAULT_MCP_PORT, MAX_MCP_PORT_NUMBER
-from .system import RuntimeMediaLimits, RuntimeMediaSettings, RuntimeSettingsBase
+from .system import RuntimeMediaSettings, RuntimeSettingsBase, RuntimeSystemSettings
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,10 +33,24 @@ def validate_runtime_home_path(candidate_home_path: Path) -> Path:
     Args:
         candidate_home_path: Library directory to validate before access.
     """
-    candidate_home_path = candidate_home_path.expanduser()
-    if not candidate_home_path.is_absolute() or "\x00" in str(candidate_home_path):
+    try:
+        candidate_home_path = candidate_home_path.expanduser()
+    except RuntimeError as home_resolution_error:
+        raise ValueError("Cannot expand the data directory") from home_resolution_error
+    if not candidate_home_path.is_absolute() or "\x00" in str(candidate_home_path) or ".." in candidate_home_path.parts:
         raise ValueError("Expected an absolute data directory")
     return candidate_home_path
+
+
+def validate_library_root_relationship(configuration_root_directory: Path, library_root_path: Path) -> None:
+    """Allow a shared root or independent roots, but never nested directories.
+
+    Args:
+        configuration_root_directory: Bootstrap directory containing the TOML files.
+        library_root_path: Library selected for the next startup.
+    """
+    if library_root_path in configuration_root_directory.parents or configuration_root_directory in library_root_path.parents:
+        raise ValueError("Nested configuration directory")
 
 
 _RUNTIME_PREFERENCE_MIB_IN_BYTES = 1024**2
@@ -121,18 +135,19 @@ class RuntimeMediaPreferences(RuntimeChoicePreferences):
         description="Decoded image limit in bytes (256, 512, 1024 or 2048 MiB).",
     )
 
-    def resolve_media_settings(self, operator_media_limits: RuntimeMediaLimits) -> RuntimeMediaSettings:
+    def resolve_media_settings(self, runtime_system_settings: RuntimeSystemSettings) -> RuntimeMediaSettings:
         """Resolve effective media settings from operator limits and user preferences.
 
         Args:
-            operator_media_limits: Startup-only operator limits included in the effective settings.
+            runtime_system_settings: Startup limits and image compression policy.
 
         Returns:
             Effective media settings with derived pixel budgets available.
         """
-        resolved_media_field_values = operator_media_limits.model_dump() | self.model_dump(
+        resolved_media_field_values = runtime_system_settings.media_runtime_limits.model_dump() | self.model_dump(
             include=set(RuntimeMediaPreferences.model_fields)
         )
+        resolved_media_field_values["runtime_zarr_settings"] = runtime_system_settings.runtime_zarr_settings
         return _RUNTIME_DEFAULT_MEDIA_SETTINGS.model_copy(update=resolved_media_field_values)
 
 
@@ -153,8 +168,7 @@ class RuntimeApplicationPreferences(RuntimeSettingsBase):
         Args:
             library_directory_path: Directory stored as TOML text.
         """
-        validate_runtime_home_path(Path(library_directory_path))
-        return library_directory_path
+        return str(validate_runtime_home_path(Path(library_directory_path)))
 
 
 class RuntimeMcpPreferences(RuntimeSettingsBase):
@@ -314,6 +328,14 @@ class RuntimePreferenceFile(RuntimeSettingsBase):
         return self.model_copy(update=updated_sections_by_name)
 
 
+_PREFERENCE_FIELDS_BY_WIRE_NAME = MappingProxyType(
+    {
+        RuntimePreferenceSettings.resolve_settings_wire_name(preference_field_name): preference_field_name
+        for preference_field_name in RuntimePreferenceSettings.model_fields
+    }
+)
+
+
 def resolve_preference_field_name(preference_wire_name: str) -> str | None:
     """Return the Python preference field for a flat HTTP preference name.
 
@@ -323,7 +345,4 @@ def resolve_preference_field_name(preference_wire_name: str) -> str | None:
     Returns:
         The matching Python preference field, or None when the name is undeclared.
     """
-    for preference_field_name in RuntimePreferenceSettings.model_fields:
-        if RuntimePreferenceSettings.resolve_settings_wire_name(preference_field_name) == preference_wire_name:
-            return preference_field_name
-    return None
+    return _PREFERENCE_FIELDS_BY_WIRE_NAME.get(preference_wire_name)

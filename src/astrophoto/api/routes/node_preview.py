@@ -190,6 +190,7 @@ def _render_node_preview(
         preview_pixel_frame, has_independent_channels = render_preview_pixels(
             published_image_source,
             pyramid_level_index=node_render_request.pyramid_level_index,
+            resize_worker_count=node_result_store.resize_worker_count,
             viewport_pixel_bounds=node_render_request.viewport_bounds_pixels,
             requested_stretch_mode=node_render_request.stretch_correction_mode,
             is_channel_linked=node_render_request.is_display_pair_linked,

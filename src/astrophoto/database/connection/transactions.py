@@ -7,6 +7,7 @@ from enum import StrEnum
 from types import TracebackType
 from typing import Self
 
+from sqlalchemy import Engine
 from sqlalchemy.exc import DBAPIError, PendingRollbackError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -140,6 +141,7 @@ class DatabaseTransactionManager:
         *,
         library_instance_id: str,
         database_runtime_settings: RuntimeDatabaseSettings = RUNTIME_DEFAULT_DATABASE_SETTINGS,
+        database_read_engine: Engine | None = None,
         database_change_listener: Callable[[DatabaseChangeScope], None] | None = None,
     ) -> None:
         """Bind both pools to a verified library.
@@ -148,14 +150,19 @@ class DatabaseTransactionManager:
             database_connection_settings: Login for the application role.
             library_instance_id: Library identity expected in each transaction.
             database_runtime_settings: Transaction lock wait policy.
+            database_read_engine: Optional validated pool transferred by the library after successful construction.
             database_change_listener: Optional observer of committed changes.
         """
         self._library_instance_id = library_instance_id
         self._database_change_listener = database_change_listener
-        self._database_read_engine = create_database_engine(
-            database_connection_settings, is_read_only=True, database_runtime_settings=database_runtime_settings
+        self._database_read_engine: Engine | None = (
+            database_read_engine
+            if database_read_engine is not None
+            else create_database_engine(
+                database_connection_settings, is_read_only=True, database_runtime_settings=database_runtime_settings
+            )
         )
-        self._database_write_engine = create_database_engine(
+        self._database_write_engine: Engine | None = create_database_engine(
             database_connection_settings, database_runtime_settings=database_runtime_settings
         )
         self._read_session_factory = sessionmaker(self._database_read_engine, autobegin=False)
@@ -220,8 +227,12 @@ class DatabaseTransactionManager:
 
     def close_database_engines(self) -> None:
         """Dispose both pools after all library operations have drained."""
-        self._database_read_engine.dispose()
-        self._database_write_engine.dispose()
+        if self._database_read_engine is not None:
+            self._database_read_engine.dispose()
+            self._database_read_engine = None
+        if self._database_write_engine is not None:
+            self._database_write_engine.dispose()
+            self._database_write_engine = None
 
     def __enter__(self) -> Self:
         """Allow short-lived owners to scope both pools together."""

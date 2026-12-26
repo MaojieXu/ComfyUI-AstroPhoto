@@ -14,7 +14,12 @@ from ....core.errors.exceptions import AstroPhotoError
 from ....database.connection.transactions import DatabaseChangeScope
 from ....database.models.assets import MediaAssetRecord
 from ....database.repositories.assets import append_asset_sources
-from ....database.repositories.media_operations import get_media_operation, update_media_operation, update_media_operation_item
+from ....database.repositories.media_operations import (
+    get_media_operation,
+    load_operation_checkpoint,
+    update_media_operation,
+    update_media_operation_item,
+)
 from ....domain.equipment import normalize_search_name_key
 from ....domain.operations import OperationPhaseKind
 from ....schemas.assets import AssetMetadataPatchInput
@@ -34,9 +39,9 @@ from ..operations import (
 from ..runner import MediaOperationControlState
 from ..runtime import MediaLibraryService
 from .append import _append_sequence_unit
-from .generated import FileRegistrationFields, stage_import_members
+from .generated import FileRegistrationFields, collect_staged_members, stage_import_members
 from .models import _ImportEntrySnapshot, _ImportPlanSnapshot
-from .prepare import ConversionRequestCallback
+from .prepare import _measure_conversion_slots
 from .registration import build_imported_file_record, load_import_source_inputs
 from .sources import _read_capture_value
 
@@ -167,7 +172,6 @@ def _publish_import_unit(
     import_plan_snapshot: _ImportPlanSnapshot,
     import_entry_snapshots: list[_ImportEntrySnapshot],
     operation_control_state: MediaOperationControlState,
-    take_conversion_callback: ConversionRequestCallback,
 ) -> None:
     """Publish and register one non-image unit, appending sequences when requested.
 
@@ -177,7 +181,6 @@ def _publish_import_unit(
         import_plan_snapshot: Immutable import plan snapshot used by the operation.
         import_entry_snapshots: Planned entries handled by this unit or checkpoint.
         operation_control_state: Shared cancellation and stop state for worker execution.
-        take_conversion_callback: Callback returning a prefetched converted payload.
     """
     if not import_entry_snapshots:
         raise ValueError("An import unit must contain a file")
@@ -192,7 +195,6 @@ def _publish_import_unit(
             import_entry_snapshots,
             first_import_item.target_asset_name,
             operation_control_state,
-            take_conversion_callback,
         )
         return
     asset_stage_key = media_runtime_service.managed_media_paths.allocate_asset_stage_key(
@@ -238,7 +240,6 @@ def _publish_import_unit(
             media_operation_id,
             import_entry_snapshots,
             operation_control_state,
-            take_conversion_callback,
             staged_asset_directory,
             expected_file_identities_by_name,
             registration_fields_by_item,
@@ -253,6 +254,13 @@ def _publish_import_unit(
             media_operation_record = get_media_operation(database_write_transaction.database_write_session, media_operation_id)
             if media_operation_record is None:
                 raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
+            if media_operation_record.is_cancellation_requested or operation_control_state.is_stop_requested:
+                raise _OperationCancelledError
+            retained_checkpoint_records = load_operation_checkpoint(
+                database_write_transaction.database_write_session,
+                media_operation_id,
+                [selected_import_entry.plan_item_index for selected_import_entry in import_entry_snapshots],
+            )
             created_asset_id = _register_imported_asset(
                 database_write_transaction.database_write_session,
                 media_runtime_service,
@@ -263,6 +271,7 @@ def _publish_import_unit(
                 expected_file_identities_by_name,
                 registration_fields_by_item,
             )
+            del retained_checkpoint_records
             database_write_transaction.register_change_scope(DatabaseChangeScope.LIBRARY)
             if import_plan_snapshot.equipment_basis_snapshot is not None:
                 database_write_transaction.register_change_scope(DatabaseChangeScope.EQUIPMENT)
@@ -313,7 +322,6 @@ def _publish_image_batch(
     import_plan_snapshot: _ImportPlanSnapshot,
     import_unit_entry_groups: list[list[_ImportEntrySnapshot]],
     operation_control_state: MediaOperationControlState,
-    take_conversion_callback: ConversionRequestCallback,
     unit_failures_by_index: dict[int, tuple[Exception, OperationPhaseKind]],
     operation_stage_keys_by_unit: dict[int, str],
 ) -> None:
@@ -325,7 +333,6 @@ def _publish_image_batch(
         import_plan_snapshot: Immutable import plan snapshot used by the operation.
         import_unit_entry_groups: Grouped entry lists consumed by one image batch.
         operation_control_state: Shared cancellation and stop state for worker execution.
-        take_conversion_callback: Callback returning a prefetched converted payload.
         unit_failures_by_index: Known unit failures accumulated during a batch.
         operation_stage_keys_by_unit: Allocated stage keys indexed by unit.
     """
@@ -387,6 +394,11 @@ def _publish_image_batch(
             update_media_operation(
                 database_write_transaction.database_write_session, media_operation_id, {"status": "running", "phase": "preparing"}
             )
+            retained_checkpoint_records = load_operation_checkpoint(
+                database_write_transaction.database_write_session,
+                media_operation_id,
+                [batch_image_unit.unit_member_entries[0].plan_item_index for batch_image_unit in staged_image_units],
+            )
             for staged_image_unit in staged_image_units:
                 first_import_item = staged_image_unit.unit_member_entries[0]
                 _set_operation_item(
@@ -409,47 +421,72 @@ def _publish_image_batch(
         raise
 
     prepared_image_units: list[_StagedImageUnitRecord] = []
-    for image_unit_index, staged_image_unit in enumerate(staged_image_units):
-        if operation_control_state.is_stop_requested:
-            rollback_staged_image_units(prepared_image_units + staged_image_units[image_unit_index:])
-            raise _OperationCancelledError
-        try:
-            stage_import_members(
-                media_runtime_service,
-                import_plan_snapshot.runtime_media_settings,
-                media_operation_id,
-                staged_image_unit.unit_member_entries,
-                operation_control_state,
-                take_conversion_callback,
-                staged_image_unit.staged_asset_directory,
-                staged_image_unit.expected_file_identities_by_name,
-                staged_image_unit.registration_fields_by_item,
-                should_persist_progress=False,
-            )
-            staged_image_unit.staged_asset_directory = replace(
-                staged_image_unit.staged_asset_directory,
-                staged_file_entries=tuple(staged_image_unit.expected_file_identities_by_name.items()),
-            )
-        except _OperationCancelledError:
-            rollback_staged_image_units(prepared_image_units + staged_image_units[image_unit_index:])
-            raise
-        except Exception as raised_operation_error:
-            rollback_staged_image_units([staged_image_unit])
-            unit_failures_by_index[staged_image_unit.unit_member_entries[0].import_unit_index] = (raised_operation_error, "preparing")
+
+    def prepare_independent_image(selected_image_unit: _StagedImageUnitRecord) -> None:
+        """Write a single independent stage without sharing a database session.
+
+        Args:
+            selected_image_unit: One independent image with its own stage and registration data.
+        """
+        stage_import_members(
+            media_runtime_service,
+            import_plan_snapshot.runtime_media_settings,
+            media_operation_id,
+            selected_image_unit.unit_member_entries,
+            operation_control_state,
+            selected_image_unit.staged_asset_directory,
+            selected_image_unit.expected_file_identities_by_name,
+            selected_image_unit.registration_fields_by_item,
+            should_persist_progress=False,
+        )
+        selected_image_unit.staged_asset_directory = replace(
+            selected_image_unit.staged_asset_directory,
+            staged_file_entries=tuple(selected_image_unit.expected_file_identities_by_name.items()),
+        )
+
+    stage_worker_count = _measure_conversion_slots(
+        import_plan_snapshot.runtime_media_settings,
+        [staged_image_unit.unit_member_entries[0] for staged_image_unit in staged_image_units],
+    )
+    rejected_image_stages = []
+    for selected_image_unit, _, image_preparation_error in collect_staged_members(
+        staged_image_units,
+        prepare_independent_image,
+        stage_worker_count,
+        operation_control_state,
+        should_stop_on_error=False,
+    ):
+        if image_preparation_error is not None:
+            rejected_image_stages.append(selected_image_unit)
+            if isinstance(image_preparation_error, Exception) and not isinstance(image_preparation_error, _OperationCancelledError):
+                unit_failures_by_index[selected_image_unit.unit_member_entries[0].import_unit_index] = (
+                    image_preparation_error,
+                    "preparing",
+                )
             continue
-        except BaseException:
-            rollback_staged_image_units(prepared_image_units + staged_image_units[image_unit_index:])
-            raise
-        prepared_image_units.append(staged_image_unit)
+        prepared_image_units.append(selected_image_unit)
+        media_runtime_service.prepared_counts_by_operation[media_operation_id] = (
+            media_runtime_service.prepared_counts_by_operation.get(media_operation_id, 0) + 1
+        )
     if operation_control_state.is_stop_requested:
-        rollback_staged_image_units(prepared_image_units)
+        rollback_staged_image_units(staged_image_units)
         raise _OperationCancelledError
+    rollback_staged_image_units(rejected_image_stages)
+    prepared_image_units.sort(key=lambda prepared_image_unit: prepared_image_unit.unit_member_entries[0].plan_item_index)
     if not prepared_image_units:
         return
     try:
         with media_runtime_service.database_transaction_manager.open_write_transaction() as database_write_transaction:
             update_media_operation(
                 database_write_transaction.database_write_session, media_operation_id, {"status": "running", "phase": "publishing"}
+            )
+            checkpoint_operation_record = get_media_operation(database_write_transaction.database_write_session, media_operation_id)
+            if checkpoint_operation_record is None or checkpoint_operation_record.is_cancellation_requested:
+                raise _OperationCancelledError
+            retained_checkpoint_records = load_operation_checkpoint(
+                database_write_transaction.database_write_session,
+                media_operation_id,
+                [batch_image_unit.unit_member_entries[0].plan_item_index for batch_image_unit in prepared_image_units],
             )
             for prepared_image_unit in prepared_image_units:
                 first_import_item = prepared_image_unit.unit_member_entries[0]
@@ -463,6 +500,7 @@ def _publish_image_batch(
                         "fingerprint": prepared_image_unit.expected_file_identities_by_name[stored_file_name].encode_file_identity()
                     },
                 )
+        del retained_checkpoint_records
         asset_publication_parent = media_runtime_service.managed_media_paths.resolve_asset_parent(
             import_plan_snapshot.media_import_request.imported_media_type
         )
@@ -511,6 +549,11 @@ def _publish_image_batch(
                 raise _OperationCancelledError
             processed_item_count = media_operation_record.processed_item_count
             last_registered_asset_id: int | None = None
+            registered_checkpoint_records = load_operation_checkpoint(
+                database_write_transaction.database_write_session,
+                media_operation_id,
+                [batch_image_unit.unit_member_entries[0].plan_item_index for batch_image_unit in published_image_units],
+            )
             for published_image_unit in published_image_units:
                 try:
                     with database_write_transaction.database_write_session.begin_nested() if is_savepoint_isolated else nullcontext():
@@ -543,6 +586,7 @@ def _publish_image_batch(
                 last_registered_asset_id = created_asset_id
             if operation_control_state.is_stop_requested:
                 raise _OperationCancelledError
+            del registered_checkpoint_records
             if last_registered_asset_id is not None:
                 database_write_transaction.register_change_scope(DatabaseChangeScope.LIBRARY_IMAGES)
                 if import_plan_snapshot.equipment_basis_snapshot is not None:

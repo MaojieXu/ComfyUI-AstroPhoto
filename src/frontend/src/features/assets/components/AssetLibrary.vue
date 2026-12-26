@@ -5,7 +5,7 @@ import { inject, useTemplateRef, computed, nextTick, onActivated, onDeactivated,
 import { useI18n } from 'vue-i18n'
 import { ApiError } from '@/api/errors'
 import { Button } from '@/shared/ui'
-import type { AssetImportContext, AssetSummary, MediaType, Owner, Sync } from '../model/types'
+import type { AssetFile, AssetSummary, MediaType, Owner, Sync } from '../model/types'
 import type { ImportInput } from '@/api/media/mediaTypes'
 import ResourceDetailHeader from '@/shared/components/ResourceDetailHeader.vue'
 import RequestReference from '@/runtime/components/RequestReference.vue'
@@ -25,16 +25,15 @@ const active = ref(true)
 onActivated(() => { active.value = true })
 onDeactivated(() => { active.value = false })
 const slots = defineSlots<{
-  browser?(props: { library: ReturnType<typeof useAssetLibrary>; active: boolean; startImport: (context?: AssetImportContext) => void; importOpen: boolean }): unknown
+  browser?(props: { library: ReturnType<typeof useAssetLibrary>; active: boolean; startImport: () => void; importOpen: boolean }): unknown
 }>()
 const library = useAssetLibrary(props.owner, props.sync, active, !slots.browser)
-const { selectedId: selected, currentDetail, currentFiles, selection } = library
-const supported = computed(() => !!props.owner.availableStorageTarget('assets'))
+const { selectedId: selectedAssetId, currentDetail, currentFiles, selection } = library
+const isAssetStorageAvailable = computed(() => !!props.owner.availableStorageTarget('assets'))
 const batchOpen = ref(false)
 watch(library.instance, () => { batchOpen.value = false })
 const importOpen = ref(false)
-const context = ref<AssetImportContext>()
-const appendTarget = ref<{ asset_id: number; expected_version: number }>()
+const appendTarget = ref<ImportInput['append_to']>()
 const sourceOverride = ref<ImportInput['source']>()
 const initialMediaType = ref<MediaType>()
 const sourceSummary = ref('')
@@ -48,39 +47,39 @@ watch(library.instance, () => {
 })
 
 const fileReceipts = useAssetFileReceipts(props.owner, props.sync)
-const detachedReceipts = computed(() => fileReceipts.visible.value.filter(item => item.failed && (
-  library.editing.value || currentDetail.value?.id !== item.assetId ||
-  (item.frameId !== undefined && !currentFiles.value?.items.some(file => file.file_id === item.frameId))
+const detachedReceipts = computed(() => fileReceipts.visibleRequests.value.filter(fileRequest => fileRequest.failed && (
+  library.editing.value || currentDetail.value?.id !== fileRequest.assetId ||
+  (fileRequest.frameId !== undefined && !currentFiles.value?.items.some(file => file.file_id === fileRequest.frameId))
 )))
-const pendingDelete = computed(() => fileReceipts.visible.value.some(item =>
-  item.kind === 'delete' && item.assetId === selected.value))
+const pendingDelete = computed(() => fileReceipts.visibleRequests.value.some(fileRequest =>
+  fileRequest.operationKind === 'delete' && fileRequest.assetId === selectedAssetId.value))
 const missing = computed(() => {
-  const state = library.detail.value
-  return state.phase === 'failed' && state.error instanceof ApiError
-    && state.error.status === 404 && state.error.code === 'RESOURCE_NOT_FOUND'
+  const detailState = library.detail.value
+  return detailState.phase === 'failed' && detailState.error instanceof ApiError
+    && detailState.error.status === 404 && detailState.error.code === 'RESOURCE_NOT_FOUND'
 })
 const operationFailure = ref('')
 const pendingCleanup = ref<string>()
-function deleted(cleanup: boolean) {
-  if (cleanup) pendingCleanup.value = currentDetail.value?.name
+function deleted(cleanupPending: boolean) {
+  if (cleanupPending) pendingCleanup.value = currentDetail.value?.name
   library.back()
 }
-async function verifyDetached(item: (typeof fileReceipts.visible.value)[number]) {
-  const result = await fileReceipts.verify(item)
-  if (!result || props.owner.availableStorageTarget('tasks')?.instanceId !== item.instanceId) return
-  if (result.status === 'queued' || result.status === 'running') return
-  if (result.status === 'completed') {
-    if (result.cleanup_pending) pendingCleanup.value = item.name
-    if (result.kind === 'delete' && selected.value === item.assetId) library.back()
-  } else if (result.status !== 'unconfirmed' && result.status !== 'paused') {
-    operationFailure.value = [item.name, t('operationStatus_' + result.status), t('assetSeeTask', { id: result.operation_id })].join(' · ')
+async function verifyDetached(fileRequest: (typeof fileReceipts.visibleRequests.value)[number]) {
+  const operation = await fileReceipts.verify(fileRequest)
+  if (!operation || props.owner.availableStorageTarget('tasks')?.instanceId !== fileRequest.instanceId) return
+  if (operation.status === 'queued' || operation.status === 'running') return
+  if (operation.status === 'completed') {
+    if (operation.cleanup_pending) pendingCleanup.value = fileRequest.name
+    if (operation.kind === 'delete' && selectedAssetId.value === fileRequest.assetId) library.back()
+  } else if (operation.status !== 'unconfirmed' && operation.status !== 'paused') {
+    operationFailure.value = [fileRequest.name, t('operationStatus_' + operation.status), t('assetSeeTask', { id: operation.operation_id })].join(' · ')
   }
-  emit('operationAccepted', result.operation_id)
+  emit('operationAccepted', operation.operation_id)
 }
-fileReceipts.follow(active, verifyDetached)
+fileReceipts.watchPendingReceipts(active, verifyDetached)
 watch([missing, pendingDelete, active], ([removed, pending, visible]) => {
   // A missing detail cannot establish the outcome of an outstanding local write.
-  if (removed && visible && supported.value && !pending && selected.value && !library.editing.value) {
+  if (removed && visible && isAssetStorageAvailable.value && !pending && selectedAssetId.value && !library.editing.value) {
     library.back()
     library.refresh()
   }
@@ -90,17 +89,24 @@ const detailElement = useTemplateRef('detailElement')
 const detailHistory: { id: number; match: AssetSummary['match']; offset: number }[] = []
 let restoreOffset = 0
 function navigate(id: number) {
-  if (!currentDetail.value || id === selected.value || !props.owner.availableStorageTarget('assets')) return
+  if (!currentDetail.value || id === selectedAssetId.value || !props.owner.availableStorageTarget('assets')) return
   restoreOffset = 0
   detailHistory.push({ id: currentDetail.value.id, match: library.selectedMatch.value, offset: detailElement.value?.scrollTop ?? 0 })
   library.open({ id, match: null })
 }
+function openImportedAsset(assetId: number) {
+  if (!isAssetStorageAvailable.value || importOpen.value || batchOpen.value || library.editing.value || library.saving.value) return false
+  if (selectedAssetId.value && currentDetail.value) navigate(assetId)
+  else library.open({ id: assetId, match: null })
+  return true
+}
+defineExpose({ openImportedAsset })
 const confirm = inject(confirmKey, undefined)
 async function discardDraft() {
   if (library.saving.value) return
-  const record = currentDetail.value
+  const assetDetail = currentDetail.value
   const draft = library.draft.value
-  if (library.dirty.value && !await confirm?.(record?.name ?? t('assetDetails'), t('discardAssetDraft'))) return
+  if (library.dirty.value && !await confirm?.(assetDetail?.name ?? t('assetDetails'), t('discardAssetDraft'))) return
   if (library.draft.value === draft && !library.saving.value) library.clearEdit()
 }
 function back() {
@@ -110,27 +116,26 @@ function back() {
   restoreOffset = last.offset
   library.open({ id: last.id, match: last.match })
 }
-watch(selected, id => {
+watch(selectedAssetId, id => {
   if (!id) {
     detailHistory.length = 0
     restoreOffset = 0
   } else if (detailElement.value) detailElement.value.scrollTop = 0
 })
-watch(currentFiles, page => {
-  if (!page || !restoreOffset) return
+watch(currentFiles, filePage => {
+  if (!filePage || !restoreOffset) return
   const offset = restoreOffset
   restoreOffset = 0
-  void nextTick(() => { if (detailElement.value && selected.value === page.asset_id) detailElement.value.scrollTop = offset })
+  void nextTick(() => { if (detailElement.value && selectedAssetId.value === filePage.asset_id) detailElement.value.scrollTop = offset })
 })
 
-const error = computed(() => {
-  const error = library.saveError.value
-  if (!error) return
-  return t(operationMessage(error))
+const saveErrorMessage = computed(() => {
+  const saveError = library.saveError.value
+  if (!saveError) return
+  return t(operationMessage(saveError))
 })
 
 function resetImport() {
-  context.value = undefined
   appendTarget.value = undefined
   sourceOverride.value = undefined
   initialMediaType.value = undefined
@@ -148,15 +153,14 @@ function closeImport() {
   resetImport()
 }
 
-function importAccepted(operationId: number, creatingSequence = false) {
-  selection.finishSelection(creatingSequence ? operationId : undefined)
+function importAccepted(operationId: number, isCreatingSequence = false) {
+  selection.finishSelection(isCreatingSequence ? operationId : undefined)
   closeImport()
   emit('operationAccepted', operationId)
 }
 
-function startImport(initial?: AssetImportContext) {
+function startImport() {
   resetImport()
-  context.value = initial
   importOpen.value = true
 }
 
@@ -177,7 +181,7 @@ function combineImages() {
   importOpen.value = true
 }
 
-function saveFrameAsImage(file: { file_id: number; name: string }) {
+function saveFrameAsImage(file: Pick<AssetFile, 'file_id' | 'name'>) {
   if (!currentDetail.value || currentDetail.value.media_type !== 'sequence') return
   resetImport()
   initialMediaType.value = 'image'
@@ -201,20 +205,20 @@ function saveFrameAsImage(file: { file_id: number; name: string }) {
       {{ operationFailure }}
       <Button size="sm" variant="muted-textonly" @click="operationFailure = ''">{{ t('close') }}</Button>
     </div>
-    <section v-for="item in detachedReceipts" :key="item.key" role="status" class="asset-intro">
-      <p>{{ t('operation_' + item.kind) }} · {{ item.name }}</p>
+    <section v-for="receipt in detachedReceipts" :key="receipt.key" role="status" class="asset-intro">
+      <p>{{ t('operation_' + receipt.operationKind) }} · {{ receipt.name }}</p>
       <p>{{ t('operationResultUnknown') }}</p>
-      <Button size="sm" variant="secondary" :disabled="item.busy"
-        @click="verifyDetached(item)">
+      <Button size="sm" variant="secondary" :disabled="receipt.busy"
+        @click="verifyDetached(receipt)">
         {{ t('checkOperationStatus') }}
       </Button>
     </section>
-    <section v-if="slots.browser" v-show="!selected" class="flex min-h-0 flex-1 flex-col">
-      <slot name="browser" :library :active="active && !selected" :startImport="startImport" :importOpen="importOpen" />
+    <section v-if="slots.browser" v-show="!selectedAssetId" class="flex min-h-0 flex-1 flex-col">
+      <slot name="browser" :library :active="active && !selectedAssetId" :startImport="startImport" :importOpen="importOpen" />
     </section>
-    <AssetBrowser v-else :owner :sync :library :active="active && !batchOpen" :import-open @batch-edit="batchOpen = true" @start-import="startImport()" @combine-images="combineImages" />
-    <section v-if="selected" ref="detailElement" class="detail-view ap-scroll-body">
-      <ResourceDetailHeader :key="selected" :title="currentDetail?.name ?? t('assetDetails')" @back="back">
+    <AssetBrowser v-else :owner :sync :library :active="active && !batchOpen" :import-open @open-batch-editor="batchOpen = true" @start-import="startImport()" @combine-images="combineImages" />
+    <section v-if="selectedAssetId" ref="detailElement" class="detail-view ap-scroll-body">
+      <ResourceDetailHeader :key="selectedAssetId" :title="currentDetail?.name ?? t('assetDetails')" @back="back">
         <template v-if="currentDetail && !library.editing.value" #actions>
           <Button size="md" variant="secondary" :disabled="!library.canEdit.value" @click="library.edit()">{{ t('edit') }}</Button>
           <AssetManagementActions :asset="currentDetail" :files="currentFiles?.items ?? []" :owner :sync
@@ -226,13 +230,13 @@ function saveFrameAsImage(file: { file_id: number; name: string }) {
         <Button variant="secondary" size="sm" @click="library.retryDetail()">{{ t('retry') }}</Button>
         <RequestReference :error="library.detail.value.error" />
       </div>
-      <p v-else-if="!currentDetail && !pendingDelete" role="status">{{ t(supported ? 'loadingAssets' : 'assetUnavailable') }}</p>
+      <p v-else-if="!currentDetail && !pendingDelete" role="status">{{ t(isAssetStorageAvailable ? 'loadingAssets' : 'assetUnavailable') }}</p>
       <fieldset v-if="currentDetail && !library.editing.value" v-show="!!currentDetail" class="detail-body" :disabled="!currentDetail" :inert="!currentDetail">
-        <AssetDetails :key="selected" :asset="currentDetail" :files="currentFiles" :library :owner :sync
+        <AssetDetails :key="selectedAssetId" :asset="currentDetail" :files="currentFiles" :library :owner :sync
           @append="appendFrames" @copy="saveFrameAsImage" @deleted="deleted" @navigate="navigate" @operation-accepted="emit('operationAccepted', $event)" />
-        <p v-if="error" role="alert">{{ error }} <RequestReference :error="library.saveError.value" /></p>
+        <p v-if="saveErrorMessage" role="alert">{{ saveErrorMessage }} <RequestReference :error="library.saveError.value" /></p>
       </fieldset>
-      <AssetEditForm v-if="currentDetail && library.editing.value" :editor="library" :current-detail :error @cancel="discardDraft" />
+      <AssetEditForm v-if="currentDetail && library.editing.value" :editor="library" :current-detail :error="saveErrorMessage" @cancel="discardDraft" />
     </section>
     </div>
     <AssetImportPage v-if="importOpen" :owner="props.owner" :sync="props.sync"

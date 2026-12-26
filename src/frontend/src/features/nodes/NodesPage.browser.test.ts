@@ -2,7 +2,7 @@ import { catalogSource } from '@/host/nodeCatalog'
 import { afterEach, beforeAll, expect, it, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 import { createApiClient } from '@/api/client'
-import { mountSidebar } from '../sidebar/mountSidebar'
+import { mountTestSidebar } from '../../../tests/support/mountTestSidebar'
 import { bookmarkSetting } from '@/host/nodeBookmarks'
 import '@/styles/index.css'
 
@@ -25,7 +25,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function setup(extra = 0, items = catalog, locale = 'en') {
+function setup(extra = 0, catalogItems = catalog, locale = 'en') {
   const oldDirection = localStorage.getItem(sortKey + '.direction')
   const oldOrder = localStorage.getItem(sortKey)
   localStorage.removeItem(sortKey)
@@ -42,7 +42,7 @@ function setup(extra = 0, items = catalog, locale = 'en') {
   panel.append(typography)
   panel.style.cssText = 'width: 380px; height: 660px;'
   document.body.append(panel)
-  const events = new EventTarget()
+  const hostSettingEvents = new EventTarget()
   let paths = ['Foreign', 'Folder/', 'Folder/S', 'Folder/Other']
   const extraRows = Array.from({ length: extra }, (_, i) => ({
     id: 'Extra' + i, title: 'Extra ' + i, aliases: [], categories: ['Core'],
@@ -52,10 +52,10 @@ function setup(extra = 0, items = catalog, locale = 'en') {
     expect(key).toBe(bookmarkSetting)
     paths = next as string[]
   })
-  const client = createApiClient(async () => Response.json({ operations: [] }))
-  const destroy = mountSidebar(panel, {
-    settings: events, getLocale: () => locale, client, confirm: async () => false,
-    catalog: catalogSource(async () => [...items, ...extraRows]), setting: { get: <T,>() => paths as T, set },
+  const apiClient = createApiClient(async () => Response.json({ operations: [] }))
+  const destroy = mountTestSidebar(panel, {
+    hostSettingEvents, getLocale: () => locale, apiClient, confirm: async () => false,
+    catalog: catalogSource(async () => [...catalogItems, ...extraRows]), setting: { get: <T,>() => paths as T, set },
   })
   dispose = () => {
     destroy()
@@ -65,15 +65,15 @@ function setup(extra = 0, items = catalog, locale = 'en') {
     if (oldOrder === null) localStorage.removeItem(sortKey)
     else localStorage.setItem(sortKey, oldOrder)
   }
-  return { set, panel, external(next: string[]) {
-    paths = next
-    events.dispatchEvent(new CustomEvent(bookmarkSetting + '.change', { detail: { value: next } }))
+  return { set, panel, setExternalBookmarks(bookmarkPaths: string[]) {
+    paths = bookmarkPaths
+    hostSettingEvents.dispatchEvent(new CustomEvent(bookmarkSetting + '.change', { detail: { value: bookmarkPaths } }))
   } }
 }
 
 it('shows the same definition in the catalog and bookmarks and dismisses it on leave or Escape', async () => {
-  const { external } = setup()
-  external(['A'])
+  const { setExternalBookmarks } = setup()
+  setExternalBookmarks(['A'])
   const nodeData = {
     description: 'Inspect the sky.',
     inputs: { value: { type: 'STRING', default: 'Orion' }, secret: { type: 'INT', hidden: true } },
@@ -168,7 +168,7 @@ it('floats a half-size schema preview without creating a node and removes it on 
 })
 
 it('drags catalog and bookmark leaves onto the current canvas exactly once per drop', async () => {
-  const { panel, external } = setup()
+  const { panel, setExternalBookmarks } = setup()
   const canvas = document.createElement('canvas')
   canvas.tabIndex = 0
   canvas.style.cssText = 'position:fixed;right:0;top:0;width:130px;height:180px;'
@@ -195,7 +195,7 @@ it('drags catalog and bookmark leaves onto the current canvas exactly once per d
   expect(graph.add).toHaveBeenCalledExactlyOnceWith(node)
   expect(selectItems).toHaveBeenCalledExactlyOnceWith([node])
   expect(document.activeElement).toBe(canvas)
-  external(['A'])
+  setExternalBookmarks(['A'])
   const saved = page.getByRole('tree', { name: 'Bookmarked nodes' }).getByText('Alpha')
   await expect.element(saved).toBeVisible()
   await userEvent.dragAndDrop(saved, canvas)
@@ -269,7 +269,7 @@ it('rejects host panels over the canvas but allows the Vue node layer', async ()
 })
 
 it('bookmarks a node and reflects external changes in the favorites panel', async () => {
-  const { set, external, panel } = setup()
+  const { set, setExternalBookmarks, panel } = setup()
   await page.getByText('Core', { exact: true }).click()
   const row = page.getByRole('treeitem', { name: /Alpha/ })
   const bookmark = row.getByRole('button', { name: 'Bookmark node' })
@@ -283,14 +283,14 @@ it('bookmarks a node and reflects external changes in the favorites panel', asyn
   await page.getByRole('treeitem', { name: /Zulu/ }).click({ button: 'right' })
   await expect.element(page.getByRole('menu').getByText('Bookmark node')).toBeVisible()
   await userEvent.keyboard('{Escape}')
-  external(['Foreign'])
+  setExternalBookmarks(['Foreign'])
   await expect.element(page.getByText('No bookmarks')).toBeVisible()
   const heading = panel.querySelector('#tabpanel-nodes h3')!
   const empty = page.getByText('No bookmarks').element()
-  const style = (el: Element) => [getComputedStyle(el).fontSize, getComputedStyle(el).lineHeight]
-  expect(style(heading)).toEqual(style(empty))
-  expect(style(heading)).toEqual(['12px', '16px'])
-  expect(style(panel.querySelector('h2')!)).toEqual(['16px', '24px'])
+  const readTypography = (el: Element) => [getComputedStyle(el).fontSize, getComputedStyle(el).lineHeight]
+  expect(readTypography(heading)).toEqual(readTypography(empty))
+  expect(readTypography(heading)).toEqual(['12px', '16px'])
+  expect(readTypography(panel.querySelector('h2')!)).toEqual(['16px', '24px'])
   expect(set).toHaveBeenCalledOnce()
 })
 
@@ -315,22 +315,22 @@ it('only opens the context menu for a leaf in the current tree', async () => {
 
 it('opens the source and order menus and updates the expanded tree', async () => {
   const { panel } = setup()
-  const button = (name: string) => page.getByRole('button', { name, exact: true })
-  const labels = () => [...panel.querySelectorAll('[role="treeitem"] .truncate')].map(el => el.textContent?.trim())
-  await expect.poll(labels).toEqual(['Folder', 'Core', 'Tools'])
+  const getButton = (name: string) => page.getByRole('button', { name, exact: true })
+  const readTreeLabels = () => [...panel.querySelectorAll('[role="treeitem"] .truncate')].map(el => el.textContent?.trim())
+  await expect.poll(readTreeLabels).toEqual(['Folder', 'Core', 'Tools'])
   await page.getByText('Core', { exact: true }).click()
-  await expect.poll(labels).toEqual(['Folder', 'Core', 'Zulu', 'Alpha', 'Tools'])
-  await button('Filter').click()
+  await expect.poll(readTreeLabels).toEqual(['Folder', 'Core', 'Zulu', 'Alpha', 'Tools'])
+  await getButton('Filter').click()
   await page.getByRole('menu').getByText('Core').click()
-  await expect.poll(labels).toEqual(['Core', 'Zulu', 'Alpha'])
+  await expect.poll(readTreeLabels).toEqual(['Core', 'Zulu', 'Alpha'])
   await userEvent.keyboard('{Escape}')
-  await button('Sort').click()
+  await getButton('Sort').click()
   await page.getByText('Name', { exact: true }).click()
-  await expect.poll(labels).toEqual(['Core', 'Alpha', 'Zulu'])
+  await expect.poll(readTreeLabels).toEqual(['Core', 'Alpha', 'Zulu'])
   await userEvent.keyboard('{Escape}')
-  await button('Sort').click()
+  await getButton('Sort').click()
   await page.getByText('Original order').click()
-  await expect.poll(labels).toEqual(['Core', 'Zulu', 'Alpha'])
+  await expect.poll(readTreeLabels).toEqual(['Core', 'Zulu', 'Alpha'])
 })
 
 it('shares one page scroll between large favorites and catalog windows', async () => {

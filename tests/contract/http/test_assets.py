@@ -86,7 +86,6 @@ def test_invalid_queries_fail_before_resource_lookup():
                 "/assets/1/files?expected_version=2&after=cursor&start_position=4",
                 "/assets/1/references?relation=unknown",
                 "/assets/1/provenance?after=",
-                "/assets?unassigned=1",
                 "/assets/statistics?filter_id=1,1",
                 "/assets?limit=01",
             ):
@@ -181,6 +180,7 @@ def test_asset_routes_are_registered_only_in_complete_capability_groups():
         ("GET", "/media/capabilities"),
         ("PUT", "/asset-uploads/{id}"),
         ("POST", "/asset-uploads/release"),
+        ("POST", "/asset-imports/select"),
         ("POST", "/asset-imports/preview"),
         ("GET", "/asset-imports/preview/{id}"),
         ("DELETE", "/asset-imports/preview/{id}"),
@@ -217,10 +217,7 @@ def test_copy_and_append_require_all_shared_routes(
     )
     application_status_result = http_route_definitions[0].route_action_callback(None, None)
     for advertised_capability_name in ("asset_append", "asset_library_copy"):
-        assert (
-            advertised_capability_name
-            in application_status_result.runtime_capabilities_by_name
-        ) == (missing_route_group_name is None)
+        assert (advertised_capability_name in application_status_result.runtime_capabilities_by_name) == (missing_route_group_name is None)
 
 
 def test_file_start_position_accepts_zero_but_version_and_page_size_require_positive_values():
@@ -255,10 +252,106 @@ def test_only_import_manifest_routes_have_four_mebibyte_budget():
     assert manifest_budgets_by_route_path == {
         "/asset-uploads/release": 4 * 1024**2,
         "/asset-imports/preview": 4 * 1024**2,
-        "/asset-imports": 64 * 1024,
+        "/asset-imports/select": 64 * 1024,
+        "/asset-imports": 4 * 1024**2,
         "/asset-imports/{id}/retry": 4 * 1024**2,
         "/asset-imports/{id}/cancel": 64 * 1024,
     }
+
+
+def test_native_import_selection_is_private_and_defers_pixel_validation(tmp_path, monkeypatch):
+    """Combine native files and folders privately before a single deferred confirmation."""
+    from astrophoto.api.routes import media as media_http_routes
+
+    source_image_directory = tmp_path / "night"
+    source_image_directory.mkdir()
+    source_image_path = source_image_directory / "picked.fit"
+    source_image_path.write_bytes(b"invalid image")
+    additional_image_path = source_image_directory / "extra.fit"
+    additional_image_path.write_bytes(b"another image")
+    ignored_source_path = tmp_path / "ignored.txt"
+    ignored_source_path.write_bytes(b"notes")
+    native_dialog_results = iter(
+        (
+            {"status": "cancelled", "path": None},
+            {"status": "selected", "path": (str(source_image_path), str(ignored_source_path))},
+            {"status": "selected", "path": str(source_image_directory)},
+        )
+    )
+    monkeypatch.setattr(media_http_routes, "select_host_source_path", lambda *_: next(native_dialog_results))
+
+    async def verify_picker_contract():
+        """Ensure the native source path never leaves the server."""
+        async with open_test_application(tmp_path / "data") as bound_application_instance:
+            authorized_request_headers = {
+                **LOCAL_AUTHENTICATION_HEADERS,
+                "Sec-Fetch-Site": "same-origin",
+                RUNTIME_IDENTIFIER_HEADER: bound_application_instance.application_runtime_context.application_runtime_identifier,
+                INSTANCE_IDENTIFIER_HEADER: bound_application_instance.library_storage_manager.library_instance_identifier,
+            }
+            async with create_route_test_client(
+                *build_http_routes(bound_application_instance, selected_group_names=["asset_import"]),
+                application_runtime_context=bound_application_instance.application_runtime_context,
+            ) as http_test_client:
+                native_picker_request = {"kind": "files", "media_type": "sequence", "language": "zh"}
+                cancelled_picker_response = await send_http_test_request(
+                    http_test_client,
+                    authorized_request_headers,
+                    "POST",
+                    "/asset-imports/select",
+                    json=native_picker_request,
+                )
+                assert cancelled_picker_response["status"] == "cancelled"
+                selected_picker_response = await send_http_test_request(
+                    http_test_client,
+                    authorized_request_headers,
+                    "POST",
+                    "/asset-imports/select",
+                    json=native_picker_request,
+                )
+                assert selected_picker_response["label"] == source_image_path.name
+                assert tmp_path.parent.name not in str(selected_picker_response)
+                selected_import_plan = selected_picker_response["plan"]
+                assert selected_import_plan["allowed"] and selected_import_plan["ignored_names"] == ["ignored.txt"]
+                combined_picker_response = await send_http_test_request(
+                    http_test_client,
+                    authorized_request_headers,
+                    "POST",
+                    "/asset-imports/select",
+                    json={**native_picker_request, "kind": "folder", "preview_id": selected_import_plan["preview_id"]},
+                )
+                assert tmp_path.parent.name not in str(combined_picker_response)
+                combined_import_plan = combined_picker_response["plan"]
+                assert combined_import_plan["allowed"]
+                assert combined_import_plan["ignored_names"] == ["ignored.txt", "picked.fit"]
+                assert combined_import_plan["ignored_count"] == 2
+                assert combined_import_plan["selected_bytes"] == source_image_path.stat().st_size + additional_image_path.stat().st_size
+                assert [
+                    (selected_source_file["source_index"], selected_source_file["name"])
+                    for selected_source_file in combined_import_plan["items"]
+                ] == [(0, "picked.fit"), (1, "extra.fit")]
+                import_preview_id = combined_import_plan["preview_id"]
+                assert import_preview_id != selected_import_plan["preview_id"]
+                accepted_import_response = await send_http_test_request(
+                    http_test_client,
+                    authorized_request_headers,
+                    "POST",
+                    "/asset-imports",
+                    expected_http_status_code=202,
+                    json={
+                        "preview_id": import_preview_id,
+                        "idempotency_key": "native-selection",
+                        "selection": {
+                            "media_type": "sequence",
+                            "name": "Orion",
+                            "order": "explicit",
+                            "source": {"kind": "plan", "preview_id": import_preview_id, "indices": [0, 1]},
+                        },
+                    },
+                )
+                assert accepted_import_response["operation_id"] > 0
+
+    asyncio.run(verify_picker_contract())
 
 
 def test_large_preview_can_be_revoked_only_on_the_bound_instance(tmp_path):

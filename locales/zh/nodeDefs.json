@@ -1604,10 +1604,11 @@
   },
   "AstroPhotoImageSource": {
     "display_name": "图像来源",
-    "description": "从素材库读取单张原生图像。",
+    "description": "将素材库中的单张图像或序列中的一帧读为 ComfyUI IMAGE。",
     "inputs": {
       "source": {
-        "name": "文件"
+        "name": "来源",
+        "tooltip": "选择图像"
       }
     },
     "outputs": {

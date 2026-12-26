@@ -220,8 +220,7 @@ def collect_storage_file_operations(benchmark_profiler_instance: Any, file_opera
     )
     for descriptive_name_text, file_operation_callback, workflow_stage_name, file_result_callback in (
         ("write_stage", staging.write_staged_file, "staging", measure_file_byte_count),
-        ("write_image_payload", staging.write_image_payload, "staging", measure_file_byte_count),
-        ("stage_copy", staging.stage_source_copy, "staging", measure_file_byte_count),
+        ("write_image_array", staging.write_image_array, "staging", measure_file_byte_count),
         ("discard_staged", staging.remove_staged_file, "cleanup", None),
     ):
         benchmark_profiler_instance.install_callable_patch(
@@ -429,14 +428,6 @@ def collect_media_workflow_probes(benchmark_profiler_instance: Any, media_workfl
         patch_callable_category="workflow",
     )
     benchmark_profiler_instance.install_callable_patch(media_workflow_stack, measurement_import_prepare.prepare_import_file, "workflow.import.prepare_file", patch_callable_category="workflow")
-    benchmark_profiler_instance.install_callable_patch(media_workflow_stack, measurement_import_prepare._convert_import_source, "media.convert", patch_callable_category="media")
-    benchmark_profiler_instance.install_callable_patch(
-        media_workflow_stack,
-        measurement_import_prepare.open_conversion_window,
-        "workflow.import.conversion_window",
-        patch_callable_category="workflow",
-        is_patch_callable_contextmanager=True,
-    )
     benchmark_profiler_instance.install_callable_patch(media_workflow_stack, measurement_import_append._append_sequence_unit, "workflow.import.append_unit", patch_callable_category="workflow")
     benchmark_profiler_instance.install_callable_patch(media_workflow_stack, measurement_import_retry.retry_import_operation, "workflow.import.retry", patch_callable_category="workflow")
     benchmark_profiler_instance.install_callable_patch(media_workflow_stack, measurement_media_operations.cancel_media_operation, "workflow.operation.cancel", patch_callable_category="workflow")
@@ -444,9 +435,8 @@ def collect_media_workflow_probes(benchmark_profiler_instance: Any, media_workfl
     benchmark_profiler_instance.install_callable_patch(media_workflow_stack, measurement_media_repair.restore_managed_media_file, "workflow.repair", patch_callable_category="workflow")
     benchmark_profiler_instance.install_callable_patch(media_workflow_stack, measurement_media_repair._run_repair_operation, "workflow.repair.execute", patch_callable_category="workflow")
     benchmark_profiler_instance.install_callable_patch(media_workflow_stack, receipts.read_import_receipt, "workflow.import.receipt", patch_callable_category="workflow")
-    benchmark_profiler_instance.install_callable_patch(media_workflow_stack, decoding.convert_to_fits, "media.convert_to_fits", patch_callable_category="media")
     benchmark_profiler_instance.install_callable_patch(media_workflow_stack, measurement_fits_codec._build_native_pixels, "media.native_pixels", patch_callable_category="media")
-    benchmark_profiler_instance.install_callable_patch(media_workflow_stack, decoding.fits.read_media_pixels, "media.read_pixels", patch_callable_category="media")
+    benchmark_profiler_instance.install_callable_patch(media_workflow_stack, measurement_import_prepare.read_media_pixels, "media.read_pixels", patch_callable_category="media")
     benchmark_profiler_instance.install_callable_patch(media_workflow_stack, decoding.probe_media_input, "media.probe", patch_callable_category="media")
     benchmark_profiler_instance.install_callable_patch(media_workflow_stack, measurement_raster_codec.read_raster_pixels, "media.read_raster", patch_callable_category="media")
     benchmark_profiler_instance.install_callable_patch(media_workflow_stack, measurement_video_codec.convert_to_ser, "media.convert_to_ser", patch_callable_category="media")
@@ -462,22 +452,6 @@ def collect_media_workflow_probes(benchmark_profiler_instance: Any, media_workfl
         patch_attribute_category="media",
     )
     collect_decoder_boundaries(benchmark_profiler_instance, media_workflow_stack)
-    try:
-        import fitsio
-        import fitsio.hdu.image as measurement_fitsio_image
-    except ImportError:
-        return
-    benchmark_profiler_instance.install_attribute_patch(media_workflow_stack, fitsio.FITS, "create_image_hdu", "media.fits_create_hdu", patch_attribute_category="media")
-    benchmark_profiler_instance.install_attribute_patch(media_workflow_stack, fitsio.FITS, "read_raw", "media.fits_read_raw", patch_attribute_category="media")
-    benchmark_profiler_instance.install_attribute_patch(media_workflow_stack, measurement_fitsio_image.ImageHDU, "delete_keys", "media.fits_delete_comments", patch_attribute_category="media")
-    benchmark_profiler_instance.install_attribute_patch(
-        media_workflow_stack,
-        measurement_fitsio_image.ImageHDU,
-        "write",
-        "media.fits_write_hdu",
-        patch_attribute_category="media",
-    )
-    benchmark_profiler_instance.install_attribute_patch(media_workflow_stack, fitsio.FITS, "write", "media.fits_encode", patch_attribute_category="media")
 
 
 def collect_entrypoint_probes(benchmark_profiler_instance: Any, declared_entrypoints_stack: ExitStack) -> None:

@@ -9,6 +9,8 @@ from uuid import uuid4
 
 from .core.concurrency import run_blocking_work
 from .core.config import RuntimeAppSettings
+from .core.errors.catalog import ApplicationErrorCode
+from .core.errors.exceptions import AstroPhotoError
 from .core.logging import RuntimeLogHandler, configure_runtime_logging, write_fallback_message
 from .database.connection.transactions import DatabaseChangeScope, DatabaseTransactionManager
 from .mcp.lifecycle import McpListenerController
@@ -21,7 +23,11 @@ from .services.nodes.cache import CanvasResultCache
 from .services.software import SoftwareRegistryService
 from .services.workflow import WorkflowClientRouterService
 from .storage.library.layout import LibraryStorageLayout
-from .storage.library.runtime import LibraryStorageLifecycleManager
+from .storage.library.runtime import LibraryServiceBinding, LibraryStorageLifecycleManager
+
+
+class ConfigurationPublicationError(RuntimeError):
+    """Startup could not safely publish the configuration documents."""
 
 
 class AstroPhotoApplication[T]:
@@ -54,16 +60,12 @@ class AstroPhotoApplication[T]:
         if self.is_image_demo_enabled and not is_trusted_local_host:
             raise ValueError("Image demo requires a trusted local host")
         self.environment_settings_service = environment_settings_service
-        self.software_registry_service = SoftwareRegistryService(
-            environment_settings_service
-        )
+        self.software_registry_service = SoftwareRegistryService(environment_settings_service)
         self.mcp_listener_controller = mcp_listener_instance
         self.workflow_router_service: WorkflowClientRouterService | None = None
         self.is_production_services_enabled = library_services_factory is None
         application_runtime_identifier = str(uuid4())
-        self.media_operation_runner = AssetOperationRunner(
-            runtime_application_settings.effective_media_settings
-        )
+        self.media_operation_runner = AssetOperationRunner(runtime_application_settings.effective_media_settings)
         self.library_storage_manager = LibraryStorageLifecycleManager(
             runtime_application_settings.library_root_path,
             library_services_factory
@@ -73,17 +75,15 @@ class AstroPhotoApplication[T]:
                 application_runtime_id=application_runtime_identifier,
                 media_operation_runner=self.media_operation_runner,
                 environment_settings_service=environment_settings_service,
+                preview_runtime_limits=runtime_application_settings.runtime_system_settings.preview_runtime_limits,
                 runtime_cache_settings=runtime_application_settings.runtime_system_settings.runtime_cache_settings,
-                is_image_demo_enabled=self.is_image_demo_enabled,
             ),
             postgres_runtime_settings=runtime_application_settings.runtime_system_settings.runtime_postgres_settings,
             library_change_listener=partial(change_publication_callback, application_runtime_identifier)
             if change_publication_callback
             else None,
         )
-        self.media_operation_runner.bind_library_storage(
-            self.library_storage_manager
-        )
+        self.media_operation_runner.bind_library_storage(self.library_storage_manager)
         self.application_runtime_context = ApplicationRuntimeContext(
             application_runtime_identifier,
             is_trusted_local_host,
@@ -93,10 +93,13 @@ class AstroPhotoApplication[T]:
         )
         self._runtime_log_handler: RuntimeLogHandler | None = None
         self._canvas_result_cache: CanvasResultCache | None = None
+        self.host_node_types: tuple[type, ...] = ()
         self.registered_node_types: frozenset[str] = frozenset()
         self._is_application_started = False
         self._application_lifecycle_lock = asyncio.Lock()
         self._is_stopping_requests = False
+        self._application_close_task: asyncio.Task[None] | None = None
+        self._is_application_drained = False
         self._active_operation_count = 0
         self._idle_activity_event = asyncio.Event()
         self._idle_activity_event.set()
@@ -135,45 +138,67 @@ class AstroPhotoApplication[T]:
             if self._is_application_started:
                 return
             try:
-                await run_blocking_work(self._open_library_storage, worker_event_source="app")
+                prepared_library_binding = await run_blocking_work(self._open_library_storage, worker_event_source="app")
+                if self._is_stopping_requests:
+                    return
+                if prepared_library_binding is not None:
+                    self.library_storage_manager.publish_library_services(prepared_library_binding)
                 self._is_application_started = True
-                # stop_accepting can run while the storage worker is opening.
-                if self.is_stopping_requests:
-                    self.library_storage_manager.stop_accepting_library_requests()
-                elif self.mcp_listener_controller:
+                if self.mcp_listener_controller:
                     self.mcp_listener_controller.start_listener_task()
-            except BaseException:
-                self._is_application_started = True
+                return
+            except BaseException as application_startup_error:
                 self.stop_accepting_application_requests()
-                await self._finish_application_close()
-                raise
+                startup_failure_cause = application_startup_error
 
-    def _open_library_storage(self) -> None:
-        """Open only the selected storage lifetime on the worker thread."""
-        self.library_storage_manager.open_library_storage()
-        if self.library_storage_manager.library_lifecycle_status != "ready":
-            return
-        if self.environment_settings_service:
-            self.environment_settings_service.runtime_settings_manager.ensure_runtime_document_files()
-        if self.is_production_services_enabled:
-            with self.library_storage_manager.acquire_library_service_binding() as library_service_binding:
-                # Only the production branch uses build_services as its factory.
-                active_library_services = cast(LibraryServiceRegistry, library_service_binding.active_library_services)
-                recover_startup_operations(active_library_services.library_media_runtime)
-                active_library_services.canvas_result_cache.start_canvas_cache(
-                    self.registered_node_types
-                )
-                self._canvas_result_cache = active_library_services.canvas_result_cache
+        # Release the startup lock before joining any concurrent close request.
         try:
-            runtime_log_handler = configure_runtime_logging(
+            await self.close_application_lifecycle()
+        except Exception as application_cleanup_error:
+            raise application_cleanup_error from startup_failure_cause
+        raise startup_failure_cause
+
+    def _open_library_storage(self) -> LibraryServiceBinding[T] | None:
+        """Recover private storage before the host loop admits the first lease.
+
+        Returns:
+            Prepared services, or None if the host must run without storage.
+        """
+        prepared_library_binding = self.library_storage_manager.open_library_storage()
+        if prepared_library_binding is None:
+            return None
+        if self.environment_settings_service:
+            try:
+                self.environment_settings_service.runtime_settings_manager.ensure_runtime_document_files()
+            except AstroPhotoError as configuration_publication_error:
+                if configuration_publication_error.application_error_code not in (
+                    ApplicationErrorCode.CONFIGURATION_ERROR,
+                    ApplicationErrorCode.REVISION_CONFLICT,
+                ):
+                    raise
+                raise ConfigurationPublicationError(
+                    configuration_publication_error.application_error_code.value
+                ) from configuration_publication_error
+        try:
+            self._runtime_log_handler = configure_runtime_logging(
                 self.effective_runtime_settings,
                 self.application_runtime_context.application_runtime_identifier,
             )
         except OSError:
             write_fallback_message("stage=open_session reason=unavailable")
-            return
-        # RuntimeLogHandler still emits filtered stderr events if the file could not open.
-        self._runtime_log_handler = runtime_log_handler
+        if not self.is_production_services_enabled:
+            return prepared_library_binding
+        active_library_services = cast(LibraryServiceRegistry, prepared_library_binding.active_library_services)
+        try:
+            recover_startup_operations(active_library_services.library_media_runtime)
+        except (AstroPhotoError, OSError, ValueError) as media_recovery_error:
+            write_fallback_message(f"stage=recover_media exception={type(media_recovery_error).__name__}")
+            self._release_storage_resources()
+            self.library_storage_manager.library_lifecycle_status = "unavailable"
+            return None
+        self._canvas_result_cache = active_library_services.canvas_result_cache
+        self._canvas_result_cache.start_canvas_cache(self.registered_node_types)
+        return prepared_library_binding
 
     @contextmanager
     def request_application_operation(self) -> Iterator[bool]:
@@ -196,6 +221,8 @@ class AstroPhotoApplication[T]:
 
     def stop_accepting_application_requests(self) -> None:
         """Prevent new work from entering while existing operations drain."""
+        if self._is_stopping_requests:
+            return
         self._is_stopping_requests = True
         if self.workflow_router_service:
             self.workflow_router_service.close_workflow_bridge()
@@ -206,56 +233,67 @@ class AstroPhotoApplication[T]:
             self.library_storage_manager.stop_accepting_library_requests()
 
     async def close_application_lifecycle(self) -> None:
-        """Stop admission and release all resources owned by this application."""
-        async with self._application_lifecycle_lock:
-            self.stop_accepting_application_requests()
-            if not self._is_application_started:
-                return
-            await self._finish_application_close()
-
-    async def _finish_application_close(self) -> None:
-        """Drain active work and release resources in a retryable order."""
+        """Withdraw admission immediately and finish the shared close even on cancellation."""
+        self.stop_accepting_application_requests()
+        if self._application_close_task is None:
+            self._application_close_task = asyncio.create_task(self._finish_application_close())
+        application_close_task = self._application_close_task
         is_close_cancelled = False
-        while True:
+        while not application_close_task.done():
             try:
-                if self.mcp_listener_controller:
-                    await self.mcp_listener_controller.close_listener_controller()
-                await self._idle_activity_event.wait()
-                await self.media_operation_runner.wait_for_workers()
-                await self.library_storage_manager.wait_for_active_library_leases()
-                break
+                await asyncio.shield(application_close_task)
             except asyncio.CancelledError:
                 is_close_cancelled = True
-        resource_cleanup_future = asyncio.get_running_loop().run_in_executor(None, self._release_application_resources)
-        while not resource_cleanup_future.done():
-            try:
-                await asyncio.shield(resource_cleanup_future)
-            except asyncio.CancelledError:
-                is_close_cancelled = True
-        resource_cleanup_future.result()
-        self._is_application_started = False
+        application_close_task.result()
         if is_close_cancelled:
             raise asyncio.CancelledError
 
-    def _release_application_resources(self) -> None:
-        """Release resources after host activity has drained."""
-        application_release_stage = "shutdown_software"
+    async def _finish_application_close(self) -> None:
+        """Wait for startup and drain once, retrying only resources still owned."""
         try:
-            self.software_registry_service.shutdown_software_programs()
-            if self._canvas_result_cache is not None:
-                application_release_stage = "close_canvas_cache"
-                self._canvas_result_cache.close_canvas_cache()
-                self._canvas_result_cache = None
-            application_release_stage = "close_database"
-            self.library_storage_manager.close_library_database_engines()
-            if self._runtime_log_handler is not None:
-                application_release_stage = "close_session"
-                self._runtime_log_handler.close()
-                self._runtime_log_handler = None
-            application_release_stage = "release_root"
-            self.library_storage_manager.release_library_root_lock()
+            async with self._application_lifecycle_lock:
+                if not self._is_application_drained:
+                    if self.mcp_listener_controller:
+                        await self.mcp_listener_controller.close_listener_controller()
+                    await self._idle_activity_event.wait()
+                    await self.media_operation_runner.wait_for_workers()
+                    await self.library_storage_manager.wait_for_active_library_leases()
+                    self._is_application_drained = True
+                await asyncio.to_thread(self._release_application_resources)
+                self._is_application_started = False
+        except BaseException:
+            self._application_close_task = None
+            raise
+
+    def _release_owned_resource(self, release_stage_name: str, release_resource_callback: Callable[[], None]) -> None:
+        """Report a sanitized failure and preserve the original exception.
+
+        Args:
+            release_stage_name: Resource being released.
+            release_resource_callback: Operation that relinquishes the resource on success.
+        """
+        try:
+            release_resource_callback()
         except Exception as release_stage_error:
+            if release_stage_name == "release_root" and self.library_storage_manager.is_postgres_shutdown_pending:
+                release_stage_name = "stop_postgres"
             write_fallback_message(
-                f"stage={application_release_stage} runtime_id={self.application_runtime_context.application_runtime_identifier} exception={type(release_stage_error).__name__}"
+                f"stage={release_stage_name} runtime_id={self.application_runtime_context.application_runtime_identifier} exception={type(release_stage_error).__name__}"
             )
             raise
+
+    def _release_application_resources(self) -> None:
+        """Release resources after host activity has drained."""
+        self._release_owned_resource("shutdown_software", self.software_registry_service.shutdown_software_programs)
+        if self._canvas_result_cache is not None:
+            self._release_owned_resource("close_canvas_cache", self._canvas_result_cache.close_canvas_cache)
+            self._canvas_result_cache = None
+        self._release_storage_resources()
+
+    def _release_storage_resources(self) -> None:
+        """Release a drained database and its log before unlocking the library root."""
+        self._release_owned_resource("close_database", self.library_storage_manager.close_library_database_engines)
+        if self._runtime_log_handler is not None:
+            self._release_owned_resource("close_session", self._runtime_log_handler.close)
+            self._runtime_log_handler = None
+        self._release_owned_resource("release_root", self.library_storage_manager.release_library_root_lock)

@@ -284,6 +284,8 @@ def capture_equipment_basis(
     database_transaction_manager: DatabaseTransactionManager,
     import_request_input: MediaImportInput,
     equipment_availability_warnings: list[str],
+    *,
+    selection_read_session: Session | None = None,
 ) -> EquipmentAssociationBasisInput | None:
     """Capture observed setup and device versions for later write validation.
 
@@ -291,6 +293,7 @@ def capture_equipment_basis(
         database_transaction_manager: Transaction manager for the current equipment lookup.
         import_request_input: Import request whose selected equipment is inspected.
         equipment_availability_warnings: Mutable warning list extended with nonblocking availability codes.
+        selection_read_session: Existing read snapshot shared with import admission.
 
     Returns:
         Observed setup and device versions, or ``None`` when associations are omitted or cleared.
@@ -305,7 +308,11 @@ def capture_equipment_basis(
         )
     ):
         return None
-    with database_transaction_manager.open_read_session() as database_read_session:
+    from contextlib import nullcontext
+
+    with (
+        nullcontext(selection_read_session) if selection_read_session is not None else database_transaction_manager.open_read_session()
+    ) as database_read_session:
         resolved_equipment_selection = _resolve_equipment_selection(database_read_session, import_request_input)
         equipment_availability_warnings.extend(resolved_equipment_selection.equipment_availability_warnings)
         selected_device_versions = [

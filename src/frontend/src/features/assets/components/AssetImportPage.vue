@@ -18,64 +18,50 @@ import type { ImportInput } from '@/api/media/mediaTypes'
 const props = defineProps<{
   owner: Owner
   sync: Sync
-  appendTarget?: { asset_id: number; expected_version: number }
+  appendTarget?: ImportInput['append_to']
   sourceOverride?: ImportInput['source']
   initialMediaType?: MediaType
   sourceSummary?: string
 }>()
-const emit = defineEmits<{ close: []; accepted: [operationId: number, creatingSequence: boolean] }>()
+const emit = defineEmits<{ close: []; accepted: [operationId: number, isCreatingSequence: boolean] }>()
 const { t, te } = useI18n({ useScope: 'global' })
-const { t: label } = useI18n({
-  useScope: 'local',
-  messages: {
-    en: {
-      expired: 'The library changed or the host restarted. Go back and select the media again.',
-      original: 'Reconnect to the original library to check this submission.',
-      otherImport: 'Another import is awaiting confirmation. Return to the tab where you submitted it and check its status. Reopen Import there if needed. This draft will stay open.',
-    },
-    zh: {
-      expired: '素材库已切换或ComfyUI 已重启。请关闭导入页后重新选择素材。',
-      original: '请连接原素材库，再核对本次提交。',
-      otherImport: '另一次导入结果待确认。请回到提交该导入的页签核对结果。若已关闭导入页，请在那里重新打开导入。当前草稿会保留。',
-    },
-  },
-})
 const flow = reactive(useAssetImport(
   props.owner, props.sync, () => emit('close'), id => emit('accepted', id, flow.creatingSequence),
   props.appendTarget, props.sourceOverride, props.initialMediaType,
 ))
-const showDraft = computed(() => !flow.draftExpired && !flow.pendingCommit)
+const isDraftVisible = computed(() => !flow.draftExpired && !flow.pendingCommit)
 const canCheck = computed(() => flow.canInspect)
 const equipmentRequested = ref(false)
 const equipmentOptions = useAssetEquipmentOptions(props.owner, props.sync,
-  computed(() => equipmentRequested.value && showDraft.value && flow.phase === 'details' && !props.appendTarget))
-const combining = props.sourceOverride?.kind === 'images'
-const title = computed(() => t(flow.pendingCommit ? 'checkOperationStatus' : combining ? 'assetCreateSequence' : 'importAssets'))
+  computed(() => equipmentRequested.value && isDraftVisible.value && flow.phase === 'details' && !props.appendTarget))
+const isCombiningImages = props.sourceOverride?.kind === 'images'
+const title = computed(() => t(flow.pendingCommit ? 'checkOperationStatus' : isCombiningImages ? 'assetCreateSequence' : 'importAssets'))
 const stepKeys = { selecting: 'importSelect', review: 'importOrganize', details: 'importFill' }
-const steps: (keyof typeof stepKeys)[] = combining ? ['review', 'details'] : props.appendTarget ? ['selecting', 'review'] : ['selecting', 'review', 'details']
+const steps: (keyof typeof stepKeys)[] = isCombiningImages ? ['review', 'details'] : props.appendTarget ? ['selecting', 'review'] : ['selecting', 'review', 'details']
 const step = computed(() => Math.max(0, steps.findIndex(name => name === flow.phase)))
-const selecting = computed(() => flow.phase === 'selecting')
-const details = computed(() => flow.phase === 'details')
-const final = computed(() => details.value || !!props.appendTarget && !selecting.value)
+const importPhaseKey = computed(() => flow.phase)
+const isSelecting = computed(() => flow.phase === 'selecting')
+const isEditingDetails = computed(() => flow.phase === 'details')
+const isFinalStep = computed(() => isEditingDetails.value || !!props.appendTarget && !isSelecting.value)
 const count = computed(() => flow.activeItems.length)
 const summary = computed(() => t(flow.mediaType === 'sequence' ? 'importFrames' : flow.mediaType === 'video'
   ? 'importVideoCount' : 'importImageCount', { count: count.value }))
-const submitLabel = computed(() => t(combining ? 'assetCreateSequence' : props.appendTarget ? 'importAddGo'
+const submitLabel = computed(() => t(isCombiningImages ? 'assetCreateSequence' : props.appendTarget ? 'importAddGo'
   : flow.mediaType === 'sequence' ? 'importSequenceGo' : flow.mediaType === 'video' ? 'importVideoGo' : 'importImageGo',
 { count: count.value }))
 const body = ref<HTMLElement>()
 const outputSize = computed(() => {
   if (!flow.activeItems.length || flow.selectionEdited || checking.value) return
   let bytes = 0
-  for (const item of flow.activeItems) {
-    if (item.estimated_output_bytes == null || item.blockers.length) return
-    bytes += item.estimated_output_bytes
+  for (const importItem of flow.activeItems) {
+    if (importItem.estimated_output_bytes == null || importItem.blockers.length) return
+    bytes += importItem.estimated_output_bytes
   }
-  return size(bytes)
+  return formatBytes(bytes)
 })
 onMounted(() => {
   if (flow.pendingCommit) return
-  if (combining) void flow.inspect()
+  if (props.sourceOverride) void flow.inspect()
   else void flow.loadCapabilities()
 })
 watch(() => flow.phase, () => {
@@ -86,54 +72,65 @@ watch(() => flow.mediaType, mediaType => {
 })
 const checking = computed(() => flow.plan?.state === 'checking' || !!flow.plan?.next_cursor)
 const tasksAvailable = computed(() => !!props.owner.availableStorageTarget('tasks'))
-const supported = computed(() => !!props.sourceOverride || flow.supportedFor(flow.mediaType))
+const supported = computed(() => !!props.sourceOverride || flow.isMediaTypeSupported(flow.mediaType))
 const errorMessage = computed(() => {
-  if (!(flow.error instanceof ApiError)) return t('assetRequestFailed')
-  if (flow.error.details?.reason === 'import_settings_changed') return t('envRecheck')
-  if (combining && ['RESOURCE_NOT_FOUND', 'REVISION_CONFLICT'].includes(flow.error.code)) return t('assetSourceChanged')
-  return t(operationMessage(flow.error))
+  if (!(flow.importError instanceof ApiError)) return t('assetRequestFailed')
+  if (flow.importError.details?.reason === 'import_settings_changed') return t('envRecheck')
+  if (isCombiningImages && ['RESOURCE_NOT_FOUND', 'REVISION_CONFLICT'].includes(flow.importError.code)) return t('assetSourceChanged')
+  return t(operationMessage(flow.importError))
 })
-const selectedBytes = computed(() => flow.files.reduce((sum, file) => sum + file.size, 0))
-function size(bytes: number) {
-  if (bytes < 1024) return bytes + ' B'
-  const index = Math.min(4, Math.floor(Math.log2(bytes) / 10))
-  return (bytes / 1024 ** index).toFixed(1) + ' ' + ['B', 'KiB', 'MiB', 'GiB', 'TiB'][index]
+const suggestion = computed(() => {
+  const conflictDetails = flow.importError instanceof ApiError ? flow.importError.details : undefined
+  if (conflictDetails?.reason === 'import_name_conflict' && typeof conflictDetails.suggested_name === 'string' && typeof conflictDetails.source_index === 'number')
+    return { name: conflictDetails.suggested_name, index: conflictDetails.source_index }
+  return undefined
+})
+function applySuggestion() {
+  if (!suggestion.value) return
+  if (flow.mediaType === 'sequence') flow.name = suggestion.value.name
+  else flow.setItemName(suggestion.value.index, suggestion.value.name)
+  flow.importError = undefined
 }
-function reason(code: string) { return t(mediaReason(code, te)) }
+function formatBytes(bytes: number) {
+  if (bytes < 1024) return bytes + ' B'
+  const unitIndex = Math.min(4, Math.floor(Math.log2(bytes) / 10))
+  return (bytes / 1024 ** unitIndex).toFixed(1) + ' ' + ['B', 'KiB', 'MiB', 'GiB', 'TiB'][unitIndex]
+}
+function formatMediaReason(code: string) { return t(mediaReason(code, te)) }
 
 function back() {
-  if (!showDraft.value || selecting.value || combining && !details.value) return flow.cancel()
+  if (!props.sourceOverride || !isDraftVisible.value || isSelecting.value || isCombiningImages && !isEditingDetails.value) return flow.cancel()
   if (flow.busy) return
   if (props.appendTarget) flow.returnToSelection()
-  else if (details.value) flow.returnToPlan()
+  else if (isEditingDetails.value) flow.returnToPlan()
   else flow.returnToSelection()
 }
 
 async function proceed() {
   if (checking.value) return flow.refreshPlan()
   if (!flow.canReview) return
-  if (!details.value && (flow.selectionEdited || !flow.plan?.allowed || props.appendTarget && flow.needsRecheck)) {
-    await flow.rerecheck()
+  if (!isEditingDetails.value && (flow.selectionEdited || !flow.plan?.allowed || props.appendTarget && flow.needsRecheck)) {
+    await flow.refreshEditedPlan()
     return
   }
   if (props.appendTarget) return flow.commit()
-  if (!details.value) return flow.editPlanDetails()
+  if (!isEditingDetails.value) return flow.editPlanDetails()
   await flow.confirmImport()
 }
-const reviewNeeded = computed(() => !details.value && (flow.selectionEdited || !flow.plan?.allowed || props.appendTarget && flow.needsRecheck))
-watch(() => flow.error, error => { if (error) body.value?.scrollTo(0, 0) }, { flush: 'post' })
-const action = computed(() => {
+const reviewNeeded = computed(() => !isEditingDetails.value && (flow.selectionEdited || !flow.plan?.allowed || props.appendTarget && flow.needsRecheck))
+watch(() => flow.importError, error => { if (error) body.value?.scrollTo(0, 0) }, { flush: 'post' })
+const actionLabel = computed(() => {
   if (flow.busy) return t(flow.needsRecheck ? 'assetImportChecking' : 'importSubmit')
   if (checking.value) return t('refreshCheck')
   if (reviewNeeded.value) return t('checkAgain')
-  return final.value ? submitLabel.value : t(combining ? 'assetNext' : 'importFill')
+  return isFinalStep.value ? submitLabel.value : t(isCombiningImages ? 'assetNext' : 'importFill')
 })
 </script>
 
 <template>
   <section class="import-page" :aria-label="title" @keydown.esc="!$event.defaultPrevented && back()">
-    <ResourceDetailHeader :key="flow.phase" :title @back="back">
-      <template v-if="showDraft && flow.phase !== 'accepted'" #actions>
+    <ResourceDetailHeader :key="importPhaseKey" :title @back="back">
+      <template v-if="props.sourceOverride && isDraftVisible && flow.phase !== 'accepted'" #actions>
         <ol class="import-steps" :aria-label="title">
           <li v-for="(name, i) in steps" :key="name" :aria-current="i === step ? 'step' : undefined" :aria-label="t(stepKeys[name])"
             :class="{ done: i < step }">
@@ -147,47 +144,59 @@ const action = computed(() => {
       </template>
     </ResourceDetailHeader>
     <div ref="body" class="ap-scroll-body import-body" data-tree-scroll>
-      <p v-if="flow.draftExpired && !flow.pendingCommit" role="alert">{{ label('expired') }}</p>
+      <p v-if="flow.draftExpired && !flow.pendingCommit" role="alert">{{ t('importDraftExpired') }}</p>
       <p v-if="flow.pendingCommit && flow.busy" role="status">{{ t('loading') }}</p>
       <p v-else-if="flow.pendingCommit" role="alert">
-        {{ t('operationResultUnknown') }} <span v-if="!flow.canVerify">{{ label('original') }}</span>
+        {{ t('operationResultUnknown') }} <span v-if="!flow.canVerify">{{ t('importReconnectLibrary') }}</span>
       </p>
       <p v-if="!tasksAvailable" role="status">{{ t('mediaTasksUnavailable') }}</p>
-      <p v-if="showDraft && flow.otherImportPending" role="alert">{{ label('otherImport') }}</p>
-      <p v-if="flow.error && showDraft" role="alert">
-        {{ errorMessage }} <RequestReference :error="flow.error" />
+      <p v-if="isDraftVisible && flow.otherImportPending" role="alert">{{ t('importPendingElsewhere') }}</p>
+      <p v-if="flow.importError && isDraftVisible" role="alert">
+        {{ suggestion ? t('importNameConflict') : errorMessage }}
+        <Button v-if="suggestion" size="sm" variant="secondary" @click="applySuggestion">{{ t('importUseSuggestedName', { name: suggestion.name }) }}</Button> <RequestReference :error="flow.importError" />
         <Button v-if="!props.sourceOverride && !flow.capabilities" size="sm" variant="secondary" @click="flow.loadCapabilities()">{{ t('retry') }}</Button>
       </p>
-      <template v-if="showDraft">
-        <p v-if="props.appendTarget && selecting" class="hint">{{ t('appendSequence', { id: props.appendTarget.asset_id }) }}</p>
-        <AssetImportSource v-if="selecting && !props.sourceOverride" :flow :append="!!props.appendTarget" :selected-size="size(selectedBytes)" />
-        <p v-else-if="selecting" role="status">{{ flow.busy ? t('assetImportChecking') : props.sourceSummary }}</p>
+      <template v-if="isDraftVisible">
+        <template v-if="!props.sourceOverride">
+          <p v-if="props.appendTarget" class="hint">{{ t('appendSequence', { id: props.appendTarget.asset_id }) }}</p>
+          <AssetImportSource :flow :is-appending="!!props.appendTarget" :selected-size="formatBytes(flow.plan?.selected_bytes ?? 0)"
+            :disabled="!supported || !tasksAvailable" @select-media-type="flow.mediaType = $event" />
+          <template v-if="flow.plan">
+            <p v-for="code in flow.plan.blockers" :key="code" role="alert">{{ formatMediaReason(code) }}</p>
+            <p v-for="code in flow.plan.warnings" :key="code" class="hint">{{ formatMediaReason(code) }}</p>
+            <p v-if="flow.plan.append_to">{{ t('assetAppendReady', { added: count, total: flow.plan.append_to.before_count + count }) }}</p>
+            <AssetImportDetails v-else-if="flow.plan.allowed" :flow :equipment-options="equipmentOptions" is-capture-collapsed
+              @request-equipment="equipmentRequested = true" :planned-asset-count="flow.plan.planned_asset_count" :checking />
+          </template>
+        </template>
+        <p v-else-if="isSelecting" role="status">{{ flow.busy ? t('assetImportChecking') : props.sourceSummary }}</p>
         <template v-else-if="flow.plan">
           <div class="ap-line summary" role="status">
             <strong>{{ flow.plan.append_to ? t('assetAppendReady', { added: count, total: flow.plan.append_to.before_count + count }) : summary }}</strong>
             <span v-if="outputSize">{{ outputSize }}</span>
           </div>
           <p v-if="checking" role="status">{{ t('assetImportChecking') }}</p>
-          <AssetImportReview v-else-if="!details" :flow :reason :size :combining />
+          <AssetImportReview v-else-if="!isEditingDetails" :flow :format-media-reason="formatMediaReason" :format-bytes="formatBytes" :is-combining-images="isCombiningImages" />
           <template v-else>
             <AssetImportDetails v-if="!props.appendTarget" :flow :equipment-options="equipmentOptions" @request-equipment="equipmentRequested = true"
               :planned-asset-count="flow.plan.planned_asset_count" :checking="checking" />
-            <p v-if="combining" class="hint">{{ t('assetCopyNotice', { count }) }}</p>
-            <p v-else-if="!props.sourceOverride" class="hint">{{ t(flow.mediaType === 'video' ? 'importVideoNote' : 'importOriginals') }}</p>
+            <p v-if="isCombiningImages" class="hint">{{ t('assetCopyNotice', { count }) }}</p>
           </template>
         </template>
       </template>
     </div>
-    <FormActions wizard :cancel-label="t(!showDraft ? 'close' : step === 0 ? 'cancel' : 'back')"
-      :cancel-disabled="showDraft && !selecting && (flow.busy)"
-      @cancel="selecting || !showDraft || step === 0 ? flow.cancel() : back()">
+    <FormActions wizard :cancel-label="t(!isDraftVisible ? 'close' : !props.sourceOverride || step === 0 ? 'cancel' : 'back')"
+      :cancel-disabled="isDraftVisible && !isSelecting && (flow.busy)"
+      @cancel="isSelecting || !isDraftVisible || step === 0 ? flow.cancel() : back()">
       <Button size="md" type="button" v-if="flow.canDismiss" variant="secondary" @click="flow.dismissCheck()">{{ t('dismissReceipt') }}</Button>
       <Button size="md" type="button" v-if="flow.pendingCommit" :disabled="!flow.canVerify" @click="flow.verifyCommit()">{{ t('checkOperationStatus') }}</Button>
-      <Button size="md" type="button" v-else-if="showDraft && selecting && !flow.busy" :disabled="!canCheck || !supported" @click="flow.inspect()">
-        {{ t(combining ? 'retry' : 'importChecking') }}
+      <Button size="md" type="button" v-else-if="isDraftVisible && !props.sourceOverride" :disabled="!supported || !flow.canCommit"
+        @click="props.appendTarget ? flow.commit() : flow.confirmImport()">{{ props.appendTarget && count ? submitLabel : t('importConfirm') }}</Button>
+      <Button size="md" type="button" v-else-if="isDraftVisible && isSelecting && !flow.busy" :disabled="!canCheck || !supported" @click="flow.inspect()">
+        {{ t(isCombiningImages ? 'retry' : 'importChecking') }}
       </Button>
-      <Button size="md" type="button" v-else-if="showDraft && !selecting" :disabled="flow.busy || (checking ? !canCheck : !flow.canReview)
-        || (final && !reviewNeeded && flow.otherImportPending)" @click="proceed">{{ action }}</Button>
+      <Button size="md" type="button" v-else-if="isDraftVisible && !isSelecting" :disabled="flow.busy || (checking ? !canCheck : !flow.canReview)
+        || (isFinalStep && !reviewNeeded && flow.otherImportPending)" @click="proceed">{{ actionLabel }}</Button>
     </FormActions>
   </section>
 </template>

@@ -4,7 +4,6 @@ This package only describes or converts bytes. It does not publish files, regist
 assets, retain source paths, or change process-wide decoder settings.
 """
 
-from .fits import convert_to_fits
 from .models import (
     MediaConversionResult,
     MediaDecodeError,
@@ -24,7 +23,6 @@ __all__ = [
     "MediaImportStatusType",
     "MediaProbeFactsRecord",
     "MediaProbeResult",
-    "convert_to_fits",
     "list_decoder_capabilities",
     "probe_media_input",
 ]

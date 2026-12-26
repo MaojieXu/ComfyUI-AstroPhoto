@@ -6,18 +6,18 @@ import RequestReference from '@/runtime/components/RequestReference.vue'
 import { Button, Menu, type MenuItem } from '@/shared/ui'
 import type { AssetDetail, AssetFile, Owner, Sync } from '../model/types'
 import { useAssetFileReceipts } from '../composables/useAssetFileReceipts'
-import { mediaService } from '@/api/media/mediaService'
+import { createMediaService } from '@/api/media/mediaService'
 import AssetDeletionSummary from './AssetDeletionSummary.vue'
-import type { AssetDeletionImpact, FrameDeletionImpact, OperationDetail } from '@/api/media/mediaTypes'
+import type { AssetDeletionImpactResponse, FrameDeletionImpactResponse, OperationDetailResponse } from '@/api/media/mediaTypes'
 
-const props = defineProps<{ asset: AssetDetail; file: AssetFile; excluding?: boolean; owner: Owner; sync: Sync }>()
+const props = defineProps<{ asset: AssetDetail; file: AssetFile; isFrameUpdatePending?: boolean; owner: Owner; sync: Sync }>()
 const emit = defineEmits<{ deleted: [cleanupPending: boolean]; exclude: []; copy: []; operationAccepted: [operationId: number] }>()
 const { t } = useI18n()
 const busy = ref(false)
-const error = ref<unknown>()
-const frameImpact = ref<FrameDeletionImpact>()
-const assetImpact = ref<AssetDeletionImpact>()
-const dialog = ref<HTMLDialogElement>()
+const actionError = ref<unknown>()
+const frameImpact = ref<FrameDeletionImpactResponse>()
+const assetImpact = ref<AssetDeletionImpactResponse>()
+const deletionDialog = ref<HTMLDialogElement>()
 const stale = computed(() => {
   const impact = assetImpact.value ?? frameImpact.value
   return impact && (impact.asset_id !== props.asset.id || impact.row_version !== props.asset.row_version
@@ -25,15 +25,15 @@ const stale = computed(() => {
 })
 const cleanupPending = ref(false)
 const receipts = useAssetFileReceipts(props.owner, props.sync)
-const pending = computed(() => receipts.visible.value.find(item =>
-  item.assetId === props.asset.id && item.frameId === props.file.file_id))
-const blocked = computed(() => !!pending.value || receipts.visible.value.some(item =>
-  item.assetId === props.asset.id && item.kind === 'delete'))
+const pending = computed(() => receipts.visibleRequests.value.find(fileRequest =>
+  fileRequest.assetId === props.asset.id && fileRequest.frameId === props.file.file_id))
+const blocked = computed(() => !!pending.value || receipts.visibleRequests.value.some(fileRequest =>
+  fileRequest.assetId === props.asset.id && fileRequest.operationKind === 'delete'))
 
 watch(() => !!frameImpact.value && !pending.value, active => {
-  if (active) dialog.value?.showModal()
+  if (active) deletionDialog.value?.showModal()
   else {
-    dialog.value?.close()
+    deletionDialog.value?.close()
     frameImpact.value = undefined
     assetImpact.value = undefined
   }
@@ -41,26 +41,26 @@ watch(() => !!frameImpact.value && !pending.value, active => {
 
 function dismiss() {
   if (busy.value) return
-  error.value = undefined
+  actionError.value = undefined
   frameImpact.value = undefined
 }
 
-function api() {
-  const target = props.owner.availableStorageTarget('assets')
-  if (!target) throw new Error('Asset storage is unavailable')
-  return mediaService(props.owner.client, target)
+function createAssetMediaService() {
+  const assetTarget = props.owner.availableStorageTarget('assets')
+  if (!assetTarget) throw new Error('Asset storage is unavailable')
+  return createMediaService(props.owner.client, assetTarget)
 }
 
 async function inspectFrame() {
   if (!props.owner.availableStorageTarget('asset_frame_delete') || !props.owner.availableStorageTarget('tasks') || blocked.value || busy.value) return
   busy.value = true
-  error.value = undefined
+  actionError.value = undefined
   frameImpact.value = undefined
   assetImpact.value = undefined
   try {
-    frameImpact.value = await api().frameDeletionImpact(props.asset.id, props.file.file_id)
+    frameImpact.value = await createAssetMediaService().getFrameDeletionImpact(props.asset.id, props.file.file_id)
   } catch (cause) {
-    error.value = cause
+    actionError.value = cause
   } finally {
     busy.value = false
   }
@@ -69,11 +69,11 @@ async function inspectFrame() {
 async function inspectAsset() {
   if (!props.owner.availableStorageTarget('asset_delete') || !props.owner.availableStorageTarget('tasks') || blocked.value || busy.value) return
   busy.value = true
-  error.value = undefined
+  actionError.value = undefined
   try {
-    assetImpact.value = await api().deletionImpact(props.asset.id)
+    assetImpact.value = await createAssetMediaService().getAssetDeletionImpact(props.asset.id)
   } catch (cause) {
-    error.value = cause
+    actionError.value = cause
   } finally {
     busy.value = false
   }
@@ -81,22 +81,22 @@ async function inspectAsset() {
 
 async function deleteFrame() {
   const impact = frameImpact.value
-  const target = props.owner.availableStorageTarget('asset_frame_delete')
-  if (!target || blocked.value || !props.owner.availableStorageTarget('tasks') || !impact?.allowed || impact.requires_asset_delete
+  const deletionTarget = props.owner.availableStorageTarget('asset_frame_delete')
+  if (!deletionTarget || blocked.value || !props.owner.availableStorageTarget('tasks') || !impact?.allowed || impact.requires_asset_delete
     || !impact.confirmation || stale.value || busy.value) return
   busy.value = true
-  error.value = undefined
-  const request = receipts.begin(target, props.asset, 'delete_frame', props.file)
-  const { key } = request
+  actionError.value = undefined
+  const deletionRequest = receipts.begin(deletionTarget, props.asset, 'delete_frame', props.file)
+  const { key } = deletionRequest
   try {
-    const receipt = await mediaService(props.owner.client, target).deleteFrame(props.asset.id, props.file.file_id, impact.row_version, impact.confirmation, key)
-    receipts.finish(request, receipt.operation_id)
+    const receipt = await createMediaService(props.owner.client, deletionTarget).deleteFrame(props.asset.id, props.file.file_id, impact.row_version, impact.confirmation, key)
+    receipts.finish(deletionRequest, receipt.operation_id)
     cleanupPending.value = receipt.cleanup_pending
     frameImpact.value = undefined
     emit('operationAccepted', receipt.operation_id)
   } catch (cause) {
-    error.value = cause
-    reconcile(await receipts.recover(request, cause))
+    actionError.value = cause
+    reconcile(await receipts.recover(deletionRequest, cause))
   } finally {
     busy.value = false
   }
@@ -104,22 +104,22 @@ async function deleteFrame() {
 
 async function deleteAsset() {
   const impact = assetImpact.value
-  const target = props.owner.availableStorageTarget('asset_delete')
-  if (!target || blocked.value || !props.owner.availableStorageTarget('tasks') || !impact?.allowed || !impact.confirmation
+  const deletionTarget = props.owner.availableStorageTarget('asset_delete')
+  if (!deletionTarget || blocked.value || !props.owner.availableStorageTarget('tasks') || !impact?.allowed || !impact.confirmation
     || stale.value || busy.value) return
   busy.value = true
-  error.value = undefined
-  const request = receipts.begin(target, props.asset, 'delete', props.file)
-  const { key } = request
+  actionError.value = undefined
+  const deletionRequest = receipts.begin(deletionTarget, props.asset, 'delete', props.file)
+  const { key } = deletionRequest
   try {
-    const receipt = await mediaService(props.owner.client, target).deleteAsset(props.asset.id, impact.row_version, impact.confirmation, key)
+    const receipt = await createMediaService(props.owner.client, deletionTarget).deleteAsset(props.asset.id, impact.row_version, impact.confirmation, key)
     if (!receipt.deleted) {
       assetImpact.value = undefined
-      receipts.finish(request, receipt.operation_id)
+      receipts.finish(deletionRequest, receipt.operation_id)
       emit('operationAccepted', receipt.operation_id)
       return
     }
-    receipts.finish(request)
+    receipts.finish(deletionRequest)
     cleanupPending.value = receipt.cleanup_pending
     assetImpact.value = undefined
     frameImpact.value = undefined
@@ -128,52 +128,52 @@ async function deleteAsset() {
     emit('operationAccepted', receipt.operation_id)
   } catch (cause) {
     assetImpact.value = undefined
-    error.value = cause
-    reconcile(await receipts.recover(request, cause))
+    actionError.value = cause
+    reconcile(await receipts.recover(deletionRequest, cause))
   } finally {
     busy.value = false
   }
 }
 
 async function verifyPending() {
-  const request = pending.value
-  if (!request || busy.value) return
-  error.value = undefined
-  reconcile(await receipts.verify(request))
+  const pendingRequest = pending.value
+  if (!pendingRequest || busy.value) return
+  actionError.value = undefined
+  reconcile(await receipts.verify(pendingRequest))
 }
 
-function reconcile(operation?: OperationDetail) {
+function reconcile(operation?: OperationDetailResponse) {
   if (!operation) return
-  error.value = undefined
+  actionError.value = undefined
   if (operation.status === 'completed') {
     cleanupPending.value = operation.cleanup_pending
     if (operation.kind === 'delete') emit('deleted', cleanupPending.value)
   }
   emit('operationAccepted', operation.operation_id)
 }
-const items = computed<MenuItem[]>(() => {
-  const entries: MenuItem[] = []
+const frameMenuItems = computed<MenuItem[]>(() => {
+  const menuEntries: MenuItem[] = []
   const available = props.owner.availableStorageTarget
   if (available('asset_frame_exclusion'))
-    entries.push({ label: t(props.file.excluded ? 'restoreFrame' : 'excludeFrame'), command: () => emit('exclude') })
+    menuEntries.push({ label: t(props.file.excluded ? 'restoreFrame' : 'excludeFrame'), command: () => emit('exclude') })
   if (available('asset_library_copy') && available('tasks'))
-    entries.push({ label: t('saveFrameAsImage'), command: () => emit('copy') })
+    menuEntries.push({ label: t('saveFrameAsImage'), command: () => emit('copy') })
   if (available('asset_frame_delete') && available('tasks')) {
-    if (entries.length) entries.push({ separator: true })
-    entries.push({ label: t('deleteFrame'), variant: 'destructive', command: inspectFrame })
+    if (menuEntries.length) menuEntries.push({ separator: true })
+    menuEntries.push({ label: t('deleteFrame'), variant: 'destructive', command: inspectFrame })
   }
-  return entries
+  return menuEntries
 })
 </script>
 
 <template>
-  <Menu v-if="items.length" :items align="end">
+  <Menu v-if="frameMenuItems.length" :items="frameMenuItems" align="end">
     <template #trigger>
       <Button type="button" size="icon" variant="muted-textonly" icon="icon-[lucide--ellipsis]"
-        :aria-label="t('moreActions') + ' · ' + file.name" :title="t('moreActions')" :disabled="busy || blocked || excluding" />
+        :aria-label="t('moreActions') + ' · ' + file.name" :title="t('moreActions')" :disabled="busy || blocked || isFrameUpdatePending" />
     </template>
   </Menu>
-  <dialog ref="dialog" class="frame-dialog" :aria-label="t(assetImpact ? 'deleteAsset' : 'deleteFrame')" @cancel.prevent="dismiss">
+  <dialog ref="deletionDialog" class="frame-dialog" :aria-label="t(assetImpact ? 'deleteAsset' : 'deleteFrame')" @cancel.prevent="dismiss">
     <section v-if="frameImpact && !pending" class="frame-content">
       <h2 class="ap-heading">{{ t(assetImpact ? 'deleteAsset' : 'deleteFrame') }} · {{ asset.name }}</h2>
       <template v-if="assetImpact">
@@ -182,11 +182,11 @@ const items = computed<MenuItem[]>(() => {
       </template>
       <template v-else>
         <p>{{ t('deleteFrameImpact', { name: file.name, remaining: frameImpact.remaining_count }) }}</p>
-        <ul v-if="frameImpact.blockers.length" role="alert"><li v-for="blocker in frameImpact.blockers" :key="blocker">{{ t(deletionBlocker(blocker)) }}</li></ul>
+        <ul v-if="frameImpact.blockers.length" role="alert"><li v-for="blockerCode in frameImpact.blockers" :key="blockerCode">{{ t(deletionBlocker(blockerCode)) }}</li></ul>
         <p v-if="frameImpact.requires_asset_delete" role="alert">{{ t('lastFrameRequiresAssetDelete') }}</p>
       </template>
       <p v-if="stale" role="alert">{{ t('staleData') }}</p>
-      <p v-if="error" role="alert" class="error">{{ t(operationMessage(error)) }} <RequestReference :error /></p>
+      <p v-if="actionError" role="alert" class="error">{{ t(operationMessage(actionError)) }} <RequestReference :error="actionError" /></p>
       <footer>
         <Button type="button" size="md" variant="muted-textonly" :disabled="busy" @click="dismiss">{{ t('cancel') }}</Button>
         <template v-if="assetImpact">
@@ -209,7 +209,7 @@ const items = computed<MenuItem[]>(() => {
     <Button type="button" size="sm" variant="secondary" :disabled="busy || pending.busy" @click="verifyPending">{{ t('checkOperationStatus') }}</Button>
   </section>
   <p v-if="cleanupPending" role="status">{{ t('cleanupPending') }}</p>
-  <p v-if="error && !frameImpact && !pending" role="alert" class="error">{{ t(operationMessage(error)) }} <RequestReference :error /></p>
+  <p v-if="actionError && !frameImpact && !pending" role="alert" class="error">{{ t(operationMessage(actionError)) }} <RequestReference :error="actionError" /></p>
 </template>
 
 <style scoped>

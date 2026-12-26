@@ -1,7 +1,6 @@
 """Read-only 8-bit previews scoped to one live storage binding."""
 
 import asyncio
-import os
 from collections import OrderedDict
 from collections.abc import Callable
 from functools import partial
@@ -14,9 +13,9 @@ from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError
 from ...database.connection.transactions import DatabaseTransactionManager
 from ...database.models import ManagedFileRecord
+from ...storage.matrices import read_image_array
 from ...storage.media import ManagedMediaPaths
-from ...storage.media.identity import MediaFileIdentity, assert_path_matches, build_file_identity
-from ...storage.media.reading import open_managed_file
+from ...storage.media.identity import MediaFileIdentity, assert_file_identity
 from ..media.pixels import PixelFrameBuffer
 from ..media.preview import render_asset_preview
 from .service import load_versioned_asset
@@ -107,24 +106,17 @@ class AssetPreviewService:
         managed_file_relative_key, cache_identity_key = self._resolve_preview_file(target_asset_id, expected_asset_version, target_file_id)
         managed_file_identifier, registered_file_identity, managed_file_format = cache_identity_key
         try:
-            with open_managed_file(self.managed_media_paths, managed_file_relative_key) as managed_file_stream:
-                opened_file_identity = build_file_identity(os.fstat(managed_file_stream.fileno()))
-                if opened_file_identity != registered_file_identity:
-                    raise ValueError("Changed file")
-                if cache_identity_key in self._frame_cache_by_identity:
-                    self._frame_cache_by_identity.move_to_end(cache_identity_key)
-                    return self._frame_cache_by_identity[cache_identity_key]
-                if managed_file_format == "npy":
-                    from ..media.preview import render_matrix_preview
-
-                    rendered_pixel_frame = render_matrix_preview(managed_file_stream, self.preview_runtime_settings)
-                else:
-                    rendered_pixel_frame = render_asset_preview(managed_file_stream, self.preview_runtime_settings)
-            assert_path_matches(
-                self.managed_media_paths.resolve_managed_file_path(managed_file_relative_key),
-                opened_file_identity,
+            if managed_file_format != "zarr":
+                raise ValueError("Expected a registered image")
+            image_directory_path = self.managed_media_paths.resolve_managed_file_path(managed_file_relative_key)
+            if cache_identity_key in self._frame_cache_by_identity:
+                assert_file_identity(image_directory_path, registered_file_identity)
+                self._frame_cache_by_identity.move_to_end(cache_identity_key)
+                return self._frame_cache_by_identity[cache_identity_key]
+            rendered_pixel_frame = render_asset_preview(
+                read_image_array(image_directory_path, registered_file_identity), self.preview_runtime_settings
             )
-        except (ValueError, OSError, TypeError, OverflowError, EOFError) as preview_read_error:
+        except (ValueError, OSError, TypeError, OverflowError, EOFError, RuntimeError) as preview_read_error:
             unavailable_reason_code = "missing" if isinstance(preview_read_error, FileNotFoundError) else "unavailable"
             raise AstroPhotoError(
                 ApplicationErrorCode.ASSET_FILE_UNAVAILABLE,
@@ -164,11 +156,6 @@ class AssetPreviewService:
                 self._cached_payload_byte_count = 0
             self.preview_runtime_settings = updated_preview_settings
             self._prune_preview_cache()
-
-    async def apply_preview_settings(self) -> None:
-        """Refresh user display settings under the preview decode lock."""
-        async with self._preview_decode_lock:
-            self._apply_preview_settings()
 
     async def load_asset_preview(
         self,

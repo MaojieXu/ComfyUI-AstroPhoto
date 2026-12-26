@@ -14,6 +14,7 @@ import structlog
 from tests.support.logging import read_session_snapshot
 
 from astrophoto.core.config import RuntimeAppSettings, RuntimeLoggingSettings
+from astrophoto.core.config.system import RuntimeSystemSettings
 from astrophoto.core.filesystem import local_filesystem_driver
 from astrophoto.core.logging import RuntimeLogHandler, configure_runtime_logging, get_module_logger, setup
 
@@ -57,22 +58,6 @@ def test_idempotent_setup_is_local_and_releases_handle(runtime_app_settings):
         root_python_logger.handlers,
         structlog.get_config(),
     ) == original_logging_state
-
-
-@pytest.mark.parametrize("runtime_identifier_form", ["raw_string", "uuid_instance"])
-def test_runtime_log_handler_normalizes_direct_construction_runtime_id(tmp_path, runtime_identifier_form):
-    """Expose canonical string runtime identifiers for direct string and UUID construction."""
-    application_runtime_uuid = uuid4()
-    canonical_runtime_id = str(application_runtime_uuid)
-    application_runtime_id = (
-        canonical_runtime_id.upper().replace("-", "") if runtime_identifier_form == "raw_string" else application_runtime_uuid
-    )
-    runtime_log_handler = RuntimeLogHandler(tmp_path / "logs", application_runtime_id)
-    try:
-        assert runtime_log_handler.application_runtime_id == canonical_runtime_id
-        assert runtime_log_handler.session_log_path.name.endswith(f"-{canonical_runtime_id}.jsonl")
-    finally:
-        runtime_log_handler.close()
 
 
 def test_concurrent_writes_and_snapshots_have_complete_lines(runtime_log_session):
@@ -254,21 +239,40 @@ def test_inflight_event_falls_back_once_with_original_runtime(runtime_log_sessio
             replacement_log_handler.close()
 
 
-def test_rotation_counts_the_previous_session_among_ten_closed_files(runtime_app_settings, runtime_log_session):
+def test_rotation_counts_the_previous_session_among_ten_closed_files(runtime_app_settings, runtime_log_session, monkeypatch):
     closed_session_paths = [
         runtime_log_session.session_log_path.parent / f"astrophoto-20010101T0000{session_file_index:02}Z-{uuid4()}.jsonl"
         for session_file_index in range(10)
     ]
     for closed_session_path in closed_session_paths:
         closed_session_path.touch()
+    replaced_log_path = runtime_log_session.session_log_path.parent / f"astrophoto-20000101T000000Z-{uuid4()}.jsonl"
+    replaced_log_path.touch()
+    probe_closed_log = local_filesystem_driver.probe_exclusive_file
+
+    def probe_then_replace_log(candidate_log_path):
+        """Replace an expired log after the exclusive probe releases its handle.
+
+        Args:
+            candidate_log_path: Session file selected during the retention scan.
+        """
+        probe_closed_log(candidate_log_path)
+        if candidate_log_path == replaced_log_path:
+            external_log_path = candidate_log_path.with_suffix(".tmp")
+            external_log_path.write_bytes(b"external")
+            external_log_path.replace(candidate_log_path)
+
+    monkeypatch.setattr(local_filesystem_driver, "probe_exclusive_file", probe_then_replace_log)
     replacement_log_handler = configure_runtime_logging(runtime_app_settings, str(uuid4()))
     try:
         assert not runtime_log_session.is_session_available and replacement_log_handler.is_session_available
         assert set(runtime_log_session.session_log_path.parent.iterdir()) == {
             runtime_log_session.session_log_path,
             replacement_log_handler.session_log_path,
+            replaced_log_path,
             *closed_session_paths[1:],
         }
+        assert replaced_log_path.read_bytes() == b"external"
     finally:
         replacement_log_handler.close()
 
@@ -310,7 +314,9 @@ def test_pruning_preserves_history_when_exclusive_handles_are_unsupported(tmp_pa
     historical_session_log_path.write_bytes(b"history")
     monkeypatch.setattr(local_filesystem_driver, "is_windows_platform", lambda: False)
 
-    runtime_app_settings = RuntimeAppSettings(library_root_path=tmp_path)
+    runtime_app_settings = RuntimeAppSettings(
+        library_root_path=tmp_path, runtime_system_settings=RuntimeSystemSettings(logging=RuntimeLoggingSettings(retained_sessions=0))
+    )
     runtime_log_handler = configure_runtime_logging(runtime_app_settings, str(uuid4()))
     try:
         assert runtime_log_handler.is_session_available
@@ -347,7 +353,7 @@ def test_retention_skips_active_and_foreign_entries(tmp_path, retained_session_c
         )
         current_log_handler = RuntimeLogHandler(
             runtime_log_directory,
-            str(uuid4()),
+            uuid4(),
             session_log_settings=session_retention_policy,
         )
         try:

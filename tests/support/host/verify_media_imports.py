@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import hashlib
 import json
 import struct
 import time
@@ -15,6 +14,7 @@ import httpx
 import imagecodecs
 import numpy
 import tifffile
+import zarr
 from astropy.io import fits
 from tests.support.host.environment import END_TO_END_ARTIFACT_ROOT, REPOSITORY_ROOT_PATH, prepare_isolated_host_fixture
 from tests.support.host.verify_isolation import (
@@ -52,7 +52,6 @@ def create_sample_files(declared_samples_work_path: Path, samples_run_id: str) -
         declared_sample_type: str,
         source_bit_depth: int,
         *,
-        forbidden_fits_keywords: tuple[str, ...] = (),
         expected_warning_codes: tuple[str, ...] = (),
     ) -> None:
         """Record one generated sample and its expected decoded metadata.
@@ -66,7 +65,6 @@ def create_sample_files(declared_samples_work_path: Path, samples_run_id: str) -
             declared_bit_depth: Expected output bit depth reported by conversion metadata.
             declared_sample_type: Expected output sample type reported by conversion metadata.
             source_bit_depth: Expected original source bit depth reported by import preview.
-            forbidden_fits_keywords: Header keywords forbidden in the converted FITS output.
             expected_warning_codes: Expected import warning codes for the generated sample.
         """
         artifact_file_path = declared_samples_work_path / artifact_file_name
@@ -75,14 +73,13 @@ def create_sample_files(declared_samples_work_path: Path, samples_run_id: str) -
                 "slug": sample_scenario_slug,
                 "asset_name": f"ImportQA-{samples_run_id}-{sample_scenario_slug}",
                 "path": artifact_file_path,
-                "sha256": hashlib.sha256(artifact_file_path.read_bytes()).hexdigest(),
+                "identity": artifact_file_path.stat(),
                 "pixels": declared_pixel_array,
                 "source_format": declared_source_format,
                 "channels": expected_channel_count,
                 "bit_depth": declared_bit_depth,
                 "sample_type": declared_sample_type,
                 "source_bit_depth": source_bit_depth,
-                "forbidden": forbidden_fits_keywords,
                 "warnings": expected_warning_codes,
             }
         )
@@ -94,14 +91,14 @@ def create_sample_files(declared_samples_work_path: Path, samples_run_id: str) -
     samples_hdu_record.header["BZERO"] = 100.0
     samples_hdu_record.header["BLANK"] = 0
     samples_hdu_record.writeto(artifact_file_path)
-    add_sample_record("fits-scaled", artifact_file_path.name, samples_raw_array, "fits", 1, 16, "int16", 16, forbidden_fits_keywords=("BSCALE", "BZERO", "BLANK"))
+    add_sample_record("fits-scaled", artifact_file_path.name, samples_raw_array, "fits", 1, 16, "int16", 16)
 
     artifact_file_path = declared_samples_work_path / "fits-unsigned.fit"
     samples_raw_array = numpy.array([[0, 1, 32768, 65535]], dtype=numpy.uint16)
     samples_hdu_record = fits.PrimaryHDU(samples_raw_array)
     samples_hdu_record.header["BLANK"] = 0
     samples_hdu_record.writeto(artifact_file_path)
-    add_sample_record("fits-unsigned", artifact_file_path.name, samples_raw_array, "fits", 1, 16, "uint16", 16, forbidden_fits_keywords=("BLANK",))
+    add_sample_record("fits-unsigned", artifact_file_path.name, samples_raw_array, "fits", 1, 16, "uint16", 16)
 
     artifact_file_path = declared_samples_work_path / "tiff-float16.tif"
     tiff_float16_pixels = numpy.array(
@@ -316,7 +313,7 @@ async def verify_isolated_imports(benchmark_run_path: Path, serialized_payload_d
                 assert import_preview_item["source_format"] == isolated_sample_record["source_format"], import_preview_item
                 assert import_preview_item["source_bit_depth"] == isolated_sample_record["source_bit_depth"], import_preview_item
                 assert tuple(import_preview_item["warnings"]) == isolated_sample_record["warnings"], import_preview_item
-                assert import_preview_item["action"] == "to_fits", import_preview_item
+                assert import_preview_item["action"] == "to_zarr", import_preview_item
                 isolated_accepted_record = await parse_http_json_response(
                     http_client_session,
                     "POST",
@@ -343,24 +340,33 @@ async def verify_isolated_imports(benchmark_run_path: Path, serialized_payload_d
                 isolated_stored_record = managed_file_records["items"][0]
                 run_metadata_mapping = isolated_stored_record["media_properties"]
                 isolated_conversion_record = isolated_stored_record["conversion"]
-                assert isolated_stored_record["file_format"] == "fits", isolated_stored_record
+                assert isolated_stored_record["file_format"] == "zarr", isolated_stored_record
                 assert isolated_conversion_record["source_format"] == isolated_sample_record["source_format"], isolated_conversion_record
-                assert isolated_conversion_record["conversion_method"] == "to_fits", isolated_conversion_record
+                assert isolated_conversion_record["conversion_method"] == "blosc_bitshuffle_lz4", isolated_conversion_record
                 assert run_metadata_mapping["channels"] == isolated_sample_record["channels"], run_metadata_mapping
                 assert run_metadata_mapping["bit_depth"] == isolated_sample_record["bit_depth"], run_metadata_mapping
                 assert run_metadata_mapping["sample_type"] == isolated_sample_record["sample_type"], run_metadata_mapping
-                artifact_output_path = Path(serialized_payload_data["root"]) / "storage" / "images" / isolated_asset_name / isolated_stored_record["stored_filename"]
-                assert artifact_output_path.is_file(), artifact_output_path
-                assert artifact_output_path.stat().st_size == import_preview_item["estimated_output_bytes"] == isolated_stored_record["size_bytes"]
-                assert hashlib.sha256(artifact_file_path.read_bytes()).hexdigest() == isolated_sample_record["sha256"]
-                with fits.open(artifact_output_path, memmap=False) as isolated_hdus_record:
-                    assert len(isolated_hdus_record) == 1 and "COMMENT" not in isolated_hdus_record[0].header
-                    assert not set(isolated_sample_record["forbidden"]) & set(isolated_hdus_record[0].header)
-                    numpy.testing.assert_array_equal(isolated_hdus_record[0].data, isolated_sample_record["pixels"])
+                artifact_output_path = (
+                    Path(serialized_payload_data["root"])
+                    / "storage"
+                    / "images"
+                    / isolated_asset_name
+                    / isolated_stored_record["stored_filename"]
+                )
+                assert artifact_output_path.suffix == ".zarr" and artifact_output_path.is_dir(), artifact_output_path
+                stored_image_bytes = sum(image_part_path.stat().st_size for image_part_path in artifact_output_path.iterdir())
+                assert stored_image_bytes == isolated_stored_record["size_bytes"]
+                stored_image_array = zarr.open_array(store=artifact_output_path, mode="r")
+                assert stored_image_array.metadata.zarr_format == 3
+                source_image_pixels = isolated_sample_record["pixels"]
+                expected_image_pixels = (
+                    source_image_pixels[..., None] if source_image_pixels.ndim == 2 else numpy.moveaxis(source_image_pixels, 0, -1)
+                )
+                numpy.testing.assert_array_equal(stored_image_array[:], expected_image_pixels, strict=True)
                 operation_result_records.append(
                     {
                         "slug": isolated_sample_record["slug"],
-                        "bytes": artifact_output_path.stat().st_size,
+                        "bytes": stored_image_bytes,
                         "channels": run_metadata_mapping["channels"],
                         "bit_depth": run_metadata_mapping["bit_depth"],
                         "sample_type": run_metadata_mapping["sample_type"],
@@ -409,7 +415,11 @@ async def verify_isolated_imports(benchmark_run_path: Path, serialized_payload_d
         if raised_error_value is not None:
             raise raised_error_value
         for isolated_sample_record in isolated_samples_record:
-            assert hashlib.sha256(isolated_sample_record["path"].read_bytes()).hexdigest() == isolated_sample_record["sha256"], isolated_sample_record["slug"]
+            source_file_stat = isolated_sample_record["path"].stat()
+            original_file_stat = isolated_sample_record["identity"]
+            assert (source_file_stat.st_dev, source_file_stat.st_ino, source_file_stat.st_size, source_file_stat.st_mtime_ns) == (
+                original_file_stat.st_dev, original_file_stat.st_ino, original_file_stat.st_size, original_file_stat.st_mtime_ns
+            ), isolated_sample_record["slug"]
         benchmark_report_payload["cleanup"] = "all test assets deleted, sources unchanged"
 
 

@@ -290,7 +290,7 @@ it('keeps both creation paths closed while revalidating the previous snapshot', 
   expect(tree.props('devicesAvailable')).toBe(false)
   expect(tree.props('setupsAvailable')).toBe(false)
   tree.vm.$emit('create', 'camera', wrapper.get('input').element)
-  tree.vm.$emit('newSetup', wrapper.get('input').element)
+  tree.vm.$emit('createEquipmentSetup', wrapper.get('input').element)
   await pending
   await flushPromises()
   expect(wrapper.find('form').exists()).toBe(false)

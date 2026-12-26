@@ -11,21 +11,21 @@ import type { useAssetLibrary } from '../composables/useAssetLibrary'
 import AssetFrameActions from './AssetFrameActions.vue'
 
 const props = defineProps<{
-  asset: AssetDetail; page?: FilePage; owner: Owner; sync: Sync; library: ReturnType<typeof useAssetLibrary>
+  asset: AssetDetail; assetFilePage?: FilePage; owner: Owner; sync: Sync; library: ReturnType<typeof useAssetLibrary>
 }>()
 defineEmits<{ append: []; deleted: [cleanupPending: boolean]; copy: [file: AssetFile]; operationAccepted: [id: number] }>()
 const { t } = useI18n()
-const sequence = computed(() => props.asset.media_type === 'sequence')
-const failure = computed(() => props.library.files.value.phase === 'failed' ? props.library.files.value.error : undefined)
-const single = computed(() => !sequence.value ? props.page?.items[0] : undefined)
+const isSequence = computed(() => props.asset.media_type === 'sequence')
+const filesFailure = computed(() => props.library.files.value.phase === 'failed' ? props.library.files.value.error : undefined)
+const single = computed(() => !isSequence.value ? props.assetFilePage?.items[0] : undefined)
 const fields = computed(() => {
   const file = single.value
-  const info = file?.media_properties
+  const mediaProperties = file?.media_properties
   return [
     { label: t('assetFilename'), value: file?.name },
     { label: t('frameFormat'), value: file?.file_format.toUpperCase() },
-    { label: t('frameResolution'), value: info?.width && info.height ? info.width + ' × ' + info.height : null },
-    { label: t('frameDepth'), value: info?.bit_depth ? info.bit_depth + ' bit' : null },
+    { label: t('frameResolution'), value: mediaProperties?.width && mediaProperties.height ? mediaProperties.width + ' × ' + mediaProperties.height : null },
+    { label: t('frameDepth'), value: mediaProperties?.bit_depth ? mediaProperties.bit_depth + ' bit' : null },
     { label: t('frameSize'), value: file && formatSize(file.size_bytes) },
     { label: t('readState'), value: file && t('read_' + file.read_state) },
   ]
@@ -33,34 +33,34 @@ const fields = computed(() => {
 </script>
 
 <template>
-  <SettingGroup :title="t(sequence ? 'assetSequenceFiles' : asset.media_type === 'video' ? 'assetVideoInfo' : 'assetFileInfo')">
-    <template v-if="sequence" #actions>
+  <SettingGroup :title="t(isSequence ? 'assetSequenceFiles' : asset.media_type === 'video' ? 'assetVideoInfo' : 'assetFileInfo')">
+    <template v-if="isSequence" #actions>
       <Button size="md" variant="secondary" icon="icon-[lucide--plus]" :disabled="!owner.availableStorageTarget('asset_append') || !owner.availableStorageTarget('tasks')" @click="$emit('append')">{{ t('appendFrames') }}</Button>
     </template>
-    <div v-if="failure" role="alert">
+    <div v-if="filesFailure" role="alert">
       {{ t('assetFileFailure') }}
       <Button variant="secondary" size="sm" @click="library.retryFiles()">{{ t('retry') }}</Button>
-      <RequestReference :error="failure" />
+      <RequestReference :error="filesFailure" />
     </div>
-    <p v-else-if="!page" role="status">{{ t('loadingAssets') }}</p>
+    <p v-else-if="!assetFilePage" role="status">{{ t('loadingAssets') }}</p>
     <ResourceDetailFields v-else-if="single" :items="fields" />
-    <template v-else-if="sequence">
+    <template v-else-if="isSequence">
       <p v-if="library.matchMissing.value" role="alert">{{ t('assetMatchMissing') }}</p>
       <Button v-if="library.matchMissing.value || library.matchedFileId.value" size="sm" variant="secondary" @click="library.showAllFiles">{{ t('assetShowAllFiles') }}</Button>
       <ul>
-        <li v-for="(file, index) in page.items" :key="file.file_id" :class="{ matched: file.file_id === library.matchedFileId.value }">
+        <li v-for="(file, index) in assetFilePage.items" :key="file.file_id" :class="{ matched: file.file_id === library.matchedFileId.value }">
           <div class="file">
             <strong v-if="file.file_id === library.matchedFileId.value">{{ t('assetFrameHit') }} · </strong>
             <span v-if="!library.matchedFileId.value && !library.matchMissing.value">{{ index + 1 }} · </span>{{ file.name }}
             <small>{{ file.file_format.toUpperCase() }} · {{ formatSize(file.size_bytes) }} · {{ t('read_' + file.read_state) }}<template v-if="file.excluded"> · {{ t('excluded') }}</template></small>
           </div>
-          <AssetFrameActions :asset :file :owner :sync :excluding="library.saving.value || library.frameBusyId.value !== undefined"
+          <AssetFrameActions :asset :file :owner :sync :is-frame-update-pending="library.saving.value || library.frameBusyId.value !== undefined"
             @exclude="library.setExcluded(file.file_id, !file.excluded)" @copy="$emit('copy', file)"
             @deleted="$emit('deleted', $event)" @operation-accepted="$emit('operationAccepted', $event)" />
         </li>
       </ul>
       <Button v-if="library.filePageError.value" size="sm" variant="secondary" @click="library.retryFilePage">{{ t('retry') }}</Button>
-      <Button v-else-if="page.next_cursor" :disabled="library.filePageBusy.value" size="sm" variant="secondary" @click="library.loadFilePage(page.next_cursor)">{{ t('loadMore') }}</Button>
+      <Button v-else-if="assetFilePage.next_cursor" :disabled="library.filePageBusy.value" size="sm" variant="secondary" @click="library.loadFilePage(assetFilePage.next_cursor)">{{ t('loadMore') }}</Button>
     </template>
     <p v-else>{{ t('assetMissingFile') }}</p>
   </SettingGroup>

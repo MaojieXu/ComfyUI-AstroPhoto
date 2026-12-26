@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from itertools import batched
+
 from sqlalchemy import select
 
 from ....database.models.assets import ManagedFileRecord
@@ -46,13 +48,22 @@ def _recover_import_operation(media_runtime_service: MediaLibraryService, media_
                 item_recovery_snapshot.media_asset_id is not None for item_recovery_snapshot in operation_item_snapshots
             ):
                 raise ValueError("Inconsistent append registration")
-            registered_filename_keys = set(
-                database_read_session.scalars(
-                    select(ManagedFileRecord.stored_name_key).where(
-                        ManagedFileRecord.media_asset_id == media_operation_record.target_asset_id
+            candidate_name_keys = {
+                candidate_stored_filename.casefold()
+                for item_recovery_snapshot in operation_item_snapshots
+                if isinstance(candidate_stored_filename := (item_recovery_snapshot.operation_item_intent or {}).get("stored_filename"), str)
+            }
+            for candidate_filename_batch in batched(
+                candidate_name_keys, media_runtime_service.media_runtime_settings.import_checkpoint_files
+            ):
+                registered_filename_keys.update(
+                    database_read_session.scalars(
+                        select(ManagedFileRecord.stored_name_key).where(
+                            ManagedFileRecord.media_asset_id == media_operation_record.target_asset_id,
+                            ManagedFileRecord.stored_name_key.in_(candidate_filename_batch),
+                        )
                     )
                 )
-            )
 
     compensated_item_indices: list[int] = []
     if is_sequence_append:
@@ -135,21 +146,13 @@ def _recover_import_unit(
         raise ValueError("Interrupted import unit has no safe Asset target")
 
     expected_identities_by_name: dict[str, MediaFileIdentity] = {}
-    persisted_manifest_fields = first_item_intent.get("expected_entries")
-    if isinstance(persisted_manifest_fields, dict):
-        expected_identities_by_name = {
-            manifest_stored_filename: MediaFileIdentity.decode_file_identity(manifest_file_identity)
-            for manifest_stored_filename, manifest_file_identity in persisted_manifest_fields.items()
-            if isinstance(manifest_stored_filename, str) and isinstance(manifest_file_identity, dict)
-        }
-    else:
-        for item_recovery_snapshot in unit_item_snapshots:
-            operation_item_intent = item_recovery_snapshot.operation_item_intent or {}
-            operation_result_payload = item_recovery_snapshot.operation_result_payload or {}
-            stored_media_filename = operation_item_intent.get("stored_filename")
-            staged_file_fingerprint = operation_result_payload.get("fingerprint")
-            if isinstance(stored_media_filename, str) and isinstance(staged_file_fingerprint, dict):
-                expected_identities_by_name[stored_media_filename] = MediaFileIdentity.decode_file_identity(staged_file_fingerprint)
+    for item_recovery_snapshot in unit_item_snapshots:
+        operation_item_intent = item_recovery_snapshot.operation_item_intent or {}
+        operation_result_payload = item_recovery_snapshot.operation_result_payload or {}
+        stored_media_filename = operation_item_intent.get("stored_filename")
+        staged_file_fingerprint = operation_result_payload.get("fingerprint")
+        if isinstance(stored_media_filename, str) and isinstance(staged_file_fingerprint, dict):
+            expected_identities_by_name[stored_media_filename] = MediaFileIdentity.decode_file_identity(staged_file_fingerprint)
 
     asset_stage_key = first_item_intent.get("asset_stage_key")
     encoded_directory_identity = first_item_intent.get("asset_stage_identity")
@@ -158,9 +161,10 @@ def _recover_import_unit(
         if isinstance(encoded_directory_identity, dict)
         else None
     )
-    if isinstance(asset_stage_key, str) and media_deletion_storage.has_asset_directory_stage(
+    has_unpublished_stage = isinstance(asset_stage_key, str) and media_deletion_storage.has_asset_directory_stage(
         media_runtime_service.managed_media_paths, asset_stage_key
-    ):
+    )
+    if has_unpublished_stage:
         media_publication_storage.remove_interrupted_asset_stage(
             media_runtime_service.managed_media_paths,
             asset_stage_key,
@@ -169,10 +173,16 @@ def _recover_import_unit(
         )
 
     cleanup_stage_key = _find_directory_stage_key(unit_item_snapshots, "cleanup_stage_key")
+    # The first publication creates the category directory. A unit still in its
+    # private stage, or interrupted before recording any files, has no target to scan.
+    if cleanup_stage_key is None and (
+        has_unpublished_stage or (first_operation_item.operation_item_stage in ("queued", "preparing") and not expected_identities_by_name)
+    ):
+        return
     if cleanup_stage_key is not None and media_deletion_storage.has_asset_directory_stage(
         media_runtime_service.managed_media_paths, cleanup_stage_key
     ):
-        if len(expected_identities_by_name) != len(unit_item_snapshots):
+        if staged_directory_identity is None or len(expected_identities_by_name) != len(unit_item_snapshots):
             raise ValueError("Import cleanup stage has no complete manifest")
         media_deletion_storage.recover_asset_removal(
             media_runtime_service.managed_media_paths,
@@ -180,6 +190,7 @@ def _recover_import_unit(
             asset_media_type,
             media_asset_name,
             expected_identities_by_name,
+            expected_directory_identity=staged_directory_identity,
             should_restore_directory=False,
         )
 
@@ -225,11 +236,9 @@ def _recover_import_unit(
             asset_media_type,
             media_asset_name,
             expected_identities_by_name,
+            expected_directory_identity=staged_directory_identity,
             should_restore_directory=False,
         )
-
-    for item_recovery_snapshot in unit_item_snapshots:
-        _delete_import_stage_file(media_runtime_service, item_recovery_snapshot)
 
 
 def _delete_import_stage_file(media_runtime_service: MediaLibraryService, item_recovery_snapshot: _OperationItemSnapshot) -> None:

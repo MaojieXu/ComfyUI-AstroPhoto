@@ -28,7 +28,7 @@ from ...storage.media import reading as media_file_reading
 from ...storage.media import staging as media_file_staging
 from . import decoding
 from .imports.models import _ImportEntrySnapshot
-from .imports.prepare import open_conversion_window, prepare_import_file
+from .imports.prepare import prepare_import_file
 from .manifest import _AssetDeletionState, _build_asset_deletion_scope, _read_asset_deletion_state
 from .operations import (
     _compute_request_digest,
@@ -448,12 +448,9 @@ def _run_repair_operation(
                 target_asset_name=media_asset_name,
                 stored_file_name=managed_stored_filename,
             )
-            with open_conversion_window(
-                media_runtime_service, (repair_conversion_entry,), operation_control_state
-            ) as take_conversion_callback:
-                staged_repair_file, staged_media_facts, source_conversion_metadata = prepare_import_file(
-                    media_runtime_service, repair_conversion_entry, operation_stage_key, take_conversion_callback, operation_control_state
-                )
+            staged_repair_file, staged_media_facts, source_conversion_metadata = prepare_import_file(
+                media_runtime_service, repair_conversion_entry, operation_stage_key, operation_control_state
+            )
             _validate_repair_layout(registered_file_layout, staged_media_facts, is_video_media=asset_media_type == "video")
             staged_repair_fingerprint = staged_repair_file.staged_file_identity.encode_file_identity()
             with media_runtime_service.database_transaction_manager.open_write_transaction() as database_write_transaction:

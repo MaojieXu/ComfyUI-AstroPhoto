@@ -14,6 +14,8 @@ from astrophoto.nodes import (
     LocalizedTextValue,
     SoftwareBundleDefinition,
 )
+from astrophoto.services.environment.service import EnvironmentSettingsService
+from astrophoto.services.software import SoftwareRegistryService
 
 REGISTRY_FIXTURE_LABEL = LocalizedTextValue("Fixture", "Fixture")
 REGISTRY_FIXTURE_DESCRIPTION = LocalizedTextValue("Independent test bundle.", "Independent test bundle.")
@@ -32,71 +34,9 @@ def host_node_registry_loader(monkeypatch):
     return load_registered_host_nodes
 
 
-class FakeSoftwareRegistryService:
-    """Record installations and model availability independently of installed programs."""
-
-    def __init__(self, *, ready_software_identifiers=(), disabled_software_identifiers=()):
-        """Set up independent readiness and enablement state for this test.
-
-        Args:
-            ready_software_identifiers: External software identifiers reported available.
-            disabled_software_identifiers: Non-external software identifiers reported disabled.
-        """
-        self.available_software_identifiers = set(ready_software_identifiers)
-        self.disabled_software_identifiers = set(disabled_software_identifiers)
-        self.software_items_by_id: dict[str, bool] = {}
-        self.install_call_records = []
-
-    def register_software_bundles(self, installed_software_bundles, registered_node_entries):
-        """Capture the catalog installed by the host.
-
-        Args:
-            installed_software_bundles: Software bundles exposed to the host.
-            registered_node_entries: Node registrations produced from those bundles.
-        """
-        self.install_call_records.append((installed_software_bundles, registered_node_entries))
-        self.software_items_by_id.update(
-            {software_feature_bundle.registered_software_identifier: True for software_feature_bundle in installed_software_bundles}
-        )
-
-    def is_software_enabled(self, software_feature_bundle):
-        """Apply fixture readiness to external software and local preferences to other bundles.
-
-        Args:
-            software_feature_bundle: Software bundle whose enabled state is requested.
-        """
-        if software_feature_bundle.external_program_definition is not None:
-            return software_feature_bundle.registered_software_identifier in self.available_software_identifiers
-        if software_feature_bundle.registered_software_identifier in self.disabled_software_identifiers:
-            return False
-        return software_feature_bundle.is_enabled_by_default
-
-
-def _build_external_bundle(node_type_identifier):
-    """Construct a fixture with a controllable external program requirement.
-
-    Args:
-        node_type_identifier: Node type declared by the external software bundle.
-
-    Returns:
-        Software bundle requiring an external program.
-    """
-    return SoftwareBundleDefinition(
-        "external_fixture",
-        REGISTRY_FIXTURE_LABEL,
-        REGISTRY_FIXTURE_DESCRIPTION,
-        (replace(SDK_SOURCE_DEFINITION, node_type_identifier=node_type_identifier),),
-        external_program_definition=ExternalProgramDefinition(
-            download_location_url="https://example.invalid/",
-            program_detection_callback=lambda: None,
-            program_validation_callback=lambda candidate_program_path: ("not_found", None),
-            program_creation_callback=lambda candidate_program_path: object(),
-        ),
-    )
-
-
 def test_load_nodes_always_installs_software_and_keeps_core_resources_independent(
     host_node_registry_loader,
+    tmp_path,
     monkeypatch,
 ):
     core_software_bundle = SoftwareBundleDefinition(
@@ -111,12 +51,23 @@ def test_load_nodes_always_installs_software_and_keeps_core_resources_independen
         REGISTRY_FIXTURE_DESCRIPTION,
         (replace(SDK_SOURCE_DEFINITION, node_type_identifier="TestAlgorithm"),),
     )
-    external_software_bundle = _build_external_bundle("TestExternal")
-    software_registry_double = FakeSoftwareRegistryService()
+    external_software_bundle = replace(
+        algorithm_software_bundle,
+        registered_software_identifier="external_fixture",
+        declared_node_definitions=(replace(SDK_SOURCE_DEFINITION, node_type_identifier="TestExternal"),),
+        external_program_definition=ExternalProgramDefinition(
+            download_location_url="https://example.invalid/",
+            program_detection_callback=lambda: None,
+            program_validation_callback=lambda candidate_program_path: ("not_found", None),
+            program_creation_callback=lambda candidate_program_path: object(),
+        ),
+    )
+    environment_settings_service = EnvironmentSettingsService(8188, tmp_path)
+    software_registry_service = SoftwareRegistryService(environment_settings_service)
     bound_application_stub = SimpleNamespace(
         is_image_demo_enabled=False,
         application_runtime_context=SimpleNamespace(is_trusted_local_host=True),
-        software_registry_service=software_registry_double,
+        software_registry_service=software_registry_service,
         registered_node_types=frozenset(),
     )
 
@@ -126,28 +77,24 @@ def test_load_nodes_always_installs_software_and_keeps_core_resources_independen
         installed_software_bundles=(algorithm_software_bundle, external_software_bundle),
     )
 
-    assert [host_node_class.__name__ for host_node_class in loaded_host_node_classes] == [
-        "TestCoreSource",
-        "PreviewTargetNodeAdapter",
-        "TestAlgorithm",
-        "TestExternal",
-    ]
-    assert bound_application_stub.registered_node_types == frozenset({"TestCoreSource", "TestAlgorithm", "TestExternal"})
-    assert len(software_registry_double.install_call_records) == 1
-    installed_software_bundles, registered_node_entries = software_registry_double.install_call_records[0]
-    assert installed_software_bundles == (algorithm_software_bundle, external_software_bundle)
-    assert [registered_node_entry.declared_node_definition.node_type_identifier for registered_node_entry in registered_node_entries] == [
-        "TestAlgorithm",
-        "TestExternal",
-    ]
+    assert bound_application_stub.registered_node_types == {"TestCoreSource", "TestAlgorithm", "TestExternal"}
+    software_catalog_snapshot = software_registry_service.build_software_snapshot()
+    assert {
+        software_package_record.registered_software_identifier: software_package_record.registered_node_identifiers
+        for software_package_record in software_catalog_snapshot.software_package_records
+    } == {
+        "algorithm_fixture": ["TestAlgorithm"],
+        "external_fixture": ["TestExternal"],
+    }
     registered_host_nodes_by_name = {host_node_class.__name__: host_node_class for host_node_class in loaded_host_node_classes}
+    assert set(registered_host_nodes_by_name) == {"TestCoreSource", "TestAlgorithm", "TestExternal", "PreviewTargetNodeAdapter"}
     assert registered_host_nodes_by_name["TestCoreSource"].validate_inputs() is True
     assert registered_host_nodes_by_name["TestAlgorithm"].validate_inputs() is True
     assert (
         registered_host_nodes_by_name["TestExternal"].validate_inputs()
         == "Software disabled or unavailable: external_fixture. Check Settings > Software."
     )
-    software_registry_double.disabled_software_identifiers.add("algorithm_fixture")
+    environment_settings_service.runtime_settings_manager.set_software_enabled_state("algorithm_fixture", False, True, 0)
     disabled_software_message = "Software disabled or unavailable: algorithm_fixture. Check Settings > Software."
     monkeypatch.setitem(sys.modules, "comfy.model_management", SimpleNamespace(throw_exception_if_processing_interrupted=lambda: None))
     with pytest.raises(RuntimeError) as disabled_execution_error:
@@ -157,64 +104,6 @@ def test_load_nodes_always_installs_software_and_keeps_core_resources_independen
     assert registered_host_nodes_by_name["TestCoreSource"].validate_inputs() is True
 
 
-def test_duplicate_resource_id_fails_before_install(host_node_registry_loader):
-    core_software_bundle = SoftwareBundleDefinition(
-        "core_fixture",
-        REGISTRY_FIXTURE_LABEL,
-        REGISTRY_FIXTURE_DESCRIPTION,
-        (build_file_source_node("TestCoreSource"),),
-    )
-    duplicate_software_bundle = _build_external_bundle("TestCoreSource")
-    bound_application_stub = SimpleNamespace(
-        is_image_demo_enabled=False,
-        application_runtime_context=SimpleNamespace(is_trusted_local_host=True),
-        software_registry_service=FakeSoftwareRegistryService(),
-    )
-
-    with pytest.raises(ValueError, match="TestCoreSource"):
-        host_node_registry_loader(
-            bound_application_stub,
-            core_node_bundle=core_software_bundle,
-            installed_software_bundles=(duplicate_software_bundle,),
-        )
-
-    assert bound_application_stub.software_registry_service.install_call_records == []
-
-
-def test_load_nodes_omits_core_resources_and_preview_target_when_host_is_untrusted(
-    host_node_registry_loader,
-):
-    core_software_bundle = SoftwareBundleDefinition(
-        "core_fixture",
-        REGISTRY_FIXTURE_LABEL,
-        REGISTRY_FIXTURE_DESCRIPTION,
-        (build_file_source_node("TestCoreSource"),),
-    )
-    algorithm_software_bundle = SoftwareBundleDefinition(
-        "algorithm_fixture",
-        REGISTRY_FIXTURE_LABEL,
-        REGISTRY_FIXTURE_DESCRIPTION,
-        (replace(SDK_SOURCE_DEFINITION, node_type_identifier="TestAlgorithm"),),
-    )
-    software_registry_double = FakeSoftwareRegistryService()
-    bound_application_stub = SimpleNamespace(
-        is_image_demo_enabled=False,
-        application_runtime_context=SimpleNamespace(is_trusted_local_host=False),
-        software_registry_service=software_registry_double,
-        registered_node_types=frozenset(),
-    )
-
-    loaded_host_node_classes = host_node_registry_loader(
-        bound_application_stub,
-        core_node_bundle=core_software_bundle,
-        installed_software_bundles=(algorithm_software_bundle,),
-    )
-
-    assert [host_node_class.__name__ for host_node_class in loaded_host_node_classes] == ["TestAlgorithm"]
-    assert bound_application_stub.registered_node_types == frozenset({"TestAlgorithm"})
-    assert len(software_registry_double.install_call_records) == 1
-
-
 @pytest.mark.parametrize(
     "is_external_program_ready",
     [False, True],
@@ -222,6 +111,7 @@ def test_load_nodes_omits_core_resources_and_preview_target_when_host_is_untrust
 )
 def test_image_demo_registers_native_nodes_only_when_external_program_is_ready(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
     host_node_registry_loader,
     is_external_program_ready: bool,
 ):
@@ -231,6 +121,9 @@ def test_image_demo_registers_native_nodes_only_when_external_program_is_ready(
         REGISTRY_FIXTURE_DESCRIPTION,
         (replace(SDK_SOURCE_DEFINITION, node_type_identifier="DemoSource"),),
     )
+    demo_executable_path = tmp_path / "program.exe"
+    if is_external_program_ready:
+        demo_executable_path.touch()
     siril_software_bundle = SoftwareBundleDefinition(
         "image_demo_siril",
         REGISTRY_FIXTURE_LABEL,
@@ -238,17 +131,17 @@ def test_image_demo_registers_native_nodes_only_when_external_program_is_ready(
         (replace(SDK_SOURCE_DEFINITION, node_type_identifier="DemoStretch"),),
         external_program_definition=ExternalProgramDefinition(
             download_location_url="https://example.invalid/",
-            program_detection_callback=lambda: None,
-            program_validation_callback=lambda candidate_program_path: ("not_found", None),
+            program_detection_callback=lambda: demo_executable_path,
+            program_validation_callback=lambda candidate_program_path: (
+                ("ready", "1.0") if candidate_program_path.is_file() else ("not_found", None)
+            ),
             program_creation_callback=lambda candidate_program_path: object(),
         ),
     )
-    software_registry_double = FakeSoftwareRegistryService(
-        ready_software_identifiers={"image_demo_siril"} if is_external_program_ready else ()
-    )
+    software_registry_service = SoftwareRegistryService(None)
     bound_application_stub = SimpleNamespace(
         is_image_demo_enabled=True,
-        software_registry_service=software_registry_double,
+        software_registry_service=software_registry_service,
         registered_node_types=frozenset(),
     )
     image_demo_module = ModuleType("astrophoto_software.image_demo")
@@ -267,13 +160,8 @@ def test_image_demo_registers_native_nodes_only_when_external_program_is_ready(
 
     loaded_host_node_classes = host_node_registry_loader(bound_application_stub)
 
-    assert len(software_registry_double.install_call_records) == 1
-    installed_software_bundles, registered_node_entries = software_registry_double.install_call_records[0]
-    assert installed_software_bundles == (siril_software_bundle,)
-    assert [registered_node_entry.declared_node_definition.node_type_identifier for registered_node_entry in registered_node_entries] == [
-        "DemoSource",
-        "DemoStretch",
-    ]
+    assert set(software_registry_service.software_items_by_id) == {"image_demo_siril"}
+    assert software_registry_service.software_items_by_id["image_demo_siril"].registered_node_identifiers == ["DemoStretch"]
     if is_external_program_ready:
         assert [host_node_class.__name__ for host_node_class in loaded_host_node_classes] == [
             "DemoSource",

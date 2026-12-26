@@ -2,26 +2,26 @@
 
 import asyncio
 import errno
+import socket
+import sys
 from unittest.mock import MagicMock, Mock
 
+import pytest
+
+from astrophoto.core.config import McpStartupConfiguration
 from astrophoto.mcp import lifecycle
 from astrophoto.mcp.lifecycle import McpListenerController
 
 
-def test_windows_listener_socket_sets_exclusive_address_use(monkeypatch):
-    listener_socket_mock = Mock()
-    monkeypatch.setattr(lifecycle.sys, "platform", "win32")
-    monkeypatch.setattr(lifecycle.socket, "SO_EXCLUSIVEADDRUSE", 0x300, raising=False)
-    lifecycle.configure_listener_socket(listener_socket_mock)
-    listener_socket_mock.setsockopt.assert_called_once_with(lifecycle.socket.SOL_SOCKET, 0x300, 1)
-
-
-def test_posix_listener_socket_skips_exclusive_address_option(monkeypatch):
-    listener_socket_mock = Mock()
-    monkeypatch.setattr(lifecycle.sys, "platform", "linux")
-    monkeypatch.delattr(lifecycle.socket, "SO_EXCLUSIVEADDRUSE", raising=False)
-    lifecycle.configure_listener_socket(listener_socket_mock)
-    listener_socket_mock.setsockopt.assert_not_called()
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows socket ownership")
+def test_windows_listener_socket_reserves_its_address():
+    """Prevent a second local listener from taking over the reserved port."""
+    with socket.socket() as reserved_listener_socket, socket.socket() as competing_listener_socket:
+        lifecycle.configure_listener_socket(reserved_listener_socket)
+        reserved_listener_socket.bind(("127.0.0.1", 0))
+        competing_listener_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        with pytest.raises(OSError):
+            competing_listener_socket.bind(reserved_listener_socket.getsockname())
 
 
 def test_posix_listener_bind_conflict_maps_to_port_in_use(monkeypatch):
@@ -39,7 +39,7 @@ def test_posix_listener_bind_conflict_maps_to_port_in_use(monkeypatch):
         )
         mcp_listener_controller = McpListenerController(
             is_trusted_local=True,
-            configured_listener_port=18766,
+            mcp_startup_configuration=McpStartupConfiguration.load_startup_configuration(18766),
         )
         try:
             await mcp_listener_controller.retry_listener_startup()

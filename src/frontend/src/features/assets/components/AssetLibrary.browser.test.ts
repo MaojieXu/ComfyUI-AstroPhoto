@@ -14,7 +14,7 @@ import '@/styles/index.css'
 
 vi.mock('../services/assetService', () => ({ assetService: vi.fn() }))
 
-const summary = (id: number, name: string): AssetSummary => ({
+const buildAssetSummary = (id: number, name: string): AssetSummary => ({
   id, name, media_type: 'sequence', role: 'capture', is_calibrated: false, frame_type: 'light', origin: 'imported',
   row_version: 1, file_count: 2, excluded_count: 0, created_at_utc: '2026-12-18T00:00:00.000000Z',
   updated_at_utc: '2026-12-18T00:00:00.000000Z', target: 'NGC 7000', captured_at: '2026-12-18T00:00:00.000000Z',
@@ -66,24 +66,23 @@ it.each([
   { selected: 1, status: 'failed', returns: false, kind: 'delete' as const },
   { selected: 1, status: 'completed', returns: false, kind: 'delete_frame' as const },
   { selected: 1, status: 'completed', returns: false, kind: 'repair' as const },
-  { selected: 1, status: 'completed', returns: false, kind: 'export' as const },
 ])('reconciles a detached $status $kind after opening asset $selected', async ({ selected, status, returns, kind }) => {
   const { owner, sync, binding, json } = runtime()
-  const detail = (id: number): AssetDetail => ({
-    ...summary(id, 'Night ' + id), notes: null, camera_id: null, primary_optics_id: null,
+  const buildAssetDetail = (id: number): AssetDetail => ({
+    ...buildAssetSummary(id, 'Night ' + id), notes: null, camera_id: null, primary_optics_id: null,
     equipment_setup_id: null, capture_fields: {}, equipment_snapshot: null, read_state: 'unchecked', size_bytes: 32,
   })
   const receipts = useAssetFileReceipts(owner, sync)
   const invalidate = vi.spyOn(sync, 'invalidateScope')
-  receipts.finish(receipts.begin(binding, detail(1), kind), 31)
+  receipts.finish(receipts.begin(binding, buildAssetDetail(1), kind), 31)
   const response = deferred<unknown>()
   json.mockReturnValue(response.promise)
   const module = await import('../services/assetService')
   const service = vi.mocked(module.assetService).mockReturnValue({
     list: async query => query.media_type?.[0] === 'sequence'
-      ? { items: [detail(1), detail(2)], total: 2, next_cursor: null }
+      ? { items: [buildAssetDetail(1), buildAssetDetail(2)], total: 2, next_cursor: null }
       : { items: [], total: 0, next_cursor: null },
-    detail: async id => detail(id),
+    detail: async id => buildAssetDetail(id),
     files: async id => ({ asset_id: id, row_version: 1, items: [], total: 0, excluded_count: 0, next_cursor: null }),
     references: async id => ({ asset_id: id, row_version: 1, counts: {}, items: [], total: 0, next_cursor: null }),
     provenance: async id => ({ asset_id: id, items: [], total: 0, next_cursor: null }),
@@ -103,7 +102,7 @@ it.each([
     else await expect.element(heading).toBeVisible()
     if (status === 'failed') await expect.element(page.getByText(/Check task #31/)).toBeVisible()
     const hint = page.getByText(/Night 1 .*file cleanup is still pending/)
-    expect(invalidate).toHaveBeenCalledTimes(status === 'completed' && kind !== 'export' ? 1 : 0)
+    expect(invalidate).toHaveBeenCalledTimes(status === 'completed' ? 1 : 0)
     if (status === 'completed' && kind === 'delete') await expect.element(hint).toBeVisible()
     else expect(hint.elements()).toHaveLength(0)
   } finally {
@@ -122,7 +121,7 @@ it('pages only expanded groups and temporarily reveals search hits', async () =>
       if (query.media_type?.[0] !== 'image') return { items: [], total: 0, next_cursor: null }
       const offset = Number(query.after ?? 0)
       const items = Array.from({ length: 50 }, (_, index) => ({
-        ...summary(offset + index + 1, 'M42 light ' + (offset + index)), media_type: 'image' as const,
+        ...buildAssetSummary(offset + index + 1, 'M42 light ' + (offset + index)), media_type: 'image' as const,
       }))
       return { items, total: 150, next_cursor: offset < 100 ? String(offset + 50) : null }
     },
@@ -152,17 +151,17 @@ it('pages only expanded groups and temporarily reveals search hits', async () =>
 
 it('auto-pages assets and exposes the same summary to pointer and keyboard users', async () => {
   const { owner, sync } = runtime()
-  const first = summary(1, 'Ha first night')
-  const second = summary(2, 'Ha second night')
+  const first = buildAssetSummary(1, 'Ha first night')
+  const second = buildAssetSummary(2, 'Ha second night')
   const video: AssetSummary = { ...first, id: 3, name: 'Jupiter', media_type: 'video', file_count: 1 }
-  let pending: AbortSignal | undefined
+  let pendingRequestSignal: AbortSignal | undefined
   let rejectFirst = true
-  const reads: { after?: string; start_position?: number }[] = []
-  const requests: { media_type?: string[]; after?: string }[] = []
-
   const module = await import('../services/assetService')
+  type FrameQuery = NonNullable<Parameters<ReturnType<typeof module.assetService>['files']>[2]>
+  const reads: FrameQuery[] = []
+  const requests: AssetFilters[] = []
   const service = vi.mocked(module.assetService).mockReturnValue({
-    list: async (query: { media_type?: string[]; after?: string }) => {
+    list: async (query: AssetFilters) => {
       requests.push(query)
       if (query.media_type?.[0] === 'video') return { items: [video], total: 1, next_cursor: null }
       if (query.media_type?.[0] === 'image') return { items: [{ ...first, media_type: 'image', id: 55, name: 'Light A' }], total: 1, next_cursor: null }
@@ -172,9 +171,9 @@ it('auto-pages assets and exposes the same summary to pointer and keyboard users
     },
     detail: async (id: number) => ({ ...(id === 3 ? video : id === 55 ? { ...first, id, media_type: 'image', name: 'Light A', file_count: 1 } : first), notes: null, camera_id: null, primary_optics_id: null,
       equipment_setup_id: null, capture_fields: {}, equipment_snapshot: null, read_state: 'unchecked', size_bytes: 32 }),
-    files: async (id: number, version: number, query: { after?: string; start_position?: number }, signal: AbortSignal) => {
+    files: async (id: number, version: number, query: FrameQuery, signal: AbortSignal) => {
       if (id === 2) {
-        pending = signal
+        pendingRequestSignal = signal
         return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
       }
       reads.push(query)
@@ -185,8 +184,8 @@ it('auto-pages assets and exposes the same summary to pointer and keyboard users
       const second = query.after || query.start_position === 5
       const name = second ? 'second.fit' : 'first.fit'
       return { asset_id: id, row_version: version, total: 2, excluded_count: 1,
-        items: [{ file_id: second ? 42 : 17, position: second ? 5 : 0, name, stored_filename: name, excluded: !!second,
-          file_format: 'fits', size_bytes: 16, read_state: 'unchecked' }], next_cursor: second ? null : 'later' }
+        items: [{ file_id: second ? 42 : 17, position: second ? 5 : 0, name, stored_filename: name.replace('.fit', '.zarr'), excluded: !!second,
+          file_format: 'zarr', size_bytes: 16, read_state: 'unchecked' }], next_cursor: second ? null : 'later' }
     },
     references: async (id: number) => ({ asset_id: id, row_version: 1, counts: {}, items: id === 55 ? [{ name: 'Ha first night', relation: 'derived_result', id: 1 }] : [], total: id === 55 ? 1 : 0, next_cursor: null }),
     provenance: async (_id: number, _signal?: AbortSignal, cursor?: string) => ({
@@ -240,9 +239,9 @@ it('auto-pages assets and exposes the same summary to pointer and keyboard users
     expect(reads).toHaveLength(0)
     const otherArrow = page.getByRole('button', { name: 'Ha second night', exact: true })
     await otherArrow.click()
-    await expect.poll(() => pending?.aborted).toBe(false)
+    await expect.poll(() => pendingRequestSignal?.aborted).toBe(false)
     await otherArrow.click()
-    await expect.poll(() => pending?.aborted).toBe(true)
+    await expect.poll(() => pendingRequestSignal?.aborted).toBe(true)
     const arrow = page.getByRole('button', { name: 'Ha first night', exact: true })
     await arrow.click()
     await expect.element(page.getByText('first.fit', { exact: true })).toBeVisible()
@@ -279,25 +278,25 @@ it('auto-pages assets and exposes the same summary to pointer and keyboard users
     await expect.element(page.getByText('Video preview coming soon')).toBeVisible()
     expect(wrapper.find('video, canvas').exists()).toBe(false)
     await page.getByRole('button', { name: 'Back', exact: true }).click()
-    const tool = (name: string) => page.getByRole('button', { name, exact: true })
-    await tool('Filter assets').click()
+    const findToolbarButton = (name: string) => page.getByRole('button', { name, exact: true })
+    await findToolbarButton('Filter assets').click()
     await page.getByText('Capture settings', { exact: true }).click()
     await page.getByLabelText('Exposure (s)', { exact: true }).fill('300')
     await page.getByLabelText('Set temperature (°C)', { exact: true }).fill('-10')
-    await tool('Apply').click()
+    await findToolbarButton('Apply').click()
     await expect.poll(() => requests.some(query => 'exposure_s' in query && query.exposure_s === 300 && 'temperature_c' in query && query.temperature_c === -10)).toBe(true)
-    await tool('Filter assets').click()
+    await findToolbarButton('Filter assets').click()
     await page.getByText('Clear filters').click()
-    await tool('Sort').click()
+    await findToolbarButton('Sort').click()
     expect(page.getByText('Create sequence from images').query()).toBeNull()
     await page.getByText('Name', { exact: true }).click()
     await expect.poll(() => requests.some(request => 'sort' in request && request.sort === 'name' && 'direction' in request && request.direction === 'asc')).toBe(true)
-    await tool('Add assets').click()
+    await findToolbarButton('Add assets').click()
     await page.getByText('Create sequence from images').click()
-    await expect.element(tool('Create sequence')).toBeDisabled()
+    await expect.element(findToolbarButton('Create sequence')).toBeDisabled()
     await page.getByText('Light A', { exact: true }).click()
-    await expect.element(tool('Create sequence')).toBeEnabled()
-    await tool('Cancel').click()
+    await expect.element(findToolbarButton('Create sequence')).toBeEnabled()
+    await findToolbarButton('Cancel').click()
     await page.getByPlaceholder('Search…').fill('Ha')
     await page.getByRole('button', { name: 'Filter assets' }).click()
     await page.getByText('Frame type', { exact: true }).click()
@@ -312,10 +311,10 @@ it('auto-pages assets and exposes the same summary to pointer and keyboard users
     await page.elementLocator(sources).getByRole('button', { name: 'Load more' }).click()
     await expect.element(page.getByText(/Blue frame/)).toBeVisible()
     expect(page.getByRole('button', { name: /Blue frame/ }).query()).toBeNull()
-    await tool('Red frame').click()
+    await findToolbarButton('Red frame').click()
     await expect.element(page.getByRole('heading', { name: 'Light A' })).toBeVisible()
     await expect.element(page.getByText('Preview unavailable')).toBeVisible()
-    await tool('Back').click()
+    await findToolbarButton('Back').click()
     await expect.element(page.getByRole('heading', { name: 'Ha first night' })).toBeVisible()
     await expect.element(page.getByText('Red frame')).toBeVisible()
     await page.getByRole('button', { name: 'Back', exact: true }).click()
@@ -335,7 +334,7 @@ it('auto-pages assets and exposes the same summary to pointer and keyboard users
 it.each(['local', 'external', 'offline'])('handles %s disappearance without replaying a write', async mode => {
   const { owner, sync, binding, json } = runtime()
   const record: AssetDetail = {
-    ...summary(9, 'Orion'), notes: null, camera_id: null, primary_optics_id: null,
+    ...buildAssetSummary(9, 'Orion'), notes: null, camera_id: null, primary_optics_id: null,
     equipment_setup_id: null, capture_fields: {}, equipment_snapshot: null, read_state: 'unchecked', size_bytes: 32,
   }
   const receipts = useAssetFileReceipts(owner, sync)
@@ -365,7 +364,7 @@ it.each(['local', 'external', 'offline'])('handles %s disappearance without repl
 
 it.each([224, 388, 560])('keeps the asset scrollbar at the panel edge at %ipx', async width => {
   const { owner, sync } = runtime()
-  const asset = summary(1, 'M31')
+  const asset = buildAssetSummary(1, 'M31')
   const module = await import('../services/assetService')
   const service = vi.mocked(module.assetService).mockReturnValue({
     list: async query => query.media_type?.[0] === 'sequence'

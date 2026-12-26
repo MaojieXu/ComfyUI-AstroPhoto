@@ -60,7 +60,7 @@ def test_activity_notify_coalesces_calls_within_debounce_interval(monkeypatch):
 def test_activity_close_cancels_pending_notification(monkeypatch):
     from astrophoto.mcp import activity as activity_middleware_module
 
-    monkeypatch.setattr(activity_middleware_module, "ACTIVITY_DEBOUNCE_SECONDS", 0.04)
+    monkeypatch.setattr(activity_middleware_module, "ACTIVITY_DEBOUNCE_SECONDS", 0)
     client_activity_tracker = ClientActivityRegistry()
     notification_attempt_records = []
     client_activity_tracker.activity_notify_callback = lambda: notification_attempt_records.append("notified")
@@ -70,7 +70,9 @@ def test_activity_close_cancels_pending_notification(monkeypatch):
 
         await client_activity_tracker.on_call_tool(build_activity_context(), complete_activity_request)
         client_activity_tracker.close_activity_tracker()
-        await asyncio.sleep(0.08)
+        timer_queue_processed_event = asyncio.Event()
+        asyncio.get_running_loop().call_later(0, timer_queue_processed_event.set)
+        await asyncio.wait_for(timer_queue_processed_event.wait(), 1)
         assert notification_attempt_records == []
 
     asyncio.run(verify_activity_close())

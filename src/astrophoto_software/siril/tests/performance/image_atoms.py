@@ -14,13 +14,13 @@ TRACE_LABELS_BY_QUALIFIED_NAME = {
     "commit_import_plan": "commit",
     "prepare_import_file": "prepare_file",
     "read_media_pixels": "read_pixels",
-    "write_image_matrix": "write_matrix",
-    "write_staged_file": "write_stage",
+    "encode_image_array": "write_matrix",
+    "_write_stage_stream": "write_stage",
     "BoundedUploadWriter.write_upload_chunk": "UploadWriter.write",
     "BoundedUploadWriter.finish_upload_file": "UploadWriter.finish",
     "_StageBudgetWriter.write": "_BudgetedWriter.write",
     "AssetPreviewService._read_preview_frame": "AssetPreviewService._read",
-    "load_image_matrix": "load_matrix",
+    "read_image_array": "load_matrix",
     "run_native_image_operation": "execute_image",
     "render_preview_pixels": "render_pixels",
     "calculate_channel_statistics": "statistics",
@@ -37,7 +37,7 @@ IMAGE_TRACED_FUNCTION_NAMES = {
     for qualified_function_name in TRACE_LABELS_BY_QUALIFIED_NAME
 } | set(
     """
-_inspect_import_source inspect_fits_structure plan_matrix_import _publish_image_batch _register_imported_asset
+_inspect_import_source inspect_fits_structure _publish_image_batch _register_imported_asset
 resolve_matrix_source_record publish_native_image build_execution_receipt fingerprint_inputs _render_node_preview
 _render_matrix_display_view _render_box_overview
 post_prompt task_done put _start_worker_process run_siril_autostretch_exchange close_image_exchange_worker
@@ -48,7 +48,7 @@ HOST_TRACED_FUNCTION_NAMES = IMAGE_TRACED_FUNCTION_NAMES | set(
     """
 create_asset_stage publish_asset_stage build_imported_file_record _project_asset_summary dispatch_workflow_request
 create_native_image_reference apply_sample_scale open_verified_source _restore_fits_storage_samples
-_encode_stretched_pixel_rows _encode_linear_pixel_bytes _read_array_data _get_raw_data readarray write_array read_array
+_encode_stretched_pixel_rows _encode_linear_pixel_bytes _read_array_data _get_raw_data readarray
 do_commit _prepare_impl _commit_impl _read_bytes _read _write _write_file run_blocking_work resolve_asset_node_source
 """.split()
 )

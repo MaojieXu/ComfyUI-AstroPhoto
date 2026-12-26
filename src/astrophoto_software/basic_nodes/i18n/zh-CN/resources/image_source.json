@@ -1,0 +1,15 @@
+{
+  "title": "图像来源",
+  "description": "将素材库中的单张图像或序列中的一帧读为 ComfyUI IMAGE。",
+  "inputs": {},
+  "outputs": {
+    "image": "图像"
+  },
+  "parameters": {
+    "source": {
+      "label": "来源",
+      "summary": "选择图像",
+      "description": "在素材库中选择单张图像或序列中的一帧。"
+    }
+  }
+}

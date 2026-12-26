@@ -1,0 +1,15 @@
+{
+  "title": "Image Source",
+  "description": "Load one library image or sequence frame as a ComfyUI IMAGE.",
+  "inputs": {},
+  "outputs": {
+    "image": "Image"
+  },
+  "parameters": {
+    "source": {
+      "label": "Source",
+      "summary": "Select an image",
+      "description": "Choose an image or a frame from a sequence in the asset library."
+    }
+  }
+}

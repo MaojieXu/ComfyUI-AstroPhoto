@@ -57,8 +57,8 @@ def test_sequence_resolution_reads_only_ordered_file_locations_and_identities(
         resolved_sequence_files = resolve_media_files(media_runtime_service, sequence_asset_id)
     assert resolved_sequence_files.asset_row_version == sequence_row_version
     assert [resolved_frame_record.model_dump(by_alias=True) for resolved_frame_record in resolved_sequence_files.resolved_file_records] == [
-        {"file_id": first_file_id, "position": 0, "filename": "source.fit"},
-        {"file_id": second_file_id, "position": 1, "filename": "second.fit"},
+        {"file_id": first_file_id, "position": 0, "filename": "source.zarr"},
+        {"file_id": second_file_id, "position": 1, "filename": "second.zarr"},
     ]
     assert len(managed_file_queries) == 1
     assert "managed_file_registered_fingerprint" in managed_file_queries[0]

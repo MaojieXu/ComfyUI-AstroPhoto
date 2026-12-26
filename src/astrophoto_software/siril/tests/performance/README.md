@@ -80,7 +80,7 @@ $flow = 'src/astrophoto_software/siril/tests/performance/import_flow.py'
 
 ### F03 单次 RGB 调参
 
-[tune_flow.py](tune_flow.py) 复用上面的实验命令和隔离端口，不加 `--direct`。只读本机 `.artifact/dev-home/.astrophoto/storage/images/NGC7000_RGB/result.fits`。每轮在新库导入、拖放、接线、完成首次显示，再通过控件回调将 targetbg 从 0.25 改到 0.29。只计参数写入至最后一条画布写入后第二次动画帧回调，物理屏幕显示时间未知。
+[tune_flow.py](tune_flow.py) 复用上面的实验命令和隔离端口，不加 `--direct`。只读本机 `.artifact/performance/sources/NGC7000_RGB/result.fits`。每轮在新库导入、拖放、接线、完成首次显示，再通过控件回调将 targetbg 从 0.25 改到 0.29。只计参数写入至最后一条画布写入后第二次动画帧回调，物理屏幕显示时间未知。
 
 逐轮核对入库矩阵与原件、同一 Siril 会话及 Float32 输出。展开 panel 后另存 RGB 字节，对照候选须使用已保存这些字节的基线。保留配套 image 目录用于离线核对。RSS 只覆盖宿主和浏览器侧采样，不含 Siril。工作进程的时间取自项目调用边界。
 
@@ -106,4 +106,4 @@ $env:PYTHONPATH = "$PWD\src"
 ..\..\.venv\Scripts\python.exe "$probe/image_atom_report.py" flowU1 flowU2 flowU3 flowU4 flowU5 flowA1 flowA2 flowA3 flowA4 flowA5 lineU1 lineU2 lineU3 lineA1 lineA2 lineA3
 ```
 
-末条命令可独立重新汇总，读原 FITS、各库 NPY 和采样记录，写入 `.artifact/performance/image-atoms/` 同名 CSV。只接受该测试图。每轮 `timeline.csv` 按操作顺序列出互不重叠的客户端区间，`summary.csv` 的 function、line、nested、inside、overlap 和 cross-clock 用于查明原因，不能跨层相加。除 bytes 外样本时间为 ms。未通过导入一致性、输出、任务数或进程退出检查时先核对对应样本。
+末条命令可独立重新汇总，读原 FITS、各库的 Zarr V3 数组 和采样记录，写入 `.artifact/performance/image-atoms/` 同名 CSV。只接受该测试图。每轮 `timeline.csv` 按操作顺序列出互不重叠的客户端区间，`summary.csv` 的 function、line、nested、inside、overlap 和 cross-clock 用于查明原因，不能跨层相加。除 bytes 外样本时间为 ms。未通过导入一致性、输出、任务数或进程退出检查时先核对对应样本。

@@ -1,30 +1,33 @@
 import type { ApiClient } from '@/api/client'
 import type { RequestTarget } from '@/api/types'
 type StorageTarget = Extract<RequestTarget, { scope: 'storage' }>
-import type { AcceptedOperation, AssetDeletionImpact, CancelReceipt, DeleteReceipt, ExportReceipt, FrameDeleteReceipt, FrameDeletionImpact, ImportInput, ImportOperationReceipt, ImportPlan, MediaCapabilities, OpenFolderResult, OperationDetail, OperationPage } from '@/api/media/mediaTypes'
-import { parseAcceptedOperation, parseAssetDeletionImpact, parseCancelReceipt, parseDeleteReceipt, parseExportReceipt, parseFrameDeleteReceipt, parseFrameDeletionImpact, parseImportOperationReceipt, parseImportPlan, parseMediaCapabilities, parseOpenFolderResult, parseOperationDetail, parseOperationPage, parseRepairPreview } from '@/api/media/mediaSchema'
+import type {
+  AcceptedOperationResponse, AssetDeletionImpactResponse, CancelReceipt, DeleteReceipt,
+  FrameDeleteReceipt, FrameDeletionImpactResponse, ImportInput, ImportOperationReceipt, ImportPlanResponse,
+  MediaCapabilitiesResponse, OperationDetailResponse, OperationListQuery, OperationPageResponse,
+} from '@/api/media/mediaTypes'
+import { parseAcceptedOperation, parseAssetDeletionImpact, parseCancelReceipt, parseDeleteReceipt, parseFrameDeleteReceipt, parseFrameDeletionImpact, parseImportOperationReceipt, parseImportPlan, parseMediaCapabilities, parseOperationDetail, parseOperationPage, parseRepairPreview } from '@/api/media/mediaSchema'
 
 const capabilitiesPath = '/media/capabilities'
 const uploadsPath = '/asset-uploads'
 const importsPath = '/asset-imports'
 const operationsPath = '/storage/operations'
-const exportsPath = '/asset-exports'
 
-export function mediaService(client: ApiClient, target: StorageTarget) {
+export function createMediaService(mediaClient: ApiClient, storageTarget: StorageTarget) {
   return {
-    capabilities(signal?: AbortSignal): Promise<MediaCapabilities> {
-      return client.json(capabilitiesPath, { target, signal, parse: parseMediaCapabilities })
+    getMediaCapabilities(signal?: AbortSignal): Promise<MediaCapabilitiesResponse> {
+      return mediaClient.json(capabilitiesPath, { target: storageTarget, signal, parse: parseMediaCapabilities })
     },
 
     upload(file: File, signal?: AbortSignal, requestedUploadId = crypto.randomUUID()) {
       const uploadId = requestedUploadId
       const path = uploadsPath + '/' + encodeURIComponent(uploadId)
-      return client.upload(path, file, {
-        target,
+      return mediaClient.upload(path, file, {
+        target: storageTarget,
         signal,
-        parse(value) {
-          if (!value || typeof value !== 'object') throw new TypeError('Invalid upload receipt')
-          const receipt = value as Record<string, unknown>
+        parse(uploadResponse) {
+          if (!uploadResponse || typeof uploadResponse !== 'object') throw new TypeError('Invalid upload receipt')
+          const receipt = uploadResponse as Record<string, unknown>
           if (receipt.upload_id !== uploadId || receipt.size_bytes !== file.size || typeof receipt.expires_at_utc !== 'string')
             throw new TypeError('Invalid upload receipt')
           return { upload_id: uploadId, size_bytes: file.size, expires_at_utc: receipt.expires_at_utc }
@@ -33,40 +36,57 @@ export function mediaService(client: ApiClient, target: StorageTarget) {
     },
 
     releaseUploads(uploadIds: string[], signal?: AbortSignal): Promise<unknown> {
-      return client.json(uploadsPath + '/release', { target, signal, method: 'POST', body: { upload_ids: uploadIds } })
+      return mediaClient.json(uploadsPath + '/release', { target: storageTarget, signal, method: 'POST', body: { upload_ids: uploadIds } })
     },
 
-    preview(input: ImportInput, signal?: AbortSignal): Promise<ImportPlan> {
-      return client.json(importsPath + '/preview', { target, signal, method: 'POST', body: input, parse: parseImportPlan })
+    pickImportSources(sourceKind: 'files' | 'folder', mediaType: ImportInput['media_type'], language: 'zh' | 'en',
+      signal: AbortSignal, appendTarget?: ImportInput['append_to'], basePreviewId?: string) {
+      return mediaClient.json(importsPath + '/select', {
+        target: storageTarget, signal, method: 'POST', timeoutMs: null,
+        body: { kind: sourceKind, media_type: mediaType, language, append_to: appendTarget, preview_id: basePreviewId },
+        parse(pickerResponse) {
+          if (!pickerResponse || typeof pickerResponse !== 'object') throw new TypeError('Invalid selection')
+          const { status: pickerStatus, label, plan } = pickerResponse as Record<string, unknown>
+          if (pickerStatus === 'cancelled' || pickerStatus === 'busy' || pickerStatus === 'unavailable') return { status: pickerStatus } as const
+          if (pickerStatus !== 'selected' || typeof label !== 'string') throw new TypeError('Invalid picker result')
+          const selection = parseImportPlan(plan)
+          if (selection.media_type !== mediaType) throw new TypeError('Unexpected media type')
+          return { status: pickerStatus, label, plan: selection } as const
+        },
+      })
     },
 
-    readPlan(previewId: string, after?: string, signal?: AbortSignal): Promise<ImportPlan> {
+    preview(importInput: ImportInput, signal?: AbortSignal): Promise<ImportPlanResponse> {
+      return mediaClient.json(importsPath + '/preview', { target: storageTarget, signal, method: 'POST', body: importInput, parse: parseImportPlan })
+    },
+
+    readPlan(previewId: string, after?: string, signal?: AbortSignal): Promise<ImportPlanResponse> {
       const query = after ? '?after=' + encodeURIComponent(after) : ''
-      return client.json(importsPath + '/preview/' + encodeURIComponent(previewId) + query, { target, signal, parse: parseImportPlan })
+      return mediaClient.json(importsPath + '/preview/' + encodeURIComponent(previewId) + query, { target: storageTarget, signal, parse: parseImportPlan })
     },
 
     cancelPreview(previewId: string, signal?: AbortSignal): Promise<unknown> {
-      return client.json(importsPath + '/preview/' + encodeURIComponent(previewId), { target, signal, method: 'DELETE' })
+      return mediaClient.json(importsPath + '/preview/' + encodeURIComponent(previewId), { target: storageTarget, signal, method: 'DELETE' })
     },
 
-    commit(previewId: string, idempotencyKey: string, signal?: AbortSignal): Promise<AcceptedOperation> {
-      return client.json(importsPath, {
-        target,
+    commit(previewId: string, idempotencyKey: string, signal?: AbortSignal, selection?: ImportInput): Promise<AcceptedOperationResponse> {
+      return mediaClient.json(importsPath, {
+        target: storageTarget,
         signal,
         method: 'POST',
-        body: { preview_id: previewId, idempotency_key: idempotencyKey },
+        body: { preview_id: previewId, idempotency_key: idempotencyKey, ...(selection && { selection }) },
         parse: parseAcceptedOperation,
       })
     },
 
     importReceipt(operationId: number, after?: string, signal?: AbortSignal): Promise<ImportOperationReceipt> {
       const query = after ? '?after=' + encodeURIComponent(after) : ''
-      return client.json(`${importsPath}/${operationId}${query}`, { target, signal, parse: parseImportOperationReceipt })
+      return mediaClient.json(`${importsPath}/${operationId}${query}`, { target: storageTarget, signal, parse: parseImportOperationReceipt })
     },
 
-    retryImport(operationId: number, unitIndices: number[], idempotencyKey: string, previewId?: string, signal?: AbortSignal): Promise<AcceptedOperation> {
-      return client.json(`${importsPath}/${operationId}/retry`, {
-        target,
+    retryImport(operationId: number, unitIndices: number[], idempotencyKey: string, previewId?: string, signal?: AbortSignal): Promise<AcceptedOperationResponse> {
+      return mediaClient.json(`${importsPath}/${operationId}/retry`, {
+        target: storageTarget,
         signal,
         method: 'POST',
         body: { unit_indices: unitIndices, idempotency_key: idempotencyKey, ...(previewId ? { preview_id: previewId } : {}) },
@@ -75,8 +95,8 @@ export function mediaService(client: ApiClient, target: StorageTarget) {
     },
 
     cancelImport(operationId: number, signal?: AbortSignal): Promise<CancelReceipt> {
-      return client.json(`${importsPath}/${operationId}/cancel`, {
-        target,
+      return mediaClient.json(`${importsPath}/${operationId}/cancel`, {
+        target: storageTarget,
         signal,
         method: 'POST',
         body: {},
@@ -84,107 +104,64 @@ export function mediaService(client: ApiClient, target: StorageTarget) {
       })
     },
 
-    operations(query: { kind?: string; view?: 'active' | 'attention' | 'all'; after?: string; limit?: number } = {}, signal?: AbortSignal): Promise<OperationPage> {
+    listOperations(query: OperationListQuery = {}, signal?: AbortSignal): Promise<OperationPageResponse> {
       const params = new URLSearchParams()
-      for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value))
-      return client.json(operationsPath + (params.size ? '?' + params : ''), { target, signal, parse: parseOperationPage })
+      if (query.operationKind) params.set('kind', query.operationKind)
+      if (query.operationView) params.set('view', query.operationView)
+      if (query.after) params.set('after', query.after)
+      if (query.limit !== undefined) params.set('limit', String(query.limit))
+      return mediaClient.json(operationsPath + (params.size ? '?' + params : ''), { target: storageTarget, signal, parse: parseOperationPage })
     },
 
-    operation(operationId: number, signal?: AbortSignal): Promise<OperationDetail> {
-      return client.json(`${operationsPath}/${operationId}`, { target, signal, parse: parseOperationDetail })
+    getOperation(operationId: number, signal?: AbortSignal): Promise<OperationDetailResponse> {
+      return mediaClient.json(`${operationsPath}/${operationId}`, { target: storageTarget, signal, parse: parseOperationDetail })
     },
 
-    lookup(kind: string, idempotencyKey: string, originalOperationId?: number, signal?: AbortSignal): Promise<OperationDetail> {
-      return client.json(operationsPath + '/lookup', {
-        target,
+    lookup(operationKind: string, idempotencyKey: string, originalOperationId?: number, signal?: AbortSignal): Promise<OperationDetailResponse> {
+      return mediaClient.json(operationsPath + '/lookup', {
+        target: storageTarget,
         signal,
         method: 'POST',
-        body: { kind, idempotency_key: idempotencyKey, original_operation_id: originalOperationId },
+        body: { kind: operationKind, idempotency_key: idempotencyKey, original_operation_id: originalOperationId },
         parse: parseOperationDetail,
       })
     },
 
-    exportDestination(directory: string, signal?: AbortSignal) {
-      return client.json('/asset-export-destinations', {
-        target,
-        signal,
-        method: 'POST',
-        body: { directory },
-        parse(value) {
-          if (!value || typeof value !== 'object') throw new TypeError('Invalid destination receipt')
-          const result = value as Record<string, unknown>
-          if (typeof result.destination !== 'string' || !result.destination || typeof result.display_name !== 'string'
-            || typeof result.expires_at_utc !== 'string') throw new TypeError('Invalid destination receipt')
-          return { destination: result.destination, display_name: result.display_name, expires_at_utc: result.expires_at_utc }
-        },
-      })
-    },
-
-    exportAsset(assetId: number, expectedVersion: number, destination: string, idempotencyKey: string, signal?: AbortSignal): Promise<AcceptedOperation> {
-      return client.json(`/assets/${assetId}/exports`, {
-        target,
-        signal,
-        method: 'POST',
-        body: { expected_version: expectedVersion, destination, idempotency_key: idempotencyKey },
-        parse: parseAcceptedOperation,
-      })
-    },
-
-    exportOperation(operationId: number, signal?: AbortSignal): Promise<ExportReceipt> {
-      return client.json(`${exportsPath}/${operationId}`, { target, signal, parse: parseExportReceipt })
-    },
-
-    verifyExport(operationId: number, destination: string, signal?: AbortSignal): Promise<AcceptedOperation> {
-      return client.json(`${exportsPath}/${operationId}/verify`, {
-        target, signal, method: 'POST', body: { destination }, parse: parseAcceptedOperation,
-      })
-    },
-
-    cancelExport(operationId: number, signal?: AbortSignal): Promise<CancelReceipt> {
-      return client.json(`${exportsPath}/${operationId}/cancel`, {
-        target, signal, method: 'POST', body: {}, parse: parseCancelReceipt,
-      })
-    },
-
-    openFolder(assetId: number, signal?: AbortSignal): Promise<OpenFolderResult> {
-      return client.json(`/assets/${assetId}/open-folder`, { target, signal, method: 'POST', body: {}, parse: parseOpenFolderResult })
-    },
-
-    deletionImpact(assetId: number, signal?: AbortSignal): Promise<AssetDeletionImpact> {
-      return client.json(`/assets/${assetId}/deletion-impact`, { target, signal, parse: parseAssetDeletionImpact })
+    getAssetDeletionImpact(assetId: number, signal?: AbortSignal): Promise<AssetDeletionImpactResponse> {
+      return mediaClient.json(`/assets/${assetId}/deletion-impact`, { target: storageTarget, signal, parse: parseAssetDeletionImpact })
     },
 
     deleteAsset(assetId: number, expectedVersion: number, confirmation: string, idempotencyKey: string, signal?: AbortSignal): Promise<DeleteReceipt> {
-      return client.json(`/assets/${assetId}`, {
-        target, signal, method: 'DELETE',
+      return mediaClient.json(`/assets/${assetId}`, {
+        target: storageTarget, signal, method: 'DELETE',
         body: { expected_version: expectedVersion, confirmation, idempotency_key: idempotencyKey },
         parse: parseDeleteReceipt,
       })
     },
 
-    frameDeletionImpact(assetId: number, fileId: number, signal?: AbortSignal): Promise<FrameDeletionImpact> {
-      return client.json(`/assets/${assetId}/files/${fileId}/deletion-impact`, { target, signal, parse: parseFrameDeletionImpact })
+    getFrameDeletionImpact(assetId: number, fileId: number, signal?: AbortSignal): Promise<FrameDeletionImpactResponse> {
+      return mediaClient.json(`/assets/${assetId}/files/${fileId}/deletion-impact`, { target: storageTarget, signal, parse: parseFrameDeletionImpact })
     },
 
     deleteFrame(assetId: number, fileId: number, expectedVersion: number, confirmation: string, idempotencyKey: string, signal?: AbortSignal): Promise<FrameDeleteReceipt> {
-      return client.json(`/assets/${assetId}/files/${fileId}`, {
-        target, signal, method: 'DELETE',
+      return mediaClient.json(`/assets/${assetId}/files/${fileId}`, {
+        target: storageTarget, signal, method: 'DELETE',
         body: { expected_version: expectedVersion, confirmation, idempotency_key: idempotencyKey },
         parse: parseFrameDeleteReceipt,
       })
     },
 
     previewRepair(assetId: number, fileId: number, expectedVersion: number, sourcePath: string, idempotencyKey: string, signal?: AbortSignal) {
-      return client.json(`/assets/${assetId}/files/${fileId}/repairs`, {
-        target, signal, method: 'POST',
+      return mediaClient.json(`/assets/${assetId}/files/${fileId}/repairs`, {
+        target: storageTarget, signal, method: 'POST',
         body: { expected_version: expectedVersion, source: { kind: 'host_paths', paths: [sourcePath] }, idempotency_key: idempotencyKey },
         parse: parseRepairPreview,
       })
     },
 
-    repairFile(assetId: number, fileId: number, expectedVersion: number, sourcePath: string, idempotencyKey: string, confirmation: string, signal?: AbortSignal): Promise<AcceptedOperation> {
-      return client.json(`/assets/${assetId}/files/${fileId}/repairs`, {
-        target, signal, method: 'POST',
+    repairFile(assetId: number, fileId: number, expectedVersion: number, sourcePath: string, idempotencyKey: string, confirmation: string, signal?: AbortSignal): Promise<AcceptedOperationResponse> {
+      return mediaClient.json(`/assets/${assetId}/files/${fileId}/repairs`, {
+        target: storageTarget, signal, method: 'POST',
         body: { expected_version: expectedVersion, source: { kind: 'host_paths', paths: [sourcePath] }, idempotency_key: idempotencyKey, confirmation },
         parse: parseAcceptedOperation,
       })

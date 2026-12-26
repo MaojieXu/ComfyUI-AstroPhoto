@@ -4,7 +4,11 @@ import { useI18n } from 'vue-i18n'
 import { Button, Input, SingleSelect } from '@/shared/ui'
 import type { Field } from '@/contracts/nodeEditor'
 
-const props = defineProps<{ field: Field; revision: number; members(port: string, signal: AbortSignal): Promise<string[]> }>()
+const props = defineProps<{
+  field: Field
+  revision: number
+  loadResourceMembers(inputPort: string, signal: AbortSignal): Promise<string[]>
+}>()
 const emit = defineEmits<{ select: [value: string] }>()
 const { t } = useI18n()
 const open = ref(false)
@@ -28,19 +32,19 @@ const missing = computed(() => {
 })
 watch([open, () => props.revision, retry], async ([shown], _, cleanup) => {
   if (!shown || !props.field.relativeTo) return
-  const request = new AbortController()
-  cleanup(() => request.abort())
+  const memberListController = new AbortController()
+  cleanup(() => memberListController.abort())
   busy.value = true
   error.value = ''
   try {
-    const value = await props.members(props.field.relativeTo, request.signal)
-    if (!request.signal.aborted) names.value = multi.value ? value : value.filter(name => /\.(fits?|fts)$/i.test(name))
+    const memberNames = await props.loadResourceMembers(props.field.relativeTo, memberListController.signal)
+    if (!memberListController.signal.aborted) names.value = multi.value ? memberNames : memberNames.filter(name => /\.(fits?|fts)$/i.test(name))
   } catch (cause) {
-    if (!request.signal.aborted) {
+    if (!memberListController.signal.aborted) {
       names.value = []
       error.value = cause instanceof Error && cause.message.startsWith('MISSING_INPUT') ? t('nodeConnectSource') : t('nodeSourceUnavailable')
     }
-  } finally { if (!request.signal.aborted) busy.value = false }
+  } finally { if (!memberListController.signal.aborted) busy.value = false }
 })
 
 function update(next: string[]) {

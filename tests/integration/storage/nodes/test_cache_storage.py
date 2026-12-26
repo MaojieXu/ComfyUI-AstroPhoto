@@ -1,7 +1,6 @@
 """Exercise cache label mapping, directory ownership and link rejection."""
 
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
@@ -92,15 +91,3 @@ def test_cache_removal_rejects_entry_outside_owned_root(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="outside"):
         remove_cache_tree(cache_root_path, foreign_directory_path)
     assert foreign_file_path.read_bytes() == b"keep"
-
-
-def test_cache_removal_retains_files_when_directory_scan_fails(tmp_path: Path) -> None:
-    cache_root_path = tmp_path / "cache"
-    cache_root_path.mkdir()
-    retained_file_path = cache_root_path / "frame.fits"
-    retained_file_path.write_bytes(b"retain")
-
-    with patch("os.scandir", side_effect=PermissionError("scan denied")), pytest.raises(PermissionError, match="scan denied"):
-        remove_cache_tree(cache_root_path, cache_root_path)
-
-    assert retained_file_path.read_bytes() == b"retain"

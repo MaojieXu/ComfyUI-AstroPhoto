@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import pytest
 from sqlalchemy import select
-from tests.support.media import create_asset_file
+from tests.support.media import create_asset_file, read_fixture_pixels
 
 from astrophoto.core.config.system import RuntimeMediaSettings
 from astrophoto.core.errors.exceptions import WriteUnconfirmedError
@@ -57,7 +57,7 @@ def test_fits_preflight_commit_and_task_receipt_create_one_managed_asset(media_r
     assert import_preview_plan.import_plan_state == "ready"
     assert import_preview_plan.is_import_allowed
     assert import_preview_plan.planned_asset_count == 1
-    assert import_preview_plan.import_plan_item_records[0].stored_file_name == "M 31.fit"
+    assert import_preview_plan.import_plan_item_records[0].stored_file_name == "M 31.zarr"
 
     accepted_operation_receipt = commit_import_plan(library_media_runtime, import_preview_plan.import_preview_identifier, "import-m31")
     assert accepted_operation_receipt.operation_status_kind == "queued"
@@ -138,7 +138,7 @@ def test_lost_registration_acknowledgement_preserves_committed_files(
     asset_directory_path = library_media_runtime.managed_media_paths.resolve_asset_directory(
         import_media_type, committed_asset_detail.asset_display_name
     )
-    assert (asset_directory_path / "Light.fit").read_bytes() == source_file_path.read_bytes()
+    assert (read_fixture_pixels(asset_directory_path / "Light.zarr") == source_file_path.read_bytes()[0]).all()
 
 
 def test_sequence_import_preserves_one_asset_with_ordered_file_identities(
@@ -228,7 +228,7 @@ def test_sequence_import_preserves_one_asset_with_ordered_file_identities(
         stored_frame_path = (
             library_media_runtime.managed_media_paths.resolve_asset_directory("sequence", "Ordered Lights") / stored_file_name
         )
-        assert stored_frame_path.read_bytes() == source_file_path.read_bytes()
+        assert (read_fixture_pixels(stored_frame_path) == source_file_path.read_bytes()[0]).all()
         assert (
             media_reading_service.read_managed_file_identity(
                 library_media_runtime.managed_media_paths,
@@ -356,7 +356,7 @@ def test_library_copy_reads_once_per_checkpoint_and_checks_each_file(
             library_media_runtime, copy_preview_plan.import_preview_identifier, target_sequence_name
         ).media_operation_identifier
         if target_sequence_name == "Replaced":
-            (library_media_runtime.managed_media_paths.resolve_asset_directory("image", "Image3") / "file3.fit").write_bytes(
+            (library_media_runtime.managed_media_paths.resolve_asset_directory("image", "Image3") / "file3.zarr" / "c.0.0.0").write_bytes(
                 b"wrong pixels"
             )
         with (
@@ -474,7 +474,7 @@ def test_library_source_revision_is_rechecked_after_publication(
     copy_receipt_record = read_import_receipt(library_media_runtime, media_operation_id)
     assert copy_receipt_record.operation_status_kind == "failed" and not copy_receipt_record.is_cleanup_pending
     if is_sequence_append:
-        assert [stored_file_path.name for stored_file_path in target_directory_path.iterdir()] == ["existing.fit"]
+        assert [stored_file_path.name for stored_file_path in target_directory_path.iterdir()] == ["existing.zarr"]
         assert library_media_runtime.asset_record_service.read_asset_detail(target_asset_id).asset_row_version == target_row_version
     else:
         assert not target_directory_path.exists()
@@ -485,7 +485,7 @@ def test_library_source_revision_is_rechecked_after_publication(
 def test_sequence_append_adds_files_to_existing_asset_once(
     media_runtime_factory, isolated_transaction_manager, tmp_path, fixture_fits_probe, service_select_recorder
 ):
-    """Verify that sequence append adds files to existing asset once."""
+    """Confirm multiple native selections as one append to the same versioned sequence."""
     library_media_runtime, media_operation_runner = media_runtime_factory()
     sequence_asset_id, _, asset_row_version = create_asset_file(
         isolated_transaction_manager,
@@ -501,8 +501,19 @@ def test_sequence_append_adds_files_to_existing_asset_once(
         source=HostPathsSource(kind="host_paths", paths=[str(source_file_path)]),
         append_to=SequenceAppendTarget(asset_id=sequence_asset_id, expected_version=asset_row_version),
     )
+    initial_append_plan = build_import_preview(library_media_runtime, append_import_request, should_defer_probe=True)
+    additional_frame_path = tmp_path / "Light_3.fit"
+    additional_frame_path.write_bytes(b"FITS-CONTENT")
+    additional_frame_request = append_import_request.model_copy(
+        update={"import_source_spec": HostPathsSource(kind="host_paths", paths=[str(additional_frame_path)])}
+    )
     with service_select_recorder(isolated_transaction_manager._database_read_engine, "from managed_files ") as target_file_queries:
-        append_preview_plan = build_import_preview(library_media_runtime, append_import_request)
+        append_preview_plan = build_import_preview(
+            library_media_runtime,
+            additional_frame_request,
+            should_defer_probe=True,
+            base_import_preview_id=initial_append_plan.import_preview_identifier,
+        )
     assert len(target_file_queries) == 1
     assert "managed_file_conversion" not in target_file_queries[0]
     assert "managed_file_media_properties" not in target_file_queries[0]
@@ -512,8 +523,8 @@ def test_sequence_append_adds_files_to_existing_asset_once(
         "asset_id": sequence_asset_id,
         "expected_version": asset_row_version,
         "before_count": 1,
-        "added_count": 1,
-        "after_count": 2,
+        "added_count": 2,
+        "after_count": 3,
     }
     accepted_operation_receipt = commit_import_plan(library_media_runtime, append_preview_plan.import_preview_identifier, "append-ha")
     pending_append_receipt = read_import_receipt(library_media_runtime, accepted_operation_receipt.media_operation_identifier)
@@ -523,10 +534,10 @@ def test_sequence_append_adds_files_to_existing_asset_once(
     assert pending_append_receipt.asset_row_version is None
     media_operation_runner.run_queued_operation(accepted_operation_receipt.media_operation_identifier)
     media_operation_receipt = read_import_receipt(library_media_runtime, accepted_operation_receipt.media_operation_identifier)
-    assert media_operation_receipt.added_file_count == 1
-    assert media_operation_receipt.asset_file_count == 2
+    assert media_operation_receipt.added_file_count == 2
+    assert media_operation_receipt.asset_file_count == 3
     assert media_operation_receipt.asset_row_version == asset_row_version + 1
-    assert library_media_runtime.asset_record_service.read_asset_detail(sequence_asset_id).asset_file_count == 2
+    assert library_media_runtime.asset_record_service.read_asset_detail(sequence_asset_id).asset_file_count == 3
 
 
 def test_plan_selection_rechecks_only_selected_original_sources(empty_query_media_factory, tmp_path, fixture_fits_probe):
@@ -579,7 +590,7 @@ def test_append_rollback_keeps_replaced_file(
         ),
     )
     publish_staged_file = media_publication_service.publish_staged_file
-    replaced_target_path = library_media_runtime.managed_media_paths.resolve_asset_directory("sequence", "Source") / "a.fit"
+    replaced_target_path = library_media_runtime.managed_media_paths.resolve_asset_directory("sequence", "Source") / "a.zarr" / "c.0.0.0"
 
     def replace_first_then_fail_second_publication(*publish_positional_arguments, **publish_keyword_arguments):
         """Replace the first published frame and fail publication of the second.
@@ -588,7 +599,7 @@ def test_append_rollback_keeps_replaced_file(
             *publish_positional_arguments: Positional arguments forwarded to the wrapped publisher.
             **publish_keyword_arguments: Keyword arguments forwarded to the wrapped publisher.
         """
-        if publish_keyword_arguments["stored_media_filename"] == "b.fit":
+        if publish_keyword_arguments["stored_media_filename"] == "b.zarr":
             replaced_target_path.write_bytes(b"externally replaced")
             raise OSError("second publication failed")
         return publish_staged_file(*publish_positional_arguments, **publish_keyword_arguments)

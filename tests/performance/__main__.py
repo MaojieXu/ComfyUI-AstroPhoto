@@ -239,7 +239,7 @@ def run_benchmark_command(parsed_argument_values: argparse.Namespace) -> int:
         "SQLAlchemy",
         "astropy",
         "numpy",
-        "fitsio",
+        "zarr",
         "Pillow",
         "psutil",
         "aiohttp",

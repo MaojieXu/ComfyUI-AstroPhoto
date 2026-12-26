@@ -7,8 +7,12 @@ from pathlib import Path
 from threading import Lock
 from typing import Any, NamedTuple
 
+import numpy
 from astropy.io import fits
 
+from ....core.config.system import RUNTIME_DEFAULT_PREVIEW_LIMITS, RuntimePreviewLimits
+from ....storage.matrices import ZARR_IMAGE_SUFFIX, read_image_array
+from ....storage.media.identity import read_media_file_identity
 from ...media.decoding.fits import estimate_fits_output_bytes
 from ..working_fits import (
     FitsHeaderAlias,
@@ -21,21 +25,20 @@ from .stretch import ChannelStretchParameters, PixelArrayAlias
 
 type OpenedPreviewImageAlias = FitsImageHduAlias | PublishedMatrixFrameRecord
 
-_DEFAULT_DISPLAY_BUDGET_BYTES = 160 << 20
-_MAXIMUM_CURVE_ENTRIES = 64
 _FLOAT32_SAMPLE_BYTES = 4
 
 
 class PreviewDisplayCache:
     """Bound display-only, owned byte buffers across all canvases of one result store."""
 
-    def __init__(self, display_budget_bytes: int = _DEFAULT_DISPLAY_BUDGET_BYTES) -> None:
+    def __init__(self, preview_runtime_limits: RuntimePreviewLimits = RUNTIME_DEFAULT_PREVIEW_LIMITS) -> None:
         """Create a bounded display cache.
 
         Args:
-            display_budget_bytes: Maximum retained encoded pixel bytes. Curves have a separate entry limit.
+            preview_runtime_limits: Independent pixel byte and stretch curve limits.
         """
-        self.display_budget_bytes = display_budget_bytes
+        self.display_budget_bytes = preview_runtime_limits.display_cache_bytes
+        self.stretch_curve_cache_entries = preview_runtime_limits.stretch_curve_cache_entries
         self.encoded_pixel_entries_by_key: OrderedDict[tuple, PixelArrayAlias] = OrderedDict()
         self.channel_stretch_curves_by_key: OrderedDict[tuple, tuple[ChannelStretchParameters, ...]] = OrderedDict()
         self.used_display_bytes = 0
@@ -55,6 +58,8 @@ class PreviewDisplayCache:
         Returns:
             Cached or newly calculated channel curves.
         """
+        if not self.stretch_curve_cache_entries:
+            return curve_calculation_callback()
         with self.display_cache_lock:
             cached_channel_curves = self.channel_stretch_curves_by_key.get(curve_cache_key)
             if cached_channel_curves is not None:
@@ -63,7 +68,7 @@ class PreviewDisplayCache:
         calculated_channel_curves = curve_calculation_callback()
         with self.display_cache_lock:
             self.channel_stretch_curves_by_key[curve_cache_key] = calculated_channel_curves
-            if len(self.channel_stretch_curves_by_key) > _MAXIMUM_CURVE_ENTRIES:
+            if len(self.channel_stretch_curves_by_key) > self.stretch_curve_cache_entries:
                 self.channel_stretch_curves_by_key.popitem(last=False)
         return calculated_channel_curves
 
@@ -134,7 +139,10 @@ class PublishedMatrixFrameRecord:
         """
         self.display_pixel_cache = display_pixel_cache
         self.result_publication_generation = result_publication_generation
-        self.published_matrix_pixels = published_tensor_values.detach().numpy()[0].transpose(2, 0, 1)
+        image_pixel_matrix = (
+            published_tensor_values if isinstance(published_tensor_values, numpy.ndarray) else published_tensor_values.detach().numpy()[0]
+        )
+        self.published_matrix_pixels = image_pixel_matrix.transpose(2, 0, 1)
         if self.published_matrix_pixels.shape[0] == 1:
             self.published_matrix_pixels = self.published_matrix_pixels[0]
         self.matrix_pixel_shape = self.published_matrix_pixels.shape
@@ -154,8 +162,25 @@ def open_fits_image(image_frame_or_path: Path | PublishedMatrixFrameRecord) -> I
     if isinstance(image_frame_or_path, PublishedMatrixFrameRecord):
         yield image_frame_or_path
         return
+    if image_frame_or_path.suffix.lower() == ZARR_IMAGE_SUFFIX:
+        yield PublishedMatrixFrameRecord(_read_working_pixels(image_frame_or_path))
+        return
     with fits.open(image_frame_or_path, mode="readonly", memmap=True, do_not_scale_image_data=True) as opened_fits_hdus:
         yield select_supported_image_hdu(opened_fits_hdus)
+
+
+def _read_working_pixels(image_directory_path: Path) -> numpy.ndarray:
+    """Load one source in the working units of file-based software.
+
+    Args:
+        image_directory_path: Authorized Zarr frame from a source lease.
+    """
+    image_file_identity = read_media_file_identity(image_directory_path, is_single_link_required=True)
+    image_pixel_matrix = read_image_array(image_directory_path, image_file_identity)
+    working_pixel_matrix = image_pixel_matrix.astype(numpy.float32, copy=False)
+    if image_pixel_matrix.dtype in (numpy.uint8, numpy.uint16):
+        working_pixel_matrix /= numpy.iinfo(image_pixel_matrix.dtype).max
+    return working_pixel_matrix
 
 
 def resolve_integer_sample_range(fits_header_values: FitsHeaderAlias) -> tuple[float, float] | None:
@@ -216,17 +241,33 @@ def inspect_preview_input(
     Returns:
         Prepared working frame metadata and estimated staged output bytes.
     """
+    if input_filesystem_path.suffix.lower() == ZARR_IMAGE_SUFFIX:
+        from ....storage.matrices import inspect_image_array
+
+        image_file_identity = read_media_file_identity(input_filesystem_path, is_single_link_required=True)
+        source_image_array = inspect_image_array(input_filesystem_path, image_file_identity)
+        image_height_pixels, image_width_pixels, image_channel_count = source_image_array.shape
+        display_value_bounds = (0.0, 1.0)
+        if source_image_array.dtype.kind in "ui" and source_image_array.dtype not in (numpy.uint8, numpy.uint16):
+            integer_sample_limits = numpy.iinfo(source_image_array.dtype)
+            display_value_bounds = (float(integer_sample_limits.min), float(integer_sample_limits.max))
+        return (
+            PreparedWorkingImageRecord(input_filesystem_path, (image_width_pixels, image_height_pixels), display_value_bounds),
+            estimate_fits_output_bytes(image_height_pixels * image_width_pixels * image_channel_count * _FLOAT32_SAMPLE_BYTES),
+        )
     with open_fits_image(input_filesystem_path) as opened_fits_hdu:
         source_pixel_shape = opened_fits_hdu.shape
-        image_height_pixels, image_width_pixels = source_pixel_shape[-2:]
-        prepared_working_record = PreparedWorkingImageRecord(
-            input_filesystem_path,
-            (image_width_pixels, image_height_pixels),
-            resolve_working_value_bounds(opened_fits_hdu.header),
-        )
-        if not should_convert_fits_pixels(opened_fits_hdu.header):
-            return prepared_working_record, 0
-        image_channel_count = source_pixel_shape[0] if len(source_pixel_shape) == 3 else 1
+        source_image_header = opened_fits_hdu.header
+        is_working_file_required = should_convert_fits_pixels(source_image_header)
+    image_height_pixels, image_width_pixels = source_pixel_shape[-2:]
+    prepared_working_record = PreparedWorkingImageRecord(
+        input_filesystem_path,
+        (image_width_pixels, image_height_pixels),
+        resolve_working_value_bounds(source_image_header),
+    )
+    if not is_working_file_required:
+        return prepared_working_record, 0
+    image_channel_count = source_pixel_shape[0] if len(source_pixel_shape) == 3 else 1
     working_payload_bytes = image_width_pixels * image_height_pixels * image_channel_count * _FLOAT32_SAMPLE_BYTES
     return prepared_working_record, estimate_fits_output_bytes(working_payload_bytes)
 
@@ -238,6 +279,12 @@ def convert_fits_working_file(source_filesystem_path: Path, destination_filesyst
         source_filesystem_path: Authorized FITS input path.
         destination_filesystem_path: Staged working FITS destination path.
     """
+    if source_filesystem_path.suffix.lower() == ZARR_IMAGE_SUFFIX:
+        # Only external file-based algorithms require this exchange format.
+        working_pixel_matrix = _read_working_pixels(source_filesystem_path)
+        image_pixel_planes = numpy.moveaxis(working_pixel_matrix, -1, 0)
+        fits.writeto(destination_filesystem_path, image_pixel_planes[0] if image_pixel_planes.shape[0] == 1 else image_pixel_planes)
+        return
     with open_fits_image(source_filesystem_path) as opened_fits_hdu:
         fits_header_values = opened_fits_hdu.header.copy()
         working_sample_divisor = resolve_working_sample_divisor(fits_header_values)

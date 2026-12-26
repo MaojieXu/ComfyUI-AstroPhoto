@@ -51,7 +51,7 @@ GET 禁止请求体，写操作必传 JSON 对象。公开冲突及回读语义�
 | --- | --- |
 | [权限](../../src/astrophoto/api/middleware/security.py) | 先校验可信部署、环回来源与业务域，再用 `RequestAccessPolicy` 声明权限，并用可选 `CallerAccessKind.AGENT` 或 `BROWSER` 限制调用者。调用者标记不授予权限。需要浏览器同源证据时使用 `RequestAccessPolicy.SAME_ORIGIN`。 |
 | [依赖](../../src/astrophoto/api/dependencies.py) | `RequestStorageScope.RUNTIME` 不取得存储租约，`OPTIONAL` 在库已打开时持有租约，`STORAGE` 必须取得租约。Runtime ID 约束运行实例，Instance ID 与租约内的实际库核对。 |
-| [输入](../../src/astrophoto/api/request.py) | `JsonHttpRouteDefinition` 声明路径、查询和正文模型。查询串中的十进制整数只由 HTTP 适配模型解析，共享 JSON 输入模型保持严格类型，MCP 不经过这层字符串转换。使用 [公共 Schema](../../src/astrophoto/schemas/common.py)，拒绝重复查询参数。JSON 以路由和宿主有效字节上限中较小者为准，宿主上限为零时只用路由预算。 |
+| [输入](../../src/astrophoto/api/request.py) | `JsonHttpRouteDefinition` 声明路径、查询和正文模型。查询串中的十进制整数只由 HTTP 适配模型解析，共享 JSON 输入模型保持严格类型，MCP 不经过这层字符串转换。使用 [公共 Schema](../../src/astrophoto/schemas/schema_models.py)，拒绝重复查询参数。JSON 以路由和宿主有效字节上限中较小者为准，宿主上限为零时只用路由预算。 |
 | [输出](../../src/astrophoto/api/response.py) | JSON 按声明模型投影，204 无正文。路由在业务确认提交后可返回 [CommittedWriteReceipt(result, reference)](../../src/astrophoto/core/receipts.py)。同步处理器不能返回协程。原生响应见下文。 |
 | [错误](../../src/astrophoto/api/errors.py) | 按 [HTTP 公共契约](../api/README.md#新后端-http-错误契约)映射状态与响应头。输入模型校验统一为 422 `INVALID_REQUEST`，领域校验由 Service 裁决。保留宿主正文上限等原生 4xx 状态。 |
 | [日志](../../src/astrophoto/api/middleware/logging.py) | 请求编号关联工作线程及响应。`action` 由方法和路径模板生成，例如 `get_equipment_id`。事件循环筛选轮询，实际日志写入交给工作线程。 |
@@ -61,6 +61,10 @@ GET 禁止请求体，写操作必传 JSON 对象。公开冲突及回读语义�
 同步业务在线程内获取和释放存储。异步处理器需要执行同步工作时使用 [公共执行器](../../src/astrophoto/core/concurrency.py) 的 `await run_blocking_work(work, worker_event_source="http")`。取消后跳过尚未开始的工作，已开始的工作结束后再释放外层资源，迟发错误关联原请求编号。客户端断开与服务端任务取消需分别验证。
 
 ### 上传与环境偏好
+
+- 工作台调用 `POST /asset-imports/select`，提交 `kind`（`files` 或 `folder`）、`media_type` 和 `language`。仅本机浏览器可打开系统选择器。选定后返回来源名称和临时计划，含 `preview_id`、`selected_bytes`、`ignored_names` 与文件清单，不返回本机绝对路径。计划可确认只代表候选清单可受理，后台才检查像素。
+- 继续添加时携带当前 `preview_id`，素材类型和追加目标保持一致。后端按文件身份去重，保留原有条目的索引，返回合并后的新清单。前端收齐新清单后释放旧清单。取消选择返回 `cancelled`，原清单仍可使用。
+- `POST /asset-imports` 携带 `preview_id`、`idempotency_key` 和编辑后的 `selection`。其中 `selection.source` 使用 `kind=plan`、原清单 ID 及原顺序的 `indices`。重名时保留清单，返回 `import_name_conflict`、`source_index` 和 `suggested_name`。受理返回 202，连接中断时用原请求标识调用 `POST /storage/operations/lookup`。任务摘要的 `prepared` 是已准备文件数，成功结果以 `GET /asset-imports/{id}` 为准。
 
 - `PUT /asset-uploads/{id}`（[媒体路由](../../src/astrophoto/api/routes/media.py)、[上传存储](../../src/astrophoto/storage/media/uploads.py)）的 `id` 必须是合法 UUID。非法值返回 422 `INVALID_REQUEST`；超过上传预算时，无论已声明长度还是在分块读取中确认，均返回 413；空上传返回 422；同一 UUID 重复上传返回 409 冲突。成功返回 201，按统一 JSON 响应契约复验声明字段并附带 `request_id`。断流、读取期超限或写入失败时取消并清理本次未完成暂存文件；响应与日志只保留受控错误事实和请求编号，不暴露路径、原始异常或请求内容。
 - `PATCH /settings/environment`（[环境路由](../../src/astrophoto/api/routes/environment.py)、[预览服务](../../src/astrophoto/services/assets/preview.py)）在配置提交成功后返回，不等待预览缓存锁。预览设置在下次读取预览时惰性应用；缓存刷新失败只影响预览缓存，不得伪装成配置写入失败。

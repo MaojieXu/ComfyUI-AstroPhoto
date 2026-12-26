@@ -99,10 +99,21 @@ it('withholds both copy actions until a new successful status and detail follow 
   expect(button('Copy address')).toBeUndefined()
 })
 
+it('allows a repaired guide to be reloaded by an explicit retry', async () => {
+  fixture = mountConnection('en', true)
+  fixture.details.mockResolvedValueOnce(Response.json({ ...failed, error: { code: 'GUIDE_INVALID' } }))
+  fixture.trigger.click()
+  await vi.waitFor(() => expect(document.body.textContent).toContain('MCP guide'))
+  fixture.status.mockResolvedValueOnce(Response.json(readyStatus()))
+  fixture.details.mockResolvedValueOnce(Response.json(running))
+  button('Retry startup')!.click()
+  await vi.waitFor(() => expect(document.querySelector('code')?.textContent).toBe(running.url))
+  expect(fixture.retry).toHaveBeenCalledOnce()
+})
+
 it.each([
   ['INVALID_CONFIG', 'Invalid MCP configuration'],
   ['UNTRUSTED_DEPLOYMENT', 'This deployment'],
-  ['GUIDE_INVALID', 'MCP guide'],
 ])('avoids ineffective retries for %s', async (code, text) => {
   fixture = mountConnection('en', true)
   fixture.details.mockResolvedValueOnce(Response.json({ ...failed, error: { code } }))

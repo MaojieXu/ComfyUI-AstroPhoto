@@ -10,9 +10,10 @@ from aiohttp import web
 from ..api.middleware.security import is_trusted_local_deployment
 from ..api.registry import build_http_routes
 from ..api.router import HttpRouteDefinition, register_http_routes
-from ..app import AstroPhotoApplication
+from ..app import AstroPhotoApplication, ConfigurationPublicationError
 from ..core.config import load_runtime_settings
 from ..core.constants import DEFAULT_MCP_HOST
+from ..core.logging import write_fallback_message
 from ..database.connection.transactions import DatabaseTransactionManager
 from ..mcp.discovery import PublicOperationCatalog
 from ..mcp.lifecycle import McpListenerController
@@ -36,6 +37,12 @@ async def _run_application_lifetime(host_application_instance: web.Application) 
     bound_application_instance = host_application_instance[_HOST_APPLICATION_KEY]
     try:
         await bound_application_instance.start_application_lifecycle()
+    except ConfigurationPublicationError as configuration_publication_error:
+        # Only a successfully drained configuration failure may leave the host running.
+        write_fallback_message(f"stage=publish_configuration reason={configuration_publication_error}")
+        yield
+        return
+    try:
         yield
     finally:
         await bound_application_instance.close_application_lifecycle()
@@ -123,6 +130,7 @@ def _is_dedicated_image_demo_home(configured_data_home_path: Path) -> bool:
 
 def load_host_extension(
     *,
+    node_catalog_factory: Callable[[AstroPhotoApplication[object]], tuple[type, ...]] | None = None,
     library_services_factory: Callable[[DatabaseTransactionManager, LibraryStorageLayout], object] | None = None,
     mcp_listener_factory: Callable[..., McpListenerController] | None = McpListenerController,
     configured_route_entries: Sequence[HttpRouteDefinition] = (),
@@ -134,6 +142,7 @@ def load_host_extension(
     first assembly and its injected dependencies remain effective.
 
     Args:
+        node_catalog_factory: Build ComfyUI node classes during first assembly, before installing host callbacks.
         library_services_factory: Optional production service factory for the application.
         mcp_listener_factory: Optional MCP listener factory applied during first assembly.
         configured_route_entries: Additional route declarations installed with the host extension.
@@ -169,6 +178,9 @@ def load_host_extension(
         change_publication_callback=partial(publish_resource_change, prompt_server_instance.send_sync),
     )
 
+    if node_catalog_factory is not None:
+        host_application_instance.host_node_types = node_catalog_factory(host_application_instance)
+
     host_application_instance.software_registry_service.software_change_listener = partial(
         publish_software_change,
         prompt_server_instance.send_sync,
@@ -187,16 +199,9 @@ def load_host_extension(
             is_trusted_local=is_trusted_deployment,
             operation_catalog_factory=partial(extension_catalog_factory, host_application_instance),
             reserved_listener_port=reserved_listener_port,
-            **(
-                {
-                    "configured_listener_port": (
-                        environment_settings_service.runtime_settings_manager.startup_preference_values.mcp_listener_port
-                    )
-                }
-                if environment_settings_service
-                and "mcp_port" not in environment_settings_service.runtime_settings_manager.external_process_overrides
-                else {}
-            ),
+            mcp_startup_configuration=environment_settings_service.runtime_settings_manager.mcp_startup_configuration
+            if environment_settings_service
+            else None,
         )
         host_application_instance.mcp_listener_controller.on_activity_callback = partial(
             publish_mcp_activity,

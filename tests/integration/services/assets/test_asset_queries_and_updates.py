@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
+import numpy
 import pytest
 from tests.support.media import create_test_asset_directory
 
@@ -19,7 +20,7 @@ from astrophoto.services.assets.service import AssetLibraryService
 from astrophoto.services.assets.tokens import AssetTokenManager
 from astrophoto.storage.library.layout import LibraryStorageLayout
 from astrophoto.storage.media import ManagedMediaPaths
-from astrophoto.storage.media import reading as managed_file_reader
+from astrophoto.storage.media.staging import write_image_directory
 
 
 def test_asset_detail_preserves_media_type_and_file_count(asset_record_service, asset_record_factory):
@@ -41,7 +42,9 @@ def test_asset_detail_preserves_media_type_and_file_count(asset_record_service, 
         asset_record_service.read_asset_detail(created_asset_identifier) for created_asset_identifier in created_asset_identifiers
     ]
 
-    assert [(asset_detail_record.asset_media_type, asset_detail_record.asset_file_count) for asset_detail_record in asset_detail_results] == [
+    assert [
+        (asset_detail_record.asset_media_type, asset_detail_record.asset_file_count) for asset_detail_record in asset_detail_results
+    ] == [
         ("image", 1),
         ("sequence", 3),
         ("video", 1),
@@ -79,7 +82,9 @@ def test_camera_filter_returns_only_assets_with_selected_camera(isolated_transac
     camera_filter_page = asset_record_service.list_asset_summaries(AssetPageQueryInput(camera_id=first_camera_identifier))
 
     assert camera_filter_page.total_item_count == 1
-    assert [asset_summary_record.asset_record_identifier for asset_summary_record in camera_filter_page.page_item_records] == [selected_asset_identifier]
+    assert [asset_summary_record.asset_record_identifier for asset_summary_record in camera_filter_page.page_item_records] == [
+        selected_asset_identifier
+    ]
 
 
 def test_stale_metadata_update_preserves_first_commit(asset_record_service, asset_record_factory):
@@ -122,12 +127,8 @@ def test_simultaneous_same_version_updates_commit_once(application_database_endp
     )
     try:
         asset_directory_path = create_test_asset_directory(managed_media_paths, "image", "Concurrent")
-        source_frame_path = asset_directory_path / "frame.fit"
-        source_frame_path.write_bytes(b"fits-frame")
-        registered_file_identity = managed_file_reader.read_managed_file_identity(
-            managed_media_paths,
-            managed_media_paths.build_asset_relative_key("image", "Concurrent", source_frame_path.name),
-        )
+        source_frame_path = asset_directory_path / "frame.zarr"
+        registered_file_identity = write_image_directory(source_frame_path, numpy.ones((2, 2), dtype=numpy.uint16), None)
         with database_transaction_manager.open_write_transaction() as database_write_transaction:
             managed_asset_record = MediaAssetRecord(
                 asset_media_type="image",
@@ -145,15 +146,15 @@ def test_simultaneous_same_version_updates_commit_once(application_database_endp
                 ManagedFileRecord(
                     media_asset_id=created_asset_identifier,
                     managed_file_position=0,
-                    managed_file_original_filename=source_frame_path.name,
+                    managed_file_original_filename="frame.fit",
                     managed_file_stored_filename=source_frame_path.name,
                     stored_name_key=source_frame_path.name.casefold(),
-                    managed_file_format="fits",
+                    managed_file_format="zarr",
                     managed_file_size_bytes=registered_file_identity.media_size_bytes,
                     managed_file_pixel_representation="mono",
                     managed_file_registered_fingerprint=registered_file_identity.encode_file_identity(),
                     managed_file_media_properties={},
-                    managed_file_conversion={"source_format": "fits", "conversion_method": "copy"},
+                    managed_file_conversion={"source_format": "fits", "conversion_method": "blosc_bitshuffle_lz4", "level": 1},
                 )
             )
 

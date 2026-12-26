@@ -163,10 +163,11 @@ def _run_export_verification(
                 file_copy_receipt = export_item_snapshot.operation_result_payload or {}
                 exported_file_name = file_copy_receipt.get("output_name")
                 encoded_output_identity = file_copy_receipt.get("output_identity")
+                expected_output_name = (export_item_snapshot.operation_item_intent or {}).get("stored_filename")
                 if (
                     export_item_snapshot.operation_item_stage != "committed"
                     or not isinstance(exported_file_name, str)
-                    or exported_file_name != (export_item_snapshot.operation_item_intent or {}).get("stored_filename")
+                    or exported_file_name != expected_output_name
                     or not isinstance(encoded_output_identity, dict)
                     or file_copy_receipt.get("size_bytes") != encoded_output_identity.get("size_bytes")
                 ):

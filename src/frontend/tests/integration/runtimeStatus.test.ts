@@ -12,7 +12,7 @@ it('reads degraded status without cached target identities or a storage dependen
   expect(fetchApi).toHaveBeenCalledTimes(1)
   const [route, init] = fetchApi.mock.calls[0]
   expect(route).toBe('/astrophoto/v1/status')
-  expect(init).toMatchObject({ method: 'GET', cache: 'no-store' })
+  expect(init).toMatchObject({ method: 'GET', cache: 'no-store', timeoutMs: null, skipStatusRetry: true })
   expect(init?.body).toBeUndefined()
   const headers = new Headers(init?.headers)
   expect(headers.get('X-AstroPhoto-Local')).toBe('1')

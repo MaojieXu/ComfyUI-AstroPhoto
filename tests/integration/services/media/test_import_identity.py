@@ -34,7 +34,7 @@ def test_import_rejects_raster_open_identity_swap(media_runtime_factory, tmp_pat
     )
     assert (
         import_plan_snapshot.is_import_allowed
-        and import_plan_snapshot.import_plan_item_records[0].planned_action_kind == "to_fits"
+        and import_plan_snapshot.import_plan_item_records[0].planned_action_kind == "to_zarr"
     )
     accepted_operation_receipt = commit_import_plan(
         library_media_runtime, import_plan_snapshot.import_preview_identifier, "identity-swap"

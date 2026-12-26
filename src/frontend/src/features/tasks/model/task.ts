@@ -1,4 +1,4 @@
-import type { ExportReceipt, ImportOperationReceipt, ImportReceipt, OperationDetail } from '@/api/media/mediaTypes'
+import type { ImportOperationReceipt, ImportReceipt, OperationDetailResponse } from '@/api/media/mediaTypes'
 import type { RequestTarget } from '@/api/types'
 import type { useRuntimeStatus } from '@/runtime/composables/useRuntimeStatus'
 import type { useRuntimeSync } from '@/runtime/composables/useRuntimeSync'
@@ -10,9 +10,9 @@ export interface TaskBarProps {
 }
 
 export type StorageTarget = Extract<RequestTarget, { scope: 'storage' }>
-export type TaskReceipt = ImportOperationReceipt | ExportReceipt | OperationDetail['result']
+export type TaskReceipt = ImportOperationReceipt | OperationDetailResponse['result']
 
-export function isImportReceipt(value: unknown): value is ImportReceipt {
-  return !!value && typeof value === 'object' && 'created' in value && Array.isArray(value.created)
-    && 'failed' in value && Array.isArray(value.failed) && 'remaining' in value && Array.isArray(value.remaining)
+export function isImportReceipt(receipt: unknown): receipt is ImportReceipt {
+  return !!receipt && typeof receipt === 'object' && 'created' in receipt && Array.isArray(receipt.created)
+    && 'failed' in receipt && Array.isArray(receipt.failed) && 'remaining' in receipt && Array.isArray(receipt.remaining)
 }

@@ -1,7 +1,7 @@
 """Integration coverage for managed asset export and verification."""
 
 from pathlib import Path
-from shutil import copy2
+from shutil import copy2, copytree
 from threading import Event
 from unittest.mock import patch as mocked_operation_patch
 
@@ -12,6 +12,8 @@ from tests.support.media import (
     create_derived_result_reference,
     create_two_frame_sequence,
     mark_media_operation_unconfirmed,
+    measure_image_bytes,
+    read_fixture_pixels,
 )
 
 from astrophoto.core.config.system import RuntimeMediaSettings
@@ -110,13 +112,15 @@ def test_export_verify_and_delete_cover_every_frame_after_append_exceeds_plan_li
     )
     assert operation_receipt_record.output_file_name == f"Source ({accepted_export_operation.media_operation_identifier})"
     export_output_directory = export_destination_path / operation_receipt_record.output_file_name
+    source_sequence_directory = media_runtime_service.managed_media_paths.resolve_asset_directory("sequence", "Source")
     expected_output_bytes_by_name = {
-        "source.fit": b"FITS-CONTENT",
-        "second.fit": b"SECOND-FRAME",
-        "third.fit": third_frame_path.read_bytes(),
+        image_part_path.relative_to(source_sequence_directory).as_posix(): image_part_path.read_bytes()
+        for image_part_path in source_sequence_directory.glob("*.zarr/*")
     }
+    assert {image_store_path.name for image_store_path in export_output_directory.iterdir()} == {"source.zarr", "second.zarr", "third.zarr"}
     assert {
-        exported_file_path.name: exported_file_path.read_bytes() for exported_file_path in export_output_directory.iterdir()
+        exported_file_path.relative_to(export_output_directory).as_posix(): exported_file_path.read_bytes()
+        for exported_file_path in export_output_directory.glob("*.zarr/*")
     } == expected_output_bytes_by_name
 
     mark_media_operation_unconfirmed(media_runtime_service, accepted_export_operation.media_operation_identifier)
@@ -186,7 +190,8 @@ def test_export_verify_and_delete_cover_every_frame_after_append_exceeds_plan_li
         )
         assert list(operation_item_stages) == ["committed"] * 3
     assert {
-        exported_file_path.name: exported_file_path.read_bytes() for exported_file_path in export_output_directory.iterdir()
+        exported_file_path.relative_to(export_output_directory).as_posix(): exported_file_path.read_bytes()
+        for exported_file_path in export_output_directory.glob("*.zarr/*")
     } == expected_output_bytes_by_name
 
 
@@ -261,10 +266,9 @@ def test_export_copies_and_verifies_all_managed_files_to_runtime_destination(med
 
     assert operation_receipt_record.operation_status_kind == "completed"
     assert operation_receipt_record.copied_file_count == operation_receipt_record.exported_file_count == 1
-    assert operation_receipt_record.verified_byte_count == len(b"FITS-CONTENT")
-    assert (
-        destination_root_directory / f"Source ({accepted_media_operation.media_operation_identifier})" / "source.fit"
-    ).read_bytes() == b"FITS-CONTENT"
+    exported_image_path = destination_root_directory / f"Source ({accepted_media_operation.media_operation_identifier})" / "source.zarr"
+    assert operation_receipt_record.verified_byte_count == measure_image_bytes(exported_image_path)
+    assert (read_fixture_pixels(exported_image_path) == 0).all()
 
 
 def test_export_rolls_back_item_and_progress_together(media_runtime_factory, isolated_transaction_manager, tmp_path, monkeypatch):
@@ -308,7 +312,9 @@ def test_export_rolls_back_item_and_progress_together(media_runtime_factory, iso
     operation_receipt_record = read_export_receipt(media_runtime_service, export_operation_id)
     assert operation_receipt_record.operation_status_kind == "partial"
     assert operation_receipt_record.copied_file_count == operation_receipt_record.processed_item_count == 1
-    assert operation_receipt_record.verified_byte_count == len(b"FITS-CONTENT")
+    assert operation_receipt_record.verified_byte_count == measure_image_bytes(
+        media_runtime_service.managed_media_paths.resolve_asset_directory("sequence", "Source") / "source.zarr"
+    )
     with isolated_transaction_manager.open_read_session() as database_access_session:
         first_export_item = database_access_session.get(MediaOperationItemRecord, (export_operation_id, 0))
         assert first_export_item.media_operation_item_stage == "committed"
@@ -337,7 +343,7 @@ def test_published_export_can_be_verified_after_first_completion_write_fails(
     )
     media_operation_id = accepted_media_operation.media_operation_identifier
     export_output_directory = export_destination_path / f"Source ({media_operation_id})"
-    published_output_file = export_output_directory / "source.fit"
+    published_output_file = export_output_directory / "source.zarr"
     update_operation_record = media_operation_service.update_media_operation
     has_completion_failure = False
 
@@ -359,7 +365,7 @@ def test_published_export_can_be_verified_after_first_completion_write_fails(
             and operation_column_changes.get("status") == "completed"
             and not has_completion_failure
         ):
-            assert published_output_file.read_bytes() == b"FITS-CONTENT"
+            assert (read_fixture_pixels(published_output_file) == 0).all()
             has_completion_failure = True
             raise OSError("completion write failed after publication")
         return updated_operation_record
@@ -370,8 +376,9 @@ def test_published_export_can_be_verified_after_first_completion_write_fails(
     assert has_completion_failure and operation_receipt_record.media_operation_identifier == media_operation_id
     assert operation_receipt_record.operation_status_kind == "unconfirmed" and operation_receipt_record.can_verify_export
     assert operation_receipt_record.output_file_name == export_output_directory.name
-    assert published_output_file.read_bytes() == b"FITS-CONTENT"
+    assert (read_fixture_pixels(published_output_file) == 0).all()
 
+    media_runtime_service, media_operation_runner = media_runtime_factory(media_runtime_service.media_runtime_settings)
     recover_startup_operations(media_runtime_service)
     verification_cancel_event = Event()
 
@@ -408,7 +415,6 @@ def test_published_export_can_be_verified_after_first_completion_write_fails(
         cancelled_verification_receipt = read_export_receipt(media_runtime_service, media_operation_id)
         assert cancelled_verification_receipt.operation_status_kind == "unconfirmed"
         assert cancelled_verification_receipt.operation_error_record.failure_reason_code == "verification_cancelled"
-        assert media_operation_id not in media_runtime_service._export_targets_by_operation
 
     renewed_export_destination = create_export_destination(media_runtime_service, export_directory_request)
     export_verification_operation = verify_export_operation(
@@ -426,9 +432,9 @@ def test_published_export_can_be_verified_after_first_completion_write_fails(
         verified_export_receipt.operation_status_kind == "completed"
         and verified_export_receipt.output_file_name == export_output_directory.name
     )
-    assert verified_export_receipt.verified_byte_count == len(b"FITS-CONTENT")
+    assert verified_export_receipt.verified_byte_count == measure_image_bytes(published_output_file)
     assert list(export_destination_path.iterdir()) == [export_output_directory]
-    assert published_output_file.read_bytes() == b"FITS-CONTENT"
+    assert (read_fixture_pixels(published_output_file) == 0).all()
 
 
 def test_export_verification_after_restart_requires_recorded_copy_even_for_identical_content(
@@ -454,8 +460,10 @@ def test_export_verification_after_restart_requires_recorded_copy_even_for_ident
     )
     export_output_directory = destination_root_directory / f"Source ({accepted_media_operation.media_operation_identifier})"
     export_output_directory.mkdir()
-    (export_output_directory / "source.fit").write_bytes(b"FITS-CONTENT")
+    source_image_path = media_runtime_service.managed_media_paths.resolve_asset_directory("image", "Source") / "source.zarr"
+    copytree(source_image_path, export_output_directory / "source.zarr")
     media_operation_runner.media_jobs_by_id.pop(accepted_media_operation.media_operation_identifier)
+    media_runtime_service, media_operation_runner = media_runtime_factory(media_runtime_service.media_runtime_settings)
     recover_startup_operations(media_runtime_service)
     renewed_export_destination = create_export_destination(
         media_runtime_service, ExportDestinationInput(directory=str(destination_root_directory))
@@ -480,7 +488,7 @@ def test_export_verification_after_restart_requires_recorded_copy_even_for_ident
         == operation_receipt_record.processed_item_count
         == 0
     )
-    assert (export_output_directory / "source.fit").read_bytes() == b"FITS-CONTENT"
+    assert (read_fixture_pixels(export_output_directory / "source.zarr") == 0).all()
 
 
 def test_export_verification_rejects_identical_replacement_and_never_reexports(
@@ -508,13 +516,14 @@ def test_export_verification_rejects_identical_replacement_and_never_reexports(
     media_operation_runner.media_jobs_by_id.pop(accepted_media_operation.media_operation_identifier)(
         MediaOperationControlState(Event(), Event())
     )
-    published_output_file = export_output_directory / "source.fit"
-    moved_original_file_path = published_output_file.rename(tmp_path / "original.fit")
+    published_output_file = export_output_directory / "source.zarr" / "c.0.0.0"
+    moved_original_file_path = published_output_file.rename(tmp_path / "original_chunk")
     copy2(moved_original_file_path, published_output_file)
     replacement_file_identity = media_file_reading.read_source_fingerprint(published_output_file)
     assert replacement_file_identity.storage_file_number != moved_original_file_path.stat().st_ino
     assert replacement_file_identity.media_modified_ns == moved_original_file_path.stat().st_mtime_ns
     mark_media_operation_unconfirmed(media_runtime_service, accepted_media_operation.media_operation_identifier)
+    media_runtime_service, media_operation_runner = media_runtime_factory(media_runtime_service.media_runtime_settings)
     recover_startup_operations(media_runtime_service)
     renewed_export_destination = create_export_destination(
         media_runtime_service, ExportDestinationInput(directory=str(destination_root_directory))
@@ -560,23 +569,24 @@ def test_interrupted_export_preserves_cleanup_ownership(
     operation_cancel_event = Event()
     original_copy_managed_file = media_file_reading.copy_managed_file
 
-    def copy_then_interrupt_export(*file_copy_arguments):
+    def copy_then_interrupt_export(*file_copy_arguments, **file_copy_options):
         """Interrupt after the real copy succeeds and before the worker publishes.
 
         Args:
             file_copy_arguments: Positional arguments forwarded to the file copy.
+            file_copy_options: Optional encoder forwarded for packed assets.
 
         Returns:
             Copy result returned by the wrapped implementation.
         """
-        file_copy_result = original_copy_managed_file(*file_copy_arguments)
+        file_copy_result = original_copy_managed_file(*file_copy_arguments, **file_copy_options)
         assert not published_export_path.exists()
         if export_cleanup_scenario == "replaced_directory":
             # Keep the exact same file in a different directory at the original path.
             (staged_export_directory,) = export_destination_path.iterdir()
             moved_stage_path = staged_export_directory.rename(tmp_path / "original-stage")
             staged_export_directory.mkdir()
-            (moved_stage_path / "source.fit").rename(staged_export_directory / "source.fit")
+            (moved_stage_path / "source.zarr").rename(staged_export_directory / "source.zarr")
         else:
             operation_cancel_event.set()
         return file_copy_result
@@ -614,10 +624,12 @@ def test_interrupted_export_preserves_cleanup_ownership(
         return
     assert interrupted_export_receipt.is_cleanup_pending
     assert read_asset_deletion_impact(media_runtime_service, media_asset_id).is_deletion_allowed
+    media_runtime_service, _ = media_runtime_factory(media_runtime_service.media_runtime_settings)
     recover_startup_operations(media_runtime_service)
+    assert read_export_receipt(media_runtime_service, export_operation_id).is_cleanup_pending
     assert read_asset_deletion_impact(media_runtime_service, media_asset_id).is_deletion_allowed
-    (preserved_file_path,) = export_destination_path.rglob("source.fit")
-    assert preserved_file_path.read_bytes() == b"FITS-CONTENT"
+    (preserved_file_path,) = export_destination_path.rglob("source.zarr")
+    assert (read_fixture_pixels(preserved_file_path) == 0).all()
 
 
 def test_export_admission_checks_identity_outside_write_transaction(

@@ -3,7 +3,7 @@ import { expect, it } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 import { createApiClient } from '@/api/client'
 import { catalogSource } from '@/host/nodeCatalog'
-import { mountSidebar } from '../../sidebar/mountSidebar'
+import { mountTestSidebar } from '../../../../tests/support/mountTestSidebar'
 import type { AssetDetail } from '../model/types'
 import '@/styles/index.css'
 
@@ -21,7 +21,7 @@ it('skips retired cameras by keyboard and sends the edited title and camera toge
     { id: 7, name: 'Current', product_name: 'CMOS', equipment_type: 'camera', status: 'active', row_version: 6 },
   ]
   const writes: unknown[] = []
-  const client = createApiClient(async (route, init) => {
+  const apiClient = createApiClient(async (route, init) => {
     const { pathname, searchParams } = new URL(route, location.origin)
     if (pathname.endsWith('/status')) return Response.json({
       runtime_id: 'runtime', status: 'ready', storage: { status: 'ready', instance_id: 'library' }, mcp: { status: 'stopped' },
@@ -46,8 +46,8 @@ it('skips retired cameras by keyboard and sends the edited title and camera toge
   const panel = document.createElement('aside')
   panel.style.cssText = 'width: 320px; height: 650px;'
   document.body.append(panel)
-  const unmount = mountSidebar(panel, {
-    getLocale: () => 'zh', settings: new EventTarget(), confirm: async () => false, client, catalog: catalogSource(async () => []),
+  const unmount = mountTestSidebar(panel, {
+    getLocale: () => 'zh', hostSettingEvents: new EventTarget(), confirm: async () => false, apiClient, catalog: catalogSource(async () => []),
   })
   try {
     await page.getByRole('tab', { name: '素材' }).click()

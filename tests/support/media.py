@@ -1,8 +1,10 @@
 """Shared media fixtures for service and protocol tests."""
 
+from pathlib import Path
 from uuid import uuid4
 
 import numpy
+import zarr
 from sqlalchemy import select
 
 from astrophoto.database.connection.transactions import DatabaseTransactionManager
@@ -14,6 +16,28 @@ from astrophoto.services.media.operations import _mark_commit_unconfirmed
 from astrophoto.services.media.receipts import read_operation_detail
 from astrophoto.storage.media import ManagedMediaPaths
 from astrophoto.storage.media import reading as media_file_reading_service
+from astrophoto.storage.media.staging import write_image_directory
+
+
+def measure_image_bytes(image_store_path: Path) -> int:
+    """Measure all files belonging to one test image store."""
+    return sum(image_part_path.stat().st_size for image_part_path in image_store_path.iterdir())
+
+
+def read_fixture_pixels(image_store_path: Path) -> numpy.ndarray:
+    """Read one registered image with the public Zarr reader."""
+    return zarr.open_array(store=image_store_path, mode="r")[:]
+
+
+def remove_fixture_image(image_store_path: Path) -> None:
+    """Simulate a missing image without touching any unrecognized entries.
+
+    Args:
+        image_store_path: Isolated image directory created by the test.
+    """
+    (image_store_path / "zarr.json").unlink()
+    (image_store_path / "c.0.0.0").unlink()
+    image_store_path.rmdir()
 
 
 def create_test_asset_directory(managed_media_paths: ManagedMediaPaths, asset_media_type: str, asset_directory_name: str):
@@ -37,17 +61,17 @@ def create_asset_file(
     asset_media_type: str = "image",
     asset_display_name: str = "Source",
     managed_file_name: str = "source.fit",
-    source_fits_array: numpy.ndarray | None = None,
+    source_pixel_array: numpy.ndarray | None = None,
 ) -> tuple[int, int, int]:
-    """Register the fixture's actual file identity with synthetic image metadata.
+    """Register a real image array or a video placeholder with its physical identity.
 
     Args:
         database_transaction_manager: Database transaction manager for the isolated library.
         managed_media_paths: Managed-media path helper bound to the temporary library.
         asset_media_type: Asset media type stored in the fixture record.
         asset_display_name: Asset display name used for its managed directory.
-        managed_file_name: Managed FITS filename created inside the asset directory.
-        source_fits_array: Pixels for real decoding tests. Omit to write placeholder bytes.
+        managed_file_name: Original filename shown in the asset record.
+        source_pixel_array: Optional original samples in plane-first order.
 
     Returns:
         Asset ID, managed file ID and initial asset version.
@@ -57,23 +81,20 @@ def create_asset_file(
         asset_media_type,
         asset_display_name,
     )
-    managed_file_path = managed_asset_directory / managed_file_name
-    if source_fits_array is None:
-        managed_file_path.write_bytes(b"FITS-CONTENT")
-    else:
-        from astropy.io import fits
-
-        fits.writeto(managed_file_path, source_fits_array)
-    managed_file_identity_record = (
-        media_file_reading_service.read_managed_file_identity(
+    if source_pixel_array is None:
+        source_pixel_array = numpy.zeros((2, 2), dtype=numpy.int16)
+    image_channel_count = source_pixel_array.shape[0] if source_pixel_array.ndim == 3 else 1
+    image_height_pixels, image_width_pixels = source_pixel_array.shape[-2:]
+    if asset_media_type == "video":
+        stored_file_name = Path(managed_file_name).with_suffix(".ser").name
+        (managed_asset_directory / stored_file_name).write_bytes(b"video")
+        managed_file_identity_record = media_file_reading_service.read_managed_file_identity(
             managed_media_paths,
-            managed_media_paths.build_asset_relative_key(
-                asset_media_type,
-                asset_display_name,
-                managed_file_name,
-            ),
+            managed_media_paths.build_asset_relative_key(asset_media_type, asset_display_name, stored_file_name),
         )
-    )
+    else:
+        stored_file_name = Path(managed_file_name).with_suffix(".zarr").name
+        managed_file_identity_record = write_image_directory(managed_asset_directory / stored_file_name, source_pixel_array, None)
     with database_transaction_manager.open_write_transaction() as database_write_transaction:
         media_asset_record = MediaAssetRecord(
             asset_media_type=asset_media_type,
@@ -86,39 +107,32 @@ def create_asset_file(
             media_asset_target="M31",
             asset_exposure_seconds=300.0,
         )
-        database_write_transaction.database_write_session.add(
-            media_asset_record
-        )
+        database_write_transaction.database_write_session.add(media_asset_record)
         database_write_transaction.database_write_session.flush()
         database_write_transaction.database_write_session.add(
             ManagedFileRecord(
                 media_asset_id=media_asset_record.media_asset_id,
                 managed_file_position=0,
                 managed_file_original_filename=managed_file_name,
-                managed_file_stored_filename=managed_file_name,
-                stored_name_key=managed_file_name.casefold(),
-                managed_file_format="fits",
+                managed_file_stored_filename=stored_file_name,
+                stored_name_key=stored_file_name.casefold(),
+                managed_file_format="ser" if asset_media_type == "video" else "zarr",
                 managed_file_size_bytes=managed_file_identity_record.media_size_bytes,
-                image_width_pixels=2,
-                image_height_pixels=2,
-                image_channel_count=1,
-                managed_file_pixel_representation="mono",
-                managed_file_bit_depth=16,
-                managed_file_sample_type="int16",
+                image_width_pixels=image_width_pixels,
+                image_height_pixels=image_height_pixels,
+                image_channel_count=image_channel_count,
+                managed_file_pixel_representation="mono" if image_channel_count == 1 else "rgb",
+                managed_file_bit_depth=source_pixel_array.dtype.itemsize * 8,
+                managed_file_sample_type=source_pixel_array.dtype.name,
                 managed_file_registered_fingerprint=managed_file_identity_record.encode_file_identity(),
-                managed_file_media_properties={"hdu_count": 1},
-                managed_file_conversion={"source_format": "fits", "conversion_method": "copy"},
+                managed_file_media_properties={"array_shape": [image_height_pixels, image_width_pixels, image_channel_count]},
+                managed_file_conversion={"source_format": Path(managed_file_name).suffix[1:]},
             )
         )
         database_write_transaction.database_write_session.flush()
         created_asset_identifier = media_asset_record.media_asset_id
-        created_file_identifier = (
-            database_write_transaction.database_write_session.scalar(
-                select(ManagedFileRecord.managed_file_id).where(
-                    ManagedFileRecord.media_asset_id
-                    == media_asset_record.media_asset_id
-                )
-            )
+        created_file_identifier = database_write_transaction.database_write_session.scalar(
+            select(ManagedFileRecord.managed_file_id).where(ManagedFileRecord.media_asset_id == media_asset_record.media_asset_id)
         )
         asset_row_version_value = media_asset_record.asset_row_version
     return (
@@ -147,33 +161,21 @@ def create_two_frame_sequence(
         media_library_service.managed_media_paths,
         asset_media_type="sequence",
     )
-    sequence_asset_directory = (
-        media_library_service.managed_media_paths.resolve_asset_directory(
-            "sequence",
-            "Source",
-        )
+    sequence_asset_directory = media_library_service.managed_media_paths.resolve_asset_directory(
+        "sequence",
+        "Source",
     )
-    second_frame_path = sequence_asset_directory / "second.fit"
-    second_frame_path.write_bytes(b"SECOND-FRAME")
-    second_file_identity_record = (
-        media_file_reading_service.read_managed_file_identity(
-            media_library_service.managed_media_paths,
-            media_library_service.managed_media_paths.build_asset_relative_key(
-                "sequence",
-                "Source",
-                second_frame_path.name,
-            ),
-        )
-    )
+    second_frame_path = sequence_asset_directory / "second.zarr"
+    second_file_identity_record = write_image_directory(second_frame_path, numpy.ones((2, 2), dtype=numpy.int16), None)
     with database_transaction_manager.open_write_transaction() as database_write_transaction:
         database_write_transaction.database_write_session.add(
             ManagedFileRecord(
                 media_asset_id=sequence_asset_identifier,
                 managed_file_position=1,
-                managed_file_original_filename=second_frame_path.name,
+                managed_file_original_filename="second.fit",
                 managed_file_stored_filename=second_frame_path.name,
                 stored_name_key=second_frame_path.name.casefold(),
-                managed_file_format="fits",
+                managed_file_format="zarr",
                 managed_file_size_bytes=second_file_identity_record.media_size_bytes,
                 image_width_pixels=2,
                 image_height_pixels=2,
@@ -182,18 +184,15 @@ def create_two_frame_sequence(
                 managed_file_bit_depth=16,
                 managed_file_sample_type="int16",
                 managed_file_registered_fingerprint=second_file_identity_record.encode_file_identity(),
-                managed_file_media_properties={"hdu_count": 1},
-                managed_file_conversion={"source_format": "fits", "conversion_method": "copy"},
+                managed_file_media_properties={"array_shape": [2, 2, 1]},
+                managed_file_conversion={"source_format": "fits", "conversion_method": "blosc_bitshuffle_lz4"},
             )
         )
         database_write_transaction.database_write_session.flush()
-        second_sequence_file_identifier = (
-            database_write_transaction.database_write_session.scalar(
-                select(ManagedFileRecord.managed_file_id).where(
-                    ManagedFileRecord.media_asset_id
-                    == sequence_asset_identifier,
-                    ManagedFileRecord.managed_file_position == 1,
-                )
+        second_sequence_file_identifier = database_write_transaction.database_write_session.scalar(
+            select(ManagedFileRecord.managed_file_id).where(
+                ManagedFileRecord.media_asset_id == sequence_asset_identifier,
+                ManagedFileRecord.managed_file_position == 1,
             )
         )
     return (

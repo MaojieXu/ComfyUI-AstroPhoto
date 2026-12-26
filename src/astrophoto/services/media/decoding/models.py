@@ -9,7 +9,7 @@ import numpy
 
 from ....domain.assets import AssetMediaType, PixelRepresentationKind
 
-type MediaImportActionType = Literal["copy", "to_fits", "to_npy", "to_ser", "blocked"]
+type MediaImportActionType = Literal["checking", "copy", "to_zarr", "to_ser", "blocked"]
 type MediaImportStatusType = Literal["supported", "conditional", "unsupported"]
 
 
@@ -26,7 +26,6 @@ class MediaProbeFactsRecord:
     sample_bit_depth: int | None
     sample_data_type: str | None
     media_format_properties: dict[str, object]
-    has_nonstandard_scaling: bool = False
 
     @property
     def estimated_decoded_bytes(self) -> int | None:
@@ -66,7 +65,6 @@ class MediaProbeResult:
     probe_warning_codes: tuple[str, ...]
     probe_blocker_codes: tuple[str, ...]
     media_probe_facts: MediaProbeFactsRecord | None
-    can_copy_fits: bool = False
 
     @property
     def is_media_supported(self) -> bool:

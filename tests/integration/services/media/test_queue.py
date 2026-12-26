@@ -9,7 +9,7 @@ from threading import Event
 import numpy
 import pytest
 from astropy.io import fits
-from tests.support.media import create_asset_file
+from tests.support.media import create_asset_file, read_fixture_pixels, remove_fixture_image
 
 from astrophoto.core.config.system import RuntimeMediaSettings
 from astrophoto.core.errors.catalog import ApplicationErrorCode
@@ -226,13 +226,13 @@ def test_full_queue_replays_original_operation_once(
     source_asset_id, managed_file_id, asset_row_version = create_asset_file(
         isolated_transaction_manager, single_slot_media_runtime.managed_media_paths
     )
-    managed_file_path = single_slot_media_runtime.managed_media_paths.resolve_asset_directory("image", "Source") / "source.fit"
+    managed_file_path = single_slot_media_runtime.managed_media_paths.resolve_asset_directory("image", "Source") / "source.zarr"
     export_target_dir = tmp_path / "exported"
     if media_operation_kind == "export":
         operation_request_model = build_export_request(single_slot_media_runtime, export_target_dir, asset_row_version)
     else:
         backup_file_path = tmp_path / "backup.fit"
-        managed_file_path.unlink()
+        remove_fixture_image(managed_file_path)
         fits.writeto(backup_file_path, numpy.arange(4, dtype=numpy.int16).reshape(2, 2))
         operation_request_model = AssetRepairInput(
             expected_version=asset_row_version,
@@ -278,10 +278,10 @@ def test_full_queue_replays_original_operation_once(
     assert completed_operation_receipt.operation_status_kind == "completed"
     assert len(submitted_worker_futures) == 1
     if media_operation_kind == "export":
-        exported_file_path = export_target_dir / f"Source ({blocked_operation_receipt.media_operation_identifier})" / "source.fit"
-        assert exported_file_path.read_bytes() == managed_file_path.read_bytes()
+        exported_file_path = export_target_dir / f"Source ({blocked_operation_receipt.media_operation_identifier})" / "source.zarr"
+        numpy.testing.assert_array_equal(read_fixture_pixels(exported_file_path), read_fixture_pixels(managed_file_path))
     else:
-        numpy.testing.assert_array_equal(fits.getdata(managed_file_path), fits.getdata(backup_file_path))
+        numpy.testing.assert_array_equal(read_fixture_pixels(managed_file_path)[:, :, 0], fits.getdata(backup_file_path))
         assert single_slot_media_runtime.asset_record_service.read_asset_detail(source_asset_id).asset_row_version == asset_row_version + 1
 
 

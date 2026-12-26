@@ -12,7 +12,7 @@ from ..errors.catalog import ApplicationErrorCode
 from ..errors.exceptions import AstroPhotoError, OperationFailureEvidence, StartupConfigurationError
 from ..filesystem import operations as local_filesystem_operations
 from ..filesystem.paths import resolve_checked_path
-from .preferences import RuntimePreferenceFile, RuntimeSoftwarePreferences
+from .preferences import RuntimeMcpPreferences, RuntimePreferenceFile, RuntimeSoftwarePreferences, validate_library_root_relationship
 from .system import RuntimeSettingsBase, RuntimeSystemSettings
 
 RUNTIME_SYSTEM_FILENAME = "system.toml"
@@ -42,6 +42,17 @@ def _parse_runtime_document(encoded_document_bytes: bytes | None) -> dict:
     return tomllib.loads((encoded_document_bytes or b"").decode("utf-8-sig"))
 
 
+def read_preferred_mcp_port(configuration_root_directory: Path) -> int:
+    """Read just the listener preference needed before launching a development host.
+
+    Args:
+        configuration_root_directory: Development root holding preferences.toml.
+    """
+    preference_document_bytes = _read_runtime_document(configuration_root_directory / RUNTIME_PREFERENCES_FILENAME)
+    saved_preference_sections = _parse_runtime_document(preference_document_bytes)
+    return RuntimeMcpPreferences.model_validate(saved_preference_sections.get("mcp", {})).mcp_listener_port
+
+
 def load_runtime_file_settings(
     configuration_root_directory: Path,
 ) -> tuple[RuntimeSystemSettings, RuntimePreferenceFile]:
@@ -59,6 +70,9 @@ def load_runtime_file_settings(
         validated_preference_document = RuntimePreferenceFile.model_validate(
             _parse_runtime_document(_read_runtime_document(configuration_root_directory / current_document_filename))
         ).complete_preference_document(configuration_root_directory, {})
+        validate_library_root_relationship(
+            configuration_root_directory, Path(validated_preference_document.runtime_application_preferences.library_root_path)
+        )
         return validated_system_settings, validated_preference_document
     except (ValueError, OSError, RecursionError) as configuration_validation_error:
         raise StartupConfigurationError(

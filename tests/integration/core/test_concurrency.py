@@ -4,6 +4,7 @@ import asyncio
 import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from contextvars import ContextVar
 from threading import Event
 from typing import override
 from uuid import uuid4
@@ -115,6 +116,7 @@ def test_cancelled_queued_operation_never_starts(worker_cancellation_signal):
 def test_cancelled_worker_drains_and_reports_its_source(tmp_path, worker_event_source, worker_cancellation_signal):
     worker_release_event, worker_finished_event = Event(), Event()
     application_runtime_id = str(uuid4())
+    request_context_variable = ContextVar("request")
 
     async def verify_cancelled_worker():
         """Cancel a running worker and wait for the deferred failure to be logged."""
@@ -125,9 +127,11 @@ def test_cancelled_worker_drains_and_reports_its_source(tmp_path, worker_event_s
             """Raise a sensitive exception only after cancellation is observed."""
             running_event_loop.call_soon_threadsafe(worker_entry_started_event.set)
             assert worker_release_event.wait(5)
+            assert request_context_variable.get() == "active"
             worker_finished_event.set()
             raise RuntimeError("private-value")
 
+        request_context_variable.set("active")
         with bind_log_context(operation_id=37):
             cancelled_worker_task = asyncio.create_task(
                 concurrency.run_blocking_work(wait_until_release, worker_event_source=worker_event_source)

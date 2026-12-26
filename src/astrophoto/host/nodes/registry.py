@@ -33,14 +33,11 @@ def load_host_node_types(
             (siril_external_bundle,),
             registered_node_entries,
         )
-        if not bound_application_instance.software_registry_service.is_software_enabled(
-            siril_external_bundle
-        ):
+        if not bound_application_instance.software_registry_service.is_software_enabled(siril_external_bundle):
             bound_application_instance.registered_node_types = frozenset()
             return ()
         bound_application_instance.registered_node_types = frozenset(
-            registered_node_entry.declared_node_definition.node_type_identifier
-            for registered_node_entry in registered_node_entries
+            registered_node_entry.declared_node_definition.node_type_identifier for registered_node_entry in registered_node_entries
         )
         return (
             *(
@@ -79,7 +76,7 @@ def load_host_node_types(
         build_host_node_adapter(bound_application_instance, registered_node_entry) for registered_node_entry in core_node_entries
     ]
     if core_node_entries:
-        host_node_classes.append(build_preview_target_node())
+        host_node_classes.append(build_preview_target_node(bound_application_instance))
     bound_application_instance.software_registry_service.register_software_bundles(
         installed_software_bundles,
         installed_node_entries,
@@ -88,7 +85,6 @@ def load_host_node_types(
         build_host_node_adapter(bound_application_instance, registered_node_entry) for registered_node_entry in installed_node_entries
     )
     bound_application_instance.registered_node_types = frozenset(
-        registered_node_entry.declared_node_definition.node_type_identifier
-        for registered_node_entry in registered_node_catalog
+        registered_node_entry.declared_node_definition.node_type_identifier for registered_node_entry in registered_node_catalog
     )
     return tuple(host_node_classes)

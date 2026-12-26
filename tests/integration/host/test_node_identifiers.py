@@ -31,7 +31,8 @@ from astrophoto.nodes import (
 from astrophoto.schemas.node_preview import PublishedResultReference
 from astrophoto.services.nodes.execution import run_node_operation
 from astrophoto.services.nodes.results import AuthorizedSourceFile, NodeResultStore, PublishedResultMetadata
-from astrophoto.storage.media.reading import read_source_fingerprint
+from astrophoto.storage.matrices import read_image_array
+from astrophoto.storage.media.staging import write_image_directory
 
 IMPORT_TEST_OUTPUT = NodeOutputPort.create_image_output("file_path", port_display_label=LocalizedTextValue("File", "文件"))
 IMPORT_TEST_DEFINITION = HostNodeDefinition(
@@ -527,7 +528,7 @@ def test_native_image_execution_uses_execution_prompt_and_cache_storage(
 
 
 def test_native_matrix_uses_registered_file_and_rechecks_revision(tmp_path, provide_fake_comfy_modules):
-    """Read an authorized NPY through the native adapter and reject a revision change during the read."""
+    """Read an authorized Zarr image through the native adapter and reject a revision change during the read."""
     from astrophoto.host.nodes.image import run_native_image_operation
 
     matrix_source_registration = register_software_bundles(
@@ -535,10 +536,10 @@ def test_native_matrix_uses_registered_file_and_rechecks_revision(tmp_path, prov
     )[0]
     node_result_store = NodeResultStore(RuntimeCacheSettings(minimum_free_bytes=0))
     attach_test_node_cache(node_result_store, 1, "1", tmp_path, MATRIX_SOURCE_DEFINITION.node_type_identifier)
-    source_matrix_path = tmp_path / "source.npy"
-    unsigned_pixel_codes = numpy.array([[[[0], [32768], [65535]]]], dtype=numpy.uint16)
-    numpy.save(source_matrix_path, unsigned_pixel_codes, allow_pickle=False)
-    authorized_source_file = AuthorizedSourceFile(source_matrix_path, read_source_fingerprint(source_matrix_path), is_managed_source=True)
+    source_matrix_path = tmp_path / "source.zarr"
+    unsigned_pixel_codes = numpy.array([[0, 32768, 65535]], dtype=numpy.uint16)
+    source_image_identity = write_image_directory(source_matrix_path, unsigned_pixel_codes, None)
+    authorized_source_file = AuthorizedSourceFile(source_matrix_path, source_image_identity, is_managed_source=True)
     bound_application_instance = SimpleNamespace(
         effective_runtime_settings=SimpleNamespace(runtime_system_settings=RuntimeSystemSettings())
     )
@@ -572,8 +573,11 @@ def test_native_matrix_uses_registered_file_and_rechecks_revision(tmp_path, prov
             run_matrix_source()
     published_image_pixels = published_image_output.values[0].numpy()
     assert published_image_pixels.dtype == numpy.float32
-    numpy.testing.assert_array_equal(published_image_pixels, (unsigned_pixel_codes / 65535).astype(numpy.float32))
-    numpy.testing.assert_array_equal(numpy.load(source_matrix_path, allow_pickle=False), unsigned_pixel_codes)
+    assert published_image_pixels.flags.c_contiguous
+    expected_gray_pixels = (unsigned_pixel_codes / 65535).astype(numpy.float32)
+    expected_rgb_pixels = numpy.repeat(expected_gray_pixels[None, :, :, None], 3, axis=-1)
+    numpy.testing.assert_array_equal(published_image_pixels, expected_rgb_pixels, strict=True)
+    numpy.testing.assert_array_equal(read_image_array(source_matrix_path, source_image_identity)[:, :, 0], unsigned_pixel_codes)
 
 
 @pytest.mark.parametrize(

@@ -3,10 +3,11 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Host } from '@/host/types'
 import { registerExtension } from './registerExtension'
 import * as sidebar from '@/features/sidebar/mountSidebar'
-import { RuntimeEventApi } from '../../tests/support/runtimeFixtures'
+import { readyStatus, resourceChange, RuntimeEventApi } from '../../tests/support/runtimeFixtures'
+import * as nodeViews from '@/host/widgets/mount'
 
 function setupHost() {
-  const settings = new EventTarget()
+  const hostSettingEvents = new EventTarget()
   const tabs: {
     title: string
     tooltip: string
@@ -17,25 +18,23 @@ function setupHost() {
   const api = new RuntimeEventApi()
   const confirm = vi.fn().mockResolvedValue(false)
   const toast = { info: vi.fn(), error: vi.fn() }
-  const settingValues: Record<string, unknown> = { 'Comfy.Locale': 'zh-CN' }
-  const setSetting = vi.fn((id: string, value: unknown) => { settingValues[id] = value })
   const host = {
     api,
-    ui: { settings },
+    ui: { settings: hostSettingEvents },
     registerExtension: vi.fn(),
     extensionManager: {
       workflow: { openWorkflows: [] },
       toast, dialog: { confirm },
       getSidebarTabs: () => tabs,
       registerSidebarTab: (tab: typeof tabs[number]) => tabs.push(tab),
-      setting: { get: (id: string) => settingValues[id], set: setSetting },
+      setting: { get: (id: string) => id === 'Comfy.Locale' ? 'zh-CN' : undefined },
     },
   }
-  const transport = vi.fn(async () => Response.json({}))
+  const transport = vi.fn(async () => Response.json(readyStatus()))
   registerExtension(host as unknown as Host, createApiClient(transport))
   const [extension] = host.registerExtension.mock.calls[0]
   extension.setup()
-  return { settings, tabs, extension, api, confirm, transport, toast, setSetting }
+  return { hostSettingEvents, tabs, extension, api, confirm, transport, toast }
 }
 
 describe('registerExtension', () => {
@@ -59,7 +58,7 @@ describe('registerExtension', () => {
       element.append(el)
       return { name, type, options, onRemove: remove }
     })
-    const node = { comfyClass: data.name, id: 1, size: [280, 120], addDOMWidget, outputs: [{}],
+    const node = { comfyClass: data.name, title: data.name, id: 1, size: [280, 120], addDOMWidget, outputs: [{}],
       computeSize: () => [280, 120], setSize: vi.fn(), widgets: [] as object[] }
     const { widget } = extension.getCustomWidgets().ASTROPHOTO_VIEW(node, 'astrophoto_view')
     expect(widget).toMatchObject({ serialize: false, options: { serialize: false, socketless: true } })
@@ -110,11 +109,9 @@ describe('registerExtension', () => {
     }
   })
 
-  it('forwards confirmations and releases the original event subscription', async () => {
-    const { tabs: [tab], api, confirm } = setupHost()
+  it('forwards distinct host confirmations', async () => {
+    const { tabs: [tab], confirm } = setupHost()
     const mount = vi.spyOn(sidebar, 'mountSidebar')
-    const add = vi.spyOn(api, 'addCustomEventListener')
-    const remove = vi.spyOn(api, 'removeCustomEventListener')
     try {
       tab.render(document.createElement('aside'))
       const options = mount.mock.calls[0][1]
@@ -122,10 +119,6 @@ describe('registerExtension', () => {
       await options.confirm('Discard', 'Leave?')
       expect(confirm.mock.calls[0][0]).toMatchObject({ title: 'Discard', message: 'Leave?', type: 'default' })
       expect(confirm.mock.calls[1][0].key).not.toBe(confirm.mock.calls[0][0].key)
-      const subscription = add.mock.calls.find(([type]) => type === 'astrophoto.resources.changed')!
-      expect(subscription).toBeDefined()
-      tab.destroy()
-      expect(remove).toHaveBeenCalledWith(...subscription)
     } finally {
       tab.destroy()
       mount.mockRestore()
@@ -134,53 +127,70 @@ describe('registerExtension', () => {
 
   it.each(['replace slot', 'reuse container'])('releases a custom panel without destroy: %s', async mode => {
     const { tabs: [tab], api, transport } = setupHost()
+    const mount = vi.spyOn(sidebar, 'mountSidebar')
     const slot = document.createElement('section')
     const container = document.createElement('aside')
     document.body.append(slot)
     slot.append(container)
-    const remove = vi.spyOn(api, 'removeCustomEventListener')
     try {
       tab.render(container)
       slot.remove()
       document.body.append(slot)
       await new Promise(resolve => setTimeout(resolve, 0))
-      expect(remove).not.toHaveBeenCalled()
+      expect(container.querySelector('.astrophoto-ui')).not.toBeNull()
       const other = document.createElement('section')
       if (mode === 'replace slot') slot.replaceChildren(other)
       else container.replaceChildren(other)
-      await vi.waitFor(() => expect(remove).toHaveBeenCalledOnce())
+      await vi.waitFor(() => expect(container.classList.contains('astrophoto-host-container')).toBe(false))
       expect(other.isConnected).toBe(true)
+      transport.mockClear()
+      const { catalog } = mount.mock.calls[0][1]
       api.dispatchEvent(new Event('reconnecting'))
       api.dispatchEvent(new Event('reconnected'))
-      expect(transport).toHaveBeenCalledTimes(3)
+      catalog.snapshot.value = []
+      api.dispatchEvent(new Event('reconnected'))
+      expect(catalog.snapshot.value).toEqual([])
+      expect(transport).toHaveBeenCalledOnce()
       slot.replaceChildren(container)
       tab.render(container)
       expect(container.querySelectorAll('.astrophoto-ui')).toHaveLength(1)
-      expect(transport).toHaveBeenCalledTimes(4)
+      expect(transport).toHaveBeenCalledOnce()
+      transport.mockClear()
       api.dispatchEvent(new Event('reconnecting'))
       api.dispatchEvent(new Event('reconnected'))
-      expect(transport).toHaveBeenCalledTimes(6)
+      expect(transport).toHaveBeenCalledOnce()
       tab.destroy()
       tab.destroy()
-      expect(remove).toHaveBeenCalledTimes(2)
+      expect([...container.children]).toEqual(mode === 'reuse container' ? [other] : [])
     } finally {
+      mount.mockRestore()
       tab.destroy()
       slot.remove()
     }
   })
 
   it('registers one tab and updates its label even when the panel is closed', () => {
-    const { settings, tabs, extension } = setupHost()
+    const { hostSettingEvents, tabs, extension } = setupHost()
     extension.setup()
     expect(tabs).toHaveLength(1)
     expect(tabs[0]).toMatchObject({ title: '天文', tooltip: '天文' })
-    settings.dispatchEvent(new CustomEvent('Comfy.Locale.change', { detail: { value: 'en' } }))
+    hostSettingEvents.dispatchEvent(new CustomEvent('Comfy.Locale.change', { detail: { value: 'en' } }))
     expect(tabs[0]).toMatchObject({ title: 'AstroPhoto', tooltip: 'AstroPhoto' })
   })
 
-  it('does not register a duplicate ComfyUI setting for automatic preview', () => {
-    const { extension } = setupHost()
-    expect(extension.settings).toBeUndefined()
+  it('invalidates node previews on current library changes even with the sidebar closed', async () => {
+    const { tabs: [tab], api } = setupHost()
+    const invalidate = vi.spyOn(nodeViews, 'invalidateLibraryViews')
+    try {
+      tab.render(document.createElement('aside'))
+      tab.destroy()
+      await new Promise(resolve => setTimeout(resolve, 0))
+      api.change()
+      api.change({ ...resourceChange(), scope: 'library' })
+      await vi.waitFor(() => expect(invalidate).toHaveBeenCalledOnce())
+    } finally {
+      invalidate.mockRestore()
+    }
   })
 
   it('preserves a repeated mount and releases each container on replacement or close', () => {

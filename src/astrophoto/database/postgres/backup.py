@@ -23,7 +23,7 @@ def _run_postgres_tool(
         archive_file_path: Archive source or destination path for the utility.
     """
     postgres_command_parts = [
-        resolve_postgres_tools()[postgres_tool_name],
+        resolve_postgres_tools((postgres_tool_name,))[postgres_tool_name],
         "-h",
         database_connection_settings.postgres_runtime_settings.listener_host_address,
         "-p",

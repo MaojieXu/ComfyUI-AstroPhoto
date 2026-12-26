@@ -7,6 +7,7 @@ import time
 
 import numpy
 import psutil
+import zarr
 from astropy.io import fits
 from import_flow import (
     launch_isolated_session,
@@ -293,8 +294,8 @@ def report_architecture_variant(architecture_variant_name):
         ).fetchall() != [("completed",)]:
             raise ValueError("Invalid isolated library")
 
-    (matrix_file_path,) = library_directory_path.rglob("*.npy")
-    source_matrix_pixels = numpy.load(matrix_file_path, mmap_mode="r")
+    (image_store_path,) = library_directory_path.rglob("*.zarr")
+    source_matrix_pixels = zarr.open_array(store=image_store_path, mode="r", config={"read_missing_chunks": False})[:][None, ...]
     with fits.open(TUNING_SOURCE_IMAGE_PATH, memmap=True) as opened_fits_hdus:
         for row_start_index in range(0, TUNING_IMAGE_TENSOR_DIMENSIONS[1], COMPARISON_BLOCK_ROWS):
             source_row_slice = slice(row_start_index, row_start_index + COMPARISON_BLOCK_ROWS)

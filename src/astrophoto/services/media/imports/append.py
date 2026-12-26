@@ -21,7 +21,7 @@ from ..recovery.imports import delete_append_stage_file
 from ..runner import MediaOperationControlState
 from ..runtime import MediaLibraryService
 from .models import _ImportEntrySnapshot, _ImportPlanSnapshot
-from .prepare import ConversionRequestCallback, prepare_import_file
+from .prepare import prepare_import_file
 from .registration import build_imported_file_record, load_import_source_inputs
 from .sources import _load_library_checks, _verify_library_source
 
@@ -36,7 +36,6 @@ def _append_sequence_unit(
     import_entry_snapshots: list[_ImportEntrySnapshot],
     target_sequence_name: str,
     operation_control_state: MediaOperationControlState,
-    take_conversion_callback: ConversionRequestCallback,
 ) -> None:
     """Stage, verify, and publish every frame appended to an existing sequence.
 
@@ -47,7 +46,6 @@ def _append_sequence_unit(
         import_entry_snapshots: Planned entries handled by this unit or checkpoint.
         target_sequence_name: Name verified by the caller before dispatching the sequence.
         operation_control_state: Shared cancellation and stop state for worker execution.
-        take_conversion_callback: Callback returning a prefetched converted payload.
     """
     if (
         import_plan_snapshot.append_target_id is None
@@ -92,8 +90,8 @@ def _append_sequence_unit(
                     media_runtime_service,
                     import_entry_snapshot,
                     operation_stage_key,
-                    take_conversion_callback,
                     operation_control_state,
+                    media_runtime_settings=import_plan_snapshot.runtime_media_settings,
                 )
                 staged_append_frames.append((import_entry_snapshot, staged_media_file, managed_media_facts, conversion_metadata_record))
 

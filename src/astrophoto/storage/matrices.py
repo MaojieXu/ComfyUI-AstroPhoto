@@ -1,36 +1,91 @@
-"""Translate validated storage settings into lossless Zarr array creation options."""
+"""Encode independent HWC images and read registered Zarr v3 arrays."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import numpy
 
 from ..core.config.system import RuntimeZarrSettings
+from .media.identity import ZARR_IMAGE_FILENAMES, MediaFileIdentity, assert_file_identity
+
+if TYPE_CHECKING:
+    import zarr
+
+ZARR_IMAGE_SUFFIX = ".zarr"
 
 
-def build_zarr_array_options(
-    zarr_runtime_settings: RuntimeZarrSettings,
-    bhwc_matrix_shape: tuple[int, int, int, int],
-) -> dict[str, object]:
-    """Build chunked, lossless Zarr v3 options for one BHWC matrix.
-
-    Each chunk contains every channel for one frame tile. Zero-filled tiles are
-    written explicitly so missing chunks remain detectable on read.
+def encode_image_array(source_pixel_array: numpy.ndarray, runtime_zarr_settings: RuntimeZarrSettings) -> dict[str, memoryview]:
+    """Produce a standard array descriptor and one lossless Blosc chunk.
 
     Args:
-        zarr_runtime_settings: Format, tile size and compression level. The caller controls concurrency.
-        bhwc_matrix_shape: Frame count, height in pixels, width in pixels and channel count.
-
-    Returns:
-        Zarr array creation options for the matrix storage experiment.
+        source_pixel_array: Native grayscale or plane-first RGB samples.
+        runtime_zarr_settings: Compression policy for this new array.
     """
-    from zarr.codecs import ZstdCodec
+    import zarr
+    from zarr.codecs import BloscCodec
+    from zarr.core.chunk_key_encodings import DefaultChunkKeyEncoding
+    from zarr.storage import MemoryStore
 
-    _, frame_height_pixels, frame_width_pixels, matrix_channel_count = bhwc_matrix_shape
+    image_pixel_matrix = source_pixel_array[..., None] if source_pixel_array.ndim == 2 else numpy.moveaxis(source_pixel_array, 0, -1)
+    if image_pixel_matrix.ndim != 3 or not image_pixel_matrix.size or image_pixel_matrix.dtype.kind not in "uif":
+        raise ValueError("Expected a nonempty numeric image")
+    encoded_image_parts = {}
+    zarr.create_array(
+        store=MemoryStore(encoded_image_parts),
+        data=numpy.ascontiguousarray(image_pixel_matrix),
+        zarr_format=3,
+        chunks=image_pixel_matrix.shape,
+        chunk_key_encoding=DefaultChunkKeyEncoding(separator="."),
+        compressors=[
+            BloscCodec(
+                cname=runtime_zarr_settings.compression_codec_name,
+                clevel=runtime_zarr_settings.compression_level_value,
+                shuffle=runtime_zarr_settings.compression_shuffle_mode,
+                typesize=image_pixel_matrix.dtype.itemsize,
+            )
+        ],
+        config={"write_empty_chunks": True, "read_missing_chunks": False},
+    )
+    if encoded_image_parts.keys() != set(ZARR_IMAGE_FILENAMES):
+        raise ValueError("Unexpected Zarr image layout")
     return {
-        "zarr_format": zarr_runtime_settings.zarr_format_version,
-        "chunks": (
-            1,
-            min(frame_height_pixels, zarr_runtime_settings.chunk_edge_pixels),
-            min(frame_width_pixels, zarr_runtime_settings.chunk_edge_pixels),
-            matrix_channel_count,
-        ),
-        "compressors": [ZstdCodec(level=zarr_runtime_settings.zstd_compression_level)],
-        "config": {"write_empty_chunks": True, "read_missing_chunks": False},
-        "overwrite": False,
+        image_part_name: memoryview(image_part_buffer.as_numpy_array())
+        for image_part_name, image_part_buffer in encoded_image_parts.items()
     }
+
+
+def inspect_image_array(image_directory_path: Path, expected_file_identity: MediaFileIdentity) -> zarr.Array:
+    """Open one verified HWC array without reading the chunk.
+
+    Args:
+        image_directory_path: Registered array directory.
+        expected_file_identity: Recorded directory, descriptor and chunk identities.
+    """
+    import zarr
+
+    if not expected_file_identity.image_part_identities:
+        raise ValueError("Missing image member identities")
+    assert_file_identity(image_directory_path, expected_file_identity)
+    stored_image_array = zarr.open_array(store=image_directory_path, mode="r", zarr_format=3, config={"read_missing_chunks": False})
+    if (
+        stored_image_array.ndim != 3
+        or not all(stored_image_array.shape)
+        or stored_image_array.chunks != stored_image_array.shape
+        or stored_image_array.dtype.kind not in "uif"
+    ):
+        raise ValueError("Invalid image layout")
+    return stored_image_array
+
+
+def read_image_array(image_directory_path: Path, expected_file_identity: MediaFileIdentity) -> numpy.ndarray:
+    """Decode one image in its native sample type and verify the read.
+
+    Args:
+        image_directory_path: Registered image store.
+        expected_file_identity: Identity captured at registration.
+    """
+    image_pixel_matrix = inspect_image_array(image_directory_path, expected_file_identity)[:]
+    assert_file_identity(image_directory_path, expected_file_identity)
+    return image_pixel_matrix

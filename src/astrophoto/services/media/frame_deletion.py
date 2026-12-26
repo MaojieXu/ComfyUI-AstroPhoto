@@ -31,7 +31,6 @@ from .operations import (
     _find_matching_operation,
     _finish_management_operation,
     _is_blocked_by_queue,
-    _mark_cleanup_pending,
     _mark_management_queue_rejection,
     _update_operation_item,
 )
@@ -340,6 +339,7 @@ def _run_frame_delete(
     when the transaction outcome is unknown.
     """
     staged_frame_deletion: StagedFileDeletionRecord | None = None
+    operation_stage_key = None
     is_frame_deletion_committed = False
     try:
         with media_runtime_service.media_operation_runner.acquire_library_binding() as storage_service_binding:
@@ -399,24 +399,13 @@ def _run_frame_delete(
                     operation_item_stage="staging",
                     operation_item_intent={"stage_key": operation_stage_key},
                 )
-                try:
-                    staged_frame_deletion = media_deletion_storage.stage_file_deletion(
-                        media_runtime_service.managed_media_paths,
-                        storage_relative_key,
-                        media_operation_id,
-                        expected_file_identity,
-                        requested_stage_key=operation_stage_key,
-                    )
-                except Exception:
-                    try:
-                        should_reconcile_stage = media_deletion_storage.has_staged_file(
-                            media_runtime_service.managed_media_paths, operation_stage_key
-                        )
-                    except (ValueError, OSError, AstroPhotoError):
-                        should_reconcile_stage = True
-                    if should_reconcile_stage:
-                        _mark_cleanup_pending(media_runtime_service, media_operation_id)
-                    raise
+                staged_frame_deletion = media_deletion_storage.stage_file_deletion(
+                    media_runtime_service.managed_media_paths,
+                    storage_relative_key,
+                    media_operation_id,
+                    expected_file_identity,
+                    requested_stage_key=operation_stage_key,
+                )
                 _update_operation_item(media_runtime_service, media_operation_id, 0, operation_item_stage="staged")
             with media_runtime_service.database_transaction_manager.open_write_transaction() as database_write_transaction:
                 media_operation_record = get_media_operation(database_write_transaction.database_write_session, media_operation_id)
@@ -525,5 +514,6 @@ def _run_frame_delete(
             caught_operation_failure,
             deletion_operation_kind="delete_frame",
             staged_deletion_record=staged_frame_deletion,
+            operation_stage_key=operation_stage_key,
             is_deletion_committed=is_frame_deletion_committed,
         )

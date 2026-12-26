@@ -1,9 +1,6 @@
 """Display-only 8-bit frames. Never use this lossy path for scientific pixels."""
 
-from typing import BinaryIO
-
 import numpy
-from astropy.io import fits
 from numpy.typing import NDArray
 
 from ...core.config.preferences import RuntimePreviewSettings
@@ -141,53 +138,17 @@ def _render_preview_frame(
     )
 
 
-def render_matrix_preview(
-    source_stream_handle: BinaryIO,
-    runtime_preview_settings: RuntimePreviewSettings,
-) -> PixelFrameBuffer:
-    """Render one stored native matrix into a compact display frame.
-
-    Args:
-        source_stream_handle: Binary stream containing one validated matrix.
-        runtime_preview_settings: Current preview size and stretch settings.
-
-    Returns:
-        Packed eight-bit display pixels.
-    """
-    from .decoding.matrix import load_image_matrix
-
-    preview_pixel_array = _collect_preview_pixels(
-        load_image_matrix(source_stream_handle)[0].transpose(2, 0, 1),
-        runtime_preview_settings.preview_edge_limit_pixels,
-    )
-    return _render_preview_frame(preview_pixel_array, runtime_preview_settings)
-
-
 def render_asset_preview(
-    source_stream_handle: BinaryIO,
+    image_pixel_matrix: numpy.ndarray,
     runtime_preview_settings: RuntimePreviewSettings,
 ) -> PixelFrameBuffer:
-    """Render one managed FITS stream into a packed display frame.
+    """Sample a native HWC image before applying the display stretch.
 
     Args:
-        source_stream_handle: Caller-owned FITS stream positioned at the primary HDU.
+        image_pixel_matrix: One decoded Zarr image with a trailing channel axis.
         runtime_preview_settings: Current preview size and stretch settings.
-
-    Returns:
-        Packed eight-bit display pixels without modifying the caller's stream.
     """
-    # A common positive linear scale and offset cancel in percentile normalization.
-    # Read raw values to avoid materializing unsigned or scaled FITS arrays.
-    fits_hdu_list = fits.open(source_stream_handle, memmap=True, do_not_scale_image_data=True)
-    try:
-        primary_fits_hdu = fits_hdu_list[0]
-        preview_pixel_array = _collect_preview_pixels(
-            primary_fits_hdu.data,
-            runtime_preview_settings.preview_edge_limit_pixels,
-        )
-        if primary_fits_hdu.header.get("BSCALE", 1) < 0:
-            preview_pixel_array *= -1
-        del primary_fits_hdu.data
-    finally:
-        fits_hdu_list.close(closed=False)
+    preview_pixel_array = _collect_preview_pixels(
+        numpy.moveaxis(image_pixel_matrix, -1, 0), runtime_preview_settings.preview_edge_limit_pixels
+    )
     return _render_preview_frame(preview_pixel_array, runtime_preview_settings)

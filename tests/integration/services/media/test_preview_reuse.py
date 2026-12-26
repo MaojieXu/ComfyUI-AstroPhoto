@@ -162,7 +162,7 @@ def test_library_reuses_registered_fields_but_checks_physical_identity(media_run
         and import_preview_plan.import_plan_item_records[0].planned_action_kind == "copy"
         and import_preview_plan.import_plan_item_records[0].source_sample_bit_depth == 16
     )
-    (media_runtime_service.managed_media_paths.resolve_asset_directory("image", "Source") / "source.fit").write_bytes(b"replaced")
+    (media_runtime_service.managed_media_paths.resolve_asset_directory("image", "Source") / "source.zarr" / "c.0.0.0").write_bytes(b"replaced")
     with pytest.raises(AstroPhotoError) as changed_source_error:
         build_import_preview(
             media_runtime_service,
@@ -204,7 +204,7 @@ def test_preview_settings_change_invalidates_conversion_plan(empty_query_media_f
         media_runtime_service,
         MediaImportInput(media_type="image", source={"kind": "host_paths", "paths": [str(source_file_path)]}),
     )
-    assert import_preview_plan.is_import_allowed and import_preview_plan.import_plan_item_records[0].planned_action_kind == "to_fits"
+    assert import_preview_plan.is_import_allowed and import_preview_plan.import_plan_item_records[0].planned_action_kind == "to_zarr"
 
     media_runtime_service.apply_media_settings(
         media_runtime_service.media_runtime_settings.model_copy(

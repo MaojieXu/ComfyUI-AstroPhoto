@@ -4,6 +4,8 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
+from astrophoto.core.config import RuntimeDatabaseSettings
+from astrophoto.database import DatabaseTransactionManager
 from astrophoto.database.connection.engine import create_database_engine
 
 
@@ -81,35 +83,43 @@ def test_application_role_cannot_create_public_table(application_database_engine
         assert catalog_verification_connection.scalar(text("SELECT to_regclass('public.forbidden_sample')")) is None
 
 
-@pytest.mark.parametrize(
-    "forbidden_schema_statement",
-    [
+def test_application_role_cannot_change_existing_schema(application_database_engine):
+    for forbidden_schema_statement in (
         "ALTER TABLE public.assets ADD COLUMN forbidden_column INTEGER",
         "DROP TABLE public.assets",
-    ],
-)
-def test_application_role_cannot_change_existing_schema(application_database_engine, forbidden_schema_statement):
-    with (
-        pytest.raises(DBAPIError) as schema_permission_failure,
-        application_database_engine.connect() as application_role_connection,
     ):
-        application_role_connection.exec_driver_sql(forbidden_schema_statement)
-    assert schema_permission_failure.value.orig.sqlstate == "42501"
+        with (
+            pytest.raises(DBAPIError) as schema_permission_failure,
+            application_database_engine.connect() as application_role_connection,
+        ):
+            application_role_connection.exec_driver_sql(forbidden_schema_statement)
+        assert schema_permission_failure.value.orig.sqlstate == "42501", forbidden_schema_statement
 
 
-@pytest.mark.parametrize(
-    "forbidden_identity_statement",
-    [
+def test_application_role_cannot_mutate_storage_identity(application_database_engine):
+    for forbidden_identity_statement in (
         "INSERT INTO storage_identity (library_identity_id, library_instance_id, library_identity_structure) "
         "VALUES (1, 'other', '{}'::jsonb)",
         "UPDATE storage_identity SET library_instance_id = 'other'",
         "DELETE FROM storage_identity",
-    ],
-)
-def test_application_role_cannot_mutate_storage_identity(application_database_engine, forbidden_identity_statement):
-    with (
-        pytest.raises(DBAPIError) as identity_permission_failure,
-        application_database_engine.connect() as application_role_connection,
     ):
-        application_role_connection.exec_driver_sql(forbidden_identity_statement)
-    assert identity_permission_failure.value.orig.sqlstate == "42501"
+        with (
+            pytest.raises(DBAPIError) as identity_permission_failure,
+            application_database_engine.connect() as application_role_connection,
+        ):
+            application_role_connection.exec_driver_sql(forbidden_identity_statement)
+        assert identity_permission_failure.value.orig.sqlstate == "42501", forbidden_identity_statement
+
+
+def test_timeout_reaches_both_connection_modes(empty_query_endpoint):
+    with DatabaseTransactionManager(
+        empty_query_endpoint,
+        library_instance_id="first",
+        database_runtime_settings=RuntimeDatabaseSettings(lock_timeout_seconds=0.125),
+    ) as transaction_database_manager:
+        with transaction_database_manager.open_read_session() as read_database_session:
+            assert read_database_session.connection().exec_driver_sql("SHOW lock_timeout").scalar_one() == "125ms"
+        with transaction_database_manager.open_write_transaction() as database_write_transaction:
+            assert (
+                database_write_transaction.database_write_session.connection().exec_driver_sql("SHOW lock_timeout").scalar_one() == "125ms"
+            )

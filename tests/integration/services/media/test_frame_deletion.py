@@ -4,7 +4,13 @@ from threading import Event
 
 import pytest
 from sqlalchemy import select
-from tests.support.media import create_derived_result_reference, create_two_frame_sequence
+from tests.support.media import (
+    create_derived_result_reference,
+    create_two_frame_sequence,
+    measure_image_bytes,
+    read_fixture_pixels,
+    remove_fixture_image,
+)
 
 from astrophoto.core.errors.catalog import ApplicationErrorCode
 from astrophoto.core.errors.exceptions import AstroPhotoError
@@ -30,8 +36,10 @@ def test_frame_receipt_counts_only_survivors(
     source_asset_id, target_file_id, survivor_file_id, expected_asset_version, survivor_file_path = create_two_frame_sequence(
         isolated_transaction_manager, media_runtime_service
     )
+    target_image_path = survivor_file_path.with_name("source.zarr")
+    target_image_bytes = measure_image_bytes(target_image_path)
     if is_target_missing:
-        survivor_file_path.with_name("source.fit").unlink()
+        remove_fixture_image(target_image_path)
     with isolated_transaction_manager.open_write_transaction() as database_write_transaction:
         database_write_session = database_write_transaction.database_write_session
         database_write_session.get(ManagedFileRecord, target_file_id).is_file_excluded = is_target_excluded
@@ -53,8 +61,8 @@ def test_frame_receipt_counts_only_survivors(
     completed_delete_receipt = delete_managed_frame(media_runtime_service, source_asset_id, target_file_id, frame_delete_request)
     assert completed_delete_receipt.asset_file_count == 1
     assert completed_delete_receipt.excluded_file_count == int(is_survivor_excluded)
-    assert completed_delete_receipt.released_storage_bytes == (0 if is_target_missing else len(b"FITS-CONTENT"))
-    assert survivor_file_path.read_bytes() == b"SECOND-FRAME"
+    assert completed_delete_receipt.released_storage_bytes == (0 if is_target_missing else target_image_bytes)
+    assert (read_fixture_pixels(survivor_file_path) == 1).all()
     with pytest.raises(AstroPhotoError) as conflicting_delete_error:
         delete_managed_frame(media_runtime_service, source_asset_id, survivor_file_id, frame_delete_request)
     assert conflicting_delete_error.value.public_error_details == {"reason": "idempotency_key_conflict"}
@@ -105,7 +113,7 @@ def test_queued_frame_deletion_rejects_new_derived_result(media_runtime_factory,
     frame_delete_detail = read_operation_detail(media_runtime_service, accepted_frame_delete.media_operation_identifier)
     assert frame_delete_detail.operation_status_kind == "failed"
     assert frame_delete_detail.operation_error_record.failure_reason_code == "frame_delete_plan_changed"
-    assert second_frame_path.read_bytes() == b"SECOND-FRAME"
+    assert (read_fixture_pixels(second_frame_path) == 1).all()
     with isolated_transaction_manager.open_read_session() as database_access_session:
         source_asset_record = database_access_session.get(MediaAssetRecord, source_asset_id)
         registered_frame_positions = list(
@@ -128,7 +136,7 @@ def test_staged_frame_deletion_restores_file_after_new_reference(media_runtime_f
     source_asset_id, source_file_id, _second_file_id, expected_asset_version, second_frame_path = create_two_frame_sequence(
         isolated_transaction_manager, media_runtime_service
     )
-    storage_relative_key = media_runtime_service.managed_media_paths.build_asset_relative_key("sequence", "Source", "source.fit")
+    storage_relative_key = media_runtime_service.managed_media_paths.build_asset_relative_key("sequence", "Source", "source.zarr")
     original_file_identity = media_file_reading.read_managed_file_identity(media_runtime_service.managed_media_paths, storage_relative_key)
     frame_deletion_impact_plan = read_frame_deletion_impact(media_runtime_service, source_asset_id, source_file_id)
     accepted_frame_delete = delete_managed_frame(
@@ -168,7 +176,7 @@ def test_staged_frame_deletion_restores_file_after_new_reference(media_runtime_f
         media_file_reading.read_managed_file_identity(media_runtime_service.managed_media_paths, storage_relative_key)
         == original_file_identity
     )
-    assert second_frame_path.read_bytes() == b"SECOND-FRAME"
+    assert (read_fixture_pixels(second_frame_path) == 1).all()
     with isolated_transaction_manager.open_read_session() as database_access_session:
         assert database_access_session.get(MediaAssetRecord, source_asset_id).asset_row_version == expected_asset_version
         assert database_access_session.get(ManagedFileRecord, source_file_id).media_asset_id == source_asset_id

@@ -8,15 +8,99 @@ import pytest
 from scripts import ci_tests, local_tests
 
 
-def test_quick_and_targeted_plans_deduplicate_overlapping_paths():
-    _, quick_test_tasks = local_tests.plan(["quick"])
-    assert quick_test_tasks[0].args == ("tests/unit", "tests/packaging")
+@pytest.mark.parametrize(
+    ("bundle_relative_path", "replacement_file_bytes", "expected_error_text"),
+    [
+        ("assets/main.css", None, "Missing or empty"),
+        ("main.js", b"", "Missing or empty"),
+        ("main.js", b"modified", "Bundle differs"),
+        ("extra.js", b"extra", "Bundle differs"),
+    ],
+)
+def test_bundle_check_rejects_changed_output(tmp_path, monkeypatch, bundle_relative_path, replacement_file_bytes, expected_error_text):
+    """Reject missing, empty, modified or additional build output."""
+    monkeypatch.setattr(local_tests, "ROOT", tmp_path)
+    source_bundle_root = tmp_path / "js"
+    built_bundle_root = tmp_path / "bundle"
+    (source_bundle_root / "assets").mkdir(parents=True)
+    (source_bundle_root / "main.js").write_bytes(b"export {}")
+    (source_bundle_root / "assets/main.css").write_bytes(b"body{}")
+    shutil.copytree(source_bundle_root, built_bundle_root)
+    local_tests.check_bundle(tmp_path)
+
+    changed_bundle_path = built_bundle_root / bundle_relative_path
+    if replacement_file_bytes is None:
+        changed_bundle_path.unlink()
+    else:
+        changed_bundle_path.write_bytes(replacement_file_bytes)
+        if replacement_file_bytes == b"":
+            # Matching empty files must still fail the required-output check.
+            (source_bundle_root / bundle_relative_path).write_bytes(b"")
+    with pytest.raises(ValueError, match=expected_error_text):
+        local_tests.check_bundle(tmp_path)
+
+
+def test_quick_runs_only_selected_parameter_without_collecting_other_files(tmp_path, monkeypatch):
+    """An unrelated file fails on import and the unselected parameter fails on execution."""
+    fixture_project_root = tmp_path / "project"
+    fixture_script_root = fixture_project_root / "scripts"
+    fixture_script_root.mkdir(parents=True)
+    for worker_script_name in ("pytest_worker.py", "pytest_collection.py"):
+        shutil.copyfile(local_tests.ROOT / "scripts" / worker_script_name, fixture_script_root / worker_script_name)
+    (fixture_project_root / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    for unrelated_test_directory in ("tests/unit", "tests/packaging"):
+        unrelated_test_path = fixture_project_root / unrelated_test_directory / "test_unrelated.py"
+        unrelated_test_path.parent.mkdir(parents=True)
+        unrelated_test_path.write_text("raise AssertionError('unrelated file collected')\n", encoding="utf-8")
+    selected_test_path = "tests/unit/test_sample.py"
+    (fixture_project_root / selected_test_path).write_text(
+        "import pytest\n"
+        "class TestSelection:\n"
+        "    @pytest.mark.parametrize('value', [1, 2])\n"
+        "    def test_value(self, value):\n"
+        "        assert value == 2\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(local_tests, "ROOT", fixture_project_root)
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    selected_case_id = f"{selected_test_path}::TestSelection::test_value[2]"
+    _, selected_test_tasks = local_tests.plan(["quick", "--include", selected_case_id, "--include", selected_case_id])
+    assert selected_test_tasks == [local_tests.Task("quick", (selected_case_id,))]
+    fixture_report_root = tmp_path / "report"
+    assert local_tests.run_plan(selected_test_tasks, fixture_report_root) == 0
+    worker_test_report = json.loads((fixture_report_root / "quick/pytest.json").read_text(encoding="utf-8"))
+    assert worker_test_report["collected"] == [selected_case_id]
+    assert worker_test_report["counts"] == {"passed": 1}
+
+
+def test_quick_preserves_distinct_nodes_and_merges_explicit_parents(tmp_path, monkeypatch):
+    """Order must not force a child to run twice or implicitly include its siblings."""
+    selected_test_path = "tests/packaging/test_example.py"
+    (tmp_path / selected_test_path).parent.mkdir(parents=True)
+    (tmp_path / selected_test_path).touch()
+    monkeypatch.setattr(local_tests, "ROOT", tmp_path)
+    selected_test_class = f"{selected_test_path}::TestExample"
+    selected_test_method = f"{selected_test_class}::test_value"
+    first_case_id = f"{selected_test_method}[one]"
+    second_case_id = f"{selected_test_method}[two::three]"
+    quick_plan_arguments = ["quick", "--include", first_case_id, "--include", second_case_id]
+    _, selected_test_tasks = local_tests.plan(quick_plan_arguments)
+    assert selected_test_tasks[0].args == (first_case_id, second_case_id)
+    for parent_test_selection in (selected_test_method, selected_test_class, selected_test_path):
+        quick_plan_arguments.extend(("--include", parent_test_selection))
+        _, selected_test_tasks = local_tests.plan(quick_plan_arguments)
+        assert selected_test_tasks == [local_tests.Task("quick", (parent_test_selection,))]
+
+
+def test_targeted_modules_merge_only_selected_paths_and_direct_consumers():
     _, selected_test_tasks = local_tests.plan(
         ["targeted", "assets", "http", "assets", "basic_nodes", "--include", "tests/integration/services/assets/test_service.py"]
     )
     assert [selected_test_task.name for selected_test_task in selected_test_tasks] == ["targeted", "basic_nodes"]
     selected_pytest_paths = selected_test_tasks[0].args
-    assert set(quick_test_tasks[0].args).issubset(selected_pytest_paths)
+    assert "tests/unit/services/assets" in selected_pytest_paths
+    assert "tests/unit/api" in selected_pytest_paths
+    assert "tests/unit/host" not in selected_pytest_paths
     assert "tests/contract/http" in selected_pytest_paths
     assert "tests/contract/http/test_assets.py" not in selected_pytest_paths
     assert "tests/integration/services/assets" in selected_pytest_paths
@@ -25,21 +109,64 @@ def test_quick_and_targeted_plans_deduplicate_overlapping_paths():
     assert selected_test_tasks[1].args == tuple(ci_tests.selection("basic_nodes"))
     for module_test_paths in local_tests.SCOPES.values():
         for module_test_path in module_test_paths:
+            assert "/" in module_test_path
             assert (local_tests.ROOT / "tests" / module_test_path).exists(), module_test_path
+
+
+def test_targeted_paths_exclude_unselected_suites():
+    selected_test_directory = "tests/unit/core/config"
+    selected_test_file = "tests/integration/core/config/test_invalid_documents.py"
+    _, selected_test_tasks = local_tests.plan(
+        [
+            "targeted",
+            "--include",
+            f"{selected_test_directory}/test_config.py",
+            "--include",
+            selected_test_directory,
+            "--include",
+            selected_test_file,
+        ]
+    )
+    assert selected_test_tasks == [local_tests.Task("targeted", (selected_test_directory, selected_test_file))]
+
+
+def test_software_selection_never_schedules_public_pytest(tmp_path, monkeypatch):
+    """Keep the independent suite separate even when its file is also selected."""
+    software_test_file = "src/astrophoto_software/basic_nodes/tests/unit/test_sample.py"
+    (tmp_path / software_test_file).parent.mkdir(parents=True)
+    (tmp_path / software_test_file).touch()
+    monkeypatch.setattr(local_tests, "ROOT", tmp_path)
+    _, selected_test_tasks = local_tests.plan(["quick", "--include", software_test_file])
+    assert selected_test_tasks == [local_tests.Task("basic_nodes", (software_test_file,))]
+    _, selected_test_tasks = local_tests.plan(["targeted", "basic_nodes", "--include", software_test_file])
+    assert selected_test_tasks == [local_tests.Task("basic_nodes", tuple(ci_tests.selection("basic_nodes")))]
 
 
 @pytest.mark.parametrize(
     "invalid_plan_arguments",
     [
         [],
+        ["quick"],
+        ["quick", "--include", "tests/unit/core"],
+        ["quick", "--include", "tests/unit/core/test_missing.py"],
+        ["quick", "--include", "tests/packaging/test_local_tests.py::"],
+        ["quick", "--include", "tests/packaging/test_local_tests.py::test_example["],
         ["targeted"],
         ["targeted", "missing"],
         ["quick", "media"],
+        ["targeted", "--include", "tests"],
+        ["targeted", "--include", "tests/unit"],
+        ["targeted", "--include", "tests/packaging"],
+        ["targeted", "--include", "tests/integration"],
+        ["targeted", "--include", "tests/contract"],
+        ["targeted", "--include", "tests/unit/core::test_example"],
+        ["targeted", "--include", "tests/performance"],
+        ["public", "assets"],
         ["full", "--include", "tests/integration"],
         ["targeted", "--include", "tests/integration/../performance"],
         ["targeted", "--include", "tests/integration/conftest.py"],
         ["targeted", "--frontend", "tests/performance/unknown.test.ts"],
-        ["quick", "--serial"],
+        ["quick", "--serial", "--include", "tests/packaging/test_local_tests.py"],
     ],
 )
 def test_invalid_scope_never_expands_to_full(invalid_plan_arguments):
@@ -144,7 +271,8 @@ def test_failed_inventory_blocks_both_public_workers(tmp_path, monkeypatch):
     assert [test_task_record["blocked_by"] for test_task_record in regression_run_summary["tasks"][1:]] == ["inventory", "inventory"]
 
 
-def test_targeted_frontend_reports_only_the_selected_test_file(tmp_path, monkeypatch):
+@pytest.mark.parametrize("selected_test_tier", ["quick", "targeted"])
+def test_frontend_reports_only_the_selected_test_file(tmp_path, monkeypatch, selected_test_tier):
     """Check the frontend command and duration conversion without starting a browser."""
     frontend_relative_path = "src/api/example.test.ts"
     frontend_test_path = tmp_path / "src/frontend" / frontend_relative_path
@@ -152,12 +280,14 @@ def test_targeted_frontend_reports_only_the_selected_test_file(tmp_path, monkeyp
     frontend_test_path.touch()
     monkeypatch.setattr(local_tests, "ROOT", tmp_path)
     monkeypatch.setattr(shutil, "which", lambda *tool_search_arguments, **tool_search_options: "pnpm.ps1")
-    _, selected_test_tasks = local_tests.plan(["targeted", "--frontend", frontend_relative_path, "--frontend", frontend_relative_path])
-    assert [selected_test_task.name for selected_test_task in selected_test_tasks] == ["targeted", "frontend"]
+    _, selected_test_tasks = local_tests.plan(
+        [selected_test_tier, "--frontend", frontend_relative_path, "--frontend", frontend_relative_path]
+    )
+    assert [selected_test_task.name for selected_test_task in selected_test_tasks] == ["frontend"]
     fixture_report_root = tmp_path / "report"
     frontend_report_root = fixture_report_root / "frontend"
     frontend_report_root.mkdir(parents=True)
-    frontend_test_command = local_tests.command(selected_test_tasks[1], frontend_report_root)
+    frontend_test_command = local_tests.command(selected_test_tasks[0], frontend_report_root)
     assert frontend_test_command.count(frontend_relative_path) == 1
     assert f"--outputFile.json={frontend_report_root / 'vitest.json'}" in frontend_test_command
     frontend_report_payload = {

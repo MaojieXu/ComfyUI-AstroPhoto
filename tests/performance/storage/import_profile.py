@@ -15,16 +15,13 @@ from unittest.mock import patch
 from astrophoto.core.filesystem.paths import resolve_checked_path
 from astrophoto.database.connection import transactions
 from astrophoto.database.connection.transactions import DatabaseTransactionManager
-from astrophoto.services.media import decoding
-from astrophoto.services.media.decoding import fits as fits_image_codec
-from astrophoto.services.media.imports import generated, publish, sources, uploads
+from astrophoto.services.media.imports import generated, prepare, publish, sources, uploads
 from astrophoto.storage.media import identity, publication, staging
 
 _ATTRIBUTE_PROBE_METRICS = (
-    (decoding, "convert_to_fits", "convert_to_fits"),
     (transactions, "verify_database_identity", "verify_identity"),
     (transactions, "_commit_write_transaction", "_commit"),
-    (fits_image_codec, "read_media_pixels", "read_media_pixels"),
+    (prepare, "read_media_pixels", "read_media_pixels"),
     (sources, "_resolve_import_sources", "_resolve_sources"),
     (uploads, "_build_upload_sources", "resolve_upload_sources"),
     (generated, "_set_operation_item", "_set_item"),
@@ -34,7 +31,7 @@ _ATTRIBUTE_PROBE_METRICS = (
     (publication, "publish_asset_stage", "publish_asset_stage"),
     (staging, "write_staged_file", "write_stage"),
 )
-_PAYLOAD_WRITER_PROBES = ((staging, "write_image_payload", "write_image_payload"),)
+_PAYLOAD_WRITER_PROBES = ((staging, "write_image_array", "write_image_array"),)
 _TRANSACTION_METHOD_PROBES = (
     ("open_write_transaction", "db_write"),
     ("open_read_session", "db_read"),

@@ -1,103 +1,71 @@
-import { computed, ref, shallowRef, watch } from 'vue'
-import { mediaService } from '@/api/media/mediaService'
-import type { ExportReceipt, OperationDetail, OperationSummary } from '@/api/media/mediaTypes'
+import { ref, shallowRef, watch } from 'vue'
+import { createMediaService } from '@/api/media/mediaService'
+import type { OperationDetailResponse, OperationSummaryResponse } from '@/api/media/mediaTypes'
 import { isImportReceipt, type StorageTarget, type TaskBarProps, type TaskReceipt } from '../model/task'
 import type { useTaskList } from './useTaskList'
 
-export function useTaskDetail(props: TaskBarProps, list: ReturnType<typeof useTaskList>) {
-  const { target, busy, open, readPage } = list
-  const exportTarget = computed(() => props.owner.availableStorageTarget('asset_export'))
-  const exportVerificationPath = ref('')
-  const selected = shallowRef<OperationDetail | ExportReceipt>()
+export function useTaskDetail(taskBarProps: TaskBarProps, taskList: ReturnType<typeof useTaskList>) {
+  const { taskTarget, busy, open, readTaskPage } = taskList
+  const selected = shallowRef<OperationDetailResponse>()
   const receipt = shallowRef<TaskReceipt>()
-  const reselect = ref(false)
-  const error = shallowRef<unknown>()
+  const isReselectingSource = ref(false)
+  const detailError = shallowRef<unknown>()
   let detailGeneration = 0
 
-  watch(target, closeDetail)
+  watch(taskTarget, closeDetail)
   watch(open, visible => {
     if (!visible) closeDetail()
   })
 
   function closeDetail() {
     detailGeneration++
-    reselect.value = false
+    isReselectingSource.value = false
     selected.value = undefined
     receipt.value = undefined
-    exportVerificationPath.value = ''
-    error.value = undefined
+    detailError.value = undefined
   }
 
-  async function showDetail(item: OperationSummary) {
+  async function showDetail(operation: OperationSummaryResponse) {
     const generation = ++detailGeneration
-    const current = target.value
+    const current = taskTarget.value
     if (!current) return
-    if (selected.value?.operation_id !== item.operation_id) {
-      reselect.value = false
+    if (selected.value?.operation_id !== operation.operation_id) {
+      isReselectingSource.value = false
       selected.value = undefined
       receipt.value = undefined
-      exportVerificationPath.value = ''
     }
-    error.value = undefined
+    detailError.value = undefined
     try {
-      const api = mediaService(props.owner.client, current)
-      let detail: OperationDetail | ExportReceipt
-      let result: TaskReceipt
-      if (item.kind === 'import') {
-        result = await api.importReceipt(item.operation_id)
-        detail = result
-      } else if (item.kind === 'export') {
-        result = await api.exportOperation(item.operation_id)
-        detail = result
+      const api = createMediaService(taskBarProps.owner.client, current)
+      let detail: OperationDetailResponse
+      let operationReceipt: TaskReceipt
+      if (operation.kind === 'import') {
+        operationReceipt = await api.importReceipt(operation.operation_id)
+        detail = operationReceipt
       } else {
-        detail = await api.operation(item.operation_id)
-        result = detail.result ?? undefined
+        detail = await api.getOperation(operation.operation_id)
+        operationReceipt = detail.result ?? undefined
       }
-      if (generation !== detailGeneration || current !== target.value) return
-      if (detail.kind !== item.kind || detail.operation_id !== item.operation_id) throw new TypeError('Unexpected operation')
-      if (!detail.can_verify_export) exportVerificationPath.value = ''
+      if (generation !== detailGeneration || current !== taskTarget.value) return
+      if (detail.kind !== operation.kind || detail.operation_id !== operation.operation_id) throw new TypeError('Unexpected operation')
       selected.value = detail
-      receipt.value = result
+      receipt.value = operationReceipt
     } catch (cause) {
-      if (generation === detailGeneration && current === target.value) error.value = cause
-    }
-  }
-
-  async function verifyExportResult() {
-    const operation = selected.value
-    const current = exportTarget.value
-    const directory = exportVerificationPath.value.trim()
-    if (!operation || operation.kind !== 'export' || operation.status !== 'unconfirmed' || !operation.can_verify_export
-      || !current || !directory || busy.value) return
-    busy.value = true
-    error.value = undefined
-    try {
-      const api = mediaService(props.owner.client, current)
-      const destination = await api.exportDestination(directory)
-      if (current !== target.value || current !== exportTarget.value || selected.value !== operation) return
-      const result = await api.verifyExport(operation.operation_id, destination.destination)
-      if (result.operation_id !== operation.operation_id || result.kind !== 'export'
-        || !['queued', 'completed', 'unconfirmed'].includes(result.status))
-        throw new TypeError('Invalid export verification receipt')
-      await reloadOperation(current, operation)
-    } catch (cause) {
-      if (current === target.value) error.value = cause
-    } finally {
-      if (current === target.value) busy.value = false
+      if (generation === detailGeneration && current === taskTarget.value) detailError.value = cause
     }
   }
 
   async function loadMoreReceipt() {
-    const current = target.value
+    const current = taskTarget.value
     const operation = selected.value
     const existing = receipt.value
     if (!current || !operation || operation.kind !== 'import' || !isImportReceipt(existing)
       || !existing.next_cursor || busy.value) return
     busy.value = true
-    error.value = undefined
+    detailError.value = undefined
     try {
-      const next = await mediaService(props.owner.client, current).importReceipt(operation.operation_id, existing.next_cursor)
-      if (target.value !== current || selected.value !== operation) return
+      const next = await createMediaService(taskBarProps.owner.client, current).importReceipt(operation.operation_id, existing.next_cursor)
+      if (taskTarget.value !== current || selected.value !== operation) return
       if (next.kind !== operation.kind || next.operation_id !== operation.operation_id || !isImportReceipt(next))
         throw new TypeError('Unexpected import page')
       selected.value = next
@@ -108,39 +76,37 @@ export function useTaskDetail(props: TaskBarProps, list: ReturnType<typeof useTa
         remaining: [...existing.remaining, ...next.remaining],
       }
     } catch (cause) {
-      if (target.value === current && selected.value === operation) error.value = cause
+      if (taskTarget.value === current && selected.value === operation) detailError.value = cause
     } finally {
-      if (current === target.value) busy.value = false
+      if (current === taskTarget.value) busy.value = false
     }
   }
 
-  async function reloadOperation(current: StorageTarget, item: OperationSummary) {
-    if (target.value !== current) return
+  async function reloadOperation(current: StorageTarget, operation: OperationSummaryResponse) {
+    if (taskTarget.value !== current) return
     closeDetail()
-    if (open.value) await showDetail(item)
-    await readPage(current)
+    if (open.value) await showDetail(operation)
+    await readTaskPage(current)
   }
 
-  async function cancel(item: OperationSummary) {
-    const current = target.value
-    if (!current || busy.value || !item.cancellable) return
-    const api = mediaService(props.owner.client, current)
-    error.value = undefined
+  async function cancel(operation: OperationSummaryResponse) {
+    const current = taskTarget.value
+    if (!current || busy.value || !operation.cancellable || operation.kind !== 'import') return
+    const api = createMediaService(taskBarProps.owner.client, current)
+    detailError.value = undefined
     busy.value = true
     try {
-      if (item.kind === 'import') await api.cancelImport(item.operation_id)
-      else if (item.kind === 'export') await api.cancelExport(item.operation_id)
-      else return
-      await reloadOperation(current, item)
+      await api.cancelImport(operation.operation_id)
+      await reloadOperation(current, operation)
     } catch (cause) {
-      if (current === target.value) error.value = cause
+      if (current === taskTarget.value) detailError.value = cause
     } finally {
-      if (current === target.value) busy.value = false
+      if (current === taskTarget.value) busy.value = false
     }
   }
 
   return {
-    selected, receipt, error, reselect, exportTarget, exportVerificationPath,
-    showDetail, closeDetail, reloadOperation, verifyExportResult, loadMoreReceipt, cancel,
+    selected, receipt, detailError, isReselectingSource,
+    showDetail, closeDetail, reloadOperation, loadMoreReceipt, cancel,
   }
 }

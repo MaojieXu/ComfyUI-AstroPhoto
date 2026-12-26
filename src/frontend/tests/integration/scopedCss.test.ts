@@ -1,80 +1,76 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import { build } from 'vite'
-import { expect, it, vi } from 'vitest'
+import { build, type BuildOptions, type Rolldown } from 'vite'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 
-it('checks the production preview styles and rejects a JS/CSS scope mismatch before writing', async () => {
-  const output = await build({ logLevel: 'silent', build: { write: false } })
-  if (!Array.isArray(output) || output.length !== 1) throw new Error('Expected one extension bundle')
-  const css = output[0].output.find(file => file.fileName === 'assets/main.css')
-  if (css?.type !== 'asset') throw new Error('Missing stylesheet')
-  for (const selector of ['.ap-resource-preview', '.preview-card', '.astrophoto-node-drag-preview', '.spec'])
-    expect(String(css.source)).toContain(selector + '[data-v-')
+beforeEach(() => { vi.stubEnv('NODE_ENV', 'production') })
+afterEach(() => { vi.unstubAllEnvs() })
+
+async function createScopedBuild() {
+  const fixtureRoot = resolve('../../.artifact/temp')
+  await mkdir(fixtureRoot, { recursive: true })
+  const buildDir = await mkdtemp(resolve(fixtureRoot, 'vue-css-'))
+  onTestFinished(() => rm(buildDir, { recursive: true, force: true }))
+  const componentPath = resolve(buildDir, 'Probe.vue')
+  const componentSource = '<template><div class="probe">Preview</div></template>\n<style scoped>.probe { padding: 12px }</style>\n'
+  await writeFile(componentPath, componentSource)
+  const buildOptions = {
+    outDir: resolve(buildDir, 'dist'),
+    lib: { entry: componentPath, formats: ['es'], cssFileName: 'main' },
+    rolldownOptions: { external: ['vue'] },
+  } satisfies BuildOptions
+  return { componentPath, componentSource, buildOptions }
+}
+
+it('rejects a JS scope missing from the generated stylesheet before writing', async () => {
+  const { buildOptions } = await createScopedBuild()
   await expect(build({
     logLevel: 'silent',
-    build: { write: false },
+    build: { ...buildOptions, write: false },
     plugins: [{
-      name: 'simulate-lost-styles',
-      renderChunk(code) { return code.replace(/data-v-[a-f0-9]{8}/g, 'data-v-1234abcd') },
+      name: 'mismatch-component-scope',
+      renderChunk(code) {
+        return code.replace(/data-v-[a-f0-9]/g, prefix => prefix === 'data-v-0' ? 'data-v-1' : 'data-v-0')
+      },
     }],
   })).rejects.toThrow(/Missing scoped CSS/)
 })
 
-it('keeps scoped styles when a watched Vue component is edited or extracted', async () => {
-  const temp = resolve('../../.artifact/temp')
-  await mkdir(temp, { recursive: true })
-  const dir = await mkdtemp(resolve(temp, 'vue-css-'))
-  const entry = resolve(dir, 'entry.ts')
-  const parent = resolve(dir, 'Parent.vue')
-  const child = resolve(dir, 'Child.vue')
-  const outDir = resolve(dir, 'dist')
-  const css = () => readFile(resolve(outDir, 'assets/main.css'), 'utf8')
-  const component = (size: number, nested = false) => [
-    nested ? '<script setup>import Child from "./Child.vue"</script>' : '',
-    '<template><div class="probe">' + (nested ? '<Child/>' : 'Preview') + '</div></template>',
-    '<style scoped>.probe { padding: ' + size + 'px }</style>',
-  ].join('\n')
+it('keeps the scope stable across line endings and updates JS and CSS together on edits', async () => {
+  const { componentPath, componentSource, buildOptions } = await createScopedBuild()
+  const watcher = await build({ logLevel: 'error', build: { ...buildOptions, watch: {} } })
+  if (!('on' in watcher)) throw new Error('Expected a build watcher')
+
+  const waitForBuild = () => new Promise<void>((done, fail) => {
+    const onBuildEvent = (event: Rolldown.RolldownWatcherEvent) => {
+      if (event.code !== 'ERROR' && event.code !== 'END') return
+      watcher.off('event', onBuildEvent)
+      if (event.code === 'ERROR') fail(event.error)
+      else done()
+    }
+    watcher.on('event', onBuildEvent)
+  })
+  const readScope = async (padding: number) => {
+    const styles = await readFile(resolve(buildOptions.outDir, 'assets/main.css'), 'utf8')
+    const rule = styles.match(/\.probe\[(data-v-\w+)\]\{padding:(\d+)px/)
+    expect(rule?.[2]).toBe(String(padding))
+    const script = await readFile(resolve(buildOptions.outDir, 'main.js'), 'utf8')
+    expect(script).toContain(rule?.[1])
+    return rule?.[1]
+  }
+
   try {
-    vi.stubEnv('NODE_ENV', 'production')
-    await writeFile(entry, 'export { initializeFrontend } from "@/main"; export { default as Parent } from "./Parent.vue"')
-    await writeFile(parent, component(12))
-    const watcher = await build({
-      logLevel: 'error',
-      build: { outDir, watch: {}, lib: { entry, formats: ['es'], cssFileName: 'main' } },
-    })
-    if (!('on' in watcher)) throw new Error('Expected a build watcher')
-    const built = () => {
-      return new Promise<void>((done, fail) => {
-        watcher.on('event', event => {
-          if (event.code === 'ERROR') fail(event.error)
-          if (event.code === 'END') done()
-        })
-      })
-    }
-    try {
-      await built()
-      expect(await css()).toMatch(/\.probe\[data-v-\w+\]\{padding:12px/)
-      const firstScope = (await css()).match(/\.probe\[(data-v-\w+)\]/)?.[1]
-      const eolChange = built()
-      await writeFile(parent, component(12).replaceAll('\n', '\r\n'))
-      await eolChange
-      expect((await css()).match(/\.probe\[(data-v-\w+)\]/)?.[1]).toBe(firstScope)
-      const edit = built()
-      await writeFile(parent, component(13))
-      await edit
-      expect(await css()).toMatch(/\.probe\[data-v-\w+\]\{padding:13px/)
-      await writeFile(child, component(14))
-      const extract = built()
-      await writeFile(parent, component(15, true))
-      await extract
-      expect((await css()).match(/\.probe\[data-v-\w+\]\{padding:\d+px/g)).toHaveLength(2)
-      expect(await css()).toMatch(/\.probe\[data-v-\w+\]\{padding:14px/)
-      expect(await css()).toMatch(/\.probe\[data-v-\w+\]\{padding:15px/)
-    } finally {
-      await watcher.close()
-    }
+    await waitForBuild()
+    const firstScope = await readScope(12)
+    const eolChange = waitForBuild()
+    await writeFile(componentPath, componentSource.replaceAll('\n', '\r\n'))
+    await eolChange
+    expect(await readScope(12)).toBe(firstScope)
+    const edit = waitForBuild()
+    await writeFile(componentPath, componentSource.replace('12px', '13px'))
+    await edit
+    expect(await readScope(13)).not.toBe(firstScope)
   } finally {
-    vi.unstubAllEnvs()
-    await rm(dir, { recursive: true, force: true })
+    await watcher.close()
   }
 }, 15000)

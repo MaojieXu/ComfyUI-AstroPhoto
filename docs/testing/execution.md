@@ -4,13 +4,14 @@
 
 ## 执行与复测
 
-命名整改复用已有业务测试，核对关键字调用、失败分支、协议键及断言含义。新增检查规则用检查器自身的正反例验证。执行者环境受阻与验收者后续复测分开记载，保留各自的范围、退出码和实际通过数。pytest 未启动或没有收集到测试均不能计为通过。
+内部改名先核对关键字调用、协议键和动态引用。确认行为不变时用 C0。若存在具体的运行时绑定风险或获准的行为变化，按[验证范围](../testing.md#选择验证范围)选受影响目标。检查器规则变化时核对其自身的误放与误拒，避免借业务改名重复执行规则专项。
 
 1. **合并范围。** 按[派工约定](../development.md#实施派工模板)确认执行人和实际依赖。共用声明未齐时暂停受影响的集成检查，记录缺失项，不重复启动失败的收集。依赖落地后由主 Chat 合并同修订、配置、夹具和环境下等价的验证，保留不同入口的独立断言。
-2. **集中执行。** 先修复静态错误，完成格式化和最小装配，再跑相关业务与跨端专项。互不竞争资源的检查可并行。生产与测试类型检查按各自覆盖判断，同一输入不按人数重跑。共享配置失败先查归属和变更来源，由唯一负责人修正，不为通过检查放宽无关项目规则。
+2. **集中执行。** 按选定范围执行。有静态检查和行为测试时，先修复相关静态错误，再跑已选用例。互不竞争资源的检查可并行。生产与测试类型检查按各自覆盖判断，同一输入不按人数重跑。共享配置失败先查归属和变更来源，由唯一负责人修正，不为通过检查放宽无关项目规则。
    - 组合命令逐项核对输出与退出状态。PowerShell 用分号串行执行时，末项成功可能掩盖前项失败。可分开调用，或用 `&&` 在失败时停止，后续项记为未执行。例如 Vitest 通过仍须单独确认类型检查结果。
    - 按[前端监听规则](../../src/frontend/AGENTS.md#测试与收尾)复用产物，按[重启规则](../../AGENTS.md#开发环境与操作授权)安排联调。测试授权不包含[独立评审](../../AGENTS.md#主-chat-与业务交付)。
-3. **失败与复测。** 区分依赖未齐、业务缺陷、夹具或定位器失真、环境或权限限制。先证明失败到达了预期分支。收集失败不计用例失败，环境受阻不计通过。修正后在本批范围内复测失败项与直接受影响的消费者。按[结果口径](#ci-与验证结果)交付。
+3. **失败与复测**。区分依赖未齐、业务缺陷、夹具或定位器失真、环境或权限限制。先证明失败到达预期分支。收集失败不计用例失败，环境受阻不计通过。修正后仅在本批范围内复测失败项与直接受影响的消费者。
+4. **收尾。** 按[测试生命周期](design.md#测试生命周期)清理本次临时验证及专属资源，核对最终差异。按[结果口径](#ci-与验证结果)区分一次性实测结果和交付后仍可执行的回归用例。未通过或受阻的验证仍须如实说明。
 
 ## 分工交付阶段
 
@@ -30,11 +31,15 @@
 
 ## 本地分级入口
 
-从扩展根使用 ComfyUI 宿主的 Python。先按[本地测试分级](../testing.md#本地测试分级)确认范围。[local_tests.py](../../scripts/local_tests.py) 要求显式选择档位，任何档位末尾加 `--plan` 只打印任务，不收集、不执行、不写报告。
+从扩展根使用 ComfyUI 宿主的 Python。先按[本地测试分级](../testing.md#本地测试分级)确定最小范围。C0 直接用检查工具，纯文档只核对内容、链接和差异。[local_tests.py](../../scripts/local_tests.py) 要求显式选择档位，任何档位末尾加 `--plan` 只打印任务，不收集、不执行、不写报告。
 
 | 目的 | PowerShell 命令 |
 |---|---|
-| C1 快速验证 | `..\..\.venv\Scripts\python.exe scripts/local_tests.py quick` |
+| C0 只检查指定文件 | `..\..\.venv\Scripts\python.exe -m ruff check scripts/local_tests.py` |
+| C1 单个函数 | `..\..\.venv\Scripts\python.exe scripts/local_tests.py quick --include tests/integration/host/test_launch_config.py::test_mcp_port_priority` |
+| C1 单个文件 | `..\..\.venv\Scripts\python.exe scripts/local_tests.py quick --include tests/unit/host/test_launch.py` |
+| C1 仅前端 | `..\..\.venv\Scripts\python.exe scripts/local_tests.py quick --frontend src/api/client.test.ts` |
+| C2 配置模块与一个直接消费者 | `..\..\.venv\Scripts\python.exe scripts/local_tests.py targeted --include tests/unit/core/config --include tests/integration/core/config/test_invalid_documents.py` |
 | C2 素材查询及跨协议回读 | `..\..\.venv\Scripts\python.exe scripts/local_tests.py targeted assets --include tests/integration/protocols/test_asset_exchange.py` |
 | C2 设备与素材同时变更 | `..\..\.venv\Scripts\python.exe scripts/local_tests.py targeted equipment assets` |
 | C2 软件与前端联动 | `..\..\.venv\Scripts\python.exe scripts/local_tests.py targeted basic_nodes --frontend src/api/software.test.ts` |
@@ -42,12 +47,14 @@
 | C3 仅公共 Python，需单独授权 | `..\..\.venv\Scripts\python.exe scripts/local_tests.py public` |
 | C3 全面测试，需单独授权 | `..\..\.venv\Scripts\python.exe scripts/local_tests.py full` |
 
-**C2 范围由开发者指定。** 模块名见 `--help`，路径以脚本的 `SCOPES` 和 `--plan` 为准。选择可组合，目录与子文件去重，同一批次只运行一次 C1。不要先独立跑 C1 再跑包含同一范围的 C2。
+**C1、C2 只执行显式选择。** 两者都不默认添加 `tests/unit` 或 `tests/packaging`，也不先执行另一级。仅选前端或独立软件时不创建公共 pytest 任务。命令没有目标、模块未知或路径越界时直接报错。用例是否存在由 pytest 收集时确认，失败或未收集到用例不扩大范围。
 
-- `assets`、`equipment`、`media`、`environment` 按业务包含相应服务、存储或仓储以及契约。导入同时改变素材查询时选 `media assets`。协议或宿主装配也有改动时增加相应选择。
-- `core`、`database`、`storage`、`zarr`、`nodes`、`host`、`runtime`、`http`、`mcp`、`protocols` 选择对应集成或契约范围。这里的 `targeted core` 是核心模块专项，与下方 CI 的 Core 分组含义不同。
-- `basic_nodes`、`siril` 使用各自独立的 Software 入口。只复测一个函数或单个软件用例时可以用下方单项命令。
-- `--include` 可重复补充 `tests/integration` 或 `tests/contract` 内的目录或测试文件。`--frontend` 可重复指定相对于 `src/frontend` 的前端用例文件。没有范围、未知模块或无效路径时报错，不回退到全量。未覆盖的消费者须另行核对。
+- C1 用 `quick`，C2 用 `targeted`。均可重复传入 `--include` 指定测试文件或 pytest ID，如 `文件.py::类名::方法名[参数ID]`。参数含特殊字符时用单引号包住整个 ID。允许的公共路径在 `tests/unit/`、`tests/packaging/`、`tests/integration/`、`tests/contract/` 下。独立软件可指定 `src/astrophoto_software/<软件名>/tests/` 下的目标。
+- 两者都可重复传入 `--frontend` 指定相对 `src/frontend/` 的 `src/` 或 `tests/integration/` 下的 `*.test.ts` 文件。公共 Python、各独立软件与前端分别执行。
+- 只有 C2 可用 `--include` 选上述 Python 根目录下的子目录，或直接给出模块名。根目录本身不能作为 `--include` 目标。重复选择只保留一次，目录、文件、类和函数已覆盖的子项不再重复执行。
+- 模块名见 `--help`，实际路径以脚本的 `SCOPES` 和 `--plan` 为准。例如 `assets` 选择素材相关单元、集成和契约，`host` 和 `runtime` 分开选择，`targeted core` 与 CI 的 Core 分组不同。`basic_nodes`、`siril` 各选一个独立软件的常规测试。若模块范围过大，改选具体路径，按实际影响补充直接消费者。
+
+调度器选择逻辑变化时，可用隔离样例核对最终执行的 ID、未选项与空目标拒绝。例如让未选文件被收集时失败。分组变化另查漏项、重叠和失败传播。验证调度逻辑无需启动实际全量回归。
 
 **C3 全面范围。** `full` 先执行公共双进程回归，再各执行一次 Basic Nodes、Siril、锁文件、Ruff、架构、翻译、命名、策略、发行元数据、前端两套类型检查、ESLint、Node、组件、无头 Chromium 与隔离构建。构建产物与 `js/` 逐文件核对，不覆盖开发产物。独立检查失败后继续汇总其余结果。多版本、干净安装和 Registry 实包校验仍归 CI。C4 从[专项入口](../testing.md#测试与性能评估)另行选择。
 
@@ -66,9 +73,9 @@
 | 目的 | 命令 |
 | --- | --- |
 | 定位单文件最慢阶段 | `..\..\.venv\Scripts\python.exe -m pytest tests/integration/database/test_schema.py --durations=20` |
-| 单个测试函数 | `..\..\.venv\Scripts\python.exe -m pytest tests/unit/core/filesystem/test_paths.py::test_absolute_path_checks_every_component` |
-| 公共单元测试 | `..\..\.venv\Scripts\python.exe -m pytest tests/unit` |
-| 公共集成测试 | `..\..\.venv\Scripts\python.exe -m pytest tests/integration` |
+| 单个测试函数 | `..\..\.venv\Scripts\python.exe -m pytest tests/unit/core/filesystem/test_paths.py::test_validate_storage_path_checks_every_component` |
+| 全部公共单元测试，仅在明确要求该范围时 | `..\..\.venv\Scripts\python.exe -m pytest tests/unit` |
+| 全部公共集成测试，仅在明确要求该范围时 | `..\..\.venv\Scripts\python.exe -m pytest tests/integration` |
 | 数据库单元与集成测试 | `..\..\.venv\Scripts\python.exe -m pytest tests/unit/database tests/integration/database` |
 | MCP 单元、契约与集成 | `..\..\.venv\Scripts\python.exe -m pytest tests/unit/mcp tests/contract/mcp tests/integration/mcp` |
 | HTTP 单元、集成与契约测试 | `..\..\.venv\Scripts\python.exe -m pytest tests/unit/api tests/integration/api tests/contract/http` |
@@ -97,13 +104,19 @@
 | 隔离 ComfyUI | 需要专用数据的写入、重连、故障和 Probe 双向回读 | [真实宿主验证](host.md) |
 | 8188 工作台 | 核对已接入的真实功能和用户交互 | [本机前端预览](../development.md#本机前端预览) |
 
-以组合附件调序为例，Model 验证顺序差量，Service 核对请求体，Composable 验证并发提交和冲突保留，组件验证按钮状态，Chromium 验证键盘调序和焦点。跨模块测试验证收到通知后草稿仍在，真实联调验证另一入口能读回新顺序。
-
-常规用例不导入宿主测试装配，独立 Chromium 不能证明宿主加载。优先复用相邻用例、`tests/support/` 夹具和已有宿主入口。模拟只补难以稳定制造的时序或故障。Chromium 失败时结合断言、定位器、可访问性树和截图，区分弹层遮挡、匹配歧义、渲染时序与交互缺陷。
+常规用例不导入宿主测试装配。典型环境选择、复用和浏览器故障定位见[前端分层断言示例](../frontend/development.md#分层断言示例)。独立 Chromium 不能证明宿主加载。
 
 ## 环境配置专项
 
-环境配置使用仓库根的 `..\..\.venv\Scripts\python.exe -m pytest -q tests/contract/http/test_environment.py tests/integration/services/environment/test_environment.py tests/contract/http/test_status.py tests/contract/http/test_asset_preview.py`。临时目录覆盖 A→B→A、锁冲突、故障写入、旧计划与已入队任务。使用生成的 FITS 核对 UInt8 预览矩阵尺寸。在 src/frontend 执行 `pnpm test EnvironmentPage runtimeStatus AssetImagePreview AssetPreviewCard AssetImport`，含中英文 320、420、760 px Chromium。日常 8188 仅核对实际配置、实例与构建产物，不为验收切换日常库。
+按变化选择相关入口，避免每次配置改动同时验证预览、导入和页面布局。
+
+| 需要核对的结果 | 可选目标 |
+|---|---|
+| 库切换、锁冲突、写入失败、旧计划与排队任务 | `tests/integration/services/environment/test_environment.py` 中的对应场景 |
+| 环境接口、状态或预览矩阵 | 按实际响应选择 `tests/contract/http/` 下的 `test_environment.py`、`test_status.py` 或 `test_asset_preview.py` |
+| 页面保存、运行状态、预览或导入 | 在 `src/frontend` 选择对应的 EnvironmentPage、runtimeStatus、AssetImagePreview、AssetPreviewCard 或 AssetImport 用例 |
+
+库切换使用隔离临时目录。日常 8188 仅核对实际配置、实例与构建产物，不为验收切换日常库。
 
 ## CI 与验证结果
 

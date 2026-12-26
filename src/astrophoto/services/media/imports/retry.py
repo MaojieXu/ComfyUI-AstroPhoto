@@ -10,7 +10,7 @@ from ....core.errors.exceptions import AstroPhotoError
 from ....database.repositories.media_operations import update_media_operation, update_media_operation_item
 from ....domain.operations import OperationCallerScope
 from ....schemas.media import AcceptedMediaOperation, RetryImportInput
-from ....storage.media.reading import read_source_fingerprint
+from ....storage.media.reading import read_managed_file_identity, read_source_fingerprint
 from ..operations import (
     _check_import_retry_units,
     _compute_request_digest,
@@ -60,14 +60,20 @@ def _retry_source_plan(media_runtime_service: MediaLibraryService, import_previe
         ) from preview_lookup_error
 
 
-def _check_current_source(import_entry_snapshot: _ImportEntrySnapshot) -> None:
+def _check_current_source(media_runtime_service: MediaLibraryService, import_entry_snapshot: _ImportEntrySnapshot) -> None:
     """Verify that a retried source still matches its admitted physical identity.
 
     Args:
+        media_runtime_service: Owner of the registered library root.
         import_entry_snapshot: One immutable import entry.
     """
     try:
-        current_file_identity = read_source_fingerprint(import_entry_snapshot.source_file_path)
+        if import_entry_snapshot.source_asset_id is None:
+            current_file_identity = read_source_fingerprint(import_entry_snapshot.source_file_path)
+        else:
+            managed_media_paths = media_runtime_service.managed_media_paths
+            storage_relative_key = managed_media_paths.build_storage_relative_key(import_entry_snapshot.source_file_path)
+            current_file_identity = read_managed_file_identity(managed_media_paths, storage_relative_key)
     except (OSError, ValueError) as source_identity_error:
         raise AstroPhotoError(
             ApplicationErrorCode.INVALID_REQUEST, public_error_details={"reason": "retry_source_reselection_required"}
@@ -201,7 +207,7 @@ def _schedule_retry_operation(
                 raise AstroPhotoError(
                     ApplicationErrorCode.INVALID_REQUEST, public_error_details={"reason": "retry_source_reselection_required"}
                 )
-            _check_current_source(import_entry_snapshot)
+            _check_current_source(media_runtime_service, import_entry_snapshot)
             rebound_import_entries.append(
                 replace(
                     import_entry_snapshot,

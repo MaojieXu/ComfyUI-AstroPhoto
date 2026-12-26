@@ -6,6 +6,7 @@ from threading import Event
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import numpy
 import pytest
 from sqlalchemy import Engine, event
 
@@ -13,6 +14,7 @@ from astrophoto.core.config.system import RuntimeMediaSettings
 from astrophoto.services.assets.service import AssetLibraryService
 from astrophoto.services.assets.tokens import AssetTokenManager
 from astrophoto.services.media import MediaLibraryService, decoding
+from astrophoto.services.media.imports import prepare as import_preparation_service
 from astrophoto.services.media.runner import MediaOperationControlState
 from astrophoto.storage.library.layout import LibraryStorageLayout
 from astrophoto.storage.library.runtime import LibraryServiceBinding
@@ -256,14 +258,14 @@ def probe_fixture_fits(_source_file_path, _source_media_type, *, original_file_n
         media_format_properties={"hdu_count": 1},
     )
     return decoding.MediaProbeResult(
-        import_media_action="copy",
+        import_media_action="to_zarr",
         source_file_format="fits",
-        internal_file_format="fits",
+        internal_file_format="zarr",
         pixel_value_representation="mono",
         source_sample_bit_depth=16,
         pixel_linearity_mode="unknown",
         media_format_properties=source_image_facts.media_format_properties,
-        estimated_output_bytes=source_image_facts.media_file_size_bytes,
+        estimated_output_bytes=source_image_facts.estimated_decoded_bytes,
         probe_warning_codes=(),
         probe_blocker_codes=(),
         media_probe_facts=source_image_facts,
@@ -272,5 +274,20 @@ def probe_fixture_fits(_source_file_path, _source_media_type, *, original_file_n
 
 @pytest.fixture
 def fixture_fits_probe(monkeypatch):
-    """Substitute predictable FITS metadata only for tests requesting this fixture."""
+    """Substitute metadata and tiny decoded samples for synthetic FITS inputs.
+
+    Args:
+        monkeypatch: Restore the real probe and decoder when the test finishes.
+    """
+
+    def read_fixture_samples(source_input_stream, media_probe_facts):
+        """Give the coordinator distinct small samples for each synthetic input.
+
+        Args:
+            source_input_stream: Verified file containing a short marker.
+            media_probe_facts: Layout declared by the fake probe.
+        """
+        return numpy.full((2, 2), source_input_stream.read(1)[0], dtype=media_probe_facts.sample_data_type)
+
     monkeypatch.setattr(decoding, "probe_media_input", probe_fixture_fits)
+    monkeypatch.setattr(import_preparation_service, "read_media_pixels", read_fixture_samples)

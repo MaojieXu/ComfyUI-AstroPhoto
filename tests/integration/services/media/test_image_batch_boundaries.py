@@ -3,6 +3,7 @@
 import _winapi
 from pathlib import Path
 from threading import Event
+from unittest.mock import Mock
 
 import numpy
 import pytest
@@ -69,7 +70,7 @@ def test_stage_redirect_during_conversion_never_writes_outside(media_runtime_fac
     media_runtime_service, media_operation_runner, media_operation_id = schedule_image_imports(media_runtime_factory, tmp_path, ("a",))
     external_test_directory = tmp_path / "outside"
     external_test_directory.mkdir()
-    conversion_service_function = import_prepare_service.decoding.convert_to_fits
+    conversion_service_function = import_prepare_service.read_media_pixels
     created_junction_paths = []
 
     def change_stage_directory_during_conversion(*conversion_positional_arguments, **conversion_keyword_arguments):
@@ -90,7 +91,7 @@ def test_stage_redirect_during_conversion_never_writes_outside(media_runtime_fac
         created_junction_paths.append(operation_stage_directory)
         return fits_conversion_result
 
-    monkeypatch.setattr(import_prepare_service.decoding, "convert_to_fits", change_stage_directory_during_conversion)
+    monkeypatch.setattr(import_prepare_service, "read_media_pixels", change_stage_directory_during_conversion)
     try:
         media_operation_runner.media_jobs_by_id[media_operation_id](MediaOperationControlState(Event(), Event()))
         media_operation_receipt = read_import_receipt(media_runtime_service, media_operation_id)
@@ -108,24 +109,23 @@ def test_stage_redirect_during_conversion_never_writes_outside(media_runtime_fac
 def test_source_redirect_after_admission_rejects_same_file(media_runtime_factory, tmp_path, monkeypatch):
     """Verify that source redirect after admission rejects same file."""
     media_runtime_service, media_operation_runner, media_operation_id = schedule_image_imports(media_runtime_factory, tmp_path)
-    original_operation_callable = import_prepare_service._convert_import_source
+    original_operation_callable = import_prepare_service.reading.open_verified_source
     source_input_directory = tmp_path / "input"
     moved_source_directory = tmp_path / "moved"
 
-    def change_source_path_during_conversion(media_runtime_settings, import_entry_snapshot, operation_control_state):
+    def change_source_path_during_conversion(source_file_path, expected_file_identity):
         """Redirect the source parent just before converting the second image.
 
         Args:
-            media_runtime_settings: Effective media conversion and admission limits.
-            import_entry_snapshot: One immutable import entry.
-            operation_control_state: Shared cancellation and stop state for worker execution.
+            source_file_path: Selected image path.
+            expected_file_identity: Identity recorded before processing.
         """
-        if import_entry_snapshot.source_file_path.stem == "b":
+        if source_file_path.stem == "b":
             source_input_directory.rename(moved_source_directory)
             _winapi.CreateJunction(str(moved_source_directory), str(source_input_directory))
-        return original_operation_callable(media_runtime_settings, import_entry_snapshot, operation_control_state)
+        return original_operation_callable(source_file_path, expected_file_identity)
 
-    monkeypatch.setattr(import_prepare_service, "_convert_import_source", change_source_path_during_conversion)
+    monkeypatch.setattr(import_prepare_service.reading, "open_verified_source", change_source_path_during_conversion)
     try:
         media_operation_runner.media_jobs_by_id[media_operation_id](MediaOperationControlState(Event(), Event()))
         assert moved_source_directory.exists() and list_registered_asset_names(media_runtime_service) == ["a"]
@@ -143,7 +143,7 @@ def test_cancel_preserves_previous_batch_only(media_runtime_factory, tmp_path, m
     )
     operation_control_state = MediaOperationControlState(Event(), Event())
     patched_target_module, patched_function_name, cancellation_call_number = {
-        "last_write": (staging, "write_image_payload", 4),
+        "last_write": (staging, "write_image_array", 4),
         "first_publish": (publication, "publish_asset_stage", 3),
         "registration": (import_publish_service, "_register_imported_asset", 3),
     }[fault_injection_moment]
@@ -171,30 +171,29 @@ def test_cancel_preserves_previous_batch_only(media_runtime_factory, tmp_path, m
     assert media_operation_receipt.remaining_unit_indices == media_operation_receipt.retryable_unit_indices == [2, 3]
     assert list_registered_asset_names(media_runtime_service) == ["a", "b"]
     assert sorted(
-        published_file_path.name for published_file_path in media_runtime_service.managed_media_paths.library_storage_root.rglob("*.fits")
-    ) == ["a.fits", "b.fits"]
+        published_file_path.name for published_file_path in media_runtime_service.managed_media_paths.library_storage_root.rglob("*.zarr")
+    ) == ["a.zarr", "b.zarr"]
 
 
 def test_cancel_preserves_previous_conversion_error(media_runtime_factory, tmp_path, monkeypatch):
     """Verify that cancel preserves previous conversion error."""
     media_runtime_service, media_operation_runner, media_operation_id = schedule_image_imports(media_runtime_factory, tmp_path)
     operation_control_state = MediaOperationControlState(Event(), Event())
-    original_operation_callable = import_prepare_service._convert_import_source
+    original_operation_callable = import_prepare_service.reading.open_verified_source
 
-    def raise_on_first_then_cancel_second_conversion(media_runtime_settings, import_entry_snapshot, operation_control_state):
+    def raise_on_first_then_cancel_second_conversion(source_file_path, expected_file_identity):
         """Fail the first image and cancel while converting the second.
 
         Args:
-            media_runtime_settings: Effective media conversion and admission limits.
-            import_entry_snapshot: One immutable import entry.
-            operation_control_state: Shared cancellation and stop state for worker execution.
+            source_file_path: Selected image path.
+            expected_file_identity: Identity recorded before processing.
         """
-        if import_entry_snapshot.source_file_path.stem == "a":
+        if source_file_path.stem == "a":
             raise ValueError("Conversion failed")
         operation_control_state.operation_cancel_event.set()
-        return original_operation_callable(media_runtime_settings, import_entry_snapshot, operation_control_state)
+        return original_operation_callable(source_file_path, expected_file_identity)
 
-    monkeypatch.setattr(import_prepare_service, "_convert_import_source", raise_on_first_then_cancel_second_conversion)
+    monkeypatch.setattr(import_prepare_service.reading, "open_verified_source", raise_on_first_then_cancel_second_conversion)
     media_operation_runner.media_jobs_by_id[media_operation_id](operation_control_state)
     media_operation_receipt = read_import_receipt(media_runtime_service, media_operation_id)
     assert media_operation_receipt.operation_status_kind == "cancelled" and media_operation_receipt.remaining_unit_indices == [1]
@@ -314,6 +313,7 @@ def test_recovered_batch_can_reselect_and_retry_each_uncommitted_image(media_run
         test_monkeypatch_scope.setattr(publication, "publish_asset_stage", publish_then_interrupt_batch)
         with pytest.raises(KeyboardInterrupt):
             media_operation_runner.media_jobs_by_id[media_operation_id](MediaOperationControlState(Event(), Event()))
+    media_runtime_service, media_operation_runner = media_runtime_factory(media_runtime_service.media_runtime_settings)
     recover_startup_operations(media_runtime_service)
     media_operation_receipt = read_import_receipt(media_runtime_service, media_operation_id)
     assert not media_operation_receipt.is_cleanup_pending and media_operation_receipt.remaining_unit_indices == media_operation_receipt.retryable_unit_indices == [
@@ -381,10 +381,11 @@ def test_cancel_with_unrecorded_cleanup_is_recovered_on_startup(media_runtime_fa
             media_operation_runner.media_jobs_by_id[media_operation_id](operation_control_state)
     assert read_import_receipt(media_runtime_service, media_operation_id).operation_status_kind == "running"
     assert media_runtime_service.managed_media_paths.resolve_asset_directory("image", "a").exists()
+    media_runtime_service, media_operation_runner = media_runtime_factory(media_runtime_service.media_runtime_settings)
     recover_startup_operations(media_runtime_service)
     media_operation_receipt = read_import_receipt(media_runtime_service, media_operation_id)
     assert not media_operation_receipt.is_cleanup_pending and media_operation_receipt.retryable_unit_indices == [0, 1]
-    assert not list(media_runtime_service.managed_media_paths.library_storage_root.rglob("*.fits")) and not list_registered_asset_names(
+    assert not list(media_runtime_service.managed_media_paths.library_storage_root.rglob("*.zarr")) and not list_registered_asset_names(
         media_runtime_service
     )
 
@@ -404,79 +405,50 @@ def test_stage_intents_are_durable_before_any_directory_is_created(media_runtime
         not media_runtime_service.managed_media_paths.resolve_asset_stage_path(asset_stage_key).exists()
         for asset_stage_key in allocated_stage_keys
     )
-    create_stage_function = publication.create_asset_stage
-
-    def record_stage_key_creation(*create_positional_arguments, **create_keyword_arguments):
-        """Remove each allocated stage key when its asset directory is created.
-
-        Args:
-            *create_positional_arguments: Positional arguments forwarded to the wrapped stage creator.
-            **create_keyword_arguments: Keyword arguments forwarded to the wrapped stage creator.
-        """
-        allocated_stage_keys.remove(create_keyword_arguments["requested_stage_key"])
-        return create_stage_function(*create_positional_arguments, **create_keyword_arguments)
-
-    monkeypatch.setattr(publication, "create_asset_stage", record_stage_key_creation)
-    media_operation_runner.media_jobs_by_id[media_operation_id](MediaOperationControlState(Event(), Event()))
-    assert not allocated_stage_keys and read_import_receipt(media_runtime_service, media_operation_id).created_asset_count == 2
+    with monkeypatch.context() as stage_interruption_patch:
+        stage_interruption_patch.setattr(publication, "create_asset_stage", Mock(side_effect=KeyboardInterrupt))
+        with pytest.raises(KeyboardInterrupt):
+            media_operation_runner.media_jobs_by_id[media_operation_id](MediaOperationControlState(Event(), Event()))
+    media_runtime_service, _ = media_runtime_factory()
+    recover_startup_operations(media_runtime_service)
+    recovered_import_receipt = read_import_receipt(media_runtime_service, media_operation_id)
+    assert recovered_import_receipt.operation_status_kind == "blocked" and not recovered_import_receipt.is_cleanup_pending
+    assert recovered_import_receipt.remaining_unit_indices == recovered_import_receipt.retryable_unit_indices == [0, 1]
 
 
-@pytest.mark.parametrize("is_copy_scenario", [True, False])
-def test_parent_redirect_between_check_and_open_is_rejected(media_runtime_factory, tmp_path, monkeypatch, is_copy_scenario):
+def test_parent_redirect_between_check_and_open_is_rejected(media_runtime_factory, tmp_path, monkeypatch):
     """Verify that parent redirect between check and open is rejected."""
     media_runtime_service, media_operation_runner = media_runtime_factory()
     source_input_directory = tmp_path / "source"
     source_input_directory.mkdir()
     expected_source_file_path = source_input_directory / "a.fit"
     moved_source_directory = tmp_path / "moved"
-    fits_file_header = None if is_copy_scenario else fits.Header({"OBJECT": "strip"})
-    fits.writeto(expected_source_file_path, numpy.ones((3, 7), dtype=numpy.uint16), header=fits_file_header)
+    fits.writeto(expected_source_file_path, numpy.ones((3, 7), dtype=numpy.uint16) )
     media_import_request = MediaImportInput(
         media_type="image",
         source={"kind": "host_paths", "paths": [str(expected_source_file_path)]},
     )
     import_plan_snapshot = build_import_preview(media_runtime_service, media_import_request)
-    assert import_plan_snapshot.import_plan_item_records[0].planned_action_kind == (
-        "copy" if is_copy_scenario else "to_fits"
-    )
+    assert import_plan_snapshot.import_plan_item_records[0].planned_action_kind == "to_zarr"
     media_operation_id = import_commit_service.commit_import_plan(
         media_runtime_service, import_plan_snapshot.import_preview_identifier, "redirect"
     ).media_operation_identifier
-    if is_copy_scenario:
-        original_copy_stat = staging.read_regular_file_stat
+    original_path_open = Path.open
 
-        def change_source_during_copy_stat(source_file_path, *stat_positional_arguments, **stat_keyword_arguments):
-            """Redirect the source parent after copy-stat verification returns.
+    def change_source_before_open(source_file_path, *open_positional_arguments, **open_keyword_arguments):
+        """Redirect the source parent immediately before opening the source.
 
-            Args:
-                source_file_path: Filesystem path of the source file.
-                *stat_positional_arguments: Positional arguments forwarded to the wrapped stat reader.
-                **stat_keyword_arguments: Keyword arguments forwarded to the wrapped stat reader.
-            """
-            source_file_stat = original_copy_stat(source_file_path, *stat_positional_arguments, **stat_keyword_arguments)
-            if source_file_path == expected_source_file_path and not moved_source_directory.exists():
-                source_input_directory.rename(moved_source_directory)
-                _winapi.CreateJunction(str(moved_source_directory), str(source_input_directory))
-            return source_file_stat
+        Args:
+            source_file_path: Filesystem path of the source file.
+            *open_positional_arguments: Positional arguments forwarded to the wrapped path open.
+            **open_keyword_arguments: Keyword arguments forwarded to the wrapped path open.
+        """
+        if source_file_path == expected_source_file_path and not moved_source_directory.exists():
+            source_input_directory.rename(moved_source_directory)
+            _winapi.CreateJunction(str(moved_source_directory), str(source_input_directory))
+        return original_path_open(source_file_path, *open_positional_arguments, **open_keyword_arguments)
 
-        monkeypatch.setattr(staging, "read_regular_file_stat", change_source_during_copy_stat)
-    else:
-        original_path_open = Path.open
-
-        def change_source_before_open(source_file_path, *open_positional_arguments, **open_keyword_arguments):
-            """Redirect the source parent immediately before opening the source.
-
-            Args:
-                source_file_path: Filesystem path of the source file.
-                *open_positional_arguments: Positional arguments forwarded to the wrapped path open.
-                **open_keyword_arguments: Keyword arguments forwarded to the wrapped path open.
-            """
-            if source_file_path == expected_source_file_path and not moved_source_directory.exists():
-                source_input_directory.rename(moved_source_directory)
-                _winapi.CreateJunction(str(moved_source_directory), str(source_input_directory))
-            return original_path_open(source_file_path, *open_positional_arguments, **open_keyword_arguments)
-
-        monkeypatch.setattr(Path, "open", change_source_before_open)
+    monkeypatch.setattr(Path, "open", change_source_before_open)
     try:
         media_operation_runner.media_jobs_by_id[media_operation_id](MediaOperationControlState(Event(), Event()))
         assert (
@@ -484,7 +456,7 @@ def test_parent_redirect_between_check_and_open_is_rejected(media_runtime_factor
             and read_import_receipt(media_runtime_service, media_operation_id).failed_unit_count == 1
         )
         assert not list_registered_asset_names(media_runtime_service) and not list(
-            media_runtime_service.managed_media_paths.library_storage_root.rglob("*.fits")
+            media_runtime_service.managed_media_paths.library_storage_root.rglob("*.zarr")
         )
     finally:
         if source_input_directory.is_junction():

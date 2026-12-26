@@ -8,7 +8,7 @@ from typing import Annotated
 
 from pydantic import Field, field_validator
 
-from ...core.config.system import RuntimeCacheSettings
+from ...core.config.system import RUNTIME_DEFAULT_PREVIEW_LIMITS, RuntimeCacheSettings, RuntimePreviewLimits
 from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError
 from ...core.logging import write_fallback_message
@@ -86,14 +86,18 @@ class CanvasResultCache:
         self,
         library_root_path: Path,
         runtime_cache_settings: RuntimeCacheSettings | None = None,
+        preview_runtime_limits: RuntimePreviewLimits = RUNTIME_DEFAULT_PREVIEW_LIMITS,
     ) -> None:
         """Bind per-canvas cache management to the selected storage root.
 
         Args:
             library_root_path: Library root under which the cache directory lives.
             runtime_cache_settings: Optional cache limits for the owned result store.
+            preview_runtime_limits: Node preview cache and resize limits.
         """
-        self.node_result_store = NodeResultStore(runtime_cache_settings if runtime_cache_settings is not None else RuntimeCacheSettings())
+        self.node_result_store = NodeResultStore(
+            runtime_cache_settings if runtime_cache_settings is not None else RuntimeCacheSettings(), preview_runtime_limits
+        )
         self._canvas_scope_ids = count(1)
         self._canvas_scope_ids_by_path: dict[Path, int] = {}
         self.cache_storage_root = library_root_path / "cache"

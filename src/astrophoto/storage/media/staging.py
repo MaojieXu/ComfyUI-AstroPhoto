@@ -9,15 +9,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
+import numpy
+
+from ...core.config.system import RUNTIME_DEFAULT_ZARR_SETTINGS, RuntimeZarrSettings
 from ...core.filesystem.paths import parse_storage_key, resolve_checked_path
 from .identity import (
     MEDIA_COPY_CHUNK_BYTES,
+    ZARR_IMAGE_FILENAMES,
     MediaDirectoryIdentity,
     MediaFileIdentity,
     assert_directory_identity,
-    build_file_identity,
+    assert_file_identity,
+    build_image_identity,
     delete_owned_file,
-    read_regular_file_stat,
+    read_media_directory_identity,
     remove_partial_file,
     verify_open_identity,
     verify_source_after_read,
@@ -34,37 +39,95 @@ class StagedMediaFile:
     staged_file_identity: MediaFileIdentity
 
 
-def write_image_payload(
+def write_image_array(
     managed_media_paths: ManagedMediaPaths,
-    storage_relative_key: str,
-    image_payload_bytes: bytes,
+    operation_stage_key: str,
+    source_pixel_array: numpy.ndarray | Path,
     *,
     stage_directory_identity: MediaDirectoryIdentity | None = None,
+    runtime_zarr_settings: RuntimeZarrSettings = RUNTIME_DEFAULT_ZARR_SETTINGS,
+    source_file_identity: MediaFileIdentity | None = None,
 ) -> StagedMediaFile:
-    """Write the immutable converter output directly into the private stage.
+    """Stage one encoded frame or copy an already compressed library member.
 
     Args:
         managed_media_paths: Checked paths for the active library.
-        storage_relative_key: Slash-separated path relative to the library.
-        image_payload_bytes: Immutable converter output.
-        stage_directory_identity: Expected identity of an already created asset stage.
+        operation_stage_key: Private operation destination.
+        source_pixel_array: Plane-first samples or a verified library array to duplicate.
+        stage_directory_identity: Expected identity of the enclosing asset stage.
+        runtime_zarr_settings: Blosc policy for new pixels, ignored when copying an array.
+        source_file_identity: Original registered identity when copying a library image.
     """
-
-    def write_image_bytes(media_file_stream: BinaryIO) -> None:
-        """Send the immutable image payload through the bounded writer.
-
-        Args:
-            media_file_stream: Exclusive destination for the encoded bytes.
-        """
-        media_file_stream.write(image_payload_bytes)
-
-    return write_staged_file(
-        managed_media_paths,
-        storage_relative_key,
-        write_image_bytes,
-        stage_budget_bytes=len(image_payload_bytes),
-        stage_directory_identity=stage_directory_identity,
+    stage_file_path = _resolve_stage_path(managed_media_paths, operation_stage_key, stage_directory_identity)
+    staged_file_identity = write_image_directory(
+        stage_file_path, source_pixel_array, source_file_identity, stage_directory_identity, runtime_zarr_settings=runtime_zarr_settings
     )
+    return StagedMediaFile(operation_stage_key, staged_file_identity)
+
+
+def write_image_directory(
+    stage_file_path: Path,
+    source_pixel_array: numpy.ndarray | Path,
+    source_file_identity: MediaFileIdentity | None,
+    stage_directory_identity: MediaDirectoryIdentity | None = None,
+    runtime_zarr_settings: RuntimeZarrSettings = RUNTIME_DEFAULT_ZARR_SETTINGS,
+) -> MediaFileIdentity:
+    """Write a new flat Zarr store under an authorized directory without replacing anything.
+
+    Args:
+        stage_file_path: Checked destination in an import or export stage.
+        source_pixel_array: Native samples or a library store whose bytes can be reused.
+        source_file_identity: Required registered identity for a library copy.
+        stage_directory_identity: Asset stage expected after the encoding step.
+        runtime_zarr_settings: Blosc policy for new pixels, ignored when copying an array.
+    """
+    image_buffers_by_name: dict[str, memoryview] = {}
+    if isinstance(source_pixel_array, Path):
+        if source_file_identity is None or not source_file_identity.image_part_identities:
+            raise ValueError("Missing source image identity")
+        assert_file_identity(source_pixel_array, source_file_identity)
+    else:
+        from ..matrices import encode_image_array
+
+        image_buffers_by_name = encode_image_array(source_pixel_array, runtime_zarr_settings)
+    if stage_directory_identity:
+        assert_directory_identity(stage_file_path.parent, stage_directory_identity)
+    else:
+        resolve_checked_path(stage_file_path.parent)
+    stage_file_path.mkdir()
+    image_directory_identity = read_media_directory_identity(stage_file_path)
+    image_identities_by_name: dict[str, MediaFileIdentity] = {}
+    try:
+        for image_part_index, image_part_name in enumerate(ZARR_IMAGE_FILENAMES):
+            assert_directory_identity(stage_file_path, image_directory_identity)
+            destination_part_path = stage_file_path / image_part_name
+            if isinstance(source_pixel_array, Path):
+                image_part_identity = source_file_identity.image_part_identities[image_part_index]
+                image_identities_by_name[image_part_name] = _copy_image_part(
+                    source_pixel_array / image_part_name, destination_part_path, image_part_identity
+                )
+            else:
+                image_part_bytes = image_buffers_by_name[image_part_name]
+                image_identities_by_name[image_part_name] = _write_stage_stream(
+                    destination_part_path,
+                    lambda stage_output_stream, payload_view_bytes=image_part_bytes: stage_output_stream.write(payload_view_bytes),
+                    len(image_part_bytes),
+                )
+        if isinstance(source_pixel_array, Path):
+            assert_file_identity(source_pixel_array, source_file_identity)
+        staged_file_identity = build_image_identity(image_directory_identity, *image_identities_by_name.values())
+        assert_file_identity(stage_file_path, staged_file_identity)
+        return staged_file_identity
+    except BaseException as staging_failure_error:
+        try:
+            for image_part_name, image_part_identity in image_identities_by_name.items():
+                assert_directory_identity(stage_file_path, image_directory_identity)
+                delete_owned_file(stage_file_path / image_part_name, image_part_identity)
+            assert_directory_identity(stage_file_path, image_directory_identity)
+            stage_file_path.rmdir()
+        except (OSError, ValueError) as cleanup_failure_error:
+            staging_failure_error.add_note(f"Image cleanup failed: {type(cleanup_failure_error).__name__}")
+        raise
 
 
 def write_staged_file(
@@ -86,6 +149,20 @@ def write_staged_file(
     """
     if stage_budget_bytes <= 0:
         raise ValueError("A positive byte budget is required")
+    stage_file_path = _resolve_stage_path(managed_media_paths, operation_stage_key, stage_directory_identity)
+    return StagedMediaFile(operation_stage_key, _write_stage_stream(stage_file_path, stage_write_callback, stage_budget_bytes))
+
+
+def _resolve_stage_path(
+    managed_media_paths: ManagedMediaPaths, operation_stage_key: str, stage_directory_identity: MediaDirectoryIdentity | None
+) -> Path:
+    """Check the stage ancestry before creating an exclusive entry.
+
+    Args:
+        managed_media_paths: Checked paths for the active library.
+        operation_stage_key: Reserved location inside the private stage.
+        stage_directory_identity: Enclosing directory captured by the publisher.
+    """
     if stage_directory_identity is not None:
         storage_key_components = parse_storage_key(operation_stage_key)
         validate_asset_stage_parts(storage_key_components[:-1])
@@ -96,6 +173,19 @@ def write_staged_file(
         stage_file_path, needs_stage_parent = managed_media_paths.resolve_stage_destination(operation_stage_key)
         if needs_stage_parent:
             managed_media_paths.ensure_media_directory(stage_file_path.parent)
+    return stage_file_path
+
+
+def _write_stage_stream(
+    stage_file_path: Path, stage_write_callback: Callable[[BinaryIO], object], stage_budget_bytes: int
+) -> MediaFileIdentity:
+    """Flush an exclusive file and remove its partial output on failure.
+
+    Args:
+        stage_file_path: Verified stage destination.
+        stage_write_callback: Converter or encoded chunk writer.
+        stage_budget_bytes: Maximum output length.
+    """
     opened_stage_stat = None
     try:
         with stage_file_path.open("xb", buffering=0) as raw_stage_stream:
@@ -114,57 +204,34 @@ def write_staged_file(
                 operation_failure_error.add_note(f"Stage cleanup failed: {type(partial_cleanup_error).__name__}")
         raise
     staged_file_identity = verify_written_file(stage_file_path, opened_stage_stat, bounded_stage_stream.stage_length_bytes)
-    return StagedMediaFile(operation_stage_key, staged_file_identity)
+    return staged_file_identity
 
 
-def stage_source_copy(
-    managed_media_paths: ManagedMediaPaths,
-    source_stream_or_path: Path | BinaryIO,
-    *,
-    operation_stage_key: str,
-    stage_budget_bytes: int,
-    expected_source_identity: MediaFileIdentity | None = None,
-    stage_directory_identity: MediaDirectoryIdentity | None = None,
-) -> StagedMediaFile:
-    """Copy a caller-authorized source into an exclusive root-internal stage file.
+def _copy_image_part(source_part_path: Path, destination_part_path: Path, image_part_identity: MediaFileIdentity) -> MediaFileIdentity:
+    """Stream a registered array member without decompressing or buffering the whole image.
 
     Args:
-        managed_media_paths: Checked paths for the active library.
-        source_stream_or_path: Authorized source path or a stream closed when the copy callback exits.
-        operation_stage_key: Reserved library key for this output.
-        stage_budget_bytes: Maximum permitted output length in bytes.
-        expected_source_identity: Source identity captured at preview time, if available.
-        stage_directory_identity: Expected identity of an already created asset stage.
+        source_part_path: Checked metadata or compressed chunk path.
+        destination_part_path: New member of the private destination array.
+        image_part_identity: Registered size, time and physical file coordinates.
     """
-    source_file_path = resolve_checked_path(source_stream_or_path) if isinstance(source_stream_or_path, Path) else None
-    initial_source_identity = build_file_identity(read_regular_file_stat(source_file_path)) if source_file_path is not None else None
-    if expected_source_identity is not None and initial_source_identity != expected_source_identity:
-        raise ValueError("Source changed after preview")
 
-    def copy_source_payload(stage_output_stream: BinaryIO) -> None:
-        """Copy the authorized source and check its identity after reading.
+    def copy_image_part(stage_output_stream: BinaryIO) -> None:
+        """Verify the source handle before reading and before the output is accepted.
 
         Args:
-            stage_output_stream: Writable handle for the staged copy.
+            stage_output_stream: Size-bounded output for the new array member.
         """
-        with source_file_path.open("rb") if source_file_path is not None else source_stream_or_path as source_input_stream:
-            if initial_source_identity is not None:
-                verify_open_identity(initial_source_identity, os.fstat(source_input_stream.fileno()))
+        with source_part_path.open("rb") as source_input_stream:
+            verify_open_identity(image_part_identity, os.fstat(source_input_stream.fileno()))
             while source_chunk_bytes := source_input_stream.read(MEDIA_COPY_CHUNK_BYTES):
                 stage_output_stream.write(source_chunk_bytes)
-            if source_file_path is not None and initial_source_identity is not None:
-                verify_open_identity(initial_source_identity, os.fstat(source_input_stream.fileno()))
-                verify_source_after_read(source_file_path, initial_source_identity)
-                if stage_output_stream.tell() != initial_source_identity.media_size_bytes:
-                    raise OSError("Incomplete source copy")
+            verify_open_identity(image_part_identity, os.fstat(source_input_stream.fileno()))
+            verify_source_after_read(source_part_path, image_part_identity)
+            if stage_output_stream.tell() != image_part_identity.media_size_bytes:
+                raise OSError("Incomplete image copy")
 
-    return write_staged_file(
-        managed_media_paths,
-        operation_stage_key,
-        copy_source_payload,
-        stage_budget_bytes=stage_budget_bytes,
-        stage_directory_identity=stage_directory_identity,
-    )
+    return _write_stage_stream(destination_part_path, copy_image_part, image_part_identity.media_size_bytes)
 
 
 def remove_staged_file(managed_media_paths: ManagedMediaPaths, staged_media_file: StagedMediaFile) -> None:

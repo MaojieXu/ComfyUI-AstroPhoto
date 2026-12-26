@@ -79,4 +79,4 @@ def test_file_totals_match_file_page_counts(
     assert asset_file_count == file_page_result.matched_record_count == 3
     assert asset_excluded_count == file_page_result.excluded_file_count == 1
     assert asset_size_bytes == 600
-    assert asset_has_matrix_format is False
+    assert asset_has_matrix_format is True

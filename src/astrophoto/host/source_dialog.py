@@ -8,9 +8,9 @@ _source_dialog_lock = Lock()
 
 
 def select_host_source_path(
-    dialog_source_kind: Literal["file", "folder"],
+    dialog_source_kind: Literal["file", "folder", "files"],
     dialog_window_title: str,
-) -> dict[str, str | None]:
+) -> dict[str, str | tuple[str, ...] | None]:
     """Select one local file or folder in the Windows desktop session.
 
     Args:
@@ -41,6 +41,8 @@ def select_host_source_path(
                         title=dialog_window_title,
                         mustexist=True,
                     )
+                elif dialog_source_kind == "files":
+                    selected_source_path = filedialog.askopenfilenames(parent=dialog_root_window, title=dialog_window_title)
                 else:
                     selected_source_path = filedialog.askopenfilename(
                         parent=dialog_root_window,

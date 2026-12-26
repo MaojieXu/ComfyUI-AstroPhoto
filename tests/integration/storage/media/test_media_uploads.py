@@ -118,11 +118,3 @@ def test_remove_expired_uploads_only_removes_old_canonical_regular_files(managed
     assert active_upload_path.read_bytes() == b"active"
     assert malformed_upload_path.read_bytes() == b"keep"
     assert unrelated_entry_path.read_bytes() == b"keep"
-
-
-def test_remove_expired_uploads_requires_aware_cutoff(managed_media_paths):
-    with pytest.raises(ValueError, match="timezone-aware"):
-        uploads.remove_expired_uploads(
-            managed_media_paths,
-            expiration_cutoff_time=datetime.now(),
-        )

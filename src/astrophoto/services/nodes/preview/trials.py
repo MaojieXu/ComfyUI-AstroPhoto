@@ -229,7 +229,9 @@ def compare_node_parameters(
                 is_byte_output=True,
             )
             if panel_pixel_dimensions != source_pixel_dimensions:
-                rendered_panel_pixels = _render_box_overview(rendered_panel_pixels, *panel_pixel_dimensions)
+                rendered_panel_pixels = _render_box_overview(
+                    rendered_panel_pixels, *panel_pixel_dimensions, resize_worker_count=node_result_store.resize_worker_count
+                )
             return Image.fromarray(rendered_panel_pixels).convert("RGB")
 
         def compute_variant_preview(

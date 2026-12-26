@@ -10,7 +10,7 @@ from uuid import UUID
 
 from ..config.system import RUNTIME_DEFAULT_LOGGING_SETTINGS, RuntimeLoggingSettings
 from ..filesystem import local_filesystem_driver
-from ..filesystem.paths import resolve_checked_path
+from ..filesystem.paths import ensure_no_links, resolve_checked_path
 from .processors import write_fallback_message
 
 _LOG_TIMESTAMP_FORMAT = "%Y%m%dT%H%M%SZ"
@@ -43,16 +43,31 @@ def _prune_closed_logs(runtime_log_dir: Path, current_log_path: Path, retained_l
             # Share mode zero conflicts with any open writer. Never create a missing candidate.
             local_filesystem_driver.probe_exclusive_file(session_log_path)
             closed_log_entries.append(
-                (session_start_time, getattr(log_stat_record, "st_birthtime_ns", log_stat_record.st_mtime_ns), session_log_path)
+                (
+                    session_start_time,
+                    getattr(log_stat_record, "st_birthtime_ns", log_stat_record.st_mtime_ns),
+                    session_log_path,
+                    log_stat_record,
+                )
             )
         except (ValueError, FileNotFoundError):
             continue
         except OSError as log_probe_error:
             if not local_filesystem_driver.is_transient_sharing_error(log_probe_error):
                 prune_failure_count += 1
-    for _, _, session_log_path in sorted(closed_log_entries, reverse=True)[retained_log_count:]:
+    for _, _, session_log_path, original_log_stat in sorted(closed_log_entries, reverse=True)[retained_log_count:]:
         try:
+            current_log_stat = ensure_no_links(session_log_path)
+            if (
+                current_log_stat is None
+                or current_log_stat.st_nlink != 1
+                or (current_log_stat.st_dev, current_log_stat.st_ino, current_log_stat.st_size, current_log_stat.st_mtime_ns)
+                != (original_log_stat.st_dev, original_log_stat.st_ino, original_log_stat.st_size, original_log_stat.st_mtime_ns)
+            ):
+                continue
             session_log_path.unlink(missing_ok=True)
+        except (FileNotFoundError, ValueError):
+            continue
         except OSError:
             prune_failure_count += 1
     if prune_failure_count:
@@ -65,7 +80,7 @@ class RuntimeLogHandler(logging.Handler):
     def __init__(
         self,
         runtime_log_dir: Path,
-        application_runtime_id: str | UUID,
+        application_runtime_id: UUID,
         *,
         session_log_settings: RuntimeLoggingSettings = RUNTIME_DEFAULT_LOGGING_SETTINGS,
         parent_session_logger: logging.Logger | None = None,
@@ -74,12 +89,11 @@ class RuntimeLogHandler(logging.Handler):
 
         Args:
             runtime_log_dir: Directory that stores managed session log files.
-            application_runtime_id: Runtime identifier as a UUID or string normalized into canonical string form.
+            application_runtime_id: Validated runtime identifier.
             session_log_settings: Retention settings used when pruning closed session logs.
             parent_session_logger: Owning logger for a replacement handler; None marks the initial session.
         """
-        application_runtime_uuid = application_runtime_id if isinstance(application_runtime_id, UUID) else UUID(application_runtime_id)
-        self.application_runtime_id = str(application_runtime_uuid)
+        self.application_runtime_id = str(application_runtime_id)
         self._runtime_log_settings = session_log_settings
         super().__init__()
         self._owner_session_logger = parent_session_logger

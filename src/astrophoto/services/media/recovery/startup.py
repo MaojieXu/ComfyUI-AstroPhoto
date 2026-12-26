@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from ....core.errors.catalog import ApplicationErrorCode
+from ....core.errors.exceptions import AstroPhotoError
+from ....core.logging import write_fallback_message
 from ....database.repositories.media_operations import get_media_operation, list_recovery_operations, update_media_operation
 from ....domain.operations import MediaOperationKind, OperationStatusKind
 from ....storage.media import uploads as media_upload_storage
@@ -19,22 +22,17 @@ def recover_startup_operations(media_runtime_service: MediaLibraryService) -> No
     """Recover root-owned file stages and require new authorization for external paths.
 
     Args:
-        media_runtime_service: Runtime whose in-memory plans and durable stages are reconciled.
+        media_runtime_service: Fresh service bound to the reopened library.
     """
-    current_utc_time = datetime.now(UTC)
     recover_asset_renames(media_runtime_service.database_transaction_manager, media_runtime_service.managed_media_paths)
-    media_upload_storage.remove_expired_uploads(
-        media_runtime_service.managed_media_paths,
-        expiration_cutoff_time=current_utc_time - media_runtime_service.media_runtime_settings.import_preview_lifetime,
-    )
-    with media_runtime_service._media_state_lock:
-        media_runtime_service._import_plans_by_id.clear()
-        media_runtime_service._browser_uploads_by_id.clear()
-        media_runtime_service._export_targets_by_token.clear()
-        media_runtime_service._export_targets_by_operation.clear()
-        media_runtime_service._repair_sources_by_operation.clear()
-    # Finish discovery in primary-key order before recovery changes operation statuses.
-    pending_recovery_operations: list[tuple[int, MediaOperationKind]] = []
+    try:
+        media_upload_storage.remove_expired_uploads(
+            media_runtime_service.managed_media_paths,
+            expiration_cutoff_time=datetime.now(UTC) - media_runtime_service.media_runtime_settings.import_preview_lifetime,
+        )
+    except (OSError, ValueError) as upload_cleanup_error:
+        write_fallback_message(f"stage=expire_uploads exception={type(upload_cleanup_error).__name__}")
+
     after_operation_id = 0
     recovery_page_limit = max(_MIN_RECOVERY_PAGE_ITEMS, media_runtime_service.media_runtime_settings.max_plan_items)
     while True:
@@ -44,20 +42,26 @@ def recover_startup_operations(media_runtime_service: MediaLibraryService) -> No
                 after_operation_id=after_operation_id,
                 maximum_item_count=recovery_page_limit,
             )
-        pending_recovery_operations.extend(recovery_page_entries)
+        for media_operation_id, media_operation_kind in recovery_page_entries:
+            try:
+                if media_operation_kind in ("delete", "delete_frame", "repair"):
+                    _recover_management_operation(media_runtime_service, media_operation_id, media_operation_kind)
+                elif media_operation_kind == "import":
+                    _recover_import_operation(media_runtime_service, media_operation_id)
+                else:
+                    stop_interrupted_external_operation(media_runtime_service, media_operation_id, media_operation_kind)
+            except (OSError, ValueError, TypeError, AstroPhotoError) as media_recovery_error:
+                if isinstance(media_recovery_error, AstroPhotoError) and media_recovery_error.application_error_code not in (
+                    ApplicationErrorCode.REVISION_CONFLICT,
+                    ApplicationErrorCode.RESOURCE_NOT_FOUND,
+                    ApplicationErrorCode.ASSET_FILE_UNAVAILABLE,
+                ):
+                    # Preserve uncertain commits and database faults for reconciliation on a verified reopen.
+                    raise
+                stop_conflicting_recovery_operation(media_runtime_service, media_operation_id, type(media_recovery_error).__name__)
         if len(recovery_page_entries) < recovery_page_limit:
             break
         after_operation_id = recovery_page_entries[-1][0]
-    for media_operation_id, media_operation_kind in pending_recovery_operations:
-        try:
-            if media_operation_kind in ("delete", "delete_frame", "repair"):
-                _recover_management_operation(media_runtime_service, media_operation_id, media_operation_kind)
-            elif media_operation_kind == "import":
-                _recover_import_operation(media_runtime_service, media_operation_id)
-            else:
-                stop_interrupted_external_operation(media_runtime_service, media_operation_id, media_operation_kind)
-        except Exception as operation_recovery_error:
-            stop_conflicting_recovery_operation(media_runtime_service, media_operation_id, type(operation_recovery_error).__name__)
 
 
 def stop_interrupted_external_operation(
@@ -109,6 +113,23 @@ def stop_conflicting_recovery_operation(
         failure_reason_code: Failure class recorded for manual reconciliation.
     """
     with media_runtime_service.database_transaction_manager.open_write_transaction() as database_write_transaction:
+        media_operation_record = get_media_operation(database_write_transaction.database_write_session, media_operation_id)
+        if media_operation_record is None:
+            return
+        saved_operation_receipt = media_operation_record.media_operation_receipt or {}
+        if media_operation_record.media_operation_kind in ("delete", "delete_frame") and saved_operation_receipt.get("deleted") is True:
+            update_media_operation(
+                database_write_transaction.database_write_session,
+                media_operation_id,
+                {
+                    "status": "completed",
+                    "phase": "finished",
+                    "cleanup_pending": True,
+                    "receipt": {**saved_operation_receipt, "cleanup_pending": True},
+                    "error": None,
+                },
+            )
+            return
         update_media_operation(
             database_write_transaction.database_write_session,
             media_operation_id,

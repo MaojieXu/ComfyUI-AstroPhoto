@@ -5,6 +5,7 @@ import re
 from contextlib import ExitStack
 from pathlib import Path
 
+import numpy
 import pytest
 from tests.performance import __main__ as performance_cli_module
 
@@ -81,32 +82,32 @@ def test_storage_probes_record_staged_and_published_bytes(tmp_path: Path):
         upload_file_writer.write_upload_chunk(b"fits")
         upload_file_writer.finish_upload_file()
         stage_file_key = managed_media_paths.allocate_operation_stage_key(1, 0)
-        staged_media_file = staging.write_image_payload(managed_media_paths, stage_file_key, b"fits")
+        staged_media_file = staging.write_image_array(managed_media_paths, stage_file_key, numpy.ones((2, 2), dtype=numpy.uint16))
         published_media_file = publication.publish_staged_file(
             managed_media_paths,
             staged_media_file,
             asset_media_type="image",
             media_asset_name="M42",
-            stored_media_filename="frame.fits",
+            stored_media_filename="frame.zarr",
             should_create_asset_directory=True,
         )
         reading.copy_managed_file(
             managed_media_paths,
             published_media_file.published_relative_key,
             tmp_path,
-            "copy.fits",
+            "copy.zarr",
             published_media_file.published_file_identity,
         )
     assert publication.publish_staged_file is publish_original_file
-    for expected_span_name in ("file.upload.finish", "file.write_stage", "file.write_image_payload", "file.publish", "file.copy_out"):
+    for expected_span_name in ("file.upload.finish", "file.write_image_array", "file.publish", "file.copy_out"):
         assert [
             recorded_file_span.span_attribute_mapping["logical_bytes"]
             for recorded_file_span in storage_probe_engine.recorded_span_events
             if recorded_file_span.declared_span_name == expected_span_name
-        ] == [4]
+        ] == [4 if expected_span_name == "file.upload.finish" else staged_media_file.staged_file_identity.media_size_bytes]
 
 
-def test_import_profile_counts_image_payload_bytes(tmp_path: Path):
+def test_import_profile_counts_compressed_image_bytes(tmp_path: Path):
     """Measure only the byte counter for one isolated image write."""
     from tests.performance.storage.import_profile import ImportBenchmarkProfile
 
@@ -117,8 +118,10 @@ def test_import_profile_counts_image_payload_bytes(tmp_path: Path):
     stage_file_key = managed_media_paths.allocate_operation_stage_key(1, 0)
     import_probe_profile = ImportBenchmarkProfile()
     with import_probe_profile.activate_import_probes():
-        staging.write_image_payload(managed_media_paths, stage_file_key, b"pixels")
-    assert import_probe_profile.build_profile_record()["bytes"] == {"write_image_payload": 6}
+        staged_image_file = staging.write_image_array(managed_media_paths, stage_file_key, numpy.ones((2, 2), dtype=numpy.uint16))
+    assert import_probe_profile.build_profile_record()["bytes"] == {
+        "write_image_array": staged_image_file.staged_file_identity.media_size_bytes
+    }
 
 
 def test_unknown_scale_reports_rejected_workload(tmp_path, monkeypatch):

@@ -49,7 +49,7 @@ export function useRuntimeStatus(
   storageRoutes: readonly string[] = [],
 ) {
   const current = shallowRef<QueryState>({ phase: 'idle' })
-  let pending: { controller: AbortController; promise: Promise<RuntimeStatus> } | undefined
+  let pending: { statusController: AbortController; promise: Promise<RuntimeStatus> } | undefined
   let disposed = false
   const offline = shallowRef(false)
   // Frozen object identity is the target generation, independent of the status request.
@@ -62,32 +62,35 @@ export function useRuntimeStatus(
     if (!storageOnly) runtime = undefined
     storage = undefined
     current.value = { phase: 'stale', snapshot: current.value.snapshot }
-    previous?.controller.abort()
+    previous?.statusController.abort()
   }
 
-  const guard: RequestGuard = {
-    check(method, path, target) {
-      const route = method + ' ' + path.split('?', 1)[0]
-      if (disposed) throw new InvalidTargetError()
-      if (route === 'GET /status' && !target) return
-      if (!target) throw new InvalidTargetError()
-      if (route === 'GET /mcp' || route === 'POST /mcp/retry'
-        || route === 'POST /workflow/register' || route === 'POST /workflow/reply'
-        || route === 'GET /software' || /^PUT \/software\/[^/]+\/(enabled|program)$/.test(route)
-        || /^POST \/software\/[^/]+\/(detect|validate)$/.test(route)
-        || route === 'GET /settings/environment' || route === 'PATCH /settings/environment') {
-        if (target === runtime) return
-      } else if (target === storage) {
-        if (storageRoutes.some(template => matchesStorageRoute(route, template))) return
-      }
-      throw new InvalidTargetError()
-    },
-    rejected(target, code) {
-      if (code === 'TARGET_INSTANCE_MISMATCH') invalidate()
-      if (code === 'STORAGE_NOT_OPEN' && target.scope === 'storage') invalidate(true)
-    },
+  function createScopedClient(routes: readonly string[]) {
+    const guard: RequestGuard = {
+      check(method, path, target) {
+        const route = method + ' ' + path.split('?', 1)[0]
+        if (disposed) throw new InvalidTargetError()
+        if (route === 'GET /status' && !target) return
+        if (!target) throw new InvalidTargetError()
+        if (route === 'GET /mcp' || route === 'POST /mcp/retry'
+          || route === 'POST /workflow/register' || route === 'POST /workflow/reply'
+          || route === 'GET /software' || /^PUT \/software\/[^/]+\/(enabled|program)$/.test(route)
+          || /^POST \/software\/[^/]+\/(detect|validate)$/.test(route)
+          || route === 'GET /settings/environment' || route === 'PATCH /settings/environment') {
+          if (target === runtime) return
+        } else if (target === storage) {
+          if (routes.some(template => matchesStorageRoute(route, template))) return
+        }
+        throw new InvalidTargetError()
+      },
+      rejected(target, code) {
+        if (code === 'TARGET_INSTANCE_MISMATCH') invalidate()
+        if (code === 'STORAGE_NOT_OPEN' && target.scope === 'storage') invalidate(true)
+      },
+    }
+    return createApiClient(transport, guard)
   }
-  const client = createApiClient(transport, guard)
+  const client = createScopedClient(storageRoutes)
 
   function publish(snapshot: RuntimeStatus) {
     const { runtime_id: runtimeId, storage: store } = snapshot
@@ -108,22 +111,22 @@ export function useRuntimeStatus(
   function refresh(): Promise<RuntimeStatus> {
     if (disposed || offline.value) return Promise.reject(new InvalidTargetError())
     if (pending) return pending.promise
-    const controller = new AbortController()
-    const promise = fetchRuntimeStatus(client, controller.signal).then(snapshot => {
-      if (pending?.controller !== controller) throw new InvalidTargetError()
+    const statusController = new AbortController()
+    const promise = fetchRuntimeStatus(client, statusController.signal).then(snapshot => {
+      if (pending?.statusController !== statusController) throw new InvalidTargetError()
       publish(snapshot)
       return snapshot
     }).catch((error: unknown) => {
-      if (pending?.controller === controller) {
+      if (pending?.statusController === statusController) {
         runtime = undefined
         storage = undefined
         current.value = { phase: 'failed', error, snapshot: current.value.snapshot }
       }
       throw error
     }).finally(() => {
-      if (pending?.controller === controller) pending = undefined
+      if (pending?.statusController === statusController) pending = undefined
     })
-    pending = { controller, promise }
+    pending = { statusController, promise }
     current.value = { phase: 'loading', snapshot: current.value.snapshot }
     return promise
   }
@@ -155,7 +158,7 @@ export function useRuntimeStatus(
       if (state.phase === 'ready' && (state.snapshot.preview?.revision ?? -1) <= preview.revision)
         current.value = { ...state, snapshot: { ...state.snapshot, preview } }
     },
-    state: computed(() => current.value), client, refresh, runtimeTarget, storageTarget, availableStorageTarget,
+    state: computed(() => current.value), client, createScopedClient, refresh, runtimeTarget, storageTarget, availableStorageTarget,
     offline: computed(() => offline.value),
     setOffline(value: boolean) {
       if (value === offline.value) return

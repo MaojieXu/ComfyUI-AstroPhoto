@@ -158,6 +158,8 @@ def test_abnormal_listener_exit_withdraws_address(
     async def verify_abnormal_listener_exit():
         """Verify an abnormal main-loop failure withdraws the bound address."""
         stop_listener_event = asyncio.Event()
+        listener_status_changed_event = asyncio.Event()
+        listener_controller_fixture.on_activity_callback = listener_status_changed_event.set
 
         async def run_failing_main_loop(embedded_server_instance):
             """Wait for the test signal and then fail the Uvicorn main loop.
@@ -175,13 +177,11 @@ def test_abnormal_listener_exit_withdraws_address(
         )
         await listener_controller_fixture.retry_listener_startup()
         assert listener_controller_fixture.read_listener_details().listener_service_url
+        assert listener_status_changed_event.is_set()
+        listener_status_changed_event.clear()
         stop_listener_event.set()
-        async with asyncio.timeout(5):
-            while (
-                listener_controller_fixture.read_listener_summary().listener_lifecycle_status
-                != "failed"
-            ):
-                await asyncio.sleep(0.01)
+        await asyncio.wait_for(listener_status_changed_event.wait(), timeout=5)
+        assert listener_controller_fixture.read_listener_summary().listener_lifecycle_status == "failed"
         assert (
             listener_controller_fixture.read_listener_details().listener_service_url
             is None
@@ -198,66 +198,17 @@ def test_abnormal_listener_exit_withdraws_address(
     asyncio.run(verify_abnormal_listener_exit())
 
 
-def test_shutdown_does_not_repeat_uvicorn_drain_after_timeout(monkeypatch):
-    async def verify_uvicorn_shutdown_drain_bound():
-        """Verify abnormal exit closes sockets without repeating a stalled drain."""
-        embedded_server_instance = server.EmbeddedMcpServer(
-            None,
-            RuntimeMcpSettings.model_validate({"ASTROPHOTO_MCP_PORT": 18766}),
-            lambda: None,
-        )
-        tcp_listener_server = await asyncio.start_server(
-            lambda connection_reader_object, connection_writer_object: connection_writer_object.close(),
-            "127.0.0.1",
-            0,
-        )
-        embedded_server_instance.servers = [tcp_listener_server]
-
-        async def wait_for_stalled_close():
-            """Block wait_closed until the enclosing test times it out."""
-            await asyncio.Event().wait()
-
-        async def run_timed_out_shutdown(
-            embedded_server_instance,
-            optional_listener_sockets=None,
-        ):
-            """Close the listener server and reproduce Uvicorn's bounded drain.
-
-            Args:
-                embedded_server_instance: Server whose serve method is under test.
-                optional_listener_sockets: Optional pre-bound server sockets.
-            """
-            tcp_listener_server.close()
-            with pytest.raises(TimeoutError):
-                await asyncio.wait_for(tcp_listener_server.wait_closed(), 0.01)
-
-        monkeypatch.setattr(
-            tcp_listener_server,
-            "wait_closed",
-            wait_for_stalled_close,
-        )
-        monkeypatch.setattr(
-            server.uvicorn.Server,
-            "serve",
-            run_timed_out_shutdown,
-        )
-        await asyncio.wait_for(embedded_server_instance.serve(), 1)
-        assert not tcp_listener_server.is_serving()
-
-    asyncio.run(verify_uvicorn_shutdown_drain_bound())
-
-
+@pytest.mark.parametrize("is_request_stalled", [False, True])
 def test_graceful_shutdown_drains_accepted_http(
+    is_request_stalled,
     listener_controller_fixture,
     monkeypatch,
     mcp_listener_port,
 ):
     async def verify_graceful_http_drain():
-        """Verify closing admission drains one accepted HTTP response."""
-        request_started_event, request_release_event = (
-            asyncio.Event(),
-            asyncio.Event(),
-        )
+        """Finish an admitted response or close a stalled connection at the grace limit."""
+        request_started_event, request_release_event = asyncio.Event(), asyncio.Event()
+        request_cancelled_event = asyncio.Event()
 
         async def process_accepted_http_request(
             asgi_connection_scope,
@@ -272,7 +223,11 @@ def test_graceful_shutdown_drains_accepted_http(
                 asgi_send_callback: Callback for sending response events.
             """
             request_started_event.set()
-            await request_release_event.wait()
+            try:
+                await request_release_event.wait()
+            except asyncio.CancelledError:
+                request_cancelled_event.set()
+                raise
             await asgi_send_callback({"type": "http.response.start", "status": 200, "headers": []})
             await asgi_send_callback({"type": "http.response.body", "body": b"complete"})
 
@@ -285,7 +240,7 @@ def test_graceful_shutdown_drains_accepted_http(
             return (
                 server.EmbeddedMcpServer(
                     process_accepted_http_request,
-                    runtime_mcp_settings,
+                    runtime_mcp_settings.model_copy(update={"graceful_shutdown_seconds": 1}),
                     server_readiness_callback,
                 ),
                 nullcontext(),
@@ -295,23 +250,24 @@ def test_graceful_shutdown_drains_accepted_http(
         await listener_controller_fixture.retry_listener_startup()
         async with httpx.AsyncClient(trust_env=False) as http_protocol_client:
             accepted_http_request_task = asyncio.create_task(
-                http_protocol_client.post(
-                    listener_controller_fixture.read_listener_details().listener_service_url
-                )
+                http_protocol_client.post(listener_controller_fixture.read_listener_details().listener_service_url)
             )
             try:
                 await asyncio.wait_for(request_started_event.wait(), 3)
+                listener_controller_fixture.stop_listener_admission()
+                assert listener_controller_fixture.read_listener_details().listener_service_url is None
                 listener_closing_task = asyncio.create_task(listener_controller_fixture.close_listener_controller())
-                await asyncio.sleep(0.25)
-                assert not listener_closing_task.done()
-                assert (
-                    listener_controller_fixture.read_listener_details().listener_service_url
-                    is None
-                )
+                if is_request_stalled:
+                    await asyncio.wait_for(request_cancelled_event.wait(), 4)
+                else:
+                    request_release_event.set()
+                    assert (await accepted_http_request_task).text == "complete"
+                await asyncio.wait_for(listener_closing_task, 3)
             finally:
                 request_release_event.set()
-            assert (await accepted_http_request_task).text == "complete"
-            await asyncio.wait_for(listener_closing_task, 3)
+                await asyncio.gather(accepted_http_request_task, return_exceptions=True)
+                if listener_controller_fixture.read_listener_summary().listener_lifecycle_status != "stopped":
+                    await listener_controller_fixture.close_listener_controller()
         with bind_exclusive_loopback_port(mcp_listener_port):
             pass
 

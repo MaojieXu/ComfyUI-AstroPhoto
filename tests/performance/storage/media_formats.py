@@ -25,6 +25,7 @@ from tests.performance.support.scenario import (
     BenchmarkScenarioContext,
     BenchmarkScenarioDefinition,
 )
+from tests.support.media import measure_image_bytes, read_fixture_pixels
 
 from astrophoto.database.models import ManagedFileRecord, MediaAssetRecord
 from astrophoto.schemas.media import HostPathsSource, MediaImportInput
@@ -38,14 +39,11 @@ _REQUIRED_STAGE_NODES = frozenset(
         "workflow.import.preview",
         "workflow.import.commit",
         "workflow.import.execute",
-        "workflow.import.conversion_window",
         "workflow.import.publish_image_batch",
         "workflow.import.stage_members",
         "workflow.import.prepare_file",
-        "media.convert",
-        "media.convert_to_fits",
         "media.read_pixels",
-        "file.write_stage",
+        "file.write_image_array",
         "file.os.fsync",
         "db.transaction.write",
         "db.commit",
@@ -53,16 +51,16 @@ _REQUIRED_STAGE_NODES = frozenset(
     }
 )
 _FORMAT_STAGE_NODES = {
-    "fits-uint16": frozenset({"media.astropy_hdu_data", "media.fits_encode", "media.fits_read_raw"}),
-    "fits-int16": frozenset({"media.astropy_hdu_data", "media.fits_encode", "media.fits_read_raw"}),
-    "fits-float32": frozenset({"media.astropy_hdu_data", "media.fits_create_hdu", "media.fits_write_hdu", "media.fits_read_raw"}),
-    "fits-extra-hdu": frozenset({"media.astropy_hdu_data", "media.fits_encode", "media.fits_read_raw"}),
-    "tiff-uint16": frozenset({"media.tifffile_asarray", "media.fits_encode", "media.fits_read_raw"}),
-    "tiff-rgb8": frozenset({"media.tifffile_asarray", "media.fits_encode", "media.fits_read_raw"}),
-    "png-uint16": frozenset({"media.pillow_open", "media.pillow_tobytes", "media.fits_encode", "media.fits_read_raw"}),
-    "png-uint8": frozenset({"media.pillow_open", "media.pillow_tobytes", "media.fits_encode", "media.fits_read_raw"}),
-    "jpeg-rgb8": frozenset({"media.pillow_open", "media.pillow_tobytes", "media.fits_encode", "media.fits_read_raw"}),
-    "dng-uint16": frozenset({"media.rawpy_open", "media.raw_image_visible", "media.fits_encode", "media.fits_read_raw"}),
+    "fits-uint16": frozenset({"media.astropy_hdu_data"}),
+    "fits-int16": frozenset({"media.astropy_hdu_data"}),
+    "fits-float32": frozenset({"media.astropy_hdu_data"}),
+    "fits-extra-hdu": frozenset({"media.astropy_hdu_data"}),
+    "tiff-uint16": frozenset({"media.tifffile_asarray"}),
+    "tiff-rgb8": frozenset({"media.tifffile_asarray"}),
+    "png-uint16": frozenset({"media.pillow_open", "media.pillow_tobytes"}),
+    "png-uint8": frozenset({"media.pillow_open", "media.pillow_tobytes"}),
+    "jpeg-rgb8": frozenset({"media.pillow_open", "media.pillow_tobytes"}),
+    "dng-uint16": frozenset({"media.rawpy_open", "media.raw_image_visible"}),
 }
 
 
@@ -146,7 +144,7 @@ def _write_media_format_samples(
             import_media_type: Imported media type for the sample.
             sample_source_path: Path to the generated source file.
             expected_pixel_values: Expected decoded pixel array, or None for video samples.
-            expected_product_kind: Expected published product kind, fits or ser.
+            expected_product_kind: Expected published product kind, zarr or ser.
         """
         valid_format_samples.append(
             MediaFormatSampleRecord(
@@ -164,7 +162,7 @@ def _write_media_format_samples(
         mono_uint16_pixels,
         header=fits.Header({"OBJECT": "remove"}),
     )
-    append_format_sample("fits-uint16", "image", sample_source_path, mono_uint16_pixels, "fits")
+    append_format_sample("fits-uint16", "image", sample_source_path, mono_uint16_pixels, "zarr")
 
     sample_source_path = sample_root_path / "mono-int16.fits"
     fits.writeto(
@@ -172,7 +170,7 @@ def _write_media_format_samples(
         mono_int16_pixels,
         header=fits.Header({"OBJECT": "remove"}),
     )
-    append_format_sample("fits-int16", "image", sample_source_path, mono_int16_pixels, "fits")
+    append_format_sample("fits-int16", "image", sample_source_path, mono_int16_pixels, "zarr")
 
     sample_source_path = sample_root_path / "mono-float32.fits"
     fits.writeto(
@@ -180,15 +178,15 @@ def _write_media_format_samples(
         mono_float32_pixels,
         header=fits.Header({"OBJECT": "remove"}),
     )
-    append_format_sample("fits-float32", "image", sample_source_path, mono_float32_pixels, "fits")
+    append_format_sample("fits-float32", "image", sample_source_path, mono_float32_pixels, "zarr")
 
     sample_source_path = sample_root_path / "mono-extra-hdu.fits"
     fits.HDUList([fits.PrimaryHDU(mono_uint16_pixels), fits.ImageHDU(mono_uint16_pixels[:16, :16])]).writeto(sample_source_path)
-    append_format_sample("fits-extra-hdu", "image", sample_source_path, mono_uint16_pixels, "fits")
+    append_format_sample("fits-extra-hdu", "image", sample_source_path, mono_uint16_pixels, "zarr")
 
     sample_source_path = sample_root_path / "mono.tiff"
     tifffile.imwrite(sample_source_path, mono_uint16_pixels)
-    append_format_sample("tiff-uint16", "image", sample_source_path, mono_uint16_pixels, "fits")
+    append_format_sample("tiff-uint16", "image", sample_source_path, mono_uint16_pixels, "zarr")
 
     sample_source_path = sample_root_path / "color.tiff"
     tifffile.imwrite(sample_source_path, rgb_uint8_pixels)
@@ -197,22 +195,22 @@ def _write_media_format_samples(
         "image",
         sample_source_path,
         numpy.moveaxis(rgb_uint8_pixels, -1, 0),
-        "fits",
+        "zarr",
     )
 
     sample_source_path = sample_root_path / "mono16.png"
     Image.fromarray(mono_uint16_pixels).save(sample_source_path)
-    append_format_sample("png-uint16", "image", sample_source_path, mono_uint16_pixels, "fits")
+    append_format_sample("png-uint16", "image", sample_source_path, mono_uint16_pixels, "zarr")
 
     sample_source_path = sample_root_path / "mono8.png"
     Image.fromarray(mono_uint8_pixels, mode="L").save(sample_source_path)
-    append_format_sample("png-uint8", "image", sample_source_path, mono_uint8_pixels, "fits")
+    append_format_sample("png-uint8", "image", sample_source_path, mono_uint8_pixels, "zarr")
 
     sample_source_path = sample_root_path / "color.jpg"
     Image.fromarray(rgb_uint8_pixels, mode="RGB").save(sample_source_path, quality=95)
     with Image.open(sample_source_path) as decoded_sample_image:
         decoded_rgb_pixels = numpy.moveaxis(numpy.asarray(decoded_sample_image.convert("RGB")), -1, 0)
-    append_format_sample("jpeg-rgb8", "image", sample_source_path, decoded_rgb_pixels, "fits")
+    append_format_sample("jpeg-rgb8", "image", sample_source_path, decoded_rgb_pixels, "zarr")
 
     sample_source_path = sample_root_path / "mosaic.dng"
     tifffile.imwrite(
@@ -243,7 +241,7 @@ def _write_media_format_samples(
     )
     with rawpy.imread(str(sample_source_path)) as raw_image_reader:
         assert numpy.array_equal(raw_image_reader.raw_image_visible, mono_uint16_pixels)
-    append_format_sample("dng-uint16", "image", sample_source_path, mono_uint16_pixels, "fits")
+    append_format_sample("dng-uint16", "image", sample_source_path, mono_uint16_pixels, "zarr")
 
     ser_image_width_pixels, ser_image_height_pixels = image_width_pixels // 4, image_height_pixels // 4
     sample_source_path = sample_root_path / "mono.ser"
@@ -389,31 +387,22 @@ def _read_published_product_file(isolated_benchmark_media: IsolatedMediaEnvironm
         )
 
 
-def _verify_published_fits_file(
+def _verify_published_image_array(
     isolated_benchmark_media: IsolatedMediaEnvironment,
     expected_pixel_values: numpy.ndarray,
 ) -> None:
-    """Verify a published FITS file's header removal, dtype, shape and pixels.
+    """Verify the registered array size, sample type, dimensions and channel order.
 
     Args:
         isolated_benchmark_media: Isolated benchmark media fixture owning storage and database.
         expected_pixel_values: Expected decoded pixel array for the imported sample.
     """
     _, published_product_path, managed_file_size_bytes = _read_published_product_file(isolated_benchmark_media)
-    with fits.open(published_product_path, memmap=False) as published_fits_hdu_list:
-        assert len(published_fits_hdu_list) == 1, len(published_fits_hdu_list)
-        assert "OBJECT" not in published_fits_hdu_list[0].header
-        published_pixel_data = published_fits_hdu_list[0].data
-        assert published_pixel_data.dtype.name == expected_pixel_values.dtype.name, (
-            published_pixel_data.dtype,
-            expected_pixel_values.dtype,
-        )
-        assert published_pixel_data.shape == expected_pixel_values.shape, (
-            published_pixel_data.shape,
-            expected_pixel_values.shape,
-        )
-        assert numpy.array_equal(published_pixel_data, expected_pixel_values)
-    assert managed_file_size_bytes == published_product_path.stat().st_size
+    expected_image_pixels = (
+        expected_pixel_values[..., None] if expected_pixel_values.ndim == 2 else numpy.moveaxis(expected_pixel_values, 0, -1)
+    )
+    numpy.testing.assert_array_equal(read_fixture_pixels(published_product_path), expected_image_pixels, strict=True)
+    assert managed_file_size_bytes == measure_image_bytes(published_product_path)
 
 
 def _verify_published_video_file(
@@ -559,8 +548,8 @@ def _run_format_import(
                             measured_phase_metrics,
                             validate_import_plan_callback=partial(assert_import_plan_total, expected_plan_total=1),
                         )
-                    _, published_product_path, _ = _read_published_product_file(isolated_benchmark_media)
-                    measured_phase_metrics["output_bytes"] = published_product_path.stat().st_size
+                    _, _, published_file_bytes = _read_published_product_file(isolated_benchmark_media)
+                    measured_phase_metrics["output_bytes"] = published_file_bytes
                     return import_completion_receipt
 
                 def validate_format_import_receipt(
@@ -582,9 +571,9 @@ def _run_format_import(
                         import_completion_receipt.failed_unit_count == 0
                         and import_completion_receipt.remaining_unit_count == 0
                     )
-                    if format_sample_record.expected_product_kind == "fits":
+                    if format_sample_record.expected_product_kind == "zarr":
                         assert format_sample_record.expected_pixel_values is not None
-                        _verify_published_fits_file(
+                        _verify_published_image_array(
                             isolated_benchmark_media,
                             format_sample_record.expected_pixel_values,
                         )

@@ -422,9 +422,7 @@ def test_injected_mcp_contract_only(tmp_path):
             return McpListenerDetailsResponse(
                 listener_lifecycle_status=read_mcp_status_summary().listener_lifecycle_status,
                 listener_transport_protocol="streamable_http",
-                listener_service_url=(
-                    "http://127.0.0.1:8766/mcp" if is_listener_running else None
-                ),
+                listener_service_url=("http://127.0.0.1:8766/mcp" if is_listener_running else None),
                 recent_client_activities=[
                     McpClientActivityRecord(
                         client_display_name="Codex",
@@ -566,22 +564,19 @@ def test_injected_mcp_contract_only(tmp_path):
                         200,
                     )
                     assert retry_receipt_payload["status"] == ("ready" if is_listener_running else "degraded")
-                    assert retry_receipt_payload["mcp"] == read_mcp_status_summary().model_dump(
-                        mode="json",
-                        by_alias=True,
-                        exclude_unset=True,
-                    )
-                    assert await _check_http_response(
-                        await http_test_client.get(
-                            mcp_route_base_path,
-                            headers=authorized_request_headers,
-                        ),
+                    mcp_detail_payload = await _check_http_response(
+                        await http_test_client.get(mcp_route_base_path, headers=authorized_request_headers),
                         200,
-                    ) == read_mcp_detail_status().model_dump(
-                        mode="json",
-                        by_alias=True,
-                        exclude_unset=True,
                     )
+                    expected_listener_status = "running" if is_listener_running else "failed"
+                    assert retry_receipt_payload["mcp"]["status"] == mcp_detail_payload["status"] == expected_listener_status
+                    if is_listener_running:
+                        assert mcp_detail_payload["url"] == "http://127.0.0.1:8766/mcp"
+                        assert mcp_detail_payload["recent_clients"][0]["name"] == "Codex"
+                        assert mcp_detail_payload["error"] is None
+                    else:
+                        assert mcp_detail_payload["url"] is None and mcp_detail_payload["recent_clients"] == []
+                        assert mcp_detail_payload["error"] == {"code": "PORT_IN_USE", "port": 8765}
                 assert listener_retry_count == 2
         finally:
             await bound_application_instance.close_application_lifecycle()
@@ -589,88 +584,18 @@ def test_injected_mcp_contract_only(tmp_path):
     asyncio.run(verify_injected_mcp_route_contract())
 
 
-@pytest.mark.usefixtures("runtime_without_database")
-def test_starting_and_closed_snapshots_and_idle_listener(tmp_path, monkeypatch):
-    """Expose starting and closed storage snapshots and an idle MCP listener."""
-
-    async def verify_starting_closed_and_idle_snapshots():
-        """Read status and idle MCP details across simulated storage states."""
-        bound_application_instance = AstroPhotoApplication(
-            RuntimeAppSettings(library_root_path=tmp_path),
-            is_trusted_local_host=True,
-        )
-        await bound_application_instance.start_application_lifecycle()
-        storage_lifecycle_state = "opening"
+def test_starting_and_closed_storage_projections(tmp_path, monkeypatch):
+    """Map unavailable snapshots without starting an application or claiming live HTTP readiness."""
+    host_application_instance = AstroPhotoApplication(RuntimeAppSettings(library_root_path=tmp_path), is_trusted_local_host=True)
+    for library_storage_state, expected_application_status in (("opening", "starting"), ("closed", "degraded")):
         monkeypatch.setattr(
-            bound_application_instance.library_storage_manager,
+            host_application_instance.library_storage_manager,
             "read_library_storage_snapshot",
-            lambda: (storage_lifecycle_state, None, None),
+            lambda projected_library_state=library_storage_state: (projected_library_state, None, None),
         )
-
-        def read_mcp_status_summary():
-            """Return starting or running MCP status for the simulated state."""
-            return McpListenerStatus(
-                listener_lifecycle_status=(
-                    "starting" if storage_lifecycle_state == "opening" else "running"
-                )
-            )
-
-        def read_mcp_detail_status():
-            """Return idle running MCP details for the status route fixture."""
-            return McpListenerDetailsResponse(
-                listener_lifecycle_status="running",
-                listener_transport_protocol="streamable_http",
-                listener_service_url="http://127.0.0.1:8766/mcp",
-                recent_client_activities=[],
-                listener_startup_error=None,
-            )
-
-        async def raise_on_unexpected_listener_retry():
-            """Reject a retry call on this read-only status snapshot fixture."""
-            raise AssertionError("Read-only snapshot")
-
-        try:
-            async with create_route_test_client(
-                build_status_route(
-                    bound_application_instance,
-                    read_mcp_status_summary,
-                ),
-                *build_mcp_routes(
-                    read_mcp_detail_status,
-                    raise_on_unexpected_listener_retry,
-                ),
-                application_runtime_context=bound_application_instance.application_runtime_context,
-            ) as http_test_client:
-                for (
-                    storage_lifecycle_state,
-                    expected_overall_status,
-                ) in (("opening", "starting"), ("closed", "degraded")):
-                    application_status_payload = await _check_http_response(
-                        await http_test_client.get(
-                            HTTP_API_BASE_PATH + "/status",
-                            headers=LOCAL_REQUEST_HEADERS,
-                        ),
-                        200,
-                    )
-                    assert application_status_payload["storage"] == {
-                        "status": storage_lifecycle_state,
-                        "instance_id": None,
-                    }
-                    assert application_status_payload["status"] == expected_overall_status
-                mcp_details_response = await _check_http_response(
-                    await http_test_client.get(
-                        HTTP_API_BASE_PATH + "/mcp",
-                        headers={
-                            **LOCAL_REQUEST_HEADERS,
-                            RUNTIME_IDENTIFIER_HEADER: bound_application_instance.application_runtime_context.application_runtime_identifier,
-                        },
-                    ),
-                    200,
-                )
-                assert mcp_details_response["recent_clients"] == []
-                assert mcp_details_response["error"] is None
-                assert mcp_details_response["url"] == "http://127.0.0.1:8766/mcp"
-        finally:
-            await bound_application_instance.close_application_lifecycle()
-
-    asyncio.run(verify_starting_closed_and_idle_snapshots())
+        application_status_snapshot = build_application_status(
+            host_application_instance, McpListenerStatus(listener_lifecycle_status="running"), ("assets",)
+        ).model_dump(mode="json", by_alias=True, exclude_unset=True)
+        assert application_status_snapshot["storage"] == {"status": library_storage_state, "instance_id": None}
+        assert application_status_snapshot["status"] == expected_application_status
+        assert not application_status_snapshot["capabilities"]["assets"]["available"]

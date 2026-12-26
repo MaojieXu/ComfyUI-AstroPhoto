@@ -99,6 +99,7 @@ def recover_asset_removal(
     media_asset_name: str,
     expected_file_entry_map: Mapping[str, MediaFileIdentity],
     *,
+    expected_directory_identity: MediaDirectoryIdentity,
     should_restore_directory: bool,
 ) -> int:
     """Restore a complete Asset directory or clean up its verified remaining subset.
@@ -109,6 +110,7 @@ def recover_asset_removal(
         asset_media_type: Media type of the target Asset directory.
         media_asset_name: Registered directory name for the target Asset.
         expected_file_entry_map: Recorded filename-to-identity manifest for the stage.
+        expected_directory_identity: Identity captured before the original directory move.
         should_restore_directory: Whether to restore the complete directory instead of cleaning it.
 
     Returns:
@@ -116,14 +118,13 @@ def recover_asset_removal(
     """
     staged_asset_path = managed_media_paths.resolve_asset_stage_path(staged_asset_key)
     if should_restore_directory:
-        observed_directory_identity = read_media_directory_identity(staged_asset_path)
         _restore_staged_asset_directory(
             managed_media_paths,
             staged_asset_path,
             asset_media_type,
             media_asset_name,
             expected_file_entry_map,
-            observed_directory_identity,
+            expected_directory_identity,
         )
         return 0
 
@@ -131,7 +132,7 @@ def recover_asset_removal(
         managed_media_paths,
         staged_asset_path,
         expected_file_entry_map,
-        expected_directory_identity=None,
+        expected_directory_identity=expected_directory_identity,
         manifest_mismatch_message="Asset cleanup manifest changed",
     )
 

@@ -255,7 +255,6 @@ def install_import_probes(plugin_directory_path, work_directory_path):
         extra_metrics_assignment = {
             "pixels": "_metrics['io_bytes']=source_pixel_array.nbytes",
             "native": "_metrics['copy_bytes']=0 if np.shares_memory(native_pixel_array, source_pixel_array) else source_pixel_array.nbytes",
-            "bhwc": "_metrics['copy_bytes']=0 if np.shares_memory(image_pixel_matrix, channel_last_pixels) else channel_last_pixels.nbytes",
         }.get(metric_key_name.split(".")[-1])
         if extra_metrics_assignment:
             instrumentation_header_text = (
@@ -486,7 +485,7 @@ def install_import_probes(plugin_directory_path, work_directory_path):
     if "background.batch.stage" in expanded_plan_entries:
         stage_metric_prefix = "background.batch.stage."
         staging_module_path = "storage/media/staging.py"
-        matrix_module_path = "services/media/decoding/matrix.py"
+        matrix_module_path = "storage/matrices.py"
         fits_module_path = "services/media/decoding/fits.py"
         wrap_statement_span(
             staging_module_path,
@@ -517,21 +516,14 @@ def install_import_probes(plugin_directory_path, work_directory_path):
         )
         wrap_statement_span(
             matrix_module_path,
-            "channel_last_pixels =",
+            "image_pixel_matrix =",
             stage_metric_prefix + "layout",
             "DATA_LAYOUT",
             "atomic",
         )
         wrap_statement_span(
             matrix_module_path,
-            "image_pixel_matrix = numpy.ascontiguousarray(",
-            stage_metric_prefix + "bhwc",
-            "DATA_LAYOUT",
-            "external",
-        )
-        wrap_statement_span(
-            matrix_module_path,
-            "_write_npy_matrix(output_stream_handle",
+            "zarr.create_array(",
             stage_metric_prefix + "save",
             "SERIALIZATION",
             "expanded",
@@ -606,11 +598,6 @@ def install_import_probes(plugin_directory_path, work_directory_path):
             (
                 "inspect",
                 "source_file_fingerprint, media_probe_result = _inspect_import_source",
-                "VALIDATION",
-            ),
-            (
-                "matrix",
-                "media_probe_result = plan_matrix_import",
                 "VALIDATION",
             ),
         ]:

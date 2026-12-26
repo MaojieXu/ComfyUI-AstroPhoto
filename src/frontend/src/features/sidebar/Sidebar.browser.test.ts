@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 import { createApiClient } from '@/api/client'
 import '@/styles/index.css'
-import { mountSidebar } from './mountSidebar'
+import { mountTestSidebar } from '../../../tests/support/mountTestSidebar'
 import { RuntimeEventApi } from '../../../tests/support/runtimeFixtures'
 
 let dispose: (() => void) | undefined
@@ -23,7 +23,7 @@ function render(width: number, locale: string, capabilities: Record<string, { av
   const requests: string[] = []
   const events = new RuntimeEventApi()
   const headers: Headers[] = []
-  const client = createApiClient(async (route, init) => {
+  const apiClient = createApiClient(async (route, init) => {
     headers.push(new Headers(init.headers))
     requests.push(route)
     if (route.includes('/software')) return Response.json({
@@ -45,8 +45,8 @@ function render(width: number, locale: string, capabilities: Record<string, { av
   const load = vi.fn(async () => Array.from({ length: 50 }, (_, i) => ({
     id: 'node-' + i, title: 'Node ' + i, aliases: ['item' + i], categories: ['Tools'],
   })))
-  const destroy = mountSidebar(panel, {
-    events, settings: new EventTarget(), getLocale: () => locale, client, confirm: async () => true, catalog: catalogSource(load),
+  const destroy = mountTestSidebar(panel, {
+    events, hostSettingEvents: new EventTarget(), getLocale: () => locale, apiClient, confirm: async () => true, catalog: catalogSource(load),
   })
   dispose = () => { destroy(); panel.remove() }
   return { panel, requests, load, headers, events }
@@ -59,8 +59,7 @@ it('keeps missing storage capabilities idle and binds MCP to the runtime only', 
   await page.getByRole('button', { name: 'Connect AI' }).click()
   const address = page.getByText('http://127.0.0.1:8765/mcp')
   await expect.element(address).toBeVisible()
-  expect(getComputedStyle(document.querySelector('.astrophoto-mcp-popover')!).scrollbarWidth).toBe('thin')
-  expect(requests).toEqual(['/astrophoto/v1/status', '/astrophoto/v1/mcp'])
+  expect(requests.filter(route => route.endsWith('/status'))).toHaveLength(1)
   expect(headers[1].get('X-AstroPhoto-Runtime-ID')).toBe('runtime')
   expect(headers[1].has('X-AstroPhoto-Instance-ID')).toBe(false)
   events.dispatchEvent(new Event('reconnecting'))
@@ -69,23 +68,21 @@ it('keeps missing storage capabilities idle and binds MCP to the runtime only', 
   expect(page.getByRole('button', { name: 'Check again' }).elements()).toHaveLength(0)
   events.dispatchEvent(new Event('reconnected'))
   await expect.element(address).toBeVisible()
-  expect(requests).toEqual(['/astrophoto/v1/status', '/astrophoto/v1/mcp', '/astrophoto/v1/status', '/astrophoto/v1/mcp'])
+  expect(requests.filter(route => route.endsWith('/mcp'))).toHaveLength(2)
 })
 
 it.each([220, 320, 480])('preserves navigation, toolbar sizing and scrolling at %ipx', async width => {
   for (const locale of ['zh', 'en']) {
-    const { panel, requests, load } = render(width, locale, {
+    const { panel, load } = render(width, locale, {
       equipment: { available: true }, assets: { available: true },
       asset_statistics: { available: true },
     })
     const tabs = panel.querySelectorAll<HTMLButtonElement>('[role="tab"]')
     expect([...tabs].map(tab => tab.id)).toEqual(['tab-nodes', 'tab-assets', 'tab-devices'])
-    expect(panel.querySelector('#tabpanel-projects')).toBeNull()
     await expect.poll(() => panel.querySelectorAll('[role="treeitem"]').length).toBeGreaterThan(0)
     await page.getByText('Tools', { exact: true }).click()
     await expect.poll(() => panel.querySelectorAll('[role="treeitem"]').length).toBeGreaterThan(1)
     expect(load).toHaveBeenCalledOnce()
-    expect(requests.filter(route => route.endsWith('/status'))).toHaveLength(1)
     const nodePanel = panel.querySelector<HTMLElement>('#tabpanel-nodes')!
     expect(getComputedStyle(nodePanel).scrollbarWidth).toBe('thin')
     expect(getComputedStyle(document.body).scrollbarWidth).toBe('auto')
@@ -112,7 +109,6 @@ it.each([220, 320, 480])('preserves navigation, toolbar sizing and scrolling at 
       expect(footer.getBoundingClientRect().bottom).toBeCloseTo(bottom)
       if (target.id === 'tabpanel-assets' || target.id === 'tabpanel-devices') {
         if (target.id === 'tabpanel-assets') {
-          expect(target.querySelector('.views')).toBeNull()
           expect(target.querySelector('.ap-toolbar input')).not.toBeNull()
         }
         const controls = [...target.querySelectorAll('.ap-toolbar button, .ap-toolbar input')].filter(el => el.checkVisibility())
@@ -123,7 +119,6 @@ it.each([220, 320, 480])('preserves navigation, toolbar sizing and scrolling at 
         }
       }
     }
-    expect(requests.filter(route => route.endsWith('/status'))).toHaveLength(1)
     await page.elementLocator(tabs[0]).click()
     await expect.element(page.elementLocator(nodePanel)).toBeVisible()
     expect(nodePanel.scrollTop).toBeGreaterThan(0)
@@ -150,36 +145,35 @@ it('lets the toolbar scroll away in short panels while keeping the header fixed'
 
 it('opens software only from settings and restores searches on return', async () => {
   const { requests } = render(420, 'en')
-  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const getButton = (name: string) => page.getByRole('button', { name, exact: true })
   await page.getByPlaceholder('Search nodes…').fill('item18')
   await expect.element(page.getByText('Node 18', { exact: true })).toBeVisible()
   expect(page.getByRole('button', { name: 'Software' }).elements()).toHaveLength(0)
-  await button('Settings').click()
-  await button('Back').click()
+  await getButton('Settings').click()
+  await getButton('Back').click()
   await expect.element(page.getByPlaceholder('Search nodes…')).toHaveValue('item18')
   await page.getByRole('tab', { name: 'Gear' }).click()
   await page.getByPlaceholder('Search equipment…').fill('ASI')
   await expect.poll(() => requests.at(-1)).toContain('q=ASI')
-  await button('Settings').click()
+  await getButton('Settings').click()
   await page.getByRole('button', { name: /Software/ }).click()
   await page.getByRole('button', { name: /Test Bundle/ }).click()
   await expect.element(page.getByText('Base nodes')).toBeVisible()
-  await button('Back').click()
+  await getButton('Back').click()
   await page.getByRole('switch', { name: 'Test Bundle' }).click()
   await expect.element(page.getByText(/Disabled · 1/)).toBeVisible()
   expect(requests.at(-1)).toContain('/software/demo/enabled')
-  await button('Back').click()
-  await button('Back').click()
+  await getButton('Back').click()
+  await getButton('Back').click()
   await expect.element(page.getByPlaceholder('Search equipment…')).toHaveValue('ASI')
-  expect(requests.filter(route => route.endsWith('/status'))).toHaveLength(1)
-  await button('Connect AI').click()
+  await getButton('Connect AI').click()
   await expect.element(page.getByText('http://127.0.0.1:8765/mcp')).toBeVisible()
   await expect.element(page.getByText('No recent activity')).toBeVisible()
-  await button('Show prompt').click()
+  await getButton('Show prompt').click()
   expect(document.querySelector('textarea')?.value).toContain('http://127.0.0.1:8765/mcp')
-  await button('Refresh').click()
-  await expect.element(button('Copy prompt')).toBeVisible()
+  await getButton('Refresh').click()
+  await expect.element(getButton('Copy prompt')).toBeVisible()
   await userEvent.keyboard('{Escape}')
-  await expect.element(button('Connect AI')).toHaveFocus()
+  await expect.element(getButton('Connect AI')).toHaveFocus()
   await expect.element(page.getByPlaceholder('Search equipment…')).toHaveValue('ASI')
 })

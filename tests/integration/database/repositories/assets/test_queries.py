@@ -278,7 +278,7 @@ def test_asset_pages_and_counts_avoid_nested_count_subqueries(
                 hypothesis_test_strategies.tuples(
                     hypothesis_test_strategies.booleans(),
                     hypothesis_test_strategies.integers(1, 512),
-                    hypothesis_test_strategies.sampled_from(("fits", "npy")),
+                    hypothesis_test_strategies.sampled_from(("ser", "zarr")),
                 ),
                 max_size=3,
             ),
@@ -391,7 +391,7 @@ def test_asset_aggregates_match_generated_files_across_page_sizes(
                 assert collected_asset_item.registered_file_count == expected_file_facts[0]
                 assert collected_asset_item.excluded_file_count == expected_file_facts[1]
                 assert collected_asset_item.registered_size_bytes == expected_file_facts[2]
-                assert collected_asset_item.has_matrix_format == (bool(expected_file_facts[3]) and min(expected_file_facts[3]) == "npy")
+                assert collected_asset_item.has_matrix_format == (bool(expected_file_facts[3]) and min(expected_file_facts[3]) == "zarr")
                 (
                     asset_file_count,
                     asset_excluded_count,
@@ -404,7 +404,7 @@ def test_asset_aggregates_match_generated_files_across_page_sizes(
                 assert asset_file_count == expected_file_facts[0]
                 assert asset_excluded_count == expected_file_facts[1]
                 assert asset_size_bytes == expected_file_facts[2]
-                assert asset_has_matrix_format == (bool(expected_file_facts[3]) and min(expected_file_facts[3]) == "npy")
+                assert asset_has_matrix_format == (bool(expected_file_facts[3]) and min(expected_file_facts[3]) == "zarr")
 
             statistics_total_record, statistics_group_records = calculate_asset_statistics(aggregate_write_session, AssetFilterInput())
             expected_total_file_count = sum(expected_file_facts[0] for expected_file_facts in expected_file_facts_by_asset.values())

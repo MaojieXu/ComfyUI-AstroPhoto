@@ -51,7 +51,7 @@ def test_unopened_storage_and_lease_release_on_service_error():
         Returns:
             Aggregate count response when no live storage binding was supplied.
         """
-        if http_request_context.active_storage_binding:
+        if http_request_context.active_storage_binding is not None:
             raise OSError("internal path")
         return AggregateCountResponse(count=len(active_storage_bindings))
 

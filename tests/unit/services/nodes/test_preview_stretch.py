@@ -8,6 +8,7 @@ import pytest
 from PIL import Image
 from tests.support.nodes.service_parameter_trials import build_native_tensor_proxy
 
+from astrophoto.core.config.system import RuntimePreviewLimits
 from astrophoto.schemas.node_preview import NodeResultRenderRequest
 from astrophoto.services.nodes.preview import display, stretch
 from astrophoto.services.nodes.preview.display import (
@@ -41,7 +42,10 @@ def test_box_overview_matches_pillow_across_partial_bands(source_image_shape):
     """Keep Pillow BOX overview pixels across horizontal band boundaries."""
     source_pixel_values = numpy.random.default_rng(17).integers(0, 256, source_image_shape, dtype=numpy.uint8)
     expected_overview_pixels = numpy.asarray(Image.fromarray(source_pixel_values).resize((331, 245), Image.Resampling.BOX))
-    numpy.testing.assert_array_equal(_render_box_overview(source_pixel_values, 331, 245), expected_overview_pixels)
+    with patch.object(display, "ThreadPoolExecutor", wraps=display.ThreadPoolExecutor) as resize_executor_factory:
+        resized_pixel_values = _render_box_overview(source_pixel_values, 331, 245, resize_worker_count=2)
+        resize_executor_factory.assert_called_once_with(max_workers=2)
+    numpy.testing.assert_array_equal(resized_pixel_values, expected_overview_pixels)
 
 
 @pytest.mark.parametrize("requested_stretch_mode", ["none", "normal", "strong"])
@@ -322,9 +326,32 @@ def test_strong_stretch_increases_background_contrast_and_clips_highlights():
     assert rendered_byte_rows[-1][-1] == 255
 
 
+def test_preview_limits_disable_caches_and_parallel_resize(monkeypatch):
+    """Skip retained entries and worker allocation with caching off and a single worker."""
+    preview_runtime_limits = RuntimePreviewLimits(display_cache_bytes=0, stretch_curve_cache_entries=0, resize_workers=1)
+    preview_display_cache = PreviewDisplayCache(preview_runtime_limits)
+    source_pixel_values = numpy.zeros((8, 8), dtype=numpy.uint8)
+    preview_display_cache.store_cached_pixels((1,), source_pixel_values)
+    assert preview_display_cache.read_cached_pixels((1,)) is None
+    assert preview_display_cache.get_or_compute_curve((1,), tuple) == ()
+    assert not preview_display_cache.channel_stretch_curves_by_key
+    monkeypatch.setattr(display, "_OVERVIEW_PARALLEL_MIN_SAMPLES", 1)
+    with patch.object(display, "ThreadPoolExecutor") as resize_executor_factory:
+        _render_box_overview(source_pixel_values, 2, 2, resize_worker_count=preview_runtime_limits.resize_worker_count)
+        resize_executor_factory.assert_not_called()
+
+
+def test_preview_curve_limit_retains_recent_entries():
+    """Refresh a hit before evicting the least recently used stretch curve."""
+    preview_display_cache = PreviewDisplayCache(RuntimePreviewLimits(stretch_curve_cache_entries=2))
+    for publication_generation_id in (1, 2, 1, 3):
+        preview_display_cache.get_or_compute_curve((publication_generation_id,), tuple)
+    assert list(preview_display_cache.channel_stretch_curves_by_key) == [(1,), (3,)]
+
+
 def test_display_cache_budget_excludes_oversize_and_evicts_oldest():
     """Retain only recent entries that fit the configured display byte budget."""
-    preview_display_cache = PreviewDisplayCache(8)
+    preview_display_cache = PreviewDisplayCache(RuntimePreviewLimits(display_cache_bytes=8))
     for publication_generation_identifier, pixel_byte_count in enumerate([4, 4, 5, 9]):
         preview_display_cache.store_cached_pixels(
             (publication_generation_identifier,),

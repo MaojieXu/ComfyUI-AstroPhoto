@@ -8,11 +8,11 @@ import { useAssetLibrary } from './useAssetLibrary'
 
 const cleanup: (() => void)[] = []
 afterEach(() => { for (const release of cleanup.splice(0)) release() })
-const settle = () => new Promise<void>(resolve => setImmediate(resolve))
+const waitForPendingRequests = () => new Promise<void>(resolve => setImmediate(resolve))
 
 function file(file_id: number, position: number) {
   return {
-    file_id, position, name: 'raw.fit', stored_filename: 'frame.fit', file_format: 'fits',
+    file_id, position, name: 'raw.fit', stored_filename: 'frame.zarr', file_format: 'zarr',
     size_bytes: 20, read_state: 'unchecked', media_properties: {}, conversion: {},
   }
 }
@@ -33,7 +33,7 @@ async function setup() {
   const replies = {
     receipt: async () => Response.json({
       operation_id: 27, kind: 'import', status: 'completed', phase: 'completed', processed: 1, total: 1,
-      cancel_requested: false, cancellable: false, can_verify_export: false, cleanup_pending: false,
+      cancel_requested: false, cancellable: false, cleanup_pending: false,
       created_at_utc: '2026-01-01', updated_at_utc: '2026-01-01',
       planned_asset_count: 1, created_count: 1, failed_count: 0, remaining_count: 0, retryable_units: [],
       created: [{ unit_index: 0, media_type: 'sequence', asset_id: 45 }], failed: [], remaining: [], next_cursor: null,
@@ -67,15 +67,15 @@ async function setup() {
   const active = ref(true)
   const library = scope.run(() => useAssetLibrary(owner, sync, active))!
   cleanup.push(() => { scope.stop(); sync.dispose() })
-  await settle()
+  await waitForPendingRequests()
   async function open(fileId = 120) {
-    library.open({ ...asset, match: { file_id: fileId, position: 136, name: 'raw.fit', stored_filename: 'frame.fit' } })
-    await settle()
+    library.open({ ...asset, match: { file_id: fileId, position: 136, name: 'raw.fit', stored_filename: 'frame.zarr' } })
+    await waitForPendingRequests()
   }
   async function restart() {
     status.runtime_id = 'new-runtime'
     await owner.refresh()
-    await settle()
+    await waitForPendingRequests()
   }
   return { asset, library, status, requests, writes, replies, open, restart, active, scope }
 }
@@ -114,7 +114,7 @@ it.each(['select', 'deactivate', 'dispose'])('discards a delayed receipt on %s',
   replies.receipt = () => pending.promise
   selection.finishSelection(27)
   const read = selection.showResult()
-  await settle()
+  await waitForPendingRequests()
   expect(selection.resultBusy.value).toBe(true)
   if (action === 'select') {
     selection.beginSelection()
@@ -185,7 +185,7 @@ it('checks the matched file identity at the inclusive offset and can return to t
   expect(library.matchedFileId.value).toBeUndefined()
   expect(library.matchMissing.value).toBe(true)
   library.showAllFiles()
-  await settle()
+  await waitForPendingRequests()
   expect(library.matchMissing.value).toBe(false)
   expect(requests.at(-1)?.searchParams.has('start_position')).toBe(false)
 })
@@ -211,7 +211,7 @@ it('does not paginate retained rows while the list is refreshing or when its fil
   const { library, requests } = await setup()
   library.retrySection('sequence')
   await library.loadMore('sequence')
-  await settle()
+  await waitForPendingRequests()
   library.query.value = 'changed'
   await library.loadMore('sequence')
   expect(requests.some(url => url.searchParams.has('after'))).toBe(false)
@@ -230,7 +230,7 @@ it('discards late continuations after leaving a selection and refreshing the cat
   library.back()
   replies.list = original
   library.retrySection('sequence')
-  await settle()
+  await waitForPendingRequests()
   expect(library.filePageBusy.value).toBe(false)
   expect(library.loadMoreBusy.value).toBeNull()
   list.resolve(Response.json({ items: [{ ...asset, id: 32 }], total: 2, next_cursor: null }))

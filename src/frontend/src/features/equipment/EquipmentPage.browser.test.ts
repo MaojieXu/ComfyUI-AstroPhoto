@@ -4,32 +4,32 @@ import { expect, it } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 import type { Transport } from '@/api/types'
 import { createApiClient } from '@/api/client'
-import { mountSidebar } from '../sidebar/mountSidebar'
+import { mountTestSidebar } from '../../../tests/support/mountTestSidebar'
 import { camera as fixture, setup as group, pageOf } from '../../../tests/support/equipmentFixtures'
 import '@/styles/index.css'
 
 function render(
   width: number, height: number, locale: string, transport: Transport,
-  { setups = false, devices = true, missing = false, confirm = async () => false } = {},
+  { hasSetups = false, hasDevices = true, missing = false, canConfirm = async () => false } = {},
 ) {
   const panel = document.createElement('aside')
   panel.style.cssText = `width: ${width}px; height: ${height}px;`
   document.body.append(panel)
-  const client = createApiClient(async (route, init) => {
+  const apiClient = createApiClient(async (route, init) => {
     if (route.endsWith('/status')) return Response.json({
       runtime_id: 'runtime', mcp: { status: 'running' }, status: 'ready',
-      storage: { status: 'ready', instance_id: 'library' }, capabilities: missing ? {} : { equipment: { available: devices }, equipment_setups: { available: setups } },
+      storage: { status: 'ready', instance_id: 'library' }, capabilities: missing ? {} : { equipment: { available: hasDevices }, equipment_setups: { available: hasSetups } },
     })
     if (route.includes('type=') && !route.includes('type=camera') && !route.includes('type=primary_optics'))
       return Response.json(pageOf())
     return transport(route, init)
   })
-  const unmount = mountSidebar(panel, {
-    settings: new EventTarget(), getLocale: () => locale, client, confirm, catalog: catalogSource(async () => []),
+  const unmount = mountTestSidebar(panel, {
+    hostSettingEvents: new EventTarget(), getLocale: () => locale, apiClient, confirm: canConfirm, catalog: catalogSource(async () => []),
   })
   return {
     panel,
-    destroy() {
+    unmountSidebar() {
       unmount()
       panel.remove()
     },
@@ -38,10 +38,10 @@ function render(
 
 it.each([true, false])('keeps six unknown counts without requests (capabilities missing: %s)', async missing => {
   const calls: string[] = []
-  const { panel, destroy } = render(320, 600, 'zh', async route => {
+  const { panel, unmountSidebar } = render(320, 600, 'zh', async route => {
     calls.push(route)
     return Response.json({})
-  }, { devices: false, missing })
+  }, { hasDevices: false, missing })
   try {
     await page.getByRole('tab', { name: '设备' }).click()
     const section = panel.querySelector('#tabpanel-devices')!
@@ -55,7 +55,7 @@ it.each([true, false])('keeps six unknown counts without requests (capabilities 
     expect(section.textContent).not.toContain('设备库为空')
     expect(calls).toEqual([])
   } finally {
-    destroy()
+    unmountSidebar()
   }
 })
 
@@ -64,7 +64,7 @@ it('restores the virtualized device row after viewing a detail far from the top'
     id: i + 1, name: 'Camera ' + i,
     status: 'active', product_name: 'ASI', equipment_type: 'camera', row_version: 1,
   }))
-  const { panel, destroy } = render(360, 560, 'en', async route => {
+  const { panel, unmountSidebar } = render(360, 560, 'en', async route => {
     if (route.endsWith('/' + items[99].id)) return Response.json({ ...fixture, ...items[99] })
     return Response.json(route.includes('type=camera') ? pageOf(...items) : pageOf())
   })
@@ -80,7 +80,7 @@ it('restores the virtualized device row after viewing a detail far from the top'
     await expect.element(row).toHaveFocus()
     expect(body.scrollTop).toBeGreaterThan(3000)
   } finally {
-    destroy()
+    unmountSidebar()
   }
 })
 
@@ -90,7 +90,7 @@ it('searches and filters a narrow device library, opens details and restores foc
     name: 'Deep sky camera', product_name: 'ASI2600MM Pro', specifications: { cfa_pattern: 'RGGB' },
   }
   const requests: string[] = []
-  const { panel, destroy } = render(240, 540, 'zh', async route => {
+  const { panel, unmountSidebar } = render(240, 540, 'zh', async route => {
     requests.push(route)
     if (route.endsWith('/' + camera.id)) return Response.json({ ...camera, usage_summary: [] })
     const optics = { ...camera, id: 2, name: 'ASI optics', equipment_type: 'primary_optics' }
@@ -126,7 +126,7 @@ it('searches and filters a narrow device library, opens details and restores foc
     await userEvent.keyboard('{Enter}')
     await expect.element(page.getByText('RGGB')).toBeVisible()
   } finally {
-    destroy()
+    unmountSidebar()
     await page.viewport(innerWidth, innerHeight)
   }
 })
@@ -134,13 +134,13 @@ it('searches and filters a narrow device library, opens details and restores foc
 it('confirms clearing the native array and protects a draft when changing tabs', async () => {
   let accept = false
   const writes: unknown[] = []
-  const { destroy } = render(390, 590, 'zh', async (_, init) => {
+  const { unmountSidebar } = render(390, 590, 'zh', async (_, init) => {
     if (init.method === 'POST') {
       writes.push(JSON.parse(String(init.body)))
       return Response.json({ error: { code: 'DENIED' } }, { status: 403 })
     }
     return Response.json(pageOf())
-  }, { confirm: async () => accept })
+  }, { canConfirm: async () => accept })
   try {
     await page.getByRole('tab', { name: '设备' }).click()
     await page.getByRole('button', { name: '新增', exact: true }).click()
@@ -163,12 +163,12 @@ it('confirms clearing the native array and protects a draft when changing tabs',
     await expect.poll(() => writes.length).toBe(1)
     expect(writes[0]).toEqual({ equipment_type: 'filter', name: 'Ha', product_name: 'Ha', notes: null })
   } finally {
-    destroy()
+    unmountSidebar()
   }
 })
 
 it('opens the correct simplified form from an empty folder', async () => {
-  const { panel, destroy } = render(380, 650, 'zh', async () => Response.json(pageOf()))
+  const { panel, unmountSidebar } = render(380, 650, 'zh', async () => Response.json(pageOf()))
   try {
     await page.getByRole('tab', { name: '设备' }).click()
     await page.getByText('滤镜', { exact: true }).hover()
@@ -177,7 +177,7 @@ it('opens the correct simplified form from an empty folder', async () => {
     checkFormWidths(panel)
     expect(page.getByRole('spinbutton').elements()).toHaveLength(0)
   } finally {
-    destroy()
+    unmountSidebar()
   }
 })
 
@@ -186,14 +186,14 @@ it('separates group expansion from detail navigation and opens the referenced de
   await page.viewport(960, 720)
   const camera = { ...fixture, product_name: 'ASI2600MM' }
   const calls: string[] = []
-  const { panel, destroy } = render(320, 560, 'en', async (route, init) => {
+  const { panel, unmountSidebar } = render(320, 560, 'en', async (route, init) => {
     calls.push(init.method + ' ' + route)
     if (route.endsWith('/' + camera.id)) return Response.json(camera)
     if (route.endsWith('/' + group.id)) return Response.json(group)
     return Response.json(route.includes('/equipment-setups') ? pageOf(group) : pageOf())
-  }, { setups: true })
+  }, { hasSetups: true })
   try {
-    const button = (name: string) => page.getByRole('button', { name, exact: true })
+    const getButton = (name: string) => page.getByRole('button', { name, exact: true })
     await page.getByRole('tab', { name: 'Gear' }).click()
     await page.getByText('Equipment groups', { exact: true }).click()
     const folder = page.getByRole('treeitem', { name: /SHO/ })
@@ -219,27 +219,27 @@ it('separates group expansion from detail navigation and opens the referenced de
     await leaf.click()
     await expect.element(page.getByText('ASI2600MM')).toBeVisible()
     expect(calls.at(-1)).toBe('GET /astrophoto/v1/equipment/' + camera.id)
-    await button('Back').click()
+    await getButton('Back').click()
     await expect.element(leaf).toHaveFocus()
-    await button('SHO').click()
+    await getButton('SHO').click()
     await expect.element(page.getByText('Night rig')).toBeVisible()
     await page.getByRole('button', { name: /Camera.*Main/ }).click()
     await expect.element(page.getByText('ASI2600MM')).toBeVisible()
-    await button('Back').click()
+    await getButton('Back').click()
     await expect.element(page.getByRole('button', { name: /Camera.*Main/ })).toHaveFocus()
-    await button('Back').click()
+    await getButton('Back').click()
     await expect.element(folder).toHaveAttribute('aria-expanded', 'true')
     expect(panel.querySelectorAll('.quantity')).toHaveLength(7)
     expect(calls.filter(route => route.endsWith('/' + group.id))).toHaveLength(1)
   } finally {
-    destroy()
+    unmountSidebar()
     await page.viewport(innerWidth, innerHeight)
   }
 })
 
 it('loads one page at a time and resets the cursor on status changes', async () => {
   const requests: string[] = []
-  const { destroy } = render(380, 620, 'en', async route => {
+  const { unmountSidebar } = render(380, 620, 'en', async route => {
     if (!route.includes('type=camera')) return Response.json(pageOf())
     requests.push(route)
     if (route.includes('status=inactive')) return Response.json(pageOf())
@@ -276,21 +276,21 @@ it('loads one page at a time and resets the cursor on status changes', async () 
     expect(requests.at(-1)).toContain('direction=asc')
     expect(requests.at(-1)).not.toContain('after=')
   } finally {
-    destroy()
+    unmountSidebar()
     await page.viewport(innerWidth, innerHeight)
   }
 })
 
 it('creates a group in a narrow panel and opens a member picker without overflow', async () => {
   const writes: unknown[] = []
-  const { panel, destroy } = render(300, 640, 'en', async (route, init) => {
+  const { panel, unmountSidebar } = render(300, 640, 'en', async (route, init) => {
     if (init.method === 'POST') {
       writes.push(JSON.parse(String(init.body)))
       return Response.json(group, { status: 201 })
     }
     if (route.endsWith('/' + group.id)) return Response.json(group)
     return Response.json(route.includes('type=camera') ? pageOf(fixture) : pageOf())
-  }, { setups: true })
+  }, { hasSetups: true })
   try {
     await page.getByRole('tab', { name: 'Gear' }).click()
     await page.getByRole('button', { name: 'Add', exact: true }).click()
@@ -307,7 +307,7 @@ it('creates a group in a narrow panel and opens a member picker without overflow
     expect(writes).toEqual([{ name: 'SHO', notes: null, camera_id: fixture.id,
       primary_optics_id: null, optical_accessory_ids: [], filter_ids: [], other_ids: [] }])
   } finally {
-    destroy()
+    unmountSidebar()
   }
 })
 
@@ -319,7 +319,7 @@ it('shows blocked and optional members separately and confirms deletion only for
       warnings: [{ code: 'filter_inactive', equipment_id: filter.id }] },
     components: [{ role: 'camera', position: 0, equipment: { ...fixture, status: 'inactive' } },
       { role: 'filter', position: 0, equipment: filter }] }
-  const { destroy } = render(340, 640, 'en', async (route, init) => {
+  const { unmountSidebar } = render(340, 640, 'en', async (route, init) => {
     if (route.endsWith('/deletion-impact')) {
       calls.push('impact')
       return Response.json({ id: group.id, row_version: 1, allowed: true, confirmation: 'once', blockers: [], counts: {} })
@@ -330,7 +330,7 @@ it('shows blocked and optional members separately and confirms deletion only for
     }
     if (route.endsWith('/' + group.id)) return Response.json(record)
     return Response.json(route.includes('equipment-setups') && !calls.length ? pageOf(record) : pageOf())
-  }, { setups: true, confirm: async () => { calls.push('confirm'); return true } })
+  }, { hasSetups: true, canConfirm: async () => { calls.push('confirm'); return true } })
   try {
     await page.getByRole('tab', { name: 'Gear' }).click()
     await page.getByText('Equipment groups', { exact: true }).click()
@@ -342,7 +342,7 @@ it('shows blocked and optional members separately and confirms deletion only for
     await expect.element(page.getByPlaceholder('Search equipment…')).toBeVisible()
     expect(calls).toEqual(['impact', 'confirm', '/astrophoto/v1/equipment-setups/' + group.id])
   } finally {
-    destroy()
+    unmountSidebar()
   }
 })
 
@@ -350,10 +350,10 @@ it('highlights the entire member on hover and keyboard focus without shifting co
   const accessory = { ...fixture, id: 3, equipment_type: 'optical_accessory', name: 'Reducer' }
   const record = { ...group, summary: { ...group.summary, accessories: ['Reducer'] },
     components: [...group.components, { role: 'optical_accessory', position: 0, equipment: accessory }] }
-  const { panel, destroy } = render(320, 750, 'en', async route => {
+  const { panel, unmountSidebar } = render(320, 750, 'en', async route => {
     if (route.endsWith('/' + group.id)) return Response.json(record)
     return Response.json(route.includes('equipment-setups') ? pageOf(record) : pageOf())
-  }, { setups: true })
+  }, { hasSetups: true })
   try {
     panel.style.setProperty('--accent', 'rgb(48, 49, 50)')
     await page.getByRole('tab', { name: 'Gear' }).click()
@@ -364,12 +364,12 @@ it('highlights the entire member on hover and keyboard focus without shifting co
     const row = remove.element().closest<HTMLElement>('.member')!
     const camera = page.getByRole('button', { name: 'Remove Main' })
     const cameraRow = camera.element().closest<HTMLElement>('.member')!
-    const positions = () => [row, row.querySelector('span')!, remove.element()].map(el => el.getBoundingClientRect().toJSON())
-    const initial = positions()
+    const readControlPositions = () => [row, row.querySelector('span')!, remove.element()].map(el => el.getBoundingClientRect().toJSON())
+    const initial = readControlPositions()
     await remove.hover()
     await expect.poll(() => getComputedStyle(row).backgroundColor).toBe('rgb(48, 49, 50)')
     expect(getComputedStyle(cameraRow).backgroundColor).toBe('rgba(0, 0, 0, 0)')
-    expect(positions()).toEqual(initial)
+    expect(readControlPositions()).toEqual(initial)
     await page.getByRole('heading', { name: 'Edit equipment group' }).hover()
     panel.querySelector<HTMLElement>('#pick-camera')!.focus()
     await userEvent.keyboard('{Tab}')
@@ -380,6 +380,6 @@ it('highlights the entire member on hover and keyboard focus without shifting co
     await expect.element(page.getByRole('button', { name: 'Choose Camera' })).toHaveFocus()
     await expect.element(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
   } finally {
-    destroy()
+    unmountSidebar()
   }
 })

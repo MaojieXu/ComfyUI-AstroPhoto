@@ -6,7 +6,7 @@
 
 端点、活动记录策略和嵌入式服务器参数见[配置管理](config.md)。同一监听器的重试沿用启动快照。修改环境变量后重启宿主。关闭等待限于 Uvicorn 的在途请求，不能保证宿主原生退出时执行清理钩子。
 
-[宿主装配](../../src/astrophoto/host/extension.py) 传入可信部署判断及可选业务目录。监听器读取独立 RuntimeMcpSettings，默认 `http://127.0.0.1:8765/mcp`。更换端口使用 ASTROPHOTO_MCP_PORT 并重启。当前只面向单用户可信本机，不用 IP 或客户端名称判定业务权限。
+[宿主装配](../../src/astrophoto/host/extension.py) 传入可信部署判断及可选业务目录。配置管理器与监听器共享启动快照。非法配置仅向监听器传递失败字段名，独立创建的监听器自行加载配置。默认端点为 `http://127.0.0.1:8765/mcp`。更换端口使用 ASTROPHOTO_MCP_PORT 并重启。当前只面向单用户可信本机，不用 IP 或客户端名称判定业务权限。
 
 | 入口 | 职责 |
 |---|---|
@@ -16,7 +16,7 @@
 
 仅绑定数字回环，拒绝代理转发头、重复 Host 或 Origin、错误端口及其他来源。允许缺省 Origin，提供时须匹配本实例。仅 HTTP 默认端口 80 接受省略端口的等价写法。
 
-宿主直接启动时先运行应用回调，再绑定 HTTP 端口。宿主适配层会预留与 MCP 地址重叠的 HTTP 端口。MCP 监听 socket 在 Windows 保持独占，非 Windows 使用平台安全行为；冲突或预绑定失败时报告 PORT_IN_USE，不寻找替代端口。只有本控制器完成启动后才发布 URL。非 running 时 url 为 null、recent_clients 为空。失败可手动重试原配置，工作台应重读详情。停止优先于迟到的启动结果。
+宿主直接启动时先运行应用回调，再绑定 HTTP 端口。宿主适配层会预留与 MCP 地址重叠的 HTTP 端口。MCP 监听 socket 在 Windows 保持独占，非 Windows 使用平台安全行为；冲突或预绑定失败时报告 PORT_IN_USE，不寻找替代端口。只有本控制器完成启动后才发布 URL。非 running 时 url 为 null、recent_clients 为空。失败可手动重试原配置，工作台应重读详情。监听就绪或失败时通知已打开的面板重读状态。停止优先于迟到的启动结果。
 
 嵌入式 Server 不接管主线程信号。由外层管理 FastMCP lifespan，避免 Uvicorn 重复进入。serve 边界单独隔离启动时的 SystemExit。连接重置时遵守有界优雅关闭，避免在外层再次无限等待，资源排空见[应用生命周期](runtime.md#取消与关闭)。
 
@@ -217,7 +217,7 @@ PublicOperationDefinition(
 
 ## 指南与活动
 
-[服务端](../../src/astrophoto/mcp/server.py)加载[管理指南](../../src/astrophoto/mcp/skills/astrophoto-management/SKILL.md)、[素材指南](../../src/astrophoto/mcp/skills/assets/SKILL.md)和[节点调参指南](../../src/astrophoto/mcp/skills/node-tuning/SKILL.md)。每份指南的名称必须匹配，正文必须非空。指南缺失或损坏时报告 GUIDE_INVALID，HTTP 保持可用。支持的现代客户端显式启用 SkillsClientExtension 后验证 skills/list 和三个资源 `skill://astrophoto-management/SKILL.md`、`skill://astrophoto-assets/SKILL.md`、`skill://astrophoto-node-tuning/SKILL.md`。经典握手可通过指南和资源读取验证。默认协商的现代协议不一定提供 ping，优先验证工具发现和只读调用。
+[服务端](../../src/astrophoto/mcp/server.py)加载[管理指南](../../src/astrophoto/mcp/skills/astrophoto-management/SKILL.md)、[素材指南](../../src/astrophoto/mcp/skills/assets/SKILL.md)和[节点调参指南](../../src/astrophoto/mcp/skills/node-tuning/SKILL.md)。每份指南的名称必须匹配，正文必须非空。指南缺失或损坏时报告 GUIDE_INVALID，HTTP 保持可用。修复指南后可在连接面板手动重试，启动时由工作线程重新加载指南。支持的现代客户端显式启用 SkillsClientExtension 后验证 skills/list 和三个资源 `skill://astrophoto-management/SKILL.md`、`skill://astrophoto-assets/SKILL.md`、`skill://astrophoto-node-tuning/SKILL.md`。经典握手可通过指南和资源读取验证。默认协商的现代协议不一定提供 ping，优先验证工具发现和只读调用。
 
 [ClientActivityRegistry](../../src/astrophoto/mcp/activity.py) 在工具调用开始和结束时按客户端声明名称更新内存记录及并发计数。短调用完成后仍可见，active 表示还有调用在途。同名合并只用于展示，不是授权或在线证明。关闭时清空，活动事件提示工作台按运行身份重读详情。字段、上限和过期规则见[最近活动契约](../api/README.md#新版-mcp-最近活动)。
 
@@ -227,7 +227,7 @@ PublicOperationDefinition(
 
 按管理指南进入素材 Skill，按需读取 assets 分类中的[素材](../../src/astrophoto/mcp/operations/assets.py)和[媒体](../../src/astrophoto/mcp/operations/media.py)声明。先用已知字段定位，精确名称出现多个候选时让用户选定。更新、导出或永久删除使用已确认的整数 ID，必要的版本或影响凭据来自正式读取。检查结果 Schema 时解析引用和联合分支，验证实际序列化结果。
 
-导入预检给出来源、类型及已知资料，确认范围未变化后用 preview_id 提交。受理响应丢失先用 asset_operation_lookup 查原预检，再用 asset_operation_get 查进度。按当前目录确认可用参数，避免把浏览器的重试核账字段直接发给 MCP。跨端只读共享与写权限见[长任务核账](../contracts.md#长任务核账)。
+本机新建素材用 `asset_import_preview` 传入 `paths` 或 `directory`、素材类型及已知资料。按扩展名筛选，保持选取或枚举次序，按需用 `asset_import_plan` 查清单。计划就绪时，文件的 `checking` 表示解码校验留到后台。核对入选和忽略项后，用原 `preview_id` 调用 `asset_import_commit`。受理响应丢失先用 `asset_operation_lookup` 查原清单，再用 `asset_operation_get` 读回执。工作台和 MCP 共享任务摘要，各自取消和重试自己发起的任务。见[长任务核账](../contracts.md#长任务核账)。
 
 ## 原生 IMAGE 实验观察
 

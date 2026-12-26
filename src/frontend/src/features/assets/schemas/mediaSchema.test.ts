@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseImportOperationReceipt, parseImportPlan, parseOperationSummary } from '@/api/media/mediaSchema'
+import { parseImportOperationReceipt, parseImportPlan } from '@/api/media/mediaSchema'
 
 const plan = {
   preview_id: 'preview-1', state: 'ready', media_type: 'image', ignored_count: 0,
@@ -53,7 +53,7 @@ describe('operation receipt parsing', () => {
   it('requires nonnegative retry indices for import and append receipts', () => {
     const summary = {
       operation_id: 12, kind: 'import', status: 'blocked', phase: 'finished', processed: 0, total: 1,
-      cancel_requested: false, cancellable: false, can_verify_export: false, cleanup_pending: false,
+      cancel_requested: false, cancellable: false, cleanup_pending: false,
       created_at_utc: '2026-12-18T10:00:00Z', updated_at_utc: '2026-12-18T10:00:00Z', error: null,
     }
     for (const fields of [
@@ -68,21 +68,10 @@ describe('operation receipt parsing', () => {
     }
   })
 
-  it('requires an explicit boolean for export verification', () => {
-    const summary = {
-      operation_id: 13, kind: 'export', status: 'unconfirmed', phase: 'finished', processed: 1, total: 1,
-      cancel_requested: false, cancellable: false, cleanup_pending: false,
-      created_at_utc: '2026-12-18T10:00:00Z', updated_at_utc: '2026-12-18T10:00:00Z', error: null,
-    }
-    expect(() => parseOperationSummary(summary)).toThrow('Invalid operation summary')
-    expect(() => parseOperationSummary({ ...summary, can_verify_export: 'false' })).toThrow('Invalid operation summary')
-    expect(parseOperationSummary({ ...summary, can_verify_export: true }).can_verify_export).toBe(true)
-  })
-
   it('accepts the append receipt returned by the import operation endpoint', () => {
     const receipt = parseImportOperationReceipt({
       operation_id: 12, kind: 'import', status: 'completed', phase: 'finished', processed: 2, total: 2,
-      cancel_requested: false, cancellable: false, can_verify_export: false, cleanup_pending: false,
+      cancel_requested: false, cancellable: false, cleanup_pending: false,
       created_at_utc: '2026-12-18T10:00:00Z', updated_at_utc: '2026-12-18T10:00:00Z', error: null,
       asset_id: 9, expected_version: 2, added_count: 2, file_count: 8, row_version: 3, retryable_units: [],
     })
@@ -93,7 +82,7 @@ describe('operation receipt parsing', () => {
   it('accepts an append operation receipt before its counts are known', () => {
     const receipt = parseImportOperationReceipt({
       operation_id: 13, kind: 'import', status: 'queued', phase: 'queued', processed: 0, total: null,
-      cancel_requested: false, cancellable: true, can_verify_export: false, cleanup_pending: false,
+      cancel_requested: false, cancellable: true, cleanup_pending: false,
       created_at_utc: '2026-12-18T10:00:00Z', updated_at_utc: '2026-12-18T10:00:00Z', error: null,
       asset_id: 9, expected_version: 2, added_count: null, file_count: null, row_version: null, retryable_units: [],
     })

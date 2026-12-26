@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import shutil
 import uuid
-from dataclasses import replace
 from datetime import UTC, datetime
 
 from pydantic import MISSING
@@ -21,6 +20,8 @@ from ....domain.operations import OperationCallerScope
 from ....schemas.assets import EquipmentAssociationBasisInput
 from ....schemas.media import (
     AssetImportPlanRecord,
+    HostDirectorySource,
+    HostPathsSource,
     ImportPlanItem,
     ImportPrefillSnapshot,
     ImportPrefillSource,
@@ -30,17 +31,18 @@ from ....schemas.media import (
     SequenceFrameSource,
     UploadedFileSource,
 )
+from ....storage.matrices import ZARR_IMAGE_SUFFIX
 from ....storage.media import MediaFileIdentity
 from ....storage.media import reading as media_reading_service
 from ...assets.equipment import capture_equipment_basis
 from ...assets.service import load_required_asset
 from .. import decoding
+from ..decoding.formats import get_media_suffixes
 from ..decoding.models import create_blocked_probe
 from ..operations import _check_import_retry_units, _format_utc_timestamp, _group_import_units, _load_owned_import_operation
 from ..runtime import MediaLibraryService
 from .models import _ImportEntrySnapshot, _ImportPlanSnapshot, _ImportSourceSnapshot
 from .sources import (
-    FITS_MEDIA_SUFFIX,
     _allocate_asset_names,
     _build_library_source,
     _build_natural_key,
@@ -61,8 +63,8 @@ _DEFAULT_PREVIEW_ITEM_COUNT = 100
 
 
 def _is_image_budget_required(media_probe_result: decoding.MediaProbeResult) -> bool:
-    """Include direct FITS copies in the image admission budget, unlike library copies."""
-    return media_probe_result.import_media_action in ("to_fits", "to_npy") or media_probe_result.can_copy_fits
+    """Only freshly decoded sources need a pixel budget."""
+    return media_probe_result.import_media_action == "to_zarr"
 
 
 def check_import_plan_settings(import_plan_snapshot: _ImportPlanSnapshot, current_media_settings: RuntimeMediaSettings) -> None:
@@ -85,6 +87,8 @@ def build_import_preview(
     *,
     operation_caller_scope: OperationCallerScope = "workbench",
     workflow_import_sources: list[_ImportSourceSnapshot] | None = None,
+    should_defer_probe: bool = False,
+    base_import_preview_id: str | None = None,
 ) -> AssetImportPlanRecord:
     """Build a bounded, ownership-checked import plan and register its preview.
 
@@ -93,6 +97,8 @@ def build_import_preview(
         media_import_request: Validated import request supplied by the caller.
         operation_caller_scope: Caller scope that owns the preview or operation.
         workflow_import_sources: Optional pre-resolved workflow source snapshots.
+        should_defer_probe: Inspect native selections in the worker after confirmation.
+        base_import_preview_id: Live workbench selection to extend with newly picked files.
     """
     media_runtime_settings = media_runtime_service.media_runtime_settings
     ignored_file_count = 0
@@ -100,6 +106,15 @@ def build_import_preview(
     shared_import_defaults: ImportPrefillSnapshot | None = None
     plan_prefill_sources: tuple[ImportPrefillSource, ...] = ()
     previous_import_plan = None
+    is_native_selection = (
+        should_defer_probe
+        and operation_caller_scope == "workbench"
+        and isinstance(media_import_request.import_source_spec, (HostPathsSource, HostDirectorySource))
+        and media_import_request.import_retry_target is None
+        and workflow_import_sources is None
+    )
+    if base_import_preview_id is not None and not is_native_selection:
+        raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
     if workflow_import_sources is not None:
         import_source_snapshots = workflow_import_sources
         asset_import_origin = "workflow"
@@ -111,11 +126,17 @@ def build_import_preview(
         import_source_snapshots = _build_library_sources(media_runtime_service, media_import_request.import_source_spec)
         asset_import_origin = "library_copy"
         media_import_request = media_import_request.model_copy(update={"source_order_mode": "explicit"})
-    elif isinstance(media_import_request.import_source_spec, PlanSelectionSource):
-        previous_import_plan = _load_owned_import_plan(
-            media_runtime_service, media_import_request.import_source_spec.import_preview_identifier, operation_caller_scope
+    elif isinstance(media_import_request.import_source_spec, PlanSelectionSource) or base_import_preview_id is not None:
+        previous_preview_id = (
+            base_import_preview_id
+            if base_import_preview_id is not None
+            else media_import_request.import_source_spec.import_preview_identifier
         )
-        if previous_import_plan.consumed_operation_id is not None:
+        previous_import_plan = _load_owned_import_plan(media_runtime_service, previous_preview_id, operation_caller_scope)
+        if (
+            previous_import_plan.consumed_operation_id is not None
+            or previous_import_plan.import_preview_id in media_runtime_service.pending_import_submissions
+        ):
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "plan_already_consumed"})
         if (
             media_import_request.import_retry_target is not None
@@ -127,19 +148,24 @@ def build_import_preview(
             and media_import_request.append_target_sequence != previous_import_plan.media_import_request.append_target_sequence
         ):
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "plan_target_changed"})
-        entries_by_source_index = {
-            import_entry_snapshot.input_source_index: import_entry_snapshot
-            for import_entry_snapshot in previous_import_plan.import_entry_snapshots
-        }
-        try:
-            selected_import_entries = tuple(
-                entries_by_source_index[selected_source_index]
-                for selected_source_index in media_import_request.import_source_spec.selected_plan_indices
-            )
-        except KeyError:
-            raise AstroPhotoError(
-                ApplicationErrorCode.INVALID_REQUEST, public_error_details={"reason": "plan_selection_out_of_range"}
-            ) from None
+        if base_import_preview_id is not None:
+            if not previous_import_plan.is_native_selection:
+                raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
+            selected_import_entries = previous_import_plan.import_entry_snapshots
+        else:
+            entries_by_source_index = {
+                import_entry_snapshot.input_source_index: import_entry_snapshot
+                for import_entry_snapshot in previous_import_plan.import_entry_snapshots
+            }
+            try:
+                selected_import_entries = tuple(
+                    entries_by_source_index[selected_source_index]
+                    for selected_source_index in media_import_request.import_source_spec.selected_plan_indices
+                )
+            except KeyError:
+                raise AstroPhotoError(
+                    ApplicationErrorCode.INVALID_REQUEST, public_error_details={"reason": "plan_selection_out_of_range"}
+                ) from None
         if previous_import_plan.asset_import_origin == "library_copy":
             library_source_checks_by_item = _load_library_checks(media_runtime_service, selected_import_entries)
             for import_entry_snapshot in selected_import_entries:
@@ -168,12 +194,33 @@ def build_import_preview(
         )
         ignored_file_count = previous_import_plan.ignored_file_count
         asset_import_origin = previous_import_plan.asset_import_origin
+        if base_import_preview_id is not None:
+            import_source_snapshots.extend(_resolve_import_sources(media_runtime_service, media_import_request.import_source_spec))
 
     else:
         import_source_snapshots = _resolve_import_sources(media_runtime_service, media_import_request.import_source_spec)
-    if len(import_source_snapshots) > media_runtime_service.media_runtime_settings.max_plan_items:
+    selected_input_count = len(import_source_snapshots) + (ignored_file_count if is_native_selection else 0)
+    if selected_input_count > media_runtime_settings.max_plan_items:
         raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, public_error_details={"reason": "media_plan_limit"})
 
+    is_deferred_selection = (
+        (previous_import_plan.is_deferred_selection if previous_import_plan else should_defer_probe)
+        and asset_import_origin == "imported"
+        and media_import_request.import_retry_target is None
+        and media_import_request.append_target_sequence is None
+        and not isinstance(media_import_request.import_source_spec, UploadedFileSource)
+    )
+    ignored_source_names = list(previous_import_plan.ignored_source_names) if previous_import_plan else []
+    if is_deferred_selection:
+        supported_source_extensions = get_media_suffixes(media_import_request.imported_media_type == "video")
+        selected_source_entries = []
+        for candidate_source_entry in import_source_snapshots:
+            if candidate_source_entry.source_file_path.suffix.lower() in supported_source_extensions:
+                selected_source_entries.append(candidate_source_entry)
+            else:
+                ignored_source_names.append(candidate_source_entry.source_file_name)
+                ignored_file_count += 1
+        import_source_snapshots = selected_source_entries
     if media_import_request.import_retry_target is not None:
         media_import_request, equipment_basis_snapshot, original_unit_file_count = _build_retry_request(
             media_runtime_service, media_import_request, operation_caller_scope, asset_import_origin
@@ -216,14 +263,15 @@ def build_import_preview(
             shared_import_defaults = _build_shared_import_defaults(asset_source_summaries)
         plan_prefill_sources = _collect_prefill_sources(import_source_snapshots)
 
-    if media_import_request.source_order_mode == "natural":
+    if not is_deferred_selection and media_import_request.source_order_mode == "natural":
         import_source_snapshots.sort(key=lambda import_source_snapshot: _build_natural_key(import_source_snapshot.source_file_name))
     requested_asset_names = _allocate_asset_names(
         media_import_request,
         import_source_snapshots,
         append_asset_name=append_target_snapshot.sequence_asset_name if append_target_snapshot else None,
     )
-    if append_target_snapshot is None:
+    occupied_asset_names: set[str] = set()
+    if not is_deferred_selection and append_target_snapshot is None:
         occupied_asset_names = _load_occupied_asset_names(media_runtime_service, media_import_request.imported_media_type)
         occupied_asset_names.update(
             media_runtime_service.managed_media_paths.list_asset_directory_names(media_import_request.imported_media_type)
@@ -237,7 +285,9 @@ def build_import_preview(
     total_estimated_output_bytes = 0
     has_unknown_video_size = False
     first_index_by_identity: dict[tuple[object, ...], int] = {}
-    if media_import_request.import_retry_target is None:
+    if is_deferred_selection:
+        equipment_basis_snapshot = None
+    elif media_import_request.import_retry_target is None:
         try:
             equipment_basis_snapshot = capture_equipment_basis(
                 media_runtime_service.database_transaction_manager, media_import_request, import_warning_codes
@@ -249,22 +299,47 @@ def build_import_preview(
     for source_offset_index, (import_source_snapshot, target_asset_name) in enumerate(
         zip(import_source_snapshots, requested_asset_names, strict=True)
     ):
-        input_source_index = (
-            import_source_snapshot.input_source_index if import_source_snapshot.input_source_index is not None else source_offset_index
-        )
-        source_file_fingerprint, media_probe_result = _inspect_import_source(import_source_snapshot, media_import_request)
+        is_retained_source = previous_import_plan is not None and import_source_snapshot.input_source_index is not None
+        if is_deferred_selection:
+            source_file_fingerprint = import_source_snapshot.source_file_fingerprint or media_reading_service.read_source_fingerprint(
+                import_source_snapshot.source_file_path
+            )
+            media_probe_result = decoding.MediaProbeResult(
+                "checking",
+                "unknown",
+                "ser" if media_import_request.imported_media_type == "video" else ZARR_IMAGE_SUFFIX[1:],
+                None,
+                None,
+                None,
+                {},
+                None,
+                (),
+                (),
+                None,
+            )
+        else:
+            source_file_fingerprint, media_probe_result = _inspect_import_source(import_source_snapshot, media_import_request)
         if (
-            previous_import_plan is None
+            not is_retained_source
             and media_probe_result.source_file_format == "unknown"
             and _is_known_nonmedia(import_source_snapshot.source_file_name)
         ):
             ignored_file_count += 1
+            if is_native_selection:
+                ignored_source_names.append(import_source_snapshot.source_file_name)
             continue
         source_identity_key = _build_source_identity_key(import_source_snapshot, source_file_fingerprint)
         duplicate_source_index = first_index_by_identity.get(source_identity_key)
+        if is_native_selection and duplicate_source_index is not None:
+            ignored_source_names.append(import_source_snapshot.source_file_name)
+            ignored_file_count += 1
+            continue
+        plan_item_index = len(import_entry_snapshots)
+        input_source_index = import_source_snapshot.input_source_index
+        if input_source_index is None:
+            input_source_index = plan_item_index if is_native_selection else source_offset_index
         if duplicate_source_index is None:
             first_index_by_identity[source_identity_key] = input_source_index
-        plan_item_index = len(import_entry_snapshots)
         import_unit_index = 0 if media_import_request.imported_media_type == "sequence" else plan_item_index
         unique_asset_name = directory_names_by_unit.get(import_unit_index)
         if unique_asset_name is None:
@@ -281,15 +356,8 @@ def build_import_preview(
                 if append_target_snapshot is not None
                 else set()
             )
-        if media_runtime_service.is_image_demo_enabled and media_probe_result.is_media_supported:
-            from ..decoding.matrix import plan_matrix_import
-
-            media_probe_result = plan_matrix_import(
-                media_probe_result,
-                is_single_image=media_import_request.imported_media_type == "image" and len(import_source_snapshots) == 1,
-            )
         item_blocker_codes = list(media_probe_result.probe_blocker_codes)
-        if previous_import_plan is not None and import_source_snapshot.source_file_fingerprint != source_file_fingerprint:
+        if is_retained_source and import_source_snapshot.source_file_fingerprint != source_file_fingerprint:
             item_blocker_codes.append("source_changed")
         item_estimated_output_bytes = media_probe_result.estimated_output_bytes
         if media_probe_result.import_media_action == "to_ser":
@@ -320,13 +388,7 @@ def build_import_preview(
                 item_blocker_codes.append("image_structure_conflict")
         if item_estimated_output_bytes is not None:
             total_estimated_output_bytes += item_estimated_output_bytes
-        if media_probe_result.can_copy_fits:
-            media_probe_result = replace(media_probe_result, import_media_action="copy")
-            target_file_extension = FITS_MEDIA_SUFFIX
-        else:
-            target_file_extension = {"to_fits": FITS_MEDIA_SUFFIX, "to_ser": ".ser", "to_npy": ".npy"}.get(
-                media_probe_result.import_media_action
-            )
+        target_file_extension = ".ser" if media_import_request.imported_media_type == "video" else ZARR_IMAGE_SUFFIX
         try:
             stored_file_name = media_runtime_service.managed_media_paths.allocate_stored_filename(
                 import_source_snapshot.source_file_path.name
@@ -405,6 +467,9 @@ def build_import_preview(
         media_import_request=media_import_request,
         import_entry_snapshots=tuple(import_entry_snapshots),
         ignored_file_count=ignored_file_count,
+        ignored_source_names=tuple(ignored_source_names),
+        is_deferred_selection=is_deferred_selection,
+        is_native_selection=is_native_selection,
         planned_import_items=tuple(planned_import_items),
         import_blocker_codes=tuple(dict.fromkeys(import_blocker_codes)),
         import_warning_codes=tuple(dict.fromkeys(import_warning_codes)),
@@ -421,13 +486,14 @@ def build_import_preview(
     )
     with media_runtime_service._media_state_lock:
         _remove_expired_import_plans(media_runtime_service, current_utc_time)
-        if (
-            previous_import_plan is not None
-            and media_runtime_service._import_plans_by_id.get(previous_import_plan.import_preview_id) is not previous_import_plan
+        if previous_import_plan is not None and (
+            media_runtime_service._import_plans_by_id.get(previous_import_plan.import_preview_id) is not previous_import_plan
+            or previous_import_plan.import_preview_id in media_runtime_service.pending_import_submissions
         ):
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "plan_already_consumed"})
         media_runtime_service._import_plans_by_id[import_preview_id] = import_plan_snapshot
-        if previous_import_plan is not None:
+        # Keep the original picker draft usable until the client receives every page of its replacement.
+        if previous_import_plan is not None and base_import_preview_id is None:
             del media_runtime_service._import_plans_by_id[previous_import_plan.import_preview_id]
             release_unclaimed_uploads(
                 media_runtime_service, previous_import_plan.collect_upload_ids() - import_plan_snapshot.collect_upload_ids()
@@ -577,7 +643,7 @@ def cancel_import_plan(
             return
         if import_plan_snapshot.operation_caller_scope != operation_caller_scope:
             raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-        if import_plan_snapshot.consumed_operation_id is not None:
+        if import_plan_snapshot.consumed_operation_id is not None or import_preview_id in media_runtime_service.pending_import_submissions:
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "plan_already_consumed"})
         del media_runtime_service._import_plans_by_id[import_preview_id]
 
@@ -622,6 +688,14 @@ def _project_import_plan(
         import_plan_state=public_plan_state,
         imported_media_type=import_plan_snapshot.media_import_request.imported_media_type,
         ignored_source_count=import_plan_snapshot.ignored_file_count,
+        ignored_names=list(import_plan_snapshot.ignored_source_names) if not page_start_index else [],
+        selected_bytes=sum(
+            selected_import_entry.source_file_fingerprint.media_size_bytes
+            for selected_import_entry in import_plan_snapshot.import_entry_snapshots
+            if selected_import_entry.source_file_fingerprint is not None
+        )
+        if not page_start_index
+        else 0,
         input_file_count=len(import_plan_snapshot.import_entry_snapshots) + import_plan_snapshot.ignored_file_count,
         planned_asset_count=import_plan_snapshot.planned_asset_count,
         estimated_peak_bytes=import_plan_snapshot.estimated_peak_bytes,

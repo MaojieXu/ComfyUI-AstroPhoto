@@ -17,20 +17,18 @@ import { hostNotifications } from '@/host/notifications'
 import { installBridge } from '@/host/workflow/bridge'
 import { nodePreviewBridge } from '@/host/workflow/preview'
 import { observeCanvases, observeTitleCommits } from '@/host/canvasCache'
-import { useRuntimeStatus } from '@/runtime/composables/useRuntimeStatus'
-import { useRuntimeSync } from '@/runtime/composables/useRuntimeSync'
 import { isRecord } from '@/api/errors'
 import { ref, shallowRef, watch } from 'vue'
 import type { ApiClient } from '@/api/client'
 import type { Host } from '@/host/types'
 import { catalogSource, nodeCatalog } from '@/host/nodeCatalog'
 import { sidebarLabel } from '@/i18n'
-import { mountSidebar } from '@/features/sidebar/mountSidebar'
+import { createSidebarRuntime, mountSidebar } from '@/features/sidebar/mountSidebar'
 
 const id = 'astrophoto.sidebar'
 
-export function registerExtension(host: Host, client: ApiClient) {
-  const catalog = catalogSource(nodeCatalog(client.transport))
+export function registerExtension(host: Host, apiClient: ApiClient) {
+  const catalog = catalogSource(nodeCatalog(apiClient.transport))
   let cache: ReturnType<typeof observeCanvases> | undefined
   let restoreReceipts: (() => void) | undefined
   const producers = new Map<string, Definition>()
@@ -53,7 +51,7 @@ export function registerExtension(host: Host, client: ApiClient) {
     nodeCreated(node) {
       mountNode(NodeView, host, node, async () => {
         if (!cache) throw new Error('Canvas cache unavailable')
-        return cache.scope()
+        return cache.getScope()
       }, producers, (...args) => {
         if (!read) throw new Error('Renderer unavailable')
         return read(...args)
@@ -69,16 +67,18 @@ export function registerExtension(host: Host, client: ApiClient) {
     setup() {
       const manager = host.extensionManager
       if (manager.getSidebarTabs().some(tab => tab.id === id)) return
-      const runtime = useRuntimeStatus(client.transport, [
-        'POST /cache/sync', 'POST /cache/close', 'POST /nodes/render', 'POST /nodes/members', 'POST /nodes/pick-source',
-        'GET /assets', 'GET /assets/:id', 'GET /asset-imports/:id', 'GET /equipment', 'GET /equipment-setups',
-      ])
-      const sync = useRuntimeSync(host.api, runtime)
+      const { connection, sync } = createSidebarRuntime(apiClient, host.api)
+      const runtime = {
+        ...connection,
+        client: connection.createScopedClient([
+          'POST /cache/sync', 'POST /cache/close', 'POST /nodes/render', 'POST /nodes/members', 'POST /nodes/pick-source',
+          'GET /assets', 'GET /assets/:id', 'GET /asset-imports/:id', 'GET /equipment', 'GET /equipment-setups',
+        ]),
+      }
       watch(() => runtime.state.value.snapshot?.preview, (preview) => {
         if (!preview) return
         automatic.value = preview.node_auto_preview
       })
-      sync.checkIdentity()
       watch(() => sync.changeCount('library'), () => invalidateLibraryViews(host))
       resources.value = {
         component: NodeResourceControls,
@@ -108,15 +108,17 @@ export function registerExtension(host: Host, client: ApiClient) {
         const path = 'nodes' in body ? '/cache/sync' : '/cache/close'
         return runtime.client.json(path, { method: 'POST', target, body })
       }, ownedTypes)
-      restoreReceipts = bindReceipts(host, id => cache?.owner(id))
+      restoreReceipts = bindReceipts(host, id => cache?.findOwner(id))
       observeTitleCommits(document, cache.schedule)
-      host.api.addEventListener('reconnected', () => {
-        software.value = undefined
-        runtime.invalidate()
-        cache?.reconnect()
-      })
-      // The extension outlives the sidebar, including reconnects while it is closed.
-      host.api.addEventListener('reconnected', catalog.invalidate)
+      watch(sync.connectionEvent, event => {
+        if (event === 'disconnected') {
+          software.value = undefined
+          cache?.disconnect()
+        } else {
+          catalog.invalidate()
+          cache?.reconnect()
+        }
+      }, { flush: 'sync' })
       const refreshSoftware = () => loadSoftware(runtime).then(() => undefined)
         .catch(error => console.warn('AstroPhoto software', error))
       host.api.addCustomEventListener('astrophoto.software', ({ detail }: CustomEvent<unknown>) => {
@@ -130,7 +132,12 @@ export function registerExtension(host: Host, client: ApiClient) {
         if (change.programChanged) invalidateNodePreviews(host)
         void refreshSoftware()
       })
-      installBridge(host.api, runtime, cache.schedule, refreshSoftware, nodePreviewBridge(host, producers, cache.scope, id => {
+      installBridge(host.api, {
+        workflowClient: runtime.client, getRuntimeTarget: runtime.runtimeTarget,
+      }, cache.schedule, async () => {
+        if (runtime.state.value.phase !== 'ready') await runtime.refresh()
+        await refreshSoftware()
+      }, nodePreviewBridge(host, producers, cache.getScope, id => {
         const node = host.rootGraphOrUndefined?.getNodeById(id as LGraphNode['id'])
         if (node) displayNodePreview(node)
       }))
@@ -150,7 +157,7 @@ export function registerExtension(host: Host, client: ApiClient) {
             onUnmount: () => {
               if (mounted?.unmount === unmount) mounted = undefined
             },
-            settings: host.ui.settings, getLocale, client,
+            hostSettingEvents: host.ui.settings, getLocale, connection, sync,
             notify: hostNotifications(manager.toast),
             confirm: (title, message) => manager.dialog.confirm({
               key: 'astrophoto.confirm.' + crypto.randomUUID(), title, message, type: 'default',
@@ -158,7 +165,6 @@ export function registerExtension(host: Host, client: ApiClient) {
             catalog,
             setting: manager.setting,
             events: host.api,
-            previewChanged: runtime.applyPreview,
           })
           mounted = { container, unmount }
         },

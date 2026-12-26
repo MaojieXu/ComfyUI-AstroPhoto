@@ -2,27 +2,27 @@ import { computed } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
 import { createApiClient } from '@/api/client'
-import { mediaService } from '@/api/media/mediaService'
+import { createMediaService } from '@/api/media/mediaService'
 import { createFrontendI18n } from '@/i18n'
 import type { AssetSummary, Owner } from '@/features/assets/model/types'
 import AssetPreviewCard from '@/features/assets/components/AssetPreviewCard.vue'
 import TaskBar from '@/features/tasks/TaskBar.vue'
 
-vi.mock('@/api/media/mediaService', () => ({ mediaService: vi.fn() }))
+vi.mock('@/api/media/mediaService', () => ({ createMediaService: vi.fn() }))
 
-const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
-const frames = async (count = 2) => {
-  for (let index = 0; index < count; index += 1) await frame()
+const waitForAnimationFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+const waitForRenderFrames = async (frameCount = 2) => {
+  for (let frameIndex = 0; frameIndex < frameCount; frameIndex += 1) await waitForAnimationFrame()
 }
 
-function heapBytes() {
+function readHeapBytes() {
   const memory = (performance as unknown as { memory?: { usedJSHeapSize?: number } }).memory
   return memory?.usedJSHeapSize ?? null
 }
 
 it('measures task refresh and image preview readiness in real Chromium', async () => {
   const rows: Record<string, unknown>[] = []
-  const target = { scope: 'storage', runtimeId: 'runtime', instanceId: 'store' } as const
+  const storageTarget = { scope: 'storage', runtimeId: 'runtime', instanceId: 'store' } as const
   const operation = {
     operation_id: 7,
     kind: 'import' as const,
@@ -41,9 +41,9 @@ it('measures task refresh and image preview readiness in real Chromium', async (
   const operations = vi
     .fn()
     .mockResolvedValue({ items: [operation], total: 1, active_count: 1, next_cursor: null })
-  vi.mocked(mediaService).mockReturnValue({ operations } as never)
+  vi.mocked(createMediaService).mockReturnValue({ listOperations: operations } as never)
   const owner = {
-    availableStorageTarget: () => target,
+    availableStorageTarget: () => storageTarget,
     state: computed(() => ({ phase: 'ready', snapshot: { runtime_id: 'runtime', storage: { instance_id: 'store' } } })),
     offline: computed(() => false),
     client: {},
@@ -60,13 +60,13 @@ it('measures task refresh and image preview readiness in real Chromium', async (
   try {
     await taskWrapper.get('button.toggle').trigger('click')
     await flushPromises()
-    while (!taskWrapper.find('.task-open').exists()) await frame()
-    await frames()
+    while (!taskWrapper.find('.task-open').exists()) await waitForAnimationFrame()
+    await waitForRenderFrames()
     const revealMs = performance.now() - taskStarted
     const refreshStarted = performance.now()
     await taskWrapper.get('button[aria-label="Refresh"]').trigger('click')
     await flushPromises()
-    while (operations.mock.calls.length < 2) await frame()
+    while (operations.mock.calls.length < 2) await waitForAnimationFrame()
     const refreshMs = performance.now() - refreshStarted
     rows.push({
       label: 'taskbar-refresh',
@@ -77,7 +77,7 @@ it('measures task refresh and image preview readiness in real Chromium', async (
       ready_ms: revealMs,
       refresh_ms: refreshMs,
       request_count: operations.mock.calls.length,
-      heap_bytes: heapBytes(),
+      heap_bytes: readHeapBytes(),
       failed: false,
       validation_passed: true,
     })
@@ -95,7 +95,7 @@ it('measures task refresh and image preview readiness in real Chromium', async (
   } }))
   const previewOwner = {
     client: createApiClient(transport, { check: vi.fn(), rejected: vi.fn() }),
-    availableStorageTarget: () => target,
+    availableStorageTarget: () => storageTarget,
   } as unknown as Owner
   const asset = {
     id: 2,
@@ -120,9 +120,9 @@ it('measures task refresh and image preview readiness in real Chromium', async (
         imageReady = true
         break
       }
-      await frame()
+      await waitForAnimationFrame()
     }
-    await frames()
+    await waitForRenderFrames()
     const previewMs = performance.now() - previewStarted
     expect(imageReady).toBe(true)
     expect(transport).toHaveBeenCalledOnce()
@@ -134,7 +134,7 @@ it('measures task refresh and image preview readiness in real Chromium', async (
       wall_ms: previewMs,
       preview_ms: previewMs,
       response_bytes: pixels.byteLength,
-      heap_bytes: heapBytes(),
+      heap_bytes: readHeapBytes(),
       failed: false,
       validation_passed: true,
     })
@@ -146,8 +146,8 @@ it('measures task refresh and image preview readiness in real Chromium', async (
   const env = import.meta.env as Record<string, string | undefined>
   const reportUrl = env.VITE_ASTROPHOTO_BENCH_REPORT_URL
   if (reportUrl) {
-    const response = await fetch(reportUrl, { method: 'POST', body: JSON.stringify(rows) })
-    expect(response.ok).toBe(true)
+    const reportResponse = await fetch(reportUrl, { method: 'POST', body: JSON.stringify(rows) })
+    expect(reportResponse.ok).toBe(true)
   } else {
     console.log('ASTROPHOTO_BENCH_JSON ' + JSON.stringify(rows))
   }

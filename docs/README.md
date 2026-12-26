@@ -29,7 +29,7 @@
 | 定位后端实现 | [后端导航](backend/README.md) | [装配](backend/runtime.md) · [存储](backend/storage.md) · [数据库](backend/database.md) · [日志与排障](backend/core.md) |
 | 定位前端实现 | [前端导航](frontend/README.md) | [视觉与交互](frontend/design.md) · [公共组件](frontend/components.md) · [状态与重连](frontend/runtime.md) |
 | 了解 Software 开发边界 | [节点与软件指南](modules/software.md) | [软件专属测试](modules/software.md#测试结构) · [实际宿主入口](../__init__.py) |
-| 编写或精简测试 | [用例设计](testing/design.md) · [test-design](../.agents/skills/test-design/SKILL.md) | [集成与契约](testing/integration.md) |
+| 判断是否需要测试、编写或精简用例 | [测试准入](testing/design.md#测试准入) · [test-design](../.agents/skills/test-design/SKILL.md) | [集成与契约](testing/integration.md) |
 | 选择检查与验收 | [本地测试分级](testing.md#本地测试分级) · [验证范围](testing.md#选择验证范围) | [本地入口](testing/execution.md#本地分级入口) · [验证命令](testing/execution.md#验证命令) · [真实宿主](testing/host.md#真实宿主验证) · [CI](testing/execution.md#ci-与验证结果) |
 | 分析慢操作、性能回归或模块基准 | [performance-analysis](../.agents/skills/performance-analysis/SKILL.md) · [探查与恢复](../.agents/skills/performance-analysis/references/workflow.md) · [三个案例](../.agents/skills/performance-analysis/references/evidence.md#三个可复用案例) | [基准入口](../tests/performance/README.md#按模块运行) · [测量与正确性](testing.md#测试与性能评估) |
 | 设计用户可见操作 | [默认展示与确认](product.md#默认展示与确认) · [页面复用](frontend/components.md#组件复用顺序) | [交互设计](feature-design.md#03-工作台交互) · [视觉验收](frontend/design.md#视觉验收) |

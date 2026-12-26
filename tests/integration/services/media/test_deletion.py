@@ -1,11 +1,11 @@
 """Integration coverage for managed asset and sequence-frame deletion."""
 
-from shutil import copy2
+from shutil import copytree
 from unittest.mock import patch as mocked_operation_patch
 
 import pytest
 from sqlalchemy import select
-from tests.support.media import create_asset_file, create_two_frame_sequence
+from tests.support.media import create_asset_file, create_two_frame_sequence, read_fixture_pixels
 
 from astrophoto.core.errors.catalog import ApplicationErrorCode
 from astrophoto.core.errors.exceptions import AstroPhotoError, WriteUnconfirmedError
@@ -18,6 +18,7 @@ from astrophoto.services.media.frame_deletion import delete_managed_frame, read_
 from astrophoto.services.media.receipts import read_operation_detail
 from astrophoto.services.media.recovery.startup import recover_startup_operations
 from astrophoto.services.media.runner import MediaQueueFullError
+from astrophoto.storage.media import directories
 from astrophoto.storage.media import reading as media_file_reading
 
 
@@ -44,7 +45,7 @@ def test_deletion_preserves_blocker_order_for_changed_and_unregistered_files(med
     media_runtime_service, _ = media_runtime_factory()
     media_asset_id, managed_file_id, _ = create_asset_file(isolated_transaction_manager, media_runtime_service.managed_media_paths)
     asset_directory_path = media_runtime_service.managed_media_paths.resolve_asset_directory("image", "Source")
-    (asset_directory_path / "source.fit").write_bytes(b"changed")
+    (asset_directory_path / "source.zarr" / "c.0.0.0").write_bytes(b"changed")
     (asset_directory_path / "foreign.fit").write_bytes(b"unregistered")
     changed_file_impact = read_asset_deletion_impact(media_runtime_service, media_asset_id)
     assert changed_file_impact.deletion_blocker_reasons == ["managed_file_changed", "unregistered_file"]
@@ -83,7 +84,7 @@ def test_asset_delete_stages_managed_files_then_removes_database_asset(
         media_runtime_service, delete_operation_id
     ).operation_error_record
     assert completed_delete_receipt.managed_file_count == 1
-    assert completed_delete_receipt.released_storage_bytes == len(b"FITS-CONTENT")
+    assert completed_delete_receipt.released_storage_bytes == deletion_impact_plan.estimated_release_bytes > 0
     with isolated_transaction_manager.open_read_session() as database_access_session:
         assert database_access_session.get(MediaAssetRecord, media_asset_id) is None
     assert media_file_reading.inspect_asset_entries(media_runtime_service.managed_media_paths, "image", "Source") is None
@@ -92,7 +93,7 @@ def test_asset_delete_stages_managed_files_then_removes_database_asset(
     assert "managed_file_conversion" not in file_manifest_queries[0]
 
 
-@pytest.mark.parametrize("injected_failure_stage", ["registration_changed", "write_failed", "unconfirmed"])
+@pytest.mark.parametrize("injected_failure_stage", ["registration_changed", "write_failed", "unconfirmed", "rollback_failed"])
 def test_asset_delete_respects_staged_directory_ownership(
     media_runtime_factory, isolated_transaction_manager, monkeypatch, injected_failure_stage
 ):
@@ -100,8 +101,8 @@ def test_asset_delete_respects_staged_directory_ownership(
     media_asset_id, managed_file_id, expected_asset_version = create_asset_file(
         isolated_transaction_manager, media_runtime_service.managed_media_paths
     )
-    managed_file_path = media_runtime_service.managed_media_paths.resolve_asset_directory("image", "Source") / "source.fit"
-    original_file_identity = media_file_reading.read_source_fingerprint(managed_file_path)
+    managed_file_path = media_runtime_service.managed_media_paths.resolve_asset_directory("image", "Source") / "source.zarr"
+    original_file_identity = media_file_reading.read_authorized_source_identity(managed_file_path, is_single_link_required=True)
     deletion_impact_plan = read_asset_deletion_impact(media_runtime_service, media_asset_id)
     delete_operation_id = delete_managed_asset(
         media_runtime_service,
@@ -130,7 +131,27 @@ def test_asset_delete_respects_staged_directory_ownership(
             }
         return staged_asset_removal
 
-    if injected_failure_stage == "registration_changed":
+    if injected_failure_stage == "rollback_failed":
+        move_asset_directory = directories.rename_without_replacement
+        unexpected_file_paths = []
+
+        def move_and_corrupt_stage(asset_source_directory, target_stage_directory):
+            """Prevent post-move verification and rollback by changing the manifest.
+
+            Args:
+                asset_source_directory: Managed asset directory.
+                target_stage_directory: Preallocated operation stage.
+            """
+            move_asset_directory(asset_source_directory, target_stage_directory)
+            unexpected_file_paths.append(target_stage_directory / "unexpected.fit")
+            unexpected_file_paths[0].write_bytes(b"external")
+
+        with mocked_operation_patch.object(directories, "rename_without_replacement", move_and_corrupt_stage):
+            media_operation_runner.run_queued_operation(delete_operation_id)
+        assert read_operation_detail(media_runtime_service, delete_operation_id).is_cleanup_pending
+        assert unexpected_file_paths[0].read_bytes() == b"external" and not managed_file_path.exists()
+        unexpected_file_paths[0].unlink()
+    elif injected_failure_stage == "registration_changed":
         monkeypatch.setattr(deletion.media_deletion_storage, "stage_asset_removal", change_registration_after_staging)
         media_operation_runner.run_queued_operation(delete_operation_id, should_dequeue_job=True)
     else:
@@ -139,9 +160,10 @@ def test_asset_delete_respects_staged_directory_ownership(
             media_operation_runner.run_queued_operation(delete_operation_id, should_dequeue_job=True)
 
     deletion_operation_detail = read_operation_detail(media_runtime_service, delete_operation_id)
-    if injected_failure_stage == "unconfirmed":
-        assert deletion_operation_detail.operation_status_kind == "unconfirmed"
+    if injected_failure_stage in ("unconfirmed", "rollback_failed"):
+        assert deletion_operation_detail.operation_status_kind == ("unconfirmed" if injected_failure_stage == "unconfirmed" else "failed")
         assert not managed_file_path.exists()
+        media_runtime_service, _ = media_runtime_factory(media_runtime_service.media_runtime_settings)
         recover_startup_operations(media_runtime_service)
         assert read_operation_detail(media_runtime_service, delete_operation_id).operation_status_kind == "blocked"
     else:
@@ -149,7 +171,7 @@ def test_asset_delete_respects_staged_directory_ownership(
         assert deletion_operation_detail.operation_error_record.failure_reason_code == (
             "managed_file_records_changed" if injected_failure_stage == "registration_changed" else "OSError"
         )
-    assert media_file_reading.read_source_fingerprint(managed_file_path) == original_file_identity
+    assert media_file_reading.read_authorized_source_identity(managed_file_path, is_single_link_required=True) == original_file_identity
     with isolated_transaction_manager.open_read_session() as database_read_session:
         assert database_read_session.get(ManagedFileRecord, managed_file_id).media_asset_id == media_asset_id
 
@@ -159,8 +181,8 @@ def test_asset_delete_preserves_original_file_returned_after_acceptance(media_ru
     media_asset_id, managed_file_id, expected_asset_version = create_asset_file(
         isolated_transaction_manager, media_runtime_service.managed_media_paths
     )
-    operation_target_path = media_runtime_service.managed_media_paths.resolve_asset_directory("image", "Source") / "source.fit"
-    moved_original_file_path = operation_target_path.rename(tmp_path / "moved.fit")
+    operation_target_path = media_runtime_service.managed_media_paths.resolve_asset_directory("image", "Source") / "source.zarr"
+    moved_original_file_path = operation_target_path.rename(tmp_path / "moved.zarr")
     deletion_impact_plan = read_asset_deletion_impact(media_runtime_service, media_asset_id)
     assert deletion_impact_plan.is_deletion_allowed and deletion_impact_plan.missing_file_ids == [managed_file_id]
     delete_request_data = AssetDeletionInput(
@@ -182,7 +204,7 @@ def test_asset_delete_preserves_original_file_returned_after_acceptance(media_ru
     assert media_operation_detail.operation_status_kind == "failed"
     assert media_operation_detail.operation_error_record.failure_reason_code == "delete_plan_changed"
     assert not delete_managed_asset(media_runtime_service, media_asset_id, delete_request_data).is_asset_deleted
-    assert operation_target_path.read_bytes() == b"FITS-CONTENT"
+    assert (read_fixture_pixels(operation_target_path) == 0).all()
     with isolated_transaction_manager.open_read_session() as database_access_session:
         assert database_access_session.get(MediaAssetRecord, media_asset_id).asset_row_version == expected_asset_version
         assert database_access_session.get(ManagedFileRecord, managed_file_id).media_asset_id == media_asset_id
@@ -211,12 +233,14 @@ def test_delete_preserves_identical_replacement_after_acceptance(
         if is_frame_delete
         else delete_managed_asset(media_runtime_service, media_asset_id, delete_request_data)
     )
-    operation_target_path = second_frame_path.with_name("source.fit")
-    moved_original_file_path = operation_target_path.rename(tmp_path / "original.fit")
-    copy2(moved_original_file_path, operation_target_path)
-    replacement_file_identity = media_file_reading.read_source_fingerprint(operation_target_path)
+    operation_target_path = second_frame_path.with_name("source.zarr")
+    moved_original_file_path = operation_target_path.rename(tmp_path / "original.zarr")
+    copytree(moved_original_file_path, operation_target_path)
+    replacement_file_identity = media_file_reading.read_authorized_source_identity(operation_target_path, is_single_link_required=True)
     assert replacement_file_identity.storage_file_number != moved_original_file_path.stat().st_ino
-    assert replacement_file_identity.media_modified_ns == moved_original_file_path.stat().st_mtime_ns
+    assert replacement_file_identity.media_modified_ns == max(
+        image_part_path.stat().st_mtime_ns for image_part_path in moved_original_file_path.iterdir()
+    )
 
     media_operation_runner.run_queued_operation(accepted_media_operation.media_operation_identifier)
 
@@ -225,7 +249,9 @@ def test_delete_preserves_identical_replacement_after_acceptance(
     assert media_operation_detail.operation_error_record.failure_reason_code == (
         "frame_delete_snapshot_changed" if is_frame_delete else "asset_delete_blocked"
     )
-    assert media_file_reading.read_source_fingerprint(operation_target_path) == replacement_file_identity
+    assert (
+        media_file_reading.read_authorized_source_identity(operation_target_path, is_single_link_required=True) == replacement_file_identity
+    )
     with isolated_transaction_manager.open_read_session() as database_access_session:
         assert database_access_session.get(ManagedFileRecord, managed_file_id).media_asset_id == media_asset_id
 
@@ -256,7 +282,7 @@ def test_sequence_frame_delete_preserves_survivor_position(media_runtime_factory
         asset_row_version = media_asset_record.asset_row_version
     assert remaining_position_rows == [(second_file_id, 1)]
     assert asset_row_version == expected_asset_version + 1
-    assert second_frame_path.is_file()
+    assert second_frame_path.is_dir()
     media_operation_detail = read_operation_detail(media_runtime_service, accepted_media_operation.media_operation_identifier)
     assert media_operation_detail.operation_status_kind == "completed" and not media_operation_detail.is_cleanup_pending
     operation_receipt_record = delete_managed_frame(media_runtime_service, media_asset_id, first_file_id, delete_request_data)

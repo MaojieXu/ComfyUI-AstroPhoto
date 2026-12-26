@@ -2,13 +2,22 @@
 
 import asyncio
 import sys
+from dataclasses import replace
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from aiohttp import ClientSession, web
+from aiohttp.test_utils import TestClient, TestServer
+from filelock import FileLock
 from tests.support.listener import find_available_loopback_port
+from tests.support.nodes.examples import SDK_EXAMPLE_BUNDLE, SDK_SOURCE_DEFINITION
+
+from astrophoto.host.extension import load_host_extension
+from astrophoto.nodes import ExternalProgramDefinition
+from astrophoto_software import registry as software_bundle_registry
 
 
 @pytest.fixture
@@ -17,7 +26,7 @@ def fake_host_environment(monkeypatch, tmp_path):
 
     Args:
         monkeypatch: Pytest fixture used to install temporary host modules.
-        tmp_path: Temporary directory used for host folder resolution.
+        tmp_path: Isolated configuration and library root for this host.
     """
     host_web_application = web.Application()
     fake_prompt_server = SimpleNamespace(
@@ -27,7 +36,7 @@ def fake_host_environment(monkeypatch, tmp_path):
     )
     fake_cli_arguments = SimpleNamespace(
         listen="127.0.0.1",
-        port=find_available_loopback_port(),
+        port=8188,
         multi_user=False,
         enable_cors_header=None,
     )
@@ -42,11 +51,7 @@ def fake_host_environment(monkeypatch, tmp_path):
         "server",
         SimpleNamespace(PromptServer=SimpleNamespace(instance=fake_prompt_server)),
     )
-    monkeypatch.setitem(
-        sys.modules,
-        "folder_paths",
-        SimpleNamespace(get_system_user_directory=lambda system_directory_name: tmp_path / system_directory_name),
-    )
+    monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(tmp_path))
     monkeypatch.setattr(sys, "path", sys.path.copy())
     return fake_prompt_server, fake_cli_arguments
 
@@ -67,7 +72,7 @@ def load_extension_module(module_file_path):
     return loaded_extension_module
 
 
-def test_v3_entrypoint_requires_explicit_home_and_loads_once(
+def test_isolated_extension_requires_dedicated_home(
     tmp_path,
     monkeypatch,
     fake_host_environment,
@@ -77,7 +82,7 @@ def test_v3_entrypoint_requires_explicit_home_and_loads_once(
     extension_entry_module = load_extension_module(Path(__file__).parents[2] / "support/host/extension/__init__.py")
 
     async def run_entrypoint_scenario():
-        """Exercise isolated extension loading and repeated entrypoint calls."""
+        """Accept only the designated test checkout's own data root."""
         loaded_extension_instance = await extension_entry_module.comfy_entrypoint()
         with pytest.raises(RuntimeError, match="isolated"):
             await loaded_extension_instance.on_load()
@@ -89,115 +94,121 @@ def test_v3_entrypoint_requires_explicit_home_and_loads_once(
         isolated_data_root = tmp_path / "run" / ".astrophoto"
         monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(isolated_data_root))
         await loaded_extension_instance.on_load()
-        await (await extension_entry_module.comfy_entrypoint()).on_load()
         assert await loaded_extension_instance.get_node_list() == []
         assert len(host_web_application.cleanup_ctx) == 1
-        aiohttp_test_runner = web.AppRunner(host_web_application)
-        await aiohttp_test_runner.setup()
-        try:
-            assert (isolated_data_root / "logs").is_dir()
-        finally:
-            await aiohttp_test_runner.cleanup()
 
     asyncio.run(run_entrypoint_scenario())
 
 
-def test_project_entry_registers_core_nodes(tmp_path, monkeypatch, fake_host_environment):
-    from dataclasses import replace
+@pytest.fixture
+def project_entry_module(fake_host_environment):
+    """Import the production entry with the test host already installed.
 
-    from tests.support.nodes.examples import SDK_EXAMPLE_BUNDLE, SDK_SOURCE_DEFINITION
+    Args:
+        fake_host_environment: ComfyUI modules and a private aiohttp host.
+    """
+    return load_extension_module(Path(__file__).parents[3] / "__init__.py")
 
-    from astrophoto_software import registry as software_bundle_registry
 
+def test_project_entry_reuses_host_catalog_and_listener(monkeypatch, fake_host_environment, project_entry_module):
+    fake_prompt_server, _ = fake_host_environment
+    detect_external_program = Mock(return_value=None)
     installed_software_bundle = replace(
         SDK_EXAMPLE_BUNDLE,
-        registered_software_identifier="fixture",
-        declared_node_definitions=(
-            replace(SDK_SOURCE_DEFINITION, node_type_identifier="FixtureSource"),
+        external_program_definition=ExternalProgramDefinition(
+            download_location_url="https://example.invalid/",
+            program_detection_callback=detect_external_program,
+            program_validation_callback=lambda candidate_program_path: ("not_found", None),
+            program_creation_callback=lambda candidate_program_path: object(),
         ),
     )
-    monkeypatch.setattr(
-        software_bundle_registry,
-        "collect_installed_bundles",
-        lambda: (installed_software_bundle,),
-    )
-    monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(tmp_path))
-    extension_entry_module = load_extension_module(Path(__file__).parents[3] / "__init__.py")
+    monkeypatch.setattr(software_bundle_registry, "collect_installed_bundles", lambda: (installed_software_bundle,))
 
-    async def run_project_entry_scenario():
-        """Load the trusted host catalog and check the core registration."""
-        loaded_extension_instance = await extension_entry_module.comfy_entrypoint()
+    async def verify_host_reuse():
+        """Run two independent V3 discovery passes against the same host."""
+        first_extension_instance = await project_entry_module.comfy_entrypoint()
+        await first_extension_instance.on_load()
+        first_host_application = load_host_extension()
+        first_listener_controller = first_host_application.mcp_listener_controller
+        first_node_types = await first_extension_instance.get_node_list()
+        first_route_count = len(fake_prompt_server.routes)
+        assert first_listener_controller is not None and first_route_count > 0
+        assert {"PreviewTargetNodeAdapter", SDK_SOURCE_DEFINITION.node_type_identifier} <= {
+            host_node_type.__name__ for host_node_type in first_node_types
+        }
+
+        second_extension_instance = await project_entry_module.comfy_entrypoint()
+        await second_extension_instance.on_load()
+        second_node_types = await second_extension_instance.get_node_list()
+        assert second_node_types == first_node_types and second_node_types is not first_node_types
+        assert load_host_extension(mcp_listener_factory=None) is first_host_application
+        assert first_host_application.mcp_listener_controller is first_listener_controller
+        assert len(fake_prompt_server.routes) == first_route_count
+        assert len(fake_prompt_server.app.cleanup_ctx) == len(fake_prompt_server.app.on_shutdown) == 1
+        detect_external_program.assert_called_once_with()
+
+    asyncio.run(verify_host_reuse())
+
+
+def test_project_entry_skips_core_resources_on_untrusted_host(monkeypatch, fake_host_environment, project_entry_module):
+    fake_host_environment[1].multi_user = True
+    installed_software_bundle = replace(SDK_EXAMPLE_BUNDLE, declared_node_definitions=(SDK_SOURCE_DEFINITION,))
+    monkeypatch.setattr(software_bundle_registry, "collect_installed_bundles", lambda: (installed_software_bundle,))
+
+    async def verify_untrusted_catalog():
+        """Keep installed algorithms while withholding local resource and preview nodes."""
+        loaded_extension_instance = await project_entry_module.comfy_entrypoint()
         await loaded_extension_instance.on_load()
-        registered_node_names = [host_node_class.__name__ for host_node_class in await loaded_extension_instance.get_node_list()]
-        assert "PreviewTargetNodeAdapter" in registered_node_names and "FixtureSource" in registered_node_names
+        bound_host_application = load_host_extension()
+        assert bound_host_application.workflow_router_service is None
+        assert bound_host_application.registered_node_types == {SDK_SOURCE_DEFINITION.node_type_identifier}
+        assert set(bound_host_application.software_registry_service.software_items_by_id) == {
+            installed_software_bundle.registered_software_identifier
+        }
+        assert [host_node_type.__name__ for host_node_type in await loaded_extension_instance.get_node_list()] == [
+            SDK_SOURCE_DEFINITION.node_type_identifier
+        ]
 
-    asyncio.run(run_project_entry_scenario())
+    asyncio.run(verify_untrusted_catalog())
 
 
-def test_project_entry_skips_core_resources_on_untrusted_host(
-    tmp_path,
-    monkeypatch,
-    fake_host_environment,
-):
-    from dataclasses import replace
+def test_duplicate_resource_id_leaves_host_unmodified(monkeypatch, fake_host_environment, project_entry_module):
+    fake_prompt_server, _ = fake_host_environment
+    resource_node_id = "AstroPhotoFileSource"
+    conflicting_node_definition = replace(SDK_SOURCE_DEFINITION, node_type_identifier=resource_node_id)
+    conflicting_software_bundle = replace(SDK_EXAMPLE_BUNDLE, declared_node_definitions=(conflicting_node_definition,))
+    monkeypatch.setattr(software_bundle_registry, "collect_installed_bundles", lambda: (conflicting_software_bundle,))
 
-    from tests.support.nodes.examples import SDK_EXAMPLE_BUNDLE, SDK_SOURCE_DEFINITION
-
-    from astrophoto.host import extension as host_extension_module
-    from astrophoto_software import registry as software_bundle_registry
-
-    extension_entry_module = load_extension_module(Path(__file__).parents[3] / "__init__.py")
-    monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(tmp_path))
-    installed_software_bundle = replace(
-        SDK_EXAMPLE_BUNDLE,
-        registered_software_identifier="fixture",
-        declared_node_definitions=(
-            replace(SDK_SOURCE_DEFINITION, node_type_identifier="FixtureSource"),
-        ),
-    )
-    monkeypatch.setattr(
-        software_bundle_registry,
-        "collect_installed_bundles",
-        lambda: (installed_software_bundle,),
-    )
-    monkeypatch.setattr(
-        host_extension_module,
-        "is_trusted_local_deployment",
-        lambda *unused_positional_arguments, **unused_keyword_arguments: False,
-    )
-    host_application_instance = host_extension_module.load_host_extension()
-
-    async def run_untrusted_entrypoint_scenario():
-        """Check resource exclusion at the untrusted entry point."""
-        loaded_extension_instance = await extension_entry_module.comfy_entrypoint()
+    async def verify_registration_retry():
+        """Failed discovery must not claim the host or prevent corrected discovery."""
+        loaded_extension_instance = await project_entry_module.comfy_entrypoint()
+        with pytest.raises(ValueError, match=resource_node_id):
+            await loaded_extension_instance.on_load()
+        assert not fake_prompt_server.routes and not fake_prompt_server.app.cleanup_ctx and not fake_prompt_server.app.on_shutdown
+        monkeypatch.setattr(software_bundle_registry, "collect_installed_bundles", lambda: ())
         await loaded_extension_instance.on_load()
-        assert host_application_instance.registered_node_types == {"FixtureSource"}
-        assert set(host_application_instance.software_registry_service.software_items_by_id) == {"fixture"}
-        assert [host_node_class.__name__ for host_node_class in await loaded_extension_instance.get_node_list()] == ["FixtureSource"]
+        assert await loaded_extension_instance.get_node_list()
+        assert fake_prompt_server.routes and len(fake_prompt_server.app.cleanup_ctx) == 1
 
-    asyncio.run(run_untrusted_entrypoint_scenario())
+    asyncio.run(verify_registration_retry())
 
 
+@pytest.mark.usefixtures("runtime_without_database")
 def test_project_entry_reserves_host_port_before_site_start(
-    tmp_path,
+    project_entry_module,
     monkeypatch,
     fake_host_environment,
 ):
-    from astrophoto_software import registry as software_bundle_registry
-
     monkeypatch.setattr(software_bundle_registry, "collect_installed_bundles", lambda: ())
     fake_prompt_server, fake_cli_arguments = fake_host_environment
-    monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(tmp_path))
+    fake_cli_arguments.port = find_available_loopback_port()
     monkeypatch.setenv("ASTROPHOTO_MCP_PORT", str(fake_cli_arguments.port))
-    extension_entry_module = load_extension_module(Path(__file__).parents[3] / "__init__.py")
-    assert extension_entry_module.WEB_DIRECTORY == "./js"
+    assert project_entry_module.WEB_DIRECTORY == "./js"
 
     async def run_reserved_port_scenario():
         """Exercise the root entry with a reserved MCP listener port."""
-        loaded_extension_instance = await extension_entry_module.comfy_entrypoint()
+        loaded_extension_instance = await project_entry_module.comfy_entrypoint()
         await loaded_extension_instance.on_load()
-        await (await extension_entry_module.comfy_entrypoint()).on_load()
-        assert len(fake_prompt_server.app.cleanup_ctx) == 1
         fake_prompt_server.app.add_routes(fake_prompt_server.routes)
         aiohttp_test_runner = web.AppRunner(fake_prompt_server.app)
         await aiohttp_test_runner.setup()
@@ -268,64 +279,33 @@ def test_project_entry_reserves_host_port_before_site_start(
     asyncio.run(run_reserved_port_scenario())
 
 
-def test_repeated_load_extension_ignores_later_injections(
-    tmp_path,
-    monkeypatch,
-    fake_host_environment,
-):
-    from tests.support.probe import IsolatedProbeService
+def test_configuration_conflict_releases_library_and_keeps_host_available(tmp_path, fake_host_environment):
+    fake_prompt_server, _ = fake_host_environment
 
-    from astrophoto.host import extension as host_extension_module
-
-    monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(tmp_path))
-    first_listener_options = []
-
-    def build_first_listener(**listener_keyword_options):
-        """Build the first listener double and record its options.
+    @fake_prompt_server.routes.get("/host")
+    async def read_host_status(incoming_http_request):
+        """Serve a route owned by the host.
 
         Args:
-            listener_keyword_options: Options supplied by the extension loader.
+            incoming_http_request: Host health request.
         """
-        first_listener_options.append(listener_keyword_options)
-        return SimpleNamespace(
-            on_activity_callback=None,
-            read_listener_summary=lambda: SimpleNamespace(status="stopped"),
-            read_listener_details=lambda: None,
-            retry_listener_startup=lambda: None,
-            start_listener_task=lambda: None,
-            stop_listener_admission=lambda: None,
-            close_listener_controller=lambda: None,
-        )
+        return web.Response(text="ready")
 
-    def build_second_listener(**listener_keyword_options):
-        """Reject a second listener factory invocation."""
-        raise AssertionError("Second listener factory was invoked")
+    bound_host_application = load_host_extension()
+    fake_prompt_server.app.add_routes(fake_prompt_server.routes)
+    system_settings_path = tmp_path / "system.toml"
+    edited_settings_bytes = b"[postgres]\nport_attempts = 6\n"
+    system_settings_path.write_bytes(edited_settings_bytes)
 
-    def create_second_services(database_transaction_manager, library_layout_directory):
-        """Reject second service factory invocation."""
-        raise AssertionError("Second services factory was invoked")
+    async def verify_failure_isolation():
+        """A late configuration edit cannot prevent unrelated HTTP traffic."""
+        async with TestClient(TestServer(fake_prompt_server.app)) as http_test_client:
+            assert await (await http_test_client.get("/host")).text() == "ready"
+            assert (await http_test_client.get("/astrophoto/v1/status")).status == 503
+            assert bound_host_application.library_storage_manager.library_lifecycle_status == "closed"
+            assert system_settings_path.read_bytes() == edited_settings_bytes
+            assert not (tmp_path / "preferences.toml").exists()
+            with FileLock(str(tmp_path) + ".lock", timeout=0):
+                assert not (tmp_path / "database/postgres/postmaster.pid").exists()
 
-    first_application_instance = host_extension_module.load_host_extension(
-        library_services_factory=IsolatedProbeService,
-        mcp_listener_factory=build_first_listener,
-        extension_catalog_factory=lambda bound_application_instance: SimpleNamespace(),
-    )
-    route_count_after_first = len(fake_host_environment[0].routes)
-    runtime_identifier_after_first = first_application_instance.application_runtime_context.application_runtime_identifier
-
-    second_application_instance = host_extension_module.load_host_extension(
-        library_services_factory=create_second_services,
-        mcp_listener_factory=build_second_listener,
-        configured_route_entries=(object(),),
-        extension_catalog_factory=lambda bound_application_instance: (_ for _ in ()).throw(
-            AssertionError("Second catalog factory was invoked")
-        ),
-    )
-
-    assert second_application_instance is first_application_instance
-    assert len(first_listener_options) == 1
-    assert len(fake_host_environment[0].app.cleanup_ctx) == 1
-    assert len(fake_host_environment[0].app.on_shutdown) == 1
-    assert len(fake_host_environment[0].routes) == route_count_after_first
-    assert first_application_instance.application_runtime_context.application_runtime_identifier == runtime_identifier_after_first
-    assert first_application_instance.is_production_services_enabled is False
+    asyncio.run(verify_failure_isolation())

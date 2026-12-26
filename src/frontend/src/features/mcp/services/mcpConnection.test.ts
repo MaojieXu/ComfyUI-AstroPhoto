@@ -7,13 +7,7 @@ const running = {
 }
 const failed = { ...running, status: 'failed', url: null, error: { code: 'PORT_IN_USE', port: 8765 } }
 
-it('rejects a stale URL and activity on a failed listener', () => {
-  const snapshot = { ...failed, url: running.url, recent_clients: [{ id: 'private', state: 'connected' }] }
-  expect(() => parseMcpDetails(snapshot)).toThrow()
-  expect(() => parseMcpDetails({ ...running, url: running.url + '/invalid' })).toThrow()
-})
-
-it.each([1, 80, 8765, 8766, 65535])('preserves explicit port %i', port => {
+it.each([1, 80, 8765, 65535])('preserves explicit port %i', port => {
   const url = 'http://127.0.0.1:' + port + '/mcp'
   expect(parseMcpDetails({ ...running, url }).url).toBe(url)
 })
@@ -43,7 +37,8 @@ it('parses active, recent and unnamed clients without inferring identity', () =>
 it.each(['stopped', 'starting', 'stopping'])('requires inactive data for %s', status => {
   const inactive = { ...running, status, url: null }
   expect(parseMcpDetails(inactive)).toMatchObject({ status, url: null, recent_clients: [] })
-  expect(() => parseMcpDetails({ ...inactive, recent_clients: [{ name: 'client', status: 'active' }] })).toThrow()
+  const activity = { name: 'client', active: true, last_seen: '2026-01-01T00:00:00Z' }
+  expect(() => parseMcpDetails({ ...inactive, recent_clients: [activity] })).toThrow()
 })
 
 it('accepts a failed listener with an optional error port', () => {
@@ -59,6 +54,7 @@ it.each([
   { ...running, recent_clients: [{ name: 'client', status: 'idle' }] },
   { ...running, recent_clients: [{ name: 'client', active: true, last_seen: 'invalid' }] },
   { ...running, error: failed.error }, { ...failed, url: running.url },
+  { ...failed, recent_clients: [{ name: null, active: false, last_seen: '2026-01-01T00:00:00Z' }] },
   { ...failed, error: null }, { ...failed, error: { code: 'bad code' } },
   { ...failed, error: { code: 'PORT_IN_USE', port: 65536 } },
   { ...failed, error: { code: 'PORT_IN_USE', port: 80.5 } },

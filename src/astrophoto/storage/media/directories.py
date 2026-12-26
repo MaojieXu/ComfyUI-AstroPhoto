@@ -174,7 +174,7 @@ def remove_complete_stage_directory(
         Number of bytes removed from the complete stage.
     """
     verify_directory_manifest(staged_asset_path, expected_files_by_name, expected_directory_identity=expected_directory_identity)
-    return _remove_verified_stage_directory(managed_media_paths, staged_asset_path, expected_files_by_name)
+    return _remove_verified_stage_directory(managed_media_paths, staged_asset_path, expected_files_by_name, expected_directory_identity)
 
 
 def remove_remaining_stage_directory(
@@ -203,17 +203,21 @@ def remove_remaining_stage_directory(
         for stored_media_filename, remaining_file_identity in remaining_files_by_name.items()
     ):
         raise ValueError(manifest_mismatch_message)
-    return _remove_verified_stage_directory(managed_media_paths, staged_asset_path, remaining_files_by_name)
+    return _remove_verified_stage_directory(managed_media_paths, staged_asset_path, remaining_files_by_name, expected_directory_identity)
 
 
 def _remove_verified_stage_directory(
-    managed_media_paths: ManagedMediaPaths, staged_asset_path: Path, verified_files_by_name: Mapping[str, MediaFileIdentity]
+    managed_media_paths: ManagedMediaPaths,
+    staged_asset_path: Path,
+    verified_files_by_name: Mapping[str, MediaFileIdentity],
+    expected_directory_identity: MediaDirectoryIdentity | None,
 ) -> int:
     """Remove a verified stage, rechecking each file before unlinking it.
 
     Args:
         managed_media_paths: Library that owns the operation staging area.
         staged_asset_path: Directory resolved from a validated asset stage key.
+        expected_directory_identity: Original directory when recorded before publication or removal.
         verified_files_by_name: Exact manifest or verified remaining subset approved by the caller.
 
     Returns:
@@ -224,6 +228,8 @@ def _remove_verified_stage_directory(
         staged_file_path = resolve_checked_path(staged_asset_path / validate_storage_filename(staged_file_name))
         delete_owned_file(staged_file_path, expected_file_identity)
         released_media_bytes += expected_file_identity.media_size_bytes
+    if expected_directory_identity is not None:
+        assert_directory_identity(staged_asset_path, expected_directory_identity)
     staged_asset_path.rmdir()
     managed_media_paths.remove_empty_parent_directories(staged_asset_path.parent, is_operation_stage=True)
     return released_media_bytes

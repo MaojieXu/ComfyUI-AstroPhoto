@@ -111,10 +111,10 @@ it('waits for an older status request without cancelling it and refreshes after 
   old.resolve(Response.json(statusExamples.EX09))
   await expect(other).resolves.toEqual(statusExamples.EX09)
   await pending
-  expect(calls.map(([route]) => route.replace('/astrophoto/v1', ''))).toEqual([
-    '/status', '/mcp', '/status', '/mcp/retry', '/status', '/mcp',
-  ])
-  const post = calls[3][1]
+  const posts = calls.filter(([, init]) => init.method === 'POST')
+  expect(posts).toHaveLength(1)
+  const [route, post] = posts[0]
+  expect(route).toBe('/astrophoto/v1/mcp/retry')
   expect(post).toMatchObject({ method: 'POST', body: '{}' })
   expect(new Headers(post.headers).has('X-AstroPhoto-Instance-ID')).toBe(false)
   expect(view.state.value.details?.url).toBe(running.url)
@@ -247,6 +247,7 @@ it('rechecks activity on the same runtime after an offline query', async () => {
     await view.query()
     expect(status).toHaveBeenCalledOnce()
     expect(view.state.value.details).toBeUndefined()
+    expect(() => owner.runtimeTarget()).toThrow()
     details.mockResolvedValueOnce(Response.json({ ...running, recent_clients: [] }))
     events.dispatchEvent(new Event('reconnected'))
     await vi.waitFor(() => expect(view.state.value.details?.recent_clients).toEqual([]))

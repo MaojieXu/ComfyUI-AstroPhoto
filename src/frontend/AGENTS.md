@@ -5,8 +5,8 @@
 ## 写代码前
 
 - 按[增量探查](../../docs/development.md#增量探查)核对本轮入口、实际消费者和最小反例。继续同一操作时沿用已确认范例。单页改动横查同类行为，共享改动先按[页面复用矩阵](../../docs/frontend/components.md#页面复用矩阵)定位共同原因，逐项保留业务例外。
-- 判断归属。宿主事件和 API 在 host/，HTTP 机制在 api/，身份、重连、草稿保护在 runtime/。复用 Sidebar 的状态所有者。业务功能放在 features/<模块>/，不嵌套另一套 features。
-- 功能入口留在模块根。展示用 components/，有生命周期的流程用 composables/，业务请求用 services/，复杂共享解析用 schemas/，纯计算、规格、类型用 model/。按[源码规模与职责](../../docs/development.md#源码规模与职责)对照同类页面、组件与 Composable，检查状态归属和卸载清理。目录按需建，不补空层或转发文件。
+- 判断归属。宿主事件和 API 在 host/，HTTP 机制在 api/，身份、重连、草稿保护在 runtime/。复用扩展持有的运行时状态。业务功能放在 features/<模块>/，不嵌套另一套 features。
+- 功能入口留在模块根。展示用 components/，有生命周期的流程用 composables/，业务请求用 services/，复杂共享解析用 schemas/，纯计算、规格、类型用 model/。按[前端职责](../../docs/frontend/architecture.md#先找现有实现)对照同类页面、组件与 Composable，检查状态归属和卸载清理。目录按需建，不补空层或转发文件。
 - 新界面先对照用户认可的[完整页面与交互](../../docs/frontend/components.md#组件复用顺序)，再选 shared/components 和 shared/ui。按[信息取舍](../../docs/product.md#默认展示与确认)说明首屏与业务例外。官方适配按[复用规则](../../docs/frontend/components.md#官方源码复用与适配)留存来源。单个页面的样式留在组件内。
 - 业务模块不读取其他模块的内部状态。页面组合、临时示例的例外见指南。不能通过添加豁免绕过依赖错误。旧版与 reference 仅供阅读。
 - 不跨业务模块导入内部服务。共享媒体传输和解析放 [api/media](src/api/media/)。客户端解析外部响应，沿用服务端能力和业务裁决，失败显示真实状态。
@@ -25,8 +25,9 @@
 
 ## 测试与收尾
 
-- 实现旁放同名测试。纯逻辑用 *.test.ts，需 DOM 且未匹配组件规则时用 *.dom.test.ts，真实布局用 *.browser.test.ts。跨模块、宿主、公共辅助分别在 tests/integration、tests/e2e、tests/support。具体 Software 测试遵循仓库规则。 先核对组件是否真实导出及其事件类型，原生 select 走 value/change 或 v-model。每个写入或恢复按钮都要从真实服务数据找到可达状态，草稿保存与断线重连按[运行时规则](../../docs/frontend/runtime.md#资源变更与草稿恢复)处理。
-- 移动文件同步引用、测试和说明。按[验证矩阵](../../docs/frontend/development.md#前端验证矩阵)选择能暴露回归的最小环境。
+- 按[测试准入](../../docs/testing/design.md#测试准入)决定是否需要用例。同名仅约定就近测试的命名与归属，新增实现无需逐文件配套测试。环境与目录见[前端测试设计](../../docs/frontend/development.md#测试设计)。
+- 先核对组件是否真实导出及其事件类型，原生 select 走 value/change 或 v-model。写入或恢复按钮要能从真实服务数据到达，草稿保存与断线重连按[运行时规则](../../docs/frontend/runtime.md#资源变更与草稿恢复)处理。
+- 移动文件时同步受影响的引用、已有测试和说明。
 - **默认持续构建。** 获准修改当前前端运行源码、样式或翻译时，先核对本工作树的 Vite 命令、项目路径及输出目录，有监听直接复用，确认没有时按[启动指南](../../docs/development.md#日常开发启动)启动 pnpm watch 并在交付后保持运行，无需重复向用户申请。仅文档、只读、测试专改不主动启动。用户要求暂停或指定其他方式时遵循最新指令。
 - 确认首次及最后一次相关构建成功，已有对应产物不重复 build。监听不可见时先核实进程归属，不并发写同一输出目录。监听失败先查原因，确认无写入者且确需交付时才单次构建，说明持续更新状态。用户自行刷新，不自动操作页面，不重启 ComfyUI。 提交时同步 `js/main.js`、`js/assets/main.css`。
 

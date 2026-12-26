@@ -1,6 +1,6 @@
 # 后端数据模型与输入输出
 
-[架构](architecture.md) · [功能接入](development.md) · [现有公共模型](../../src/astrophoto/schemas/common.py)
+[架构](architecture.md) · [功能接入](development.md) · [现有公共模型](../../src/astrophoto/schemas/schema_models.py)
 
 ## 按用途定位
 
@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | ORM 与接口共同使用的领域类型 | [domain/equipment.py](../../src/astrophoto/domain/equipment.py) | 设备类型即成员角色。用 Literal 声明取值，ORM 从同一声明取得 CHECK 候选值。领域类型不导入数据库或协议层 |
 | 多个入口共享的业务请求和公开结果 | `schemas/<领域>.py` | 语义一致时 HTTP 与 MCP 引用同一个类。按真实业务增加文件 |
-| HTTP 路径、查询、调用者和响应头 | 路由声明及 HTTP 适配层 | 转换为业务输入。路径标识符可复用 ResourceId 与 IdPath |
+| HTTP 路径、查询、调用者和响应头 | 路由声明及 HTTP 适配层 | 转换为业务输入。路径标识符可复用 ResourceIdentifierValue 与 IdentifierPathInput |
 | MCP 公共入口的外层参数 | [entrypoints.py](../../src/astrophoto/mcp/entrypoints.py) | 具体操作依据声明模型校验 arguments，不复制字段表 |
 | 表、关系、数据库约束 | [database/models/](../../src/astrophoto/database/models/) | 经统一入口注册。ORM 实体不直接作为公开输出 |
 | 应用内状态、回执和运行策略 | 对应模块 | 按使用场景选 dataclass、枚举或不可变设置，避免重复建模 |
@@ -31,8 +31,8 @@
 
 显式区分省略、清空、零与未知。start_position 接受十进制字符串 0，拒绝 00；身份、版本和页长要求正数。HTTP 负责文本解析，MCP 依声明提交类型，业务模型统一裁决。确认规范化后的实际 Python 类型；UTC 字符串不要再调用 datetime 方法。至少用一份带时区、微秒和未修改字段的输入核对写入与回读。
 
-1. [HTTP 读取](http.md)先处理来源、预算、UTF-8 和 JSON 对象形状。空正文、显式空对象和字段值 null 含义各自声明。查询参数从字符串进入 QueryModel，重复键由请求层拒绝。
-2. InputModel 严格校验 Python 值并拒绝额外字段。HTTP 与 MCP 共享契约时，对照两端实际传入值，尤其是布尔值、整数、日期和 UUID。严格模式下 `model_validate_json` 与 `model_validate` 的转换结果可能不同。需要字符串格式时显式声明并测试该格式。
+1. [HTTP 读取](http.md)先处理来源、预算、UTF-8 和 JSON 对象形状。空正文、显式空对象和字段值 null 含义各自声明。查询参数从字符串进入 ProtocolQueryModel，重复键由请求层拒绝。
+2. ProtocolInputModel 严格校验 Python 值并拒绝额外字段。HTTP 与 MCP 共享契约时，对照两端实际传入值，尤其是布尔值、整数、日期和 UUID。严格模式下 `model_validate_json` 与 `model_validate` 的转换结果可能不同。有特定字符串格式要求时显式声明，按[测试准入](../testing/design.md#测试准入)核对两端是否存在独立的转换风险。
 3. 优先使用 Pydantic V2 的 Field、Annotated、Literal 和校验器。部分更新用 [MISSING](https://pydantic.dev/docs/validation/latest/concepts/types/#missing-sentinel) 表达省略，model_fields_set 核对调用者提交的字段。模型检查输入结构与局部字段关系。入口授权、服务核对与数据库约束按[分层校验职责](../contracts.md#分层校验职责)分工。
 4. ValidationError 的 loc 可能包含未声明的原始键。只公开允许的字段名与原因，不将原始错误直接发给客户端或写入日志。
 5. 输出先按声明模型校验，再进行序列化。HTTP 路由装配时创建 TypeAdapter，按公开别名投影并追加请求编号。MCP 按操作输出模型投影。单独调用 dump_json 不能代替校验。已提交写入使用[公共回执](../../src/astrophoto/core/receipts.py)，不直接序列化内部引用。
@@ -41,7 +41,7 @@
 
 ## 设备与组合的共享契约
 
-设备和组合 ResourceId 为 1 至 9007199254740991 的整数，确保 JavaScript 可精确往返。JSON 拒绝布尔、浮点及数字字符串。只有 HTTP 路径 IdPath 将无前导零的 ASCII 正十进制段解析成整数。运行实例、库身份和请求编号不使用该类型。
+设备和组合 ResourceIdentifierValue 为 1 至 9007199254740991 的整数，确保 JavaScript 可精确往返。JSON 拒绝布尔、浮点及数字字符串。只有 HTTP 路径 IdentifierPathInput 将无前导零的 ASCII 正十进制段解析成整数。运行实例、库身份和请求编号不使用该类型。
 
 以下列出[正式 HTTP 路由](http.md#设备与组合)和[MCP 设备操作](mcp.md#设备操作)共享的模型与各自的输入差异。
 
@@ -50,12 +50,12 @@
 | [共享字段与分页](../../src/astrophoto/schemas/equipment_common.py) | 名称、型号去首尾空白后校验单行和长度，备注空白按清空处理。分页预算读取[设备策略](../../src/astrophoto/core/constants.py)。Page 传入实际摘要模型，UsagePage 只表达已接入的关系 |
 | [单件](../../src/astrophoto/schemas/equipment.py) | 仅相机创建时可传规格。创建、修改和读取规格分别声明，只有修改允许用 cfa_pattern 的 null 清空。未指定阵列读作空对象 |
 | [组合](../../src/astrophoto/schemas/equipment_setup.py) | 创建需要名称和相机。成员数组保留顺序和重复项，供服务合并后统一判断。详情嵌入单件摘要，避免递归展开。组合自身的停用原因使用空设备 ID，其他原因指向成员 |
-| [HTTP 查询](../../src/astrophoto/api/routes/equipment_queries.py) | 仅在查询入口把 ASCII 十进制 limit 转为整数，再复用业务范围约束。路径 ID 用 IdPath，不混入正文 |
+| [HTTP 查询](../../src/astrophoto/api/routes/equipment_queries.py) | 仅在查询入口把 ASCII 十进制 limit 转为整数，再复用业务范围约束。路径 ID 用 IdentifierPathInput，不混入正文 |
 | [MCP 平铺参数](../../src/astrophoto/mcp/operations/equipment_inputs.py) | 复用严格输入模型，limit 保持 JSON 整数。读取使用 ReadTarget（id 或 name），更新和删除使用 WriteTarget（整数 id）。Service 调用时将目标 ID 与变更字段分开 |
 
 ### 部分更新与输出
 
-- `name: ProfileName | MISSING = MISSING` 允许省略，拒绝 null。`primary_optics_id: ResourceId | None | MISSING = MISSING` 允许显式清空。数组省略保持，空数组清空。不要用 exclude_none 丢掉清空指令。
+- `name: ProfileName | MISSING = MISSING` 允许省略，拒绝 null。`primary_optics_id: ResourceIdentifierValue | None | MISSING = MISSING` 允许显式清空。数组省略保持，空数组清空。不要用 exclude_none 丢掉清空指令。
 - 只统计 PATCH 模型的业务字段。版本、MCP 目标 ID 和空规格对象不能单独构成修改。空规格与其他修改同时出现时保持原规格。Service 负责合并现值、核对版本、身份与历史使用，决定是否产生实际写入。
 - 必返可空字段声明为 `T | None`，不加默认值。HTTP 的 exclude_unset 与 MCP 的默认序列化都应返回明确的 null、空数组和空对象。禁止删除时 confirmation 为 MISSING，两端都省略该键。允许时须提供非空凭据，签名、范围与期限由服务验证。
 - 输入模型拒绝未知键，输出模型只投影公开字段。MCP 发现使用实际模型的 JSON Schema。跨字段条件由模型校验器执行，操作描述须说明无法仅凭字段类型表达的前提。

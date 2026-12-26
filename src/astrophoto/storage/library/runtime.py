@@ -79,19 +79,20 @@ class LibraryStorageLifecycleManager[T]:
                 self.library_unavailable_reason,
             )
 
-    def open_library_storage(self) -> None:
-        """Open the database under the exclusive root lock and publish only fully built services.
+    def open_library_storage(self) -> LibraryServiceBinding[T] | None:
+        """Prepare private services under the exclusive root lock.
 
-        Expected open failures leave the library unavailable. Other failures propagate
-        after cleanup, and an unconfirmed server shutdown retains the lock.
+        Returns:
+            Unpublished services for startup recovery, or None for unavailable storage.
         """
         if self.library_lifecycle_status != "closed":
             raise RuntimeError("Storage already initialized")
         self.library_unavailable_reason = None
         self.library_lifecycle_status = "opening"
+        has_open_database = False
         try:
             opened_instance_id, postgres_connection_settings = self._library_postgres_manager.open_library_database()
-
+            has_open_database = True
             library_change_listener = self._library_change_listener
             database_change_listener = None
             if library_change_listener:
@@ -112,9 +113,11 @@ class LibraryStorageLifecycleManager[T]:
                 postgres_connection_settings,
                 library_instance_id=opened_instance_id,
                 database_runtime_settings=self._postgres_runtime_settings,
+                database_read_engine=self._library_postgres_manager.database_read_engine,
                 database_change_listener=database_change_listener,
             )
-            active_service_binding = LibraryServiceBinding(
+            self._library_postgres_manager.database_read_engine = None
+            return LibraryServiceBinding(
                 opened_instance_id,
                 self._library_services_factory(self._database_transaction_manager, self.library_storage_layout),
             )
@@ -123,18 +126,30 @@ class LibraryStorageLifecycleManager[T]:
         except AstroPhotoError as storage_operation_error:
             self.library_unavailable_reason = storage_operation_error.application_error_code.value
         except (OSError, ValueError, SQLAlchemyError, psycopg_error_type, RuntimeError) as storage_runtime_error:
+            if not has_open_database and self._library_postgres_manager.is_library_locked:
+                raise
             self.library_unavailable_reason = type(storage_runtime_error).__name__
         except BaseException:
-            self.release_library_root_lock()
+            if has_open_database:
+                self.close_library_database_engines()
+                self.release_library_root_lock()
             raise
-        else:
-            with self._runtime_state_lock:
-                self._active_service_binding = active_service_binding
-                self.library_lifecycle_status = "ready"
-            return
-        self.release_library_root_lock()
+        if has_open_database:
+            self.close_library_database_engines()
+            self.release_library_root_lock()
         self.library_lifecycle_status = "unavailable"
         write_fallback_message(f"stage=open_storage reason={self.library_unavailable_reason}")
+        return None
+
+    def publish_library_services(self, library_service_binding: LibraryServiceBinding[T]) -> None:
+        """Allow node and request leases only after recovery has completed.
+
+        Args:
+            library_service_binding: Services prepared for this application lifetime.
+        """
+        with self._runtime_state_lock:
+            self._active_service_binding = library_service_binding
+            self.library_lifecycle_status = "ready"
 
     @contextmanager
     def request_library_service_binding(self) -> Iterator[LibraryServiceBinding[T] | None]:
@@ -194,8 +209,12 @@ class LibraryStorageLifecycleManager[T]:
             self._database_transaction_manager.close_database_engines()
             self._database_transaction_manager = None
 
+    @property
+    def is_postgres_shutdown_pending(self) -> bool:
+        """Distinguish server shutdown failure from a failure unlocking the root."""
+        return self._library_postgres_manager.postgres_server_controller is not None
+
     def release_library_root_lock(self) -> None:
-        """Close database connections before stopping the owned server and releasing the root."""
-        self.close_library_database_engines()
+        """Stop the owned server and release the root after pool and session cleanup."""
         self._library_postgres_manager.close_library_database()
         self.library_lifecycle_status = "closed"

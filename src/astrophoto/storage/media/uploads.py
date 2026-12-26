@@ -206,11 +206,8 @@ class BoundedUploadWriter:
             raise OSError("Incomplete upload write")
         self._written_upload_bytes += upload_chunk_size_bytes
 
-    def finish_upload_file(self, *, is_durable_write: bool = True) -> UploadedMediaFile:
-        """Close the upload after optional durability and verify its final identity.
-
-        Args:
-            is_durable_write: Whether to flush the completed bytes before closing.
+    def finish_upload_file(self) -> UploadedMediaFile:
+        """Flush the completed upload and verify its final identity.
 
         Returns:
             Upload ID and verified identity after the stream closes.
@@ -221,8 +218,7 @@ class BoundedUploadWriter:
             raise ValueError("Upload is empty")
         try:
             self._upload_file_stream.flush()
-            if is_durable_write:
-                os.fsync(self._upload_file_stream.fileno())
+            os.fsync(self._upload_file_stream.fileno())
             self._upload_file_stream.close()
         except BaseException as upload_finish_error:
             try:

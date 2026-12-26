@@ -5,6 +5,7 @@ import subprocess
 import sys
 
 import numpy
+import zarr
 from astropy.io import fits
 from import_flow import (
     launch_isolated_session,
@@ -20,7 +21,7 @@ TUNING_SCENARIO_NAME = "siril-rgb-tune"
 TUNING_PERFORMANCE_OBJECTIVES = {"latency"}
 TUNING_SOURCE_IMAGE_PATH = (
     repository_root_path
-    / ".artifact/dev-home/.astrophoto/storage/images/NGC7000_RGB/result.fits"
+    / ".artifact/performance/sources/NGC7000_RGB/result.fits"
 )
 TUNING_IMAGE_TENSOR_DIMENSIONS = [1, 5008, 6652, 3]
 VALIDATION_BLOCK_ROWS = 128
@@ -205,11 +206,9 @@ def recover_tuning_scenario(experiment_folder_path, expanded_plan_entries):
             "select media_operation_status from asset_operations where media_operation_kind='import'"
         ).fetchall()
 
-    (matrix_file_path,) = library_directory_path.rglob("*.npy")
-    source_matrix_pixels = numpy.load(matrix_file_path, mmap_mode="r")
-    output_image_pixels = numpy.load(
-        workspace_directory_path / "output.npy", mmap_mode="r"
-    )
+    (image_store_path,) = library_directory_path.rglob("*.zarr")
+    source_matrix_pixels = zarr.open_array(store=image_store_path, mode="r", config={"read_missing_chunks": False})[:][None, ...]
+    output_image_pixels = numpy.load(workspace_directory_path / "output.npy", mmap_mode="r")
     if (
         list(output_image_pixels.shape) != TUNING_IMAGE_TENSOR_DIMENSIONS
         or source_matrix_pixels.dtype != output_image_pixels.dtype

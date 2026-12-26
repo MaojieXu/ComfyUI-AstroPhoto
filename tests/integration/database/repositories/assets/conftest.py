@@ -191,10 +191,10 @@ def _create_asset_catalog(catalog_seed_manager):
         ),
     ]
     seed_file_records = [
-        _build_managed_file(1, 1, 0, "Light_%1.fit", "Light_%1.fits", 100, is_file_excluded=False),
-        _build_managed_file(2, 1, 1, "Light_2.fit", "Light_2.fits", 200, is_file_excluded=True),
-        _build_managed_file(3, 1, 3, "Light_3.fit", "Light_3.fits", 300, is_file_excluded=False),
-        _build_managed_file(4, 2, 0, "MasterDark.fit", "MasterDark.fits", 500, is_file_excluded=False),
+        _build_managed_file(1, 1, 0, "Light_%1.fit", "Light_%1.zarr", 100, is_file_excluded=False),
+        _build_managed_file(2, 1, 1, "Light_2.fit", "Light_2.zarr", 200, is_file_excluded=True),
+        _build_managed_file(3, 1, 3, "Light_3.fit", "Light_3.zarr", 300, is_file_excluded=False),
+        _build_managed_file(4, 2, 0, "MasterDark.fit", "MasterDark.zarr", 500, is_file_excluded=False),
         _build_managed_file(
             5,
             3,
@@ -205,7 +205,7 @@ def _create_asset_catalog(catalog_seed_manager):
             is_file_excluded=False,
             file_format_name="ser",
         ),
-        _build_managed_file(6, 4, 0, "Flat.fit", "Flat.fits", 700, is_file_excluded=False),
+        _build_managed_file(6, 4, 0, "Flat.fit", "Flat.zarr", 700, is_file_excluded=False),
     ]
     with catalog_seed_manager.open_write_transaction() as catalog_write_transaction:
         catalog_write_transaction.database_write_session.add_all([*seed_equipment_records, seed_equipment_setup])
@@ -287,7 +287,7 @@ def _build_managed_file(
     file_size_bytes,
     *,
     is_file_excluded,
-    file_format_name="fits",
+    file_format_name="zarr",
 ):
     """Build one managed-file row for repository fixtures.
 

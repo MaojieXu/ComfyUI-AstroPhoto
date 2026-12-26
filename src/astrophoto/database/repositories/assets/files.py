@@ -148,7 +148,7 @@ def load_asset_file_totals(database_read_session: Session, asset_record_id: int)
         int(registered_file_count),
         int(excluded_file_count),
         int(registered_size_bytes),
-        minimum_file_format == "npy",
+        minimum_file_format == "zarr",
     )
 
 
@@ -240,6 +240,7 @@ def load_node_file_members(
                 ManagedFileRecord.managed_file_id,
                 ManagedFileRecord.is_file_excluded,
                 ManagedFileRecord.managed_file_original_filename,
+                ManagedFileRecord.managed_file_format,
                 ManagedFileRecord.managed_file_stored_filename,
                 ManagedFileRecord.managed_file_registered_fingerprint,
             ),

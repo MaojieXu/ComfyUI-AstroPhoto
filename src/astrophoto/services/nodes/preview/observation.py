@@ -9,6 +9,7 @@ import imagecodecs
 import numpy
 from numpy.typing import NDArray
 
+from ....core.config.system import RUNTIME_DEFAULT_PREVIEW_LIMITS
 from ....nodes import RectangleGeometryValue
 from ....schemas.node_preview import (
     ComparisonPreviewRequest,
@@ -164,7 +165,9 @@ def render_published_preview(
                 published_result_references, acquired_result_views, strict=True
             )
         ]
-        rendered_panel_image, preview_panel_metadata = _render_observed_preview(observed_preview_frames, preview_comparison_request)
+        rendered_panel_image, preview_panel_metadata = _render_observed_preview(
+            observed_preview_frames, preview_comparison_request, resize_worker_count=node_result_store.resize_worker_count
+        )
     return encode_preview_png(rendered_panel_image), preview_panel_metadata
 
 
@@ -176,11 +179,14 @@ def encode_preview_png(rendered_image_pixels: NDArray[numpy.uint16] | NDArray[nu
 def _render_observed_preview(
     observed_preview_frames: list[ObservedPreviewFrameRecord],
     preview_comparison_request: FullPreviewRequest | ComparisonPreviewRequest,
+    *,
+    resize_worker_count: int = RUNTIME_DEFAULT_PREVIEW_LIMITS.resize_worker_count,
 ) -> tuple[NDArray[numpy.uint16] | NDArray[numpy.uint8], list[RenderedPreviewImageRecord]]:
     """Compose panel tiles and metadata for one observed preview request.
 
     Args:
         observed_preview_frames: Ordered leased frames available for rendering.
+        resize_worker_count: Maximum parallel workers for a large overview.
         preview_comparison_request: Full or comparison preview request.
 
     Returns:
@@ -377,9 +383,12 @@ def _render_observed_preview(
                 display_sample_scale,
                 matrix_viewport_bounds,
                 0,
+                resize_worker_count,
             )
             if panel_pixel_dimensions != matrix_crop_dimensions:
-                rendered_preview_panel = _render_box_overview(rendered_preview_panel, *panel_pixel_dimensions)
+                rendered_preview_panel = _render_box_overview(
+                    rendered_preview_panel, *panel_pixel_dimensions, resize_worker_count=resize_worker_count
+                )
         else:
             is_top_down_display = observed_preview_frame.is_top_down_display
             crop_left_pixels, storage_top_pixels, crop_width_pixels, crop_height_pixels = translate_display_rectangle(
