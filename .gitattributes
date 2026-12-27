@@ -8,4 +8,3 @@ js/** linguist-generated=true -whitespace
 # Keep historical Markdown whitespace checks independent of line endings.
 .agents/notes/abandoned/** whitespace=trailing-space,space-before-tab
 .agents/notes/completed/** whitespace=trailing-space,space-before-tab
-.agents/notes/paused/** whitespace=trailing-space,space-before-tab

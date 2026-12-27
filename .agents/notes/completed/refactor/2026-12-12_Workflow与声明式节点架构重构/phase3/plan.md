@@ -1,6 +1,6 @@
 # Phase 3 · Workflow 与 MCP 视觉调参
 
-[交付总览](../plan.md) · [需求与决策](../log.md) · [上一阶段](../phase2/plan.md) · [下一阶段](../../../../paused/refactor/2026-12-15_Siril声明式节点适配/plan.md)
+[交付总览](../plan.md) · [需求与决策](../log.md) · [上一阶段](../phase2/plan.md) · [下一阶段](../../../../abandoned/refactor/2026-12-15_Siril声明式节点适配/plan.md)
 
 **3.0 至 [3.3](step-3.3.md) 已实施。[回归记录](../phase3-test/report.md)区分自动化、执行器及待验的真实页面。** [Phase 1–2 测试闭环](../phase2/plan.md#phase-12-测试闭环) 的人工验收仍待确认。以 Phase 1 的节点类型和 Phase 2 的控件绑定、预览与 Core 主图为基础。让 Agent 构建指定在线草稿，逐次修改参数、读取同一帧、对照两版并恢复胜者。用户能看到每次生效的变化，独立决定保存与正式执行。
 

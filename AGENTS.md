@@ -93,7 +93,7 @@ MCP 操作按[工具设计规范](docs/backend/mcp.md#mcp-tool-设计规范)核�
 - 文档涵盖各级 AGENTS.md、README、docs、项目 Skill、当前 Feature。按需选取，规则只定义一次。运行时 MCP Skill 属产品契约，单独核实。变更同步受影响的消费者和说明。
 - Feature 设计默认 [Light](.agents/skills/feature-design/SKILL.md#选择深度)。主 Chat 和子代理从设计到实施、复测均沿用本批模式和[验证范围](docs/testing.md#选择验证范围)，用户最新要求优先。业务性能探查、评估及持续优化按 [performance-analysis](.agents/skills/performance-analysis/SKILL.md) 执行。以数据精度和安全为约束，默认顶层初测后由脚本逐轮选点，完成有效扩展再分级评估。探查与修改业务代码分别按用户授权执行。简单问答不串联加载。已有设计只核对变化。
 - 新增或迁移节点先核对[节点结构](docs/modules/software.md#节点结构)，区分原生 IMAGE 与现有文件节点。新版按[原生 IMAGE 节点设计](docs/modules/software.md#原生-image-节点设计)分工。
-- 按 [feature-lifespan](.agents/skills/feature-lifespan/SKILL.md) 维护获准记录，重构从[当前状态](.agents/notes/active/refactor/2026-12-16_AstroPhoto整体架构与业务重构/log.md)进入。notes 仅 Markdown，不主动检索历史或归档。
+- 按 [feature-lifespan](.agents/skills/feature-lifespan/SKILL.md) 维护获准记录，需求与重构从[需求总览](.agents/notes/README.md)进入。notes 仅 Markdown，不主动检索历史或归档。
 - [项目复盘](.agents/skills/project-retrospective/SKILL.md)仅用户本人明确调用 `$project-retrospective` 时执行。禁止自动触发、提醒、为复盘额外读取历史或派工。
 
 ### 任务收尾反馈

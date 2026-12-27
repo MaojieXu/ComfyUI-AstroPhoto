@@ -1,6 +1,6 @@
 # Workflow 与声明式节点架构重构 · 开发计划
 
-**已归档。** Phase 1–3 按用户确认收尾，[Siril 适配另行暂缓](../../../paused/refactor/2026-12-15_Siril声明式节点适配/log.md)。以下保留原交付顺序及验收边界。
+**已归档。** Phase 1–3 按用户确认收尾，[Siril 适配另行暂缓](../../../abandoned/refactor/2026-12-15_Siril声明式节点适配/log.md)。以下保留原交付顺序及验收边界。
 
 Phase 3 已实施 3.0 至 [3.3 视觉调参、正式任务与旧接口清理](phase3/step-3.3.md)。[第二次测试报告](phase2-test/report.md)中的人工验收和 3.2 真实页面验证仍待确认。
 
@@ -17,7 +17,7 @@ Phase 3 已实施 3.0 至 [3.3 视觉调参、正式任务与旧接口清理](ph
 | [Phase 1–2 第二次测试闭环](phase2/plan.md#phase-12-测试闭环) | 2.5 后、3.1 前 | 补测 2.4–2.5，复跑已交付用例，完成全量回归、独立审查和实机验收 |
 | [Phase 3 · Workflow 与 MCP](phase3/plan.md) | 3.0–3.3 | 指定前台画布，编辑原生 JSON、按名称调参、双图比较、恢复最佳，分别保存与执行，切换旧接口 |
 | [Phase 3 Test](phase3-test/plan.md) | 3.3 后、4.1 前 | T00–T14、独立审查、全量回归、真实模型与用户验收 |
-| [Phase 4 · Siril 全量迁移](../../../paused/refactor/2026-12-15_Siril声明式节点适配/plan.md) | 4.1–4.9 | 按原能力逐项完成迁移，退出两套旧声明与专用预览，核对派生物和发行内容 |
+| [Phase 4 · Siril 全量迁移](../../../abandoned/refactor/2026-12-15_Siril声明式节点适配/plan.md) | 4.1–4.9 | 按原能力逐项完成迁移，退出两套旧声明与专用预览，核对派生物和发行内容 |
 | [Closure · 测试与验收](closure/plan.md) | C1–C10 | 适配旧断言，补测 S1–S14，执行全量及实机验证，用户确认与独立审查，处理并复核发现 |
 
 共 21 个开发步骤（3 + 5 + 4 + 9，3.0 的两个子步不单计）和 10 个最终闭环步骤。Phase 1 已完成 [1.1 现状探查](phase1/step-1.1.md)、[1.2 声明与注册](phase1/step-1.2.md) 和 [1.3 声明式节点执行系统](phase1/step-1.3.md)。Phase 2 依次交付 [2.1 预览与缓存](phase2/step-2.1.md)、[2.2 前端组件](phase2/step-2.2.md)、[2.3 Core 与 Python 联调](phase2/step-2.3.md)、[2.4 后端自动开库与侧栏解耦](phase2/step-2.4.md)、[2.5 节点交互与执行一致性](phase2/step-2.5.md)。

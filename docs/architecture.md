@@ -1,10 +1,10 @@
 # 系统架构
 
-AstroPhoto 在一个 ComfyUI 进程内为工作台和本机 Agent 提供同一套业务服务。ComfyUI 管理画布、工作流、节点执行、队列和模型路径。扩展负责档案、业务校验与持久化。当前正式业务入口覆盖[设备与设备组合](modules/equipment.md)、[素材与媒体任务](backend/media.md)和[素材组织](../.agents/notes/active/refactor/2026-12-16_AstroPhoto整体架构与业务重构/03_AssetOrganization/design.md)。
+AstroPhoto 在一个 ComfyUI 进程内为工作台和本机 Agent 提供同一套业务服务。ComfyUI 管理画布、工作流、节点执行、队列和模型路径。扩展负责档案、业务校验与持久化。当前正式业务入口覆盖[设备与设备组合](modules/equipment.md)、[素材与媒体任务](backend/media.md)和[节点与软件](modules/software.md)。
 
 ## 开发宿主边界
 
-[根入口](../__init__.py)通过 V3 扩展的 `on_load()` 调用[宿主装配](../src/astrophoto/host/extension.py)，在 PromptServer 固化路由表前注册 HTTP 路由及生命周期回调。同一宿主应用重复加载时复用已有 AstroPhotoApplication。可信本地宿主注册七个资源节点及内部预览目标。开发版与发行版读取同一份[软件清单](../src/astrophoto_software/registry.py)，由软件管理控制使用状态。独立 IMAGE 实验只在专用副本装配。见[软件接入指南](modules/software.md)。
+[根入口](../__init__.py)通过 V3 扩展的 `on_load()` 调用[宿主装配](../src/astrophoto/host/extension.py)，在 PromptServer 固化路由表前注册 HTTP 路由及生命周期回调。同一宿主应用重复加载时复用已有 AstroPhotoApplication。可信本地宿主注册[八个常驻公用节点](../src/astrophoto_software/core_nodes/registry.py)及内部预览目标。开发版与发行版读取同一份[软件清单](../src/astrophoto_software/registry.py)，由软件管理控制使用状态。独立 IMAGE 实验只在专用副本装配。见[软件接入指南](modules/software.md)。
 
 [开发实例](development.md#开发实例)使用原 ComfyUI 的 8188 端口，加载由 `src/frontend/` 构建的 `js/`。内置 MCP 默认监听本机 8765，端口冲突时报告失败，不自动换端口。测试用 Probe 仅在隔离装配中注册。
 

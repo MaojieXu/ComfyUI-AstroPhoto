@@ -2,7 +2,7 @@
 
 ## 当前状态
 
-**2026-12-15 已完成归档。** 用户明确确认将 Phase 1–3 和已实施的测试归档，保留未验证与未决事项。[Siril 的 66 项能力迁移](../../../paused/refactor/2026-12-15_Siril声明式节点适配/log.md)单独暂缓，含 Siril 的最终 Closure 未执行。
+**2026-12-15 已完成归档。** 用户明确确认将 Phase 1–3 和已实施的测试归档，保留未验证与未决事项。[Siril 的 66 项能力迁移](../../../abandoned/refactor/2026-12-15_Siril声明式节点适配/log.md)单独暂缓，含 Siril 的最终 Closure 未执行。
 
 [Phase 3 Test 报告](phase3-test/report.md#crop-与-batch-crop)记录最终 Python 2135 通过、59 跳过，前端 535 通过。重启后已实测 Crop 与 Batch Crop 的配对预览。真实模型调参与用户逐项签收未完成，见[矩阵](phase3-test/test-matrix.md)。
 
@@ -191,7 +191,7 @@ components=(Slider(bind=factor), Preview(image, result, default=result))
 
 ### 分阶段实施计划
 
-**已确认方案 B。** [Phase 1](phase1/plan.md) 建立迁移基线、统一声明并交付正式处理 → [Phase 2](phase2/plan.md) 交付预览计算与缓存、声明式组件、Core 迁移与 Python 联调 → [Phase 3](phase3/plan.md) 完成在线构图与视觉调参 → [Phase 3 Test](phase3-test/plan.md) 完成回归与实机验收 → [Phase 4（已暂缓）](../../../paused/refactor/2026-12-15_Siril声明式节点适配/plan.md) 迁移全部 66 项 Siril 能力并清理旧入口。
+**已确认方案 B。** [Phase 1](phase1/plan.md) 建立迁移基线、统一声明并交付正式处理 → [Phase 2](phase2/plan.md) 交付预览计算与缓存、声明式组件、Core 迁移与 Python 联调 → [Phase 3](phase3/plan.md) 完成在线构图与视觉调参 → [Phase 3 Test](phase3-test/plan.md) 完成回归与实机验收 → [Phase 4（已暂缓）](../../../abandoned/refactor/2026-12-15_Siril声明式节点适配/plan.md) 迁移全部 66 项 Siril 能力并清理旧入口。
 
 [1.1](phase1/step-1.1.md) 建立迁移基线，[1.2](phase1/step-1.2.md#实施结果) 实现声明和登记，[1.3](phase1/step-1.3.md) 接通正式执行。已迁移 FileSource，测试扩展未加入生产。
 

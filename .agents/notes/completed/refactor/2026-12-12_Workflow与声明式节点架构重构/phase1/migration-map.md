@@ -1,6 +1,6 @@
 # 1.1 迁移底稿 · 节点与执行系统
 
-[阶段计划](plan.md) · [验证底稿](verification-map.md) · [Core 联调](../phase2/step-2.3.md#core-迁移清单) · [Phase 4 清理](../../../../paused/refactor/2026-12-15_Siril声明式节点适配/plan.md#删除条件)
+[阶段计划](plan.md) · [验证底稿](verification-map.md) · [Core 联调](../phase2/step-2.3.md#core-迁移清单) · [Phase 4 清理](../../../../abandoned/refactor/2026-12-15_Siril声明式节点适配/plan.md#删除条件)
 
 ## 1.1a–b 调研起点
 

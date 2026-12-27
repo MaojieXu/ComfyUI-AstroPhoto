@@ -1,8 +1,8 @@
 # Closure · 测试、验收与独立审查
 
-[交付总览](../plan.md) · [需求与决策](../log.md) · [Phase 4](../../../../paused/refactor/2026-12-15_Siril声明式节点适配/plan.md) · [结果登记矩阵](test-matrix.md)
+[交付总览](../plan.md) · [需求与决策](../log.md) · [Phase 4](../../../../abandoned/refactor/2026-12-15_Siril声明式节点适配/plan.md) · [结果登记矩阵](test-matrix.md)
 
-**归档说明。** 保留原跨阶段验收方案。包含 Siril 的完整 Closure 未执行，由[暂缓项](../../../../paused/refactor/2026-12-15_Siril声明式节点适配/log.md)恢复时承接。 [Step 1.3 的两条数学工作流](../phase1/step-1.3.md#执行记录)已有部分证据。Closure 依据步骤 1.1 的基线、Phase 1–4 的实现与测试影响清单，负责 R1–R13、S1–S14 的完整验收。
+**归档说明。** 保留原跨阶段验收方案。包含 Siril 的完整 Closure 未执行，由[暂缓项](../../../../abandoned/refactor/2026-12-15_Siril声明式节点适配/log.md)恢复时承接。 [Step 1.3 的两条数学工作流](../phase1/step-1.3.md#执行记录)已有部分证据。Closure 依据步骤 1.1 的基线、Phase 1–4 的实现与测试影响清单，负责 R1–R13、S1–S14 的完整验收。
 
 ## 贡献与交付
 
