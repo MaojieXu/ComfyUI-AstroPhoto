@@ -1,6 +1,6 @@
 # N02 · Preview 与 Inspector
 
-[返回需求总览](../../../README.md#n-节点与预览) · P0 · 待验收及优化 · 第 2 批
+[返回需求总览](../../../README.md#n-节点与预览) · P0 · 待验收及优化 · 优化 · [第 1 轮 · WT04](../../../roadmap.md#第一轮-基础优化)
 
 **前置**　[N01](../../../active/feature/2026-12-27_N01_NodeSDK统一设计/plan.md)
 

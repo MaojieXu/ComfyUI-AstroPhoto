@@ -1,6 +1,6 @@
 # X03 · Siril 完整天文处理能力
 
-[返回需求总览](../../../README.md#x-软件与原生算法) · P1 · 待扩展 · 第 3 批
+[返回需求总览](../../../README.md#x-软件与原生算法) · P1 · 待扩展 · 新增 · [第 2 轮 · WT03](../../../roadmap.md#第二轮-业务扩展)
 
 **前置**　[X01](../../../active/feature/2026-12-27_X01_SoftwareBundle与Adapter开发框架/plan.md)、[N01](../../../active/feature/2026-12-27_N01_NodeSDK统一设计/plan.md)
 

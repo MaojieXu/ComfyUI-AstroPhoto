@@ -1,6 +1,6 @@
 # A04 · 视频管理与行星摄影
 
-[返回需求总览](../../../README.md#a-素材与天文数据) · P2 · 部分实现 · 第 5 批
+[返回需求总览](../../../README.md#a-素材与天文数据) · P2 · 部分实现 · 新增 · [第 3 轮 · WT01](../../../roadmap.md#第三轮-智能化与生态)
 
 **前置**　[C03](../../../active/feature/2026-12-27_C03_CPU、内存与计算资源管理/plan.md)、[N01](../../../active/feature/2026-12-27_N01_NodeSDK统一设计/plan.md)、[N02](../../../active/feature/2026-12-27_N02_Preview与Inspector/plan.md)
 

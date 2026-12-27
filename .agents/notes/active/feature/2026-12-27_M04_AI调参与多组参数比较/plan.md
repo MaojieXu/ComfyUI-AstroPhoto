@@ -1,6 +1,6 @@
 # M04 · AI 调参与多组参数比较
 
-[返回需求总览](../../../README.md#m-mcp-与工作流控制) · P1 · 部分实现 · 第 3 批
+[返回需求总览](../../../README.md#m-mcp-与工作流控制) · P1 · 部分实现 · 优化 · [第 2 轮 · WT05](../../../roadmap.md#第二轮-业务扩展)
 
 **前置**　[M03](../../../active/feature/2026-12-27_M03_节点编辑与复杂参数控制/plan.md)、[N02](../../../active/feature/2026-12-27_N02_Preview与Inspector/plan.md)
 

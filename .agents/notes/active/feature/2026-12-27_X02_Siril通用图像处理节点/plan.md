@@ -1,6 +1,6 @@
 # X02 · Siril 通用图像处理节点
 
-[返回需求总览](../../../README.md#x-软件与原生算法) · P1 · 部分实现 · 第 3 批
+[返回需求总览](../../../README.md#x-软件与原生算法) · P1 · 部分实现 · 优化 · [第 2 轮 · WT03](../../../roadmap.md#第二轮-业务扩展)
 
 **前置**　[X01](../../../active/feature/2026-12-27_X01_SoftwareBundle与Adapter开发框架/plan.md)
 

@@ -1,6 +1,6 @@
 # X01 · Software Bundle 与 Adapter 开发框架
 
-[返回需求总览](../../../README.md#x-软件与原生算法) · P0 · 部分实现 · 第 2 批
+[返回需求总览](../../../README.md#x-软件与原生算法) · P0 · 部分实现 · 优化 · [第 1 轮 · WT03](../../../roadmap.md#第一轮-基础优化)
 
 **前置**　[N01](../../../active/feature/2026-12-27_N01_NodeSDK统一设计/plan.md)、[C04](../../../active/feature/2026-12-27_C04_外部软件工作目录与临时文件/plan.md)
 

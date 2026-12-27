@@ -1,6 +1,6 @@
 # X04 · PixInsight 通用适配能力
 
-[返回需求总览](../../../README.md#x-软件与原生算法) · P0 · 部分实现 · 第 2 批
+[返回需求总览](../../../README.md#x-软件与原生算法) · P0 · 部分实现 · 优化 · [第 1 轮 · WT03](../../../roadmap.md#第一轮-基础优化)
 
 **前置**　[X01](../../../active/feature/2026-12-27_X01_SoftwareBundle与Adapter开发框架/plan.md)
 
