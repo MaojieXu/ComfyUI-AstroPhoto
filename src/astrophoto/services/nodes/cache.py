@@ -29,6 +29,7 @@ CanvasCacheName = Annotated[str, Field(min_length=1)]
 class CanvasCacheNodeRecord(ProtocolInputModel):
     """One node declared by the browser for a canvas cache snapshot."""
 
+    source_input_locator: str | None = Field(default=None, alias="asset_locator", pattern=r"^asset:", max_length=256)
     cache_node_display_name: CanvasCacheName = Field(alias="name")
     cache_node_registered_type: CanvasCacheName = Field(alias="type")
     cache_node_identifier: str = Field(alias="id", pattern=r"^[0-9]+(?:\.[0-9]+)*$")

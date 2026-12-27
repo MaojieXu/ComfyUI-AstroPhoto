@@ -25,14 +25,14 @@ from .locales import LocalizedTextValue
 from .parameters import NodeParameterDescriptor
 from .ports import NodeInputPort, NodeOutputPort
 
-type NodeResourceActionKind = Literal["file", "folder", "aggregate", "extract", "select", "collect_image", "collect_folder", "matrix"]
+type NodeResourceActionKind = Literal["file", "folder", "aggregate", "extract", "select", "collect", "to_image", "from_image", "matrix"]
 
 
 @dataclass(frozen=True)
 class BatchExecutionPolicy:
     """Select the input whose members drive batch execution."""
 
-    batch_source_input: NodeInputPort[Path]
+    batch_source_input: NodeInputPort[Path] | str
     has_size_matching_requirement: bool = False
 
 
@@ -53,6 +53,9 @@ class HostNodeDefinition:
     resource_action_kind: NodeResourceActionKind | None = None
     is_terminal_node: bool = False
     image_backend_callback: Callable[..., NDArray[numpy.float32]] | None = None
+
+    is_frame_adapter_enabled: bool = False
+    node_search_aliases: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         """Reject inconsistent declarations before host registration."""

@@ -55,6 +55,62 @@ def classify_parameter_control(
     return "number"
 
 
+def _build_frame_catalog(node_registration_entry: NodeRegistrationRecord) -> dict[str, Any]:
+    """Expose only public frame ports and parameter constraints to canvas tools.
+
+    Args:
+        node_registration_entry: Expanded single or batch definition.
+    """
+    declared_node_definition = node_registration_entry.declared_node_definition
+    selected_resource_action = declared_node_definition.resource_action_kind
+    frame_catalog_record = {}
+    for language_code_value, language_text_attribute in (("en", "english_text_value"), ("zh", "chinese_text_value")):
+        localized_catalog_entry = {
+            "title": getattr(declared_node_definition.display_title_text, language_text_attribute),
+            "description": getattr(declared_node_definition.display_description_text, language_text_attribute),
+            "parameters": {},
+        }
+        for port_direction_name, registered_node_ports in (
+            ("inputs", node_registration_entry.registered_input_ports),
+            ("outputs", node_registration_entry.registered_output_ports),
+        ):
+            localized_catalog_entry[port_direction_name] = {
+                declared_node_port.node_port_identifier: {
+                    "slot": declared_port_index,
+                    "type": (
+                        "IMAGE_PATH,FOLDER_PATH" if selected_resource_action == "collect" else
+                        "IMAGE" if (selected_resource_action, port_direction_name) in (("to_image", "outputs"), ("from_image", "inputs")) else
+                        "IMAGE_PATH" if declared_node_port.port_media_kind == "image" else "FOLDER_PATH"
+                    ),
+                    "title": getattr(declared_node_port.port_display_label, language_text_attribute),
+                    "description": getattr(declared_node_port.port_description_text, language_text_attribute, ""),
+                    **(
+                        {"required": False, "dynamic": True, "prefix": declared_node_port.dynamic_port_prefix}
+                        if isinstance(declared_node_port, NodeInputPort) and declared_node_port.dynamic_port_prefix
+                        else {"required": not declared_node_port.is_port_optional} if isinstance(declared_node_port, NodeInputPort) else {}
+                    ),
+                }
+                for declared_port_index, declared_node_port in enumerate(registered_node_ports)
+            }
+        for declared_node_parameter in declared_node_definition.declared_parameter_descriptors:
+            parameter_catalog_fields = {
+                "type": {bool: "boolean", int: "int", float: "float", str: "choice" if declared_node_parameter.choice_option_values else "string"}[type(declared_node_parameter.default_parameter_value)],
+                "title": getattr(declared_node_parameter.parameter_display_label, language_text_attribute),
+                "description": getattr(declared_node_parameter.parameter_description_text, language_text_attribute, ""),
+                "default": declared_node_parameter.default_parameter_value,
+                "min": declared_node_parameter.minimum_allowed_value,
+                "max": declared_node_parameter.maximum_allowed_value,
+                "step": declared_node_parameter.parameter_step_increment,
+                "options": declared_node_parameter.choice_option_values or None,
+            }
+            localized_catalog_entry["parameters"][declared_node_parameter.declared_parameter_identifier] = {
+                parameter_field_name: parameter_field_value for parameter_field_name, parameter_field_value in parameter_catalog_fields.items()
+                if parameter_field_value is not None
+            }
+        frame_catalog_record[language_code_value] = localized_catalog_entry
+    return {"aliases": declared_node_definition.node_search_aliases, **frame_catalog_record}
+
+
 def build_view_schema(node_registration_entry: NodeRegistrationRecord) -> dict[str, Any]:
     """Project one node registration into the frontend view layout.
 
@@ -219,16 +275,15 @@ def build_view_schema(node_registration_entry: NodeRegistrationRecord) -> dict[s
         "controls": projected_control_specs,
         "inputs": [declared_input_port.node_port_identifier for declared_input_port in registered_input_ports],
     }
+    if declared_node_definition.is_frame_adapter_enabled or declared_node_definition.resource_action_kind not in (None, "matrix"):
+        view_layout_payload["frameCatalog"] = _build_frame_catalog(node_registration_entry)
     if declared_node_definition.resource_action_kind:
         view_layout_payload["dynamicInputs"] = [
             declared_input_port.node_port_identifier
             for declared_input_port in registered_input_ports
             if declared_input_port.dynamic_port_prefix
         ]
-        view_layout_payload["importSink"] = declared_node_definition.resource_action_kind in (
-            "collect_image",
-            "collect_folder",
-        )
+        view_layout_payload["importSink"] = declared_node_definition.resource_action_kind == "collect"
     if node_registration_entry.is_batch_variant and declared_node_definition.batch_execution_policy:
         view_layout_payload["batch"] = declared_node_definition.batch_execution_policy.batch_source_input.node_port_identifier
     return view_layout_payload

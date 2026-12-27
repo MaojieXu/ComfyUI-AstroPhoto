@@ -1,17 +1,17 @@
 {
-  "title": "Select Files",
-  "description": "Publish the selected files as one directory.",
+  "title": "Filter Sequence",
+  "description": "Select frames using a JSON array of names.",
   "inputs": {
-    "folder_path": "Input folder"
+    "folder_path": "Sequence"
   },
   "outputs": {
-    "folder_path": "Selected folder"
+    "folder_path": "Sequence path"
   },
   "parameters": {
     "selection": {
-      "label": "Select files",
-      "summary": "Select files",
-      "description": "Select files"
+      "label": "Frames",
+      "summary": "Frames",
+      "description": "Select frames using a JSON array of names."
     }
   }
 }

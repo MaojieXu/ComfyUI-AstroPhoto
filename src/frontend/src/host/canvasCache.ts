@@ -3,7 +3,7 @@ import { isRecord } from '@/api/errors'
 import type { Host } from './types'
 
 type Workflow = Host['extensionManager']['workflow']['openWorkflows'][number]
-type NodeEntry = { name: string; id: string; type: string }
+type NodeEntry = { name: string; id: string; type: string; asset_locator?: string }
 export type Snapshot = { canvas: string; previous?: string; nodes: NodeEntry[] | null } | { canvas: string }
 
 function liveNodes(graph: LGraph | Subgraph, prefix = ''): NodeEntry[] {
@@ -11,7 +11,11 @@ function liveNodes(graph: LGraph | Subgraph, prefix = ''): NodeEntry[] {
   for (const node of graph.nodes) {
     if (!/^\d+$/.test(String(node.id))) continue
     const id = prefix + node.id
-    result.push({ name: node.title || node.type, id, type: node.type })
+    const assetLocator = node.type === 'AstroPhotoFileSource' || node.type === 'AstroPhotoFolderSource'
+      ? node.widgets?.find(widget => widget.name === 'source')?.value : undefined
+    result.push({ name: node.title || node.type, id, type: node.type,
+      ...(typeof assetLocator === 'string' && assetLocator.startsWith('asset:') ? { asset_locator: assetLocator } : {}),
+    })
     if (node.isSubgraphNode()) result.push(...liveNodes(node.subgraph, id + '.'))
   }
   return result

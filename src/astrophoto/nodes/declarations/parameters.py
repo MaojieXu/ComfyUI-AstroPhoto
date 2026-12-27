@@ -273,6 +273,22 @@ class NodeParameterDescriptor[T]:
         elif type(self.default_parameter_value) in (int, float):
             self._validate_numeric_constraints(cast(float, self.default_parameter_value))
 
+    def resolve_frame_value(self, supplied_parameter_value: object) -> object:
+        """Validate a canvas value before it can become an adapter argument.
+
+        Args:
+            supplied_parameter_value: Resolved host widget or MCP value.
+        """
+        if type(self.default_parameter_value) is float and type(supplied_parameter_value) is int:
+            supplied_parameter_value = float(supplied_parameter_value)
+        if type(supplied_parameter_value) is not type(self.default_parameter_value):
+            raise ValueError(self.declared_parameter_identifier)
+        if type(supplied_parameter_value) in (float, int):
+            self._validate_numeric_constraints(supplied_parameter_value)
+        elif self.choice_option_values and supplied_parameter_value not in self.choice_option_values:
+            raise ValueError(self.declared_parameter_identifier)
+        return supplied_parameter_value
+
     def _validate_numeric_constraints(self, declared_numeric_value: float) -> None:
         """Require finite bounds, an in-range default and a positive step.
 

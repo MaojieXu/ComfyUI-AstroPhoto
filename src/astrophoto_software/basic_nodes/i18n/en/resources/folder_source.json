@@ -1,15 +1,15 @@
 {
-  "title": "Import Folder",
-  "description": "Read a local folder or a library sequence.",
+  "title": "Sequence Source",
+  "description": "Use included frames of a library sequence.",
   "inputs": {},
   "outputs": {
-    "folder_path": "Folder path"
+    "folder_path": "Sequence path"
   },
   "parameters": {
     "source": {
-      "label": "Folder",
-      "summary": "Folder",
-      "description": "Folder"
+      "label": "Sequence",
+      "summary": "Sequence",
+      "description": "Use included frames of a library sequence."
     }
   }
 }

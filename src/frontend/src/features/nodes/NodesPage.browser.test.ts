@@ -108,13 +108,13 @@ it('shows the same definition in the catalog and bookmarks and dismisses it on l
 })
 
 it('localizes the hover description and fields using the host node translations', async () => {
-  setup(0, [{ id: 'AstroPhotoFileSource', title: 'Import File', categories: [], aliases: [] }], 'zh')
+  setup(0, [{ id: 'AstroPhotoFileSource', title: 'Image Source', categories: [], aliases: [] }], 'zh')
   const nodeData = { inputs: { source: { type: 'STRING' } }, outputs: ['IMAGE_PATH'] }
   vi.stubGlobal('LiteGraph', { registered_node_types: { AstroPhotoFileSource: { nodeData } } })
-  await page.getByRole('treeitem', { name: /导入文件/ }).hover()
+  await page.getByRole('treeitem', { name: /图像来源/ }).hover()
   const tip = page.getByRole('tooltip')
   await expect.element(tip).toBeVisible()
-  expect(tip.element().querySelector('p')?.textContent).toBe('读取本地文件、素材库单图或视频。')
+  expect(tip.element().querySelector('p')?.textContent).toBe('从素材库选择一张图像或序列中的一帧。')
   expect(tip.element().querySelector('.spec span')?.textContent).toBe('source')
   await expect.element(tip.getByRole('heading', { name: '输入' })).toBeVisible()
   await expect.element(tip.getByRole('heading', { name: '输出' })).toBeVisible()

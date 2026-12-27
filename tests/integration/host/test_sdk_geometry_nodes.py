@@ -5,54 +5,26 @@ from pathlib import Path
 
 import numpy
 import pytest
+from tests.support.nodes.canvas import publish_fixture_frames
 from tests.support.nodes.examples import (
     SDK_EXAMPLE_BUNDLE,
     SDK_IMAGE_OUTPUT,
     fits_header_factory,
     fits_reader_callback,
-    fits_writer_callback,
 )
 from tests.support.nodes.geometry import SDK_GEOMETRY_BUNDLE
 
 from astrophoto.core.config.system import RuntimeCacheSettings
 from astrophoto.nodes import (
-    HostNodeDefinition,
-    LocalizedTextValue,
-    NodeExecutionContext,
-    NodeRegistrationRecord,
     register_software_bundles,
 )
 from astrophoto.services.nodes.cache import CanvasCacheNodeRecord, CanvasCacheSnapshotRecord, CanvasResultCache
 from astrophoto.services.nodes.execution import run_node_operation
 from astrophoto.services.nodes.results import NodeResultStore, PublishedNodeReference
 
-RGB_FIXTURE_LABEL = LocalizedTextValue("RGB fixture", "RGB 测试图")
 RGB_FIXTURE_PIXELS = numpy.arange(3 * 6 * 8, dtype=numpy.float32).reshape(3, 6, 8)
 
 
-def _write_rgb_fixture_image(node_execution_context: NodeExecutionContext) -> None:
-    """Write the deterministic RGB fixture image to the staged output path.
-
-    Args:
-        node_execution_context: Node context supplying the staged output path.
-    """
-    fixture_header_record = fits_header_factory()
-    fixture_header_record["ROWORDER"] = "BOTTOM-UP"
-    fixture_header_record["CRPIX1"] = 6.5
-    fixture_header_record["CRPIX2"] = 4.5
-    fits_writer_callback(
-        node_execution_context.get_output_path(SDK_IMAGE_OUTPUT),
-        RGB_FIXTURE_PIXELS[..., ::-1, :],
-        fixture_header_record,
-    )
-
-
-RGB_FIXTURE_DEFINITION = HostNodeDefinition(
-    "AstroPhotoSdkGeometryRgbFixture",
-    RGB_FIXTURE_LABEL,
-    (SDK_IMAGE_OUTPUT,),
-    _write_rgb_fixture_image,
-)
 EXAMPLE_SOURCE_REGISTRATION, *_ = register_software_bundles(SDK_EXAMPLE_BUNDLE)
 GEOMETRY_CROP_REGISTRATION, GEOMETRY_POINTS_REGISTRATION = register_software_bundles(SDK_GEOMETRY_BUNDLE)
 GEOMETRY_RESULT_PORT = GEOMETRY_CROP_REGISTRATION.registered_output_ports[0]
@@ -70,7 +42,7 @@ def geometry_result_store(tmp_path: Path) -> Iterator[NodeResultStore]:
         EXAMPLE_SOURCE_REGISTRATION.declared_node_definition,
         GEOMETRY_CROP_REGISTRATION.declared_node_definition,
         GEOMETRY_POINTS_REGISTRATION.declared_node_definition,
-        RGB_FIXTURE_DEFINITION,
+        EXAMPLE_SOURCE_REGISTRATION.declared_node_definition,
     )
     canvas_result_cache.start_canvas_cache(
         frozenset(
@@ -101,13 +73,10 @@ def geometry_result_store(tmp_path: Path) -> Iterator[NodeResultStore]:
 
 
 def test_formal_rgb_geometry(geometry_result_store: NodeResultStore) -> None:
-    published_source_reference = run_node_operation(
-        NodeRegistrationRecord(RGB_FIXTURE_DEFINITION, SDK_EXAMPLE_BUNDLE),
-        geometry_result_store,
-        1,
-        "4",
-        {},
-        False,
+    published_source_reference = publish_fixture_frames(
+        geometry_result_store, EXAMPLE_SOURCE_REGISTRATION.declared_node_definition.node_type_identifier, "4",
+        pixels_by_port={"image": RGB_FIXTURE_PIXELS[..., ::-1, :]},
+        fixture_image_header=fits_header_factory({"ROWORDER": "BOTTOM-UP", "CRPIX1": 6.5, "CRPIX2": 4.5}),
     ).resolve_output_port(SDK_IMAGE_OUTPUT)
     published_crop_reference = run_node_operation(
         GEOMETRY_CROP_REGISTRATION,
@@ -168,13 +137,8 @@ def test_formal_rgb_geometry(geometry_result_store: NodeResultStore) -> None:
 def test_trial_uses_actual_selection_in_synthetic_fits(
     geometry_result_store: NodeResultStore,
 ) -> None:
-    published_source_reference = run_node_operation(
-        EXAMPLE_SOURCE_REGISTRATION,
-        geometry_result_store,
-        1,
-        "1",
-        {},
-        True,
+    published_source_reference = publish_fixture_frames(
+        geometry_result_store, EXAMPLE_SOURCE_REGISTRATION.declared_node_definition.node_type_identifier,
     ).resolve_output_port(SDK_IMAGE_OUTPUT)
     synthetic_source_pixels = numpy.arange(1024, dtype=numpy.float32).reshape(32, 32) + 2
 

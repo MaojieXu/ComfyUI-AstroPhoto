@@ -21,6 +21,6 @@ COLLECT_RESULT_NODE_DEFINITION = HostNodeDefinition(
         create_resource_parameter("catalog", node_locale_catalog.parameters.catalog, resource_control_kind="image-catalog"),
     ),
     declared_component_descriptors=(NodePreviewComponent(SOURCE_IMAGE_INPUT),),
-    resource_action_kind="collect_image",
+    resource_action_kind="collect",
     is_terminal_node=True,
 )

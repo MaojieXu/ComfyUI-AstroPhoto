@@ -37,8 +37,22 @@ from .registration import (
     SoftwareBundleDefinition,
     register_software_bundles,
 )
+from .template import (
+    IMAGE_PATH_TYPE,
+    FrameInputDefinition,
+    FrameOutputDefinition,
+    FramePreviewPolicy,
+    NodeParameterFactory,
+    create_frame_definition,
+)
 
 __all__ = [
+    "IMAGE_PATH_TYPE",
+    "FrameInputDefinition",
+    "FrameOutputDefinition",
+    "FramePreviewPolicy",
+    "NodeParameterFactory",
+    "create_frame_definition",
     "NODE_SDK_VERSION",
     "BatchExecutionPolicy",
     "ChoiceSelectControl",

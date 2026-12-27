@@ -1,15 +1,15 @@
 {
-  "title": "结果入库",
-  "description": "将图像结果或主帧导入素材库。",
+  "title": "保存至素材库",
+  "description": "正式运行时根据 JSON 入库设置保存图像或序列。",
   "inputs": {
-    "source": "输入图像"
+    "source": "图像或序列"
   },
   "outputs": {},
   "parameters": {
     "catalog": {
-      "label": "入库设置",
-      "summary": "入库设置",
-      "description": "入库设置"
+      "label": "保存设置",
+      "summary": "保存设置",
+      "description": "正式运行时根据 JSON 入库设置保存图像或序列。"
     }
   }
 }

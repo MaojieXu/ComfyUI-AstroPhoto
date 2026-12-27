@@ -8,16 +8,13 @@ from astrophoto.nodes import SoftwareBundleDefinition, register_software_bundles
 from astrophoto_software.siril.bundle import SIRIL_SOFTWARE_BUNDLE
 
 REPOSITORY_ROOT_PATH = Path(__file__).resolve().parents[5]
-EXCLUDED_STRETCH_TEMPLATE_PATH = (
-    "src/astrophoto_software/siril/nodes/stretch/auto_stretch.py"
-)
 EXCLUDED_STRETCH_TEMPLATE_RESOURCES = {
     "src/astrophoto_software/siril/i18n/en/stretch/auto_stretch.json",
     "src/astrophoto_software/siril/i18n/zh-CN/stretch/auto_stretch.json",
 }
 
 
-def test_runtime_and_i18n_resources_are_selected_but_future_template_and_docs_are_excluded():
+def test_runtime_and_i18n_resources_are_selected_but_demo_translations_and_docs_are_excluded():
     """Select runtime and i18n files while excluding the future template and docs."""
     siril_software_path = REPOSITORY_ROOT_PATH / "src/astrophoto_software/siril"
     runtime_python_paths = {
@@ -26,7 +23,6 @@ def test_runtime_and_i18n_resources_are_selected_but_future_template_and_docs_ar
         if not {"tests", "docs", "__pycache__"}
         & set(runtime_file_path.relative_to(REPOSITORY_ROOT_PATH).parts)
     }
-    runtime_python_paths.discard(EXCLUDED_STRETCH_TEMPLATE_PATH)
     adapter_python_paths = {
         adapter_file_path.relative_to(REPOSITORY_ROOT_PATH).as_posix()
         for adapter_file_path in (siril_software_path / "adapter").glob("*.py")
@@ -50,9 +46,6 @@ def test_runtime_and_i18n_resources_are_selected_but_future_template_and_docs_ar
     assert runtime_python_paths <= expected_contract_files
     assert packaged_resource_paths <= selected_release_files
     assert packaged_resource_paths <= expected_contract_files
-    assert allowed_file(EXCLUDED_STRETCH_TEMPLATE_PATH) is False
-    assert EXCLUDED_STRETCH_TEMPLATE_PATH not in selected_release_files
-    assert EXCLUDED_STRETCH_TEMPLATE_PATH not in expected_contract_files
     assert EXCLUDED_STRETCH_TEMPLATE_RESOURCES.isdisjoint(selected_release_files)
     assert EXCLUDED_STRETCH_TEMPLATE_RESOURCES.isdisjoint(expected_contract_files)
     assert all(

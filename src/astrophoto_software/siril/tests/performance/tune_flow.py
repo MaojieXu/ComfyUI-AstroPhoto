@@ -1,24 +1,19 @@
-"""One real target background edit on a warm RGB preview."""
+"""Recover archived RGB tuning measurements without executing nodes."""
 
 import json
-import subprocess
 import sys
 
 import numpy
 import zarr
 from astropy.io import fits
 from import_flow import (
-    launch_isolated_session,
-    performance_test_directory_path,
     repository_root_path,
     resolve_workspace_directory,
 )
-from perf_tree import cli, read, save
+from perf_tree import read, save
 from PIL import Image
 from tests.support.postgres import open_postgres_connection
 
-TUNING_SCENARIO_NAME = "siril-rgb-tune"
-TUNING_PERFORMANCE_OBJECTIVES = {"latency"}
 TUNING_SOURCE_IMAGE_PATH = (
     repository_root_path
     / ".artifact/performance/sources/NGC7000_RGB/result.fits"
@@ -46,45 +41,6 @@ def build_tuning_contract():
         target=[0.25, 0.29],
         end="second animation frame after final canvas write",
     )
-
-
-def check_tuning_preflight(expanded_plan_entries):
-    """Validate requested expansion boundaries and check the browser script syntax.
-
-    Args:
-        expanded_plan_entries: Expansion boundary names requested for this run.
-    """
-    supported_entry_names = {
-        "compute",
-        "render",
-        "compute.bridge",
-        "render.server",
-        "paint",
-        "compute.bridge.worker",
-        "compute.bridge.return",
-        "compute.after",
-        "render.server.panel",
-        "render.receive",
-    }
-    if unsupported_entry_names := set(expanded_plan_entries) - supported_entry_names:
-        raise ValueError(sorted(unsupported_entry_names))
-    subprocess.run(
-        ["node", "--check", performance_test_directory_path / "image_atoms.mjs"],
-        check=True,
-    )
-
-
-def run_tuning_scenario(experiment_folder_path, expanded_plan_entries):
-    """Run one warm tuning session and recover its timeline.
-
-    Args:
-        experiment_folder_path: Experiment epoch folder that receives recorded evidence.
-        expanded_plan_entries: Expansion boundary names requested for this run.
-    """
-    launch_isolated_session(
-        experiment_folder_path, TUNING_SOURCE_IMAGE_PATH, "tune"
-    )
-    recover_tuning_scenario(experiment_folder_path, expanded_plan_entries)
 
 
 def select_edit_requests(browser_call_records, edit_start_ms: float, edit_end_ms: float):
@@ -705,16 +661,3 @@ def recover_tuning_scenario(experiment_folder_path, expanded_plan_entries):
         ),
         encoding="utf8",
     )
-
-
-SCENARIO_PROTOCOL_MODULE = sys.modules[__name__]
-SCENARIO_PROTOCOL_MODULE.name = TUNING_SCENARIO_NAME
-SCENARIO_PROTOCOL_MODULE.objectives = TUNING_PERFORMANCE_OBJECTIVES
-SCENARIO_PROTOCOL_MODULE.contract = build_tuning_contract
-SCENARIO_PROTOCOL_MODULE.preflight = check_tuning_preflight
-SCENARIO_PROTOCOL_MODULE.run = run_tuning_scenario
-SCENARIO_PROTOCOL_MODULE.recover = recover_tuning_scenario
-
-
-if __name__ == "__main__":
-    cli(repository_root_path, SCENARIO_PROTOCOL_MODULE)

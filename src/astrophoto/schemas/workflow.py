@@ -98,7 +98,7 @@ class SearchNodeTypesCommand(WorkflowPageSelector):
 
     node_type_search_text: str = Field(default="", alias="search")
     page_offset_count: PortSlotIndex = Field(default=0, alias="offset")
-    maximum_item_count: int = Field(default=100, ge=1, le=500, alias="limit")
+    maximum_item_count: int = Field(default=10, ge=1, le=500, alias="limit")
 
 
 class ReadNodeDefinitionCommand(WorkflowPageSelector):

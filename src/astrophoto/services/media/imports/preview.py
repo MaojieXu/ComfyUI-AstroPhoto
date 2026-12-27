@@ -515,7 +515,12 @@ def _inspect_import_source(
         return import_source_snapshot.source_file_fingerprint, import_source_snapshot.media_probe_result
     try:
         source_file_fingerprint = (
-            media_reading_service.read_authorized_source_identity(import_source_snapshot.source_file_path)
+            media_reading_service.read_authorized_source_identity(
+                import_source_snapshot.source_file_path,
+                is_single_link_required=bool(
+                    import_source_snapshot.source_file_fingerprint and import_source_snapshot.source_file_fingerprint.image_part_identities
+                ),
+            )
             if import_source_snapshot.is_path_admitted
             else media_reading_service.read_source_fingerprint(import_source_snapshot.source_file_path)
         )

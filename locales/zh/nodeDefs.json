@@ -1,105 +1,92 @@
 {
   "AstroPhotoFileSource": {
-    "display_name": "导入文件",
-    "description": "读取本地文件、素材库单图或视频。",
+    "display_name": "图像来源",
+    "description": "从素材库选择一张图像或序列中的一帧。",
     "inputs": {
       "source": {
-        "name": "文件"
+        "name": "图像"
       }
     },
     "outputs": {
       "0": {
-        "name": "来源 · 文件路径"
+        "name": "图像路径"
       }
     }
   },
   "AstroPhotoFolderSource": {
-    "display_name": "导入文件夹",
-    "description": "读取本地文件夹或素材库序列。",
+    "display_name": "序列来源",
+    "description": "使用素材库序列中未排除的帧。",
     "inputs": {
       "source": {
-        "name": "文件夹"
+        "name": "序列"
       }
     },
     "outputs": {
       "0": {
-        "name": "目录路径"
+        "name": "序列路径"
       }
     }
   },
   "AstroPhotoAggregate": {
-    "display_name": "汇集文件",
-    "description": "汇集文件和目录首层成员。",
+    "display_name": "合并序列",
+    "description": "合并连接的图像与序列，去除重复引用。",
     "inputs": {
       "files": {
-        "name": "文件"
+        "name": "图像"
       },
       "folders": {
-        "name": "目录"
+        "name": "序列"
       }
     },
     "outputs": {
       "0": {
-        "name": "汇集目录"
+        "name": "序列路径"
       }
     }
   },
   "AstroPhotoExtractFile": {
-    "display_name": "提取单图",
-    "description": "引用输入目录中所选的一张图。",
+    "display_name": "提取图像",
+    "description": "按名称从序列中选择一帧。",
     "inputs": {
       "folder_path": {
-        "name": "输入目录"
+        "name": "序列"
       },
       "selection": {
-        "name": "选择文件"
+        "name": "帧名称"
       }
     },
     "outputs": {
       "0": {
-        "name": "文件路径"
+        "name": "图像路径"
       }
     }
   },
   "AstroPhotoExtractFiles": {
-    "display_name": "筛选文件",
-    "description": "将所选文件发布为一个目录。",
+    "display_name": "筛选序列",
+    "description": "用帧名称的 JSON 数组选择多帧。",
     "inputs": {
       "folder_path": {
-        "name": "输入目录"
+        "name": "序列"
       },
       "selection": {
-        "name": "选择文件"
+        "name": "选择帧"
       }
     },
     "outputs": {
       "0": {
-        "name": "选集目录"
+        "name": "序列路径"
       }
     }
   },
   "AstroPhotoCollectResult": {
-    "display_name": "结果入库",
-    "description": "将图像结果或主帧导入素材库。",
+    "display_name": "保存至素材库",
+    "description": "正式运行时根据 JSON 入库设置保存图像或序列。",
     "inputs": {
       "source": {
-        "name": "输入图像"
+        "name": "图像或序列"
       },
       "catalog": {
-        "name": "入库设置"
-      }
-    },
-    "outputs": {}
-  },
-  "AstroPhotoCollectFolder": {
-    "display_name": "目录入库",
-    "description": "将输入目录作为一个序列导入素材库。",
-    "inputs": {
-      "source": {
-        "name": "输入目录"
-      },
-      "catalog": {
-        "name": "入库设置"
+        "name": "保存设置"
       }
     },
     "outputs": {}
@@ -1640,6 +1627,111 @@
     "outputs": {
       "0": {
         "name": "拉伸结果"
+      }
+    }
+  },
+  "AstroPhotoSirilAutoStretch": {
+    "display_name": "Siril 自动拉伸",
+    "description": "拉伸线性图像，显现暗淡的星云和星系外围结构。Siril 自动调整黑场和中间调。若下游仍需线性数据且只想查看细节，请仅开启预览拉伸。",
+    "inputs": {
+      "image": {
+        "name": "输入图像路径",
+        "tooltip": "连接待拉伸的线性灰度或 RGB 图像。"
+      },
+      "shadowsclip": {
+        "name": "暗部截断",
+        "tooltip": "以直方图主峰为基准，用标准差（σ）表示黑场偏移。"
+      },
+      "targetbg": {
+        "name": "目标背景",
+        "tooltip": "确定暗部截断后，再调整拉伸后的天空亮度。"
+      },
+      "linked": {
+        "name": "联动通道",
+        "tooltip": "校色后请保持开启，让 RGB 通道共用拉伸曲线。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "输出图像路径"
+      }
+    }
+  },
+  "AstroPhotoSirilAutoStretchBatch": {
+    "display_name": "批量Siril 自动拉伸",
+    "description": "拉伸线性图像，显现暗淡的星云和星系外围结构。Siril 自动调整黑场和中间调。若下游仍需线性数据且只想查看细节，请仅开启预览拉伸。",
+    "inputs": {
+      "image": {
+        "name": "输入图像路径",
+        "tooltip": "连接待拉伸的线性灰度或 RGB 图像。"
+      },
+      "shadowsclip": {
+        "name": "暗部截断",
+        "tooltip": "以直方图主峰为基准，用标准差（σ）表示黑场偏移。"
+      },
+      "targetbg": {
+        "name": "目标背景",
+        "tooltip": "确定暗部截断后，再调整拉伸后的天空亮度。"
+      },
+      "linked": {
+        "name": "联动通道",
+        "tooltip": "校色后请保持开启，让 RGB 通道共用拉伸曲线。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "输出图像路径"
+      }
+    }
+  },
+  "AstroPhotoSirilRGBComposition": {
+    "display_name": "Siril 合并 RGB",
+    "description": "将三张已对齐的单色图像合并为 RGB 彩色图像。请先完成配准，确保三个通道的尺寸一致。",
+    "inputs": {
+      "red": {
+        "name": "红通道",
+        "tooltip": "红通道单色图像。"
+      },
+      "green": {
+        "name": "绿通道",
+        "tooltip": "绿通道单色图像。"
+      },
+      "blue": {
+        "name": "蓝通道",
+        "tooltip": "蓝通道单色图像。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "RGB 图像"
+      }
+    }
+  },
+  "AstroPhotoToComfyImage": {
+    "display_name": "转为 ComfyUI IMAGE",
+    "description": "将单帧解码为浮点 RGB 张量，不做拉伸。",
+    "inputs": {
+      "image": {
+        "name": "图像路径"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "ComfyUI IMAGE"
+      }
+    }
+  },
+  "AstroPhotoFromComfyImage": {
+    "display_name": "转为 AstroPhoto 图像",
+    "description": "将单张灰度或 RGB 图像写入画布缓存。",
+    "inputs": {
+      "image": {
+        "name": "ComfyUI IMAGE"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "图像路径"
       }
     }
   }

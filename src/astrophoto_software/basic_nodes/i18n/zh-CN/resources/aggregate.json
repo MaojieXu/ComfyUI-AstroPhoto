@@ -1,12 +1,12 @@
 {
-  "title": "汇集文件",
-  "description": "汇集文件和目录首层成员。",
+  "title": "合并序列",
+  "description": "合并连接的图像与序列，去除重复引用。",
   "inputs": {
-    "files": "文件",
-    "folders": "目录"
+    "files": "图像",
+    "folders": "序列"
   },
   "outputs": {
-    "folder_path": "汇集目录"
+    "folder_path": "序列路径"
   },
   "parameters": {}
 }

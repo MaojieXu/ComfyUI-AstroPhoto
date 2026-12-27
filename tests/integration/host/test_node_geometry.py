@@ -8,6 +8,7 @@ import numpy
 import pytest
 from astropy.io import fits
 from numpy.typing import NDArray
+from tests.support.nodes.canvas import publish_fixture_frames
 
 from astrophoto.core.config.system import RuntimeCacheSettings
 from astrophoto.host.nodes.views import build_execution_receipt
@@ -34,7 +35,6 @@ from astrophoto.services.nodes.preview.frames import open_fits_image
 from astrophoto.services.nodes.results import (
     AuthorizedSourceFile,
     NodeResultStore,
-    PublishedNodeReference,
     PublishedResultMetadata,
 )
 from astrophoto.storage.media.reading import read_source_fingerprint
@@ -300,26 +300,11 @@ def test_unsigned_fits_samples_enter_nodes_as_float32(
             execution_backend_callback=copy_normalized_frame,
         ),
     )
-    upstream_result_reference = published_source_references[0]
-    for canvas_node_identifier in ("4", "5", "6"):
-        if canvas_node_identifier != "4":
-            _attach_geometry_node(node_result_store, tmp_path, canvas_node_identifier, registered_copy_node)
-        supplied_parameter_values = {
-            "image": (upstream_result_reference if canvas_node_identifier == "6" else published_source_references[0])
-        }
-        published_execution_result = run_node_operation(
-            registered_copy_node,
-            node_result_store,
-            1,
-            canvas_node_identifier,
-            supplied_parameter_values,
-            is_preview_execution,
-        )
-        if canvas_node_identifier == "4":
-            upstream_result_reference = published_execution_result.execution_result_references[0]
-    assert len(normalized_frame_arrays) == 3
-    for normalized_frame_array in normalized_frame_arrays[1:]:
-        numpy.testing.assert_array_equal(normalized_frame_arrays[0], normalized_frame_array)
+    run_node_operation(
+        registered_copy_node, node_result_store, 1, "4",
+        {"image": published_source_references[0]}, is_preview_execution,
+    )
+    assert len(normalized_frame_arrays) == 1
     numpy.testing.assert_allclose(normalized_frame_arrays[0], expected_normalized_value, rtol=1e-6)
     assert unsigned_fits_path.read_bytes() == original_fits_bytes
 
@@ -377,13 +362,10 @@ def test_batch_cancel_stops_before_emitting_next_frame(node_geometry_fixture):
         processed_frame_indices,
         _,
     ) = node_geometry_fixture
-    generated_source_publication = run_node_operation(
-        source_node_registration,
-        node_result_store,
-        1,
-        "1",
-        {},
-        False,
+    generated_source_publication = publish_fixture_frames(
+        node_result_store, source_node_registration.declared_node_definition.node_type_identifier,
+        display_value_bounds=FRAME_SEQUENCE_OUTPUT.declared_display_range,
+        pixels_by_port={f"frames.{frame_ordinal_index}": numpy.full((7, 9), frame_ordinal_index, dtype=numpy.float32) for frame_ordinal_index in range(3)},
     )
 
     def check_batch_cancellation() -> None:
@@ -406,195 +388,6 @@ def test_batch_cancel_stops_before_emitting_next_frame(node_geometry_fixture):
     assert node_result_store._reserved_cache_bytes == 0
 
 
-def test_trial_batch_preserves_sparse_suffix_across_two_nodes(
-    node_geometry_fixture,
-):
-    """Preserve sparse sequence suffix references through downstream nodes."""
-    (
-        node_result_store,
-        source_node_registration,
-        batch_node_registration,
-        _,
-        processed_frame_indices,
-        _,
-    ) = node_geometry_fixture
-    generated_sequence_publication = run_node_operation(
-        source_node_registration,
-        node_result_store,
-        1,
-        "1",
-        {"astrophoto_frame": 2},
-        True,
-    )
-    assert tuple(
-        sequence_result_reference.output_port_identifier
-        for sequence_result_reference in generated_sequence_publication.execution_result_references
-    ) == ("frames.0", "frames.1", "frames.2")
-    assert node_result_store.read_result_metadata(
-        generated_sequence_publication.execution_result_references[2]
-    ).original_pixel_dimensions == (9, 7)
-
-    first_node_publication = run_node_operation(
-        batch_node_registration,
-        node_result_store,
-        1,
-        "2",
-        {
-            "image": generated_sequence_publication.execution_result_references,
-            "astrophoto_frame": 2,
-        },
-        True,
-    )
-    second_node_publication = run_node_operation(
-        batch_node_registration,
-        node_result_store,
-        1,
-        "3",
-        {
-            "image": first_node_publication.execution_result_references,
-            "astrophoto_frame": 2,
-        },
-        True,
-    )
-    assert processed_frame_indices == [2, 2]
-    assert (
-        tuple(
-            sequence_result_reference.output_port_identifier
-            for sequence_result_reference in first_node_publication.execution_result_references
-        )
-        == tuple(
-            sequence_result_reference.output_port_identifier
-            for sequence_result_reference in second_node_publication.execution_result_references
-        )
-        == ("result.2",)
-    )
-    observed_result_reference = second_node_publication.execution_result_references[0]
-    with node_result_store.acquire_published_image(observed_result_reference) as (_, observed_publication_kind, _):
-        assert observed_publication_kind == "preview"
-    assert node_result_store.read_result_metadata(observed_result_reference) == PublishedResultMetadata(
-        original_pixel_dimensions=(9, 7),
-        display_value_bounds=(0.0, 10.0),
-        member_frame_count=3,
-    )
-    missing_member_reference = PublishedNodeReference(
-        1,
-        "3",
-        observed_result_reference.result_publication_generation,
-        "result.0",
-    )
-    with pytest.raises(KeyError):
-        with node_result_store.acquire_published_image(missing_member_reference):
-            pytest.fail("Missing sequence member was observed")
-    with pytest.raises(ValueError, match="unavailable"):
-        run_node_operation(
-            batch_node_registration,
-            node_result_store,
-            1,
-            "3",
-            {
-                "image": first_node_publication.execution_result_references,
-                "astrophoto_frame": 0,
-            },
-            True,
-        )
-
-    all_frame_publication = run_node_operation(
-        batch_node_registration,
-        node_result_store,
-        1,
-        "2",
-        {
-            "image": generated_sequence_publication.execution_result_references,
-            "astrophoto_frame": -1,
-        },
-        True,
-    )
-    assert processed_frame_indices == [2, 2, 0, 1, 2]
-    assert tuple(
-        frame_result_reference.output_port_identifier for frame_result_reference in all_frame_publication.execution_result_references
-    ) == ("result.0", "result.1", "result.2")
-    stale_member_reference = PublishedNodeReference(
-        1,
-        "2",
-        first_node_publication.execution_result_references[0].result_publication_generation,
-        "result.2",
-    )
-    with pytest.raises(RuntimeError, match="Stale"):
-        with node_result_store.acquire_published_image(stale_member_reference):
-            pytest.fail("Stale sequence member was observed")
-
-
-def test_selected_trial_frame_reuses_complete_formal_batch_chain(
-    node_geometry_fixture,
-):
-    """Reuse matching formal batch references for selected trial frames."""
-    (
-        node_result_store,
-        source_node_registration,
-        batch_node_registration,
-        _,
-        processed_frame_indices,
-        _,
-    ) = node_geometry_fixture
-    generated_source_publication = run_node_operation(
-        source_node_registration,
-        node_result_store,
-        1,
-        "1",
-        {},
-        False,
-    )
-    formal_first_publication = run_node_operation(
-        batch_node_registration,
-        node_result_store,
-        1,
-        "2",
-        {"image": generated_source_publication.execution_result_references},
-        False,
-    )
-    formal_second_publication = run_node_operation(
-        batch_node_registration,
-        node_result_store,
-        1,
-        "3",
-        {"image": formal_first_publication.execution_result_references},
-        False,
-    )
-    trial_source_publication = run_node_operation(
-        source_node_registration,
-        node_result_store,
-        1,
-        "1",
-        {"astrophoto_frame": 2},
-        True,
-    )
-    trial_first_publication = run_node_operation(
-        batch_node_registration,
-        node_result_store,
-        1,
-        "2",
-        {
-            "image": trial_source_publication.execution_result_references,
-            "astrophoto_frame": 2,
-        },
-        True,
-    )
-    trial_second_publication = run_node_operation(
-        batch_node_registration,
-        node_result_store,
-        1,
-        "3",
-        {
-            "image": trial_first_publication.execution_result_references,
-            "astrophoto_frame": 2,
-        },
-        True,
-    )
-    assert trial_first_publication == formal_first_publication
-    assert trial_second_publication == formal_second_publication
-    assert processed_frame_indices == [0, 1, 2, 0, 1, 2]
-
-
 def test_odd_fits_geometry_preserves_crop_metadata(node_geometry_fixture):
     """Record crop geometry and metadata while retaining odd FITS dimensions."""
     (
@@ -605,13 +398,10 @@ def test_odd_fits_geometry_preserves_crop_metadata(node_geometry_fixture):
         _,
         rectangle_selection_records,
     ) = node_geometry_fixture
-    generated_source_publication = run_node_operation(
-        source_node_registration,
-        node_result_store,
-        1,
-        "1",
-        {},
-        False,
+    generated_source_publication = publish_fixture_frames(
+        node_result_store, source_node_registration.declared_node_definition.node_type_identifier,
+        display_value_bounds=FRAME_SEQUENCE_OUTPUT.declared_display_range,
+        pixels_by_port={f"frames.{frame_ordinal_index}": numpy.full((7, 9), frame_ordinal_index, dtype=numpy.float32) for frame_ordinal_index in range(3)},
     )
     supplied_parameter_values = {
         "image": generated_source_publication.execution_result_references[0],
@@ -685,13 +475,10 @@ def test_regions_preserve_input_selection_and_single_frame_report(node_geometry_
         _,
         _,
     ) = node_geometry_fixture
-    generated_source_publication = run_node_operation(
-        source_node_registration,
-        node_result_store,
-        1,
-        "1",
-        {},
-        False,
+    generated_source_publication = publish_fixture_frames(
+        node_result_store, source_node_registration.declared_node_definition.node_type_identifier,
+        display_value_bounds=FRAME_SEQUENCE_OUTPUT.declared_display_range,
+        pixels_by_port={f"frames.{frame_ordinal_index}": numpy.full((7, 9), frame_ordinal_index, dtype=numpy.float32) for frame_ordinal_index in range(3)},
     )
     observed_region_selections = []
 

@@ -28,7 +28,6 @@ from astrophoto_software.siril.tests.performance import (
     benchmark_siril,
     comparison_hooks,
     exchange_formats,
-    image_agent,
     image_client,
     report_latency,
     trace_host,
@@ -71,7 +70,7 @@ def _build_preview_reply(preview_generation_id: int, preview_shape_pixels: tuple
 
 @pytest.fixture
 def image_mcp_session(monkeypatch):
-    """Provide a fake MCP transport and skip real retry delays for both clients.
+    """Provide a fake MCP transport and skip real retry delays for the preview client.
 
     Args:
         monkeypatch: Fixture replacing the client constructors and retry sleep.
@@ -82,56 +81,9 @@ def image_mcp_session(monkeypatch):
     client_context_manager = MagicMock()
     client_session_mock = client_context_manager.__aenter__.return_value
     client_session_mock.call_tool = AsyncMock()
-    for client_script_module in (image_agent, image_client):
-        monkeypatch.setattr(client_script_module, "Client", Mock(return_value=client_context_manager))
-        monkeypatch.setattr(client_script_module, "asyncio", Mock(sleep=AsyncMock()))
+    monkeypatch.setattr(image_client, "Client", Mock(return_value=client_context_manager))
+    monkeypatch.setattr(image_client, "asyncio", Mock(sleep=AsyncMock()))
     return client_session_mock
-
-
-@pytest.mark.parametrize("is_preview_failure", [False, True])
-def test_agent_preview_recording_preserves_poll_windows_and_partial_failures(
-    tmp_path, image_mcp_session, is_preview_failure
-):
-    """Check workflow edits, stale reads, generation changes and partial traces."""
-    workflow_tool_replies = [
-        _build_tool_reply(), _build_tool_reply(),
-        _build_tool_reply(ok=True, data={"workflows": [{"active": True, "node_count": 0, "canvas_id": 17}]}),
-        _build_tool_reply(ok=True, data={"node_type": "AstroPhotoImageSource", "node_id": 8}),
-        _build_tool_reply(ok=True, data={"node_id": 9}),
-        _build_tool_reply(ok=True, data={}),
-        _build_tool_reply(ok=True, data={}),
-        _build_tool_reply(ok=False, error="PREVIEW_RUNNING"),
-        _build_preview_reply(1),
-    ]
-    for trial_generation_id, trial_background_level in enumerate((0.29, 0.31, 0.33, 0.37), start=2):
-        workflow_tool_replies.extend((
-            _build_tool_reply(ok=True, data={"parameters": {"targetbg": trial_background_level}}),
-            _build_tool_reply(ok=True, data={}),
-            _build_preview_reply(trial_generation_id - 1),
-            _build_preview_reply(trial_generation_id),
-        ))
-    if is_preview_failure:
-        workflow_tool_replies[7] = _build_tool_reply(ok=False, error="PREVIEW_FAILED")
-    image_mcp_session.call_tool.side_effect = workflow_tool_replies
-    if is_preview_failure:
-        with pytest.raises(RuntimeError, match="PREVIEW_FAILED"):
-            asyncio.run(image_agent.run_agent_measurement(tmp_path))
-    else:
-        asyncio.run(image_agent.run_agent_measurement(tmp_path))
-    agent_report_record = json.loads((tmp_path / "agent.json").read_text())
-    assert agent_report_record["canvas"] == 17
-    recorded_mcp_calls = agent_report_record["calls"]
-    if is_preview_failure:
-        assert recorded_mcp_calls[-1]["error"] == "PREVIEW_FAILED" and not agent_report_record["trials"]
-        return
-    assert recorded_mcp_calls[5]["error"] == "PREVIEW_RUNNING"
-    assert len(agent_report_record["trials"]) == 5
-    for trial_ordinal_number, (_, start_call_index, end_call_index, preview_generation_id) in enumerate(agent_report_record["trials"], start=1):
-        trial_mcp_calls = recorded_mcp_calls[start_call_index:end_call_index]
-        assert trial_mcp_calls[0]["name"] == ("add_asset_node" if trial_ordinal_number == 1 else "update_node")
-        assert trial_mcp_calls[-1]["name"] == "get_preview"
-        assert trial_mcp_calls[-1]["center"] == preview_generation_id == trial_ordinal_number
-    assert image_mcp_session.call_tool.await_args.args[1]["arguments"] == {"canvas_id": 17, "node_id": 9, "stretch": "none"}
 
 
 @pytest.fixture

@@ -163,18 +163,22 @@ def open_fits_image(image_frame_or_path: Path | PublishedMatrixFrameRecord) -> I
         yield image_frame_or_path
         return
     if image_frame_or_path.suffix.lower() == ZARR_IMAGE_SUFFIX:
-        yield PublishedMatrixFrameRecord(_read_working_pixels(image_frame_or_path))
+        yield PublishedMatrixFrameRecord(read_working_pixels(image_frame_or_path))
         return
     with fits.open(image_frame_or_path, mode="readonly", memmap=True, do_not_scale_image_data=True) as opened_fits_hdus:
         yield select_supported_image_hdu(opened_fits_hdus)
 
 
-def _read_working_pixels(image_directory_path: Path) -> numpy.ndarray:
+def read_working_pixels(image_directory_path: Path) -> numpy.ndarray:
     """Load one source in the working units of file-based software.
 
     Args:
-        image_directory_path: Authorized Zarr frame from a source lease.
+        image_directory_path: Leased Zarr frame or normalized file output.
     """
+    if image_directory_path.suffix.lower() != ZARR_IMAGE_SUFFIX:
+        with open_fits_image(image_directory_path) as working_image_hdu:
+            working_image_pixels = numpy.asarray(working_image_hdu.data, dtype=numpy.float32)
+            return working_image_pixels[..., None] if working_image_pixels.ndim == 2 else numpy.moveaxis(working_image_pixels, 0, -1)
     image_file_identity = read_media_file_identity(image_directory_path, is_single_link_required=True)
     image_pixel_matrix = read_image_array(image_directory_path, image_file_identity)
     working_pixel_matrix = image_pixel_matrix.astype(numpy.float32, copy=False)
@@ -228,6 +232,7 @@ class PreparedWorkingImageRecord(NamedTuple):
     working_filesystem_path: Path
     working_pixel_dimensions: tuple[int, int]
     display_value_bounds: tuple[float, float] | None
+    stored_image_bytes: int | None = None
 
 
 def inspect_preview_input(
@@ -252,7 +257,7 @@ def inspect_preview_input(
             integer_sample_limits = numpy.iinfo(source_image_array.dtype)
             display_value_bounds = (float(integer_sample_limits.min), float(integer_sample_limits.max))
         return (
-            PreparedWorkingImageRecord(input_filesystem_path, (image_width_pixels, image_height_pixels), display_value_bounds),
+            PreparedWorkingImageRecord(input_filesystem_path, (image_width_pixels, image_height_pixels), display_value_bounds, image_file_identity.media_size_bytes),
             estimate_fits_output_bytes(image_height_pixels * image_width_pixels * image_channel_count * _FLOAT32_SAMPLE_BYTES),
         )
     with open_fits_image(input_filesystem_path) as opened_fits_hdu:
@@ -281,7 +286,7 @@ def convert_fits_working_file(source_filesystem_path: Path, destination_filesyst
     """
     if source_filesystem_path.suffix.lower() == ZARR_IMAGE_SUFFIX:
         # Only external file-based algorithms require this exchange format.
-        working_pixel_matrix = _read_working_pixels(source_filesystem_path)
+        working_pixel_matrix = read_working_pixels(source_filesystem_path)
         image_pixel_planes = numpy.moveaxis(working_pixel_matrix, -1, 0)
         fits.writeto(destination_filesystem_path, image_pixel_planes[0] if image_pixel_planes.shape[0] == 1 else image_pixel_planes)
         return

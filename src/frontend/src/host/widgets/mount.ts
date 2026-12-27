@@ -12,12 +12,12 @@ import { takeContainer } from './registration'
 import labels from '../../../../../locales/zh/nodeDefs.json'
 
 type Mount = {
-  element: HTMLElement
+  viewElement: HTMLElement
   update(upstream: boolean): void
   display(): void
   invalidate(): void
-  sync(): void
-  task?(id: number): void
+  refreshFields(): void
+  showImportTask?(id: number): void
 }
 const mounted = new WeakMap<LGraphNode, Mount>()
 const owned = new WeakSet<Element>()
@@ -54,8 +54,8 @@ export function restoreViews(host: Host, restored?: () => void) {
     for (const node of graph.nodes) {
       const view = mounted.get(node)
       if (!view) continue
-      view.sync()
-      const el = view.element
+      view.refreshFields()
+      const el = view.viewElement
       const old = el.dataset.astrophotoView && containers.get(el.dataset.astrophotoView)
       if (!el.isConnected && old && old.isConnected) {
         el.classList.add(...old.classList)
@@ -92,7 +92,7 @@ export function bindReceipts(host: Host, owner: (canvas: number) => Workflow | u
       const node = graph.getNodeById(id as LGraphNode['id'])
       const view = node && mounted.get(node)
       if (!node || !view) continue
-      if (typeof result === 'number') view.task?.(result)
+      if (typeof result === 'number') view.showImportTask?.(result)
       else if (node.type === result.type) {
         remember(node, result)
         updated.push(view)
@@ -119,9 +119,9 @@ export function invalidateLibraryViews(host: Host) {
 }
 
 export type ResourceAccess = {
-  component: Component
-  props: Record<string, unknown>
-  names(ref: Reference, signal: AbortSignal): Promise<string[]>
+  controlsComponent: Component
+  controlProps: Record<string, unknown>
+  listMemberNames(ref: Reference, signal: AbortSignal): Promise<string[]>
 }
 
 export function mountNode(NodeView: Component, host: Host, node: LGraphNode, scope: () => Promise<number>,
@@ -134,34 +134,38 @@ export function mountNode(NodeView: Component, host: Host, node: LGraphNode, sco
   if (!container) return
   const { element, widget: view } = container
   owned.add(element)
-  const locale = () => String(host.extensionManager.setting.get('Comfy.Locale') || navigator.language).startsWith('zh')
-  const zh = ref(locale())
+  const isChineseLocale = () => String(host.extensionManager.setting.get('Comfy.Locale') || navigator.language).startsWith('zh')
+  const zh = ref(isChineseLocale())
   const i18n = createFrontendI18n(zh.value ? 'zh' : 'en')
   const revision = ref(0)
   const upstream = ref<string>()
   const importTask = ref<number>()
-  const disabled = () => !available(type)
+  const isNodeDisabled = () => !available(type)
   const subgraph = ref(node.graph?.isRootGraph === false)
   const fields = ref<Field[]>([])
   const advancedOpen = ref(node.showAdvanced === true)
-  const locked = () => !!window.app?.canvas?.state.readOnly || !!window.app?.canvas?.selectOnly
-  const actions = parameterActions(node, controls, () => disabled() || locked())
+  const isCanvasLocked = () => !!window.app?.canvas?.state.readOnly || !!window.app?.canvas?.selectOnly
+  const actions = parameterActions(node, controls, () => isNodeDisabled() || isCanvasLocked())
   const sessions = definition.viewers.map(viewer => previewSession({
-    node, host, definitions, scope, read, zh, automatic, actions, disabled: () => disabled() || subgraph.value,
+    node, host, definitions, scope, read, zh, automatic, actions, disabled: () => isNodeDisabled() || subgraph.value,
   }, viewer))
-  function sync() {
+  function refreshFields() {
     const names = zh.value ? translations[type] : undefined
-    const nextFields = controls.map(({ field, widget }) => {
-      const value = parameterValue(field, widget.value)
-      return { ...field, value, disabled: !!widget.disabled || locked() || disabled(),
-        label: names?.inputs?.[field.id]?.name ?? widget.label ?? widget.name }
+    const sourceLink = definition.importSink && node.graph ? node.getInputLink(0) : undefined
+    const sourceType = sourceLink && node.getInputNode(0)?.outputs[sourceLink.origin_slot]?.type
+    const isSequence = sourceType === 'FOLDER_PATH' || sourceType === 'ASTROPHOTO_SEQUENCE'
+    const nextFields = controls.map(({ field: controlField, widget }) => {
+      const controlValue = parameterValue(controlField, widget.value)
+      return { ...controlField, kind: isSequence && controlField.kind === 'image-catalog' ? 'folder-catalog' as const : controlField.kind,
+        value: controlValue, disabled: !!widget.disabled || isCanvasLocked() || isNodeDisabled(),
+        label: names?.inputs?.[controlField.id]?.name ?? widget.label ?? widget.name }
     })
     fields.value = nextFields
     advancedOpen.value = node.showAdvanced === true
     let layoutChanged = false
-    for (const { field, widget, hidden } of controls) {
-      if (!field.visibleWhen) continue
-      const nextHidden = hidden || !isFieldVisible(field, nextFields)
+    for (const { field: controlField, widget, hidden } of controls) {
+      if (!controlField.visibleWhen) continue
+      const nextHidden = hidden || !isFieldVisible(controlField, nextFields)
       if (widget.hidden === nextHidden) continue
       widget.hidden = nextHidden
       layoutChanged = true
@@ -171,12 +175,13 @@ export function mountNode(NodeView: Component, host: Host, node: LGraphNode, sco
       node.setDirtyCanvas(true, true)
     }
     if (definition.importSink) upstream.value = node.graph ? node.getInputNode(0)?.title : undefined
-    sessions.forEach(({ state }, i) => {
-      state.sources = definition.viewers[i].sources.map(source => {
-        const input = source.direction === 'input'
-        const port = input ? node.inputs.find(item => item.name === source.port) : node.outputs[source.slot]
-        const translated = input ? names?.inputs?.[source.port] : names?.outputs?.[String(source.slot)]
-        return { ...source, label: translated?.name || port?.label || port?.localized_name || port?.name || source.port }
+    sessions.forEach(({ state: viewerState }, i) => {
+      viewerState.sources = definition.viewers[i].sources.map(viewerSource => {
+        const isInputPort = viewerSource.direction === 'input'
+        const port = isInputPort ? node.inputs.find(inputPort => inputPort.name === viewerSource.port) : node.outputs[viewerSource.slot]
+        const translated = isInputPort ? names?.inputs?.[viewerSource.port] : names?.outputs?.[String(viewerSource.slot)]
+        return { ...viewerSource, sequence: definition.importSink && isInputPort ? isSequence : viewerSource.sequence,
+          label: translated?.name || port?.label || port?.localized_name || port?.name || viewerSource.port }
       })
     })
   }
@@ -188,19 +193,19 @@ export function mountNode(NodeView: Component, host: Host, node: LGraphNode, sco
     node.setDirtyCanvas(true, true)
   }
   function language() {
-    zh.value = locale()
+    zh.value = isChineseLocale()
     i18n.global.locale.value = zh.value ? 'zh' : 'en'
-    sync()
+    refreshFields()
   }
   function stop() { for (const session of sessions) session.close() }
-  mounted.set(node, { element, sync, task: definition.importSink ? id => { importTask.value = id } : undefined,
-    update(upstream) { sync(); if (upstream) revision.value++; sessions.forEach(s => s.changed(upstream)) },
+  mounted.set(node, { viewElement: element, refreshFields, showImportTask: definition.importSink ? id => { importTask.value = id } : undefined,
+    update(upstream) { refreshFields(); if (upstream) revision.value++; sessions.forEach(s => s.changed(upstream)) },
     display() { sessions.forEach(s => void s.display()) },
     invalidate() { sessions.forEach(s => s.invalidate()) },
   })
-  const unwatch = watch(disabled, value => {
+  const unwatch = watch(isNodeDisabled, value => {
     if (value) stop()
-    sync()
+    refreshFields()
   })
   host.ui.settings.addEventListener('Comfy.Locale.change', language)
   host.api.addEventListener('reconnecting', stop)
@@ -220,7 +225,7 @@ export function mountNode(NodeView: Component, host: Host, node: LGraphNode, sco
   function attach(graph = node.graph) {
     subgraph.value = graph?.isRootGraph === false
     element.dataset.astrophotoView = JSON.stringify([graph?.id, node.id])
-    sync()
+    refreshFields()
   }
   const added = node.onAdded
   node.onAdded = function (graph) {
@@ -232,14 +237,14 @@ export function mountNode(NodeView: Component, host: Host, node: LGraphNode, sco
     const resource = resources?.()
     const resourceFields = fields.value.filter(field => resourceControls.includes(field.kind))
     return h('div', [
-      resource && resourceFields.length ? h(resource.component, {
+      resource && resourceFields.length ? h(resource.controlsComponent, {
         fields: resourceFields, revision: revision.value, task: importTask.value, upstream: upstream.value,
-        ...resource.props, write: actions.write,
-        loadResourceMembers: (inputPort: string, signal: AbortSignal) => inputMembers({ node, host, scope, definitions }, inputPort, resource.names, signal),
+        ...resource.controlProps, write: actions.write,
+        loadResourceMembers: (inputPort: string, signal: AbortSignal) => inputMembers({ node, host, scope, definitions }, inputPort, resource.listMemberNames, signal),
       }) : undefined,
       ...sessions.map(({ state, actions }, i) => h(NodeView, {
         title: node.title, viewerId: definition.viewers[i].id, zh: zh.value,
-        disabled: disabled(), subgraph: subgraph.value, state, actions, fields: fields.value,
+        disabled: isNodeDisabled(), subgraph: subgraph.value, state, actions, fields: fields.value,
         advancedOpen: advancedOpen.value, toggleAdvanced,
       } satisfies NodeViewProps)),
     ])

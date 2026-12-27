@@ -27,7 +27,7 @@ def test_folder_source_reads_ordered_identities_and_rechecks_exclusions(media_ru
         "second.zarr",
     ]
     assert ordered_source_members[1].node_result_reference.read_verified_source_path() == second_frame_path
-    assert first_member_source.registered_node_type == "AstroPhotoImageSource"
+    assert first_member_source.registered_node_type == "AstroPhotoFileSource"
     _, selected_frame_id, frame_source_record = resolve_matrix_source_record(
         media_runtime_service, first_member_source.source_input_locator
     )

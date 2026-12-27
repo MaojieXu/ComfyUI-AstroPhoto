@@ -1,17 +1,17 @@
 {
-  "title": "Extract File",
-  "description": "Reference one selected file from the input folder.",
+  "title": "Extract Image",
+  "description": "Select a frame by name from the sequence.",
   "inputs": {
-    "folder_path": "Input folder"
+    "folder_path": "Sequence"
   },
   "outputs": {
-    "file_path": "Selected file"
+    "file_path": "Image path"
   },
   "parameters": {
     "selection": {
-      "label": "Select file",
-      "summary": "Select file",
-      "description": "Select file"
+      "label": "Frame name",
+      "summary": "Frame name",
+      "description": "Select a frame by name from the sequence."
     }
   }
 }

@@ -4,9 +4,23 @@ from functools import partial
 from typing import cast
 
 from ...services.nodes.cache import CanvasCacheSnapshotRecord, CanvasDisplayNameRecord, CanvasResultCacheInventoryRecord, CanvasResultScope
-from ..dependencies import RequestStorageScope, resolve_library_services
+from ...services.nodes.resources import sync_canvas_sources
+from ..dependencies import HttpRequestContext, RequestStorageScope, resolve_library_services
 from ..middleware.security import BrowserTargetKind, RequestAccessPolicy
 from ..router import JsonHttpRouteDefinition
+
+
+def _sync_canvas_snapshot(http_request_context: HttpRequestContext, canvas_cache_snapshot: CanvasCacheSnapshotRecord) -> CanvasResultScope:
+    """Bind the graph snapshot to the authenticated library.
+
+    Args:
+        http_request_context: Current storage request.
+        canvas_cache_snapshot: Validated canvas and selected sources.
+    """
+    active_library_services = resolve_library_services(http_request_context)
+    return sync_canvas_sources(
+        active_library_services.canvas_result_cache, active_library_services.library_media_runtime, canvas_cache_snapshot,
+    )
 
 
 def build_cache_routes() -> list[JsonHttpRouteDefinition]:
@@ -48,9 +62,8 @@ def build_cache_routes() -> list[JsonHttpRouteDefinition]:
             route_path_template="/cache/sync",
             body_input_model=CanvasCacheSnapshotRecord,
             is_body_required=True,
-            route_action_callback=lambda http_request_context, validated_http_input: resolve_library_services(
-                http_request_context
-            ).canvas_result_cache.sync_canvas_cache(
+            route_action_callback=lambda http_request_context, validated_http_input: _sync_canvas_snapshot(
+                http_request_context,
                 cast(
                     CanvasCacheSnapshotRecord,
                     validated_http_input.validated_body_input,

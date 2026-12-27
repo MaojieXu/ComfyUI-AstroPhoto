@@ -19,10 +19,37 @@ function registered(type: unknown) {
   return type
 }
 
-export function catalog(operation: string, args: Args) {
+type FrameCatalogEntry = {
+  title: string
+  description: string
+  inputs: Record<string, { type: string }>
+  outputs: Record<string, { type: string }>
+  parameters: Record<string, unknown>
+}
+
+const frameCatalogByType = new Map<string, { en: FrameCatalogEntry; zh: FrameCatalogEntry; aliases: string[] }>()
+
+function isFrameCatalogEntry(catalogCandidate: unknown): catalogCandidate is FrameCatalogEntry {
+  return isRecord(catalogCandidate) && typeof catalogCandidate.title === 'string' && typeof catalogCandidate.description === 'string'
+    && isRecord(catalogCandidate.parameters) && [catalogCandidate.inputs, catalogCandidate.outputs].every(ports =>
+      isRecord(ports) && Object.values(ports).every(port => isRecord(port) && typeof port.type === 'string'))
+}
+
+export function registerFrameCatalog(nodeType: string, previewMarker: unknown) {
+  frameCatalogByType.delete(nodeType)
+  const componentLayout = Array.isArray(previewMarker) && isRecord(previewMarker[1]) && previewMarker[1].astrophoto_components
+  const frameDefinition = isRecord(componentLayout) && componentLayout.frameCatalog
+  if (isRecord(frameDefinition) && isFrameCatalogEntry(frameDefinition.en) && isFrameCatalogEntry(frameDefinition.zh)
+    && Array.isArray(frameDefinition.aliases) && frameDefinition.aliases.every(alias => typeof alias === 'string'))
+    frameCatalogByType.set(nodeType, { en: frameDefinition.en, zh: frameDefinition.zh, aliases: frameDefinition.aliases })
+}
+
+export function catalog(operation: string, args: Args, language: 'zh' | 'en' = 'en') {
   const registry = required(window.LiteGraph?.registered_node_types, 'REGISTRY_UNAVAILABLE')
   if (operation === 'get_node_definition') {
     const type = registered(args.type)
+    const frameDefinition = frameCatalogByType.get(type)?.[language]
+    if (frameDefinition) return { type, ...frameDefinition }
     const info: unknown = registry[type]?.nodeData
     if (!isRecord(info)) return { type }
     const { inputs, outputs } = info
@@ -35,8 +62,23 @@ export function catalog(operation: string, args: Args) {
   }
   const search = String(args.search ?? '').toLowerCase()
   const start = Number(args.offset ?? 0)
-  const types = Object.keys(registry).filter(id => available(id) && id.toLowerCase().includes(search)).sort()
-  return { total: types.length, types: types.slice(start, start + Number(args.limit ?? 100)) }
+  const types = Object.keys(registry).filter(id => {
+    if (!available(id)) return false
+    if (id.toLowerCase().includes(search)) return true
+    const frameDefinition = frameCatalogByType.get(id)
+    return frameDefinition && [frameDefinition.en.title, frameDefinition.zh.title, ...frameDefinition.aliases].some(label => label.toLowerCase().includes(search))
+  }).sort()
+  const matchedNodeTypes = types.slice(start, start + Number(args.limit ?? 10))
+  const nodes = matchedNodeTypes.map(nodeType => {
+    const frameDefinition = frameCatalogByType.get(nodeType)?.[language]
+    if (!frameDefinition) return { type: nodeType }
+    return {
+      type: nodeType, title: frameDefinition.title, description: frameDefinition.description.split(/(?<=。)|(?<=\.)\s/)[0],
+      inputs: Object.values(frameDefinition.inputs).map(port => port.type),
+      outputs: Object.values(frameDefinition.outputs).map(port => port.type),
+    }
+  })
+  return { total: types.length, types: matchedNodeTypes, nodes }
 }
 
 export function point(value: unknown): [number, number] {

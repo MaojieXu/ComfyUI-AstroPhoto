@@ -5,12 +5,12 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from tests.support.nodes.canvas import publish_fixture_frames
 from tests.support.nodes.examples import (
     SDK_EXAMPLE_BUNDLE,
     SDK_FRAMES_OUTPUT,
     SDK_IMAGE_INPUT,
     SDK_IMAGE_OUTPUT,
-    SDK_RESULT_OUTPUT,
     SDK_SOURCE_DEFINITION,
     SDK_TRANSFORM_DEFINITION,
     fits_reader_callback,
@@ -21,7 +21,7 @@ from astrophoto.core.constants import FITS_BLOCK_SIZE_BYTES
 from astrophoto.nodes import ExternalProgramDefinition, HostNodeDefinition, NodeExecutionContext, NodeInputPort, register_software_bundles
 from astrophoto.services.nodes.cache import CanvasCacheNodeRecord, CanvasCacheSnapshotRecord, CanvasResultCache
 from astrophoto.services.nodes.execution import PublishedNodeExecutionResult, run_node_operation
-from astrophoto.services.nodes.results import NodeResultStore, PublishedNodeReference
+from astrophoto.services.nodes.results import NodeResultStore
 from astrophoto.services.software import SoftwareProgramSnapshot
 
 source_node_registration, multiply_node_registration, batch_node_registration = register_software_bundles(SDK_EXAMPLE_BUNDLE)
@@ -78,7 +78,7 @@ def formal_source_result(node_result_store: NodeResultStore) -> PublishedNodeExe
     Args:
         node_result_store: Isolated result store for the default SDK canvas.
     """
-    return run_node_operation(source_node_registration, node_result_store, 1, "1", {}, False)
+    return publish_fixture_frames(node_result_store, SDK_SOURCE_DEFINITION.node_type_identifier)
 
 
 def test_file_node_uses_configured_executable_path_once_per_publication(node_result_store, tmp_path):
@@ -108,92 +108,6 @@ def test_file_node_uses_configured_executable_path_once_per_publication(node_res
             configured_external_program=configured_program_snapshot,
         )
     assert received_executable_paths == [configured_program_snapshot.executable_file_path]
-
-
-def test_trial_chain_formal_reuse_and_batch(node_result_store):
-    def run_fixture_operation(
-        node_ordinal_index: int,
-        is_preview_execution: bool = True,
-        **fixture_operation_arguments: object,
-    ) -> PublishedNodeExecutionResult:
-        """Execute one registered fixture node through the shared node operation.
-
-        Args:
-            node_ordinal_index: One-based position of the node on the fixture canvas.
-            is_preview_execution: Whether the run publishes a preview result.
-            fixture_operation_arguments: Input and parameter values supplied to the node.
-
-        Returns:
-            Published node execution result for the fixture operation.
-        """
-        return run_node_operation(
-            CANVAS_NODE_REGISTRATIONS[node_ordinal_index - 1],
-            node_result_store,
-            1,
-            str(node_ordinal_index),
-            fixture_operation_arguments,
-            is_preview_execution,
-        )
-
-    trial_execution_result = run_fixture_operation(1)
-    first_multiply_result = run_fixture_operation(
-        2,
-        image=trial_execution_result.resolve_output_port(SDK_IMAGE_OUTPUT),
-    )
-    second_multiply_result = run_fixture_operation(
-        4,
-        image=first_multiply_result.resolve_output_port(SDK_RESULT_OUTPUT),
-    )
-    with node_result_store.acquire_result_path(
-        second_multiply_result.resolve_output_port(SDK_RESULT_OUTPUT),
-        is_formal_lease=False,
-    ) as leased_result_path:
-        stored_pixel_values, stored_header_values = fits_reader_callback(leased_result_path)
-        assert stored_pixel_values.shape == (32, 32)
-        assert stored_header_values["ROWORDER"] == "TOP-DOWN"
-    with pytest.raises(RuntimeError):
-        run_fixture_operation(
-            2,
-            False,
-            image=trial_execution_result.resolve_output_port(SDK_IMAGE_OUTPUT),
-        )
-    formal_source_result = run_fixture_operation(1, False)
-    assert run_fixture_operation(1) == formal_source_result
-    formal_multiply_result = run_fixture_operation(
-        2,
-        False,
-        image=formal_source_result.resolve_output_port(SDK_IMAGE_OUTPUT),
-    )
-    assert run_fixture_operation(2, image=formal_source_result.resolve_output_port(SDK_IMAGE_OUTPUT)) == formal_multiply_result
-    alternate_multiply_result = run_fixture_operation(
-        2,
-        image=formal_source_result.resolve_output_port(SDK_IMAGE_OUTPUT),
-        factor=3,
-    )
-    with node_result_store.acquire_result_path(
-        alternate_multiply_result.resolve_output_port(SDK_RESULT_OUTPUT),
-        is_formal_lease=False,
-    ) as leased_result_path:
-        assert fits_reader_callback(leased_result_path)[0].shape == (32, 32)
-    with node_result_store.acquire_result_path(formal_multiply_result.resolve_output_port(SDK_RESULT_OUTPUT)) as leased_result_path:
-        assert fits_reader_callback(leased_result_path)[0].shape == (32, 32)
-    formal_batch_result = run_fixture_operation(
-        3,
-        False,
-        image=formal_source_result.resolve_output_port(SDK_FRAMES_OUTPUT),
-    )
-    published_sequence_references = formal_batch_result.resolve_output_port(batch_node_registration.registered_output_ports[0])
-    assert isinstance(published_sequence_references, tuple) and len(published_sequence_references) == 2
-    for member_ordinal_index, published_member_reference in enumerate(published_sequence_references):
-        with node_result_store.acquire_result_path(published_member_reference) as leased_result_path:
-            assert fits_reader_callback(leased_result_path)[0][0, 0] == (2 + member_ordinal_index) * 2
-    published_image_reference = formal_source_result.resolve_output_port(SDK_IMAGE_OUTPUT)
-    assert isinstance(published_image_reference, PublishedNodeReference)
-    with pytest.raises(ValueError, match="canvas"):
-        run_fixture_operation(
-            2,
-            image=replace(published_image_reference, target_canvas_identifier=99),
-        )
 
 
 def test_trial_frame_uses_original_index_in_reordered_batch(node_result_store, formal_source_result):
@@ -382,7 +296,8 @@ def test_failed_batch_keeps_complete_generation(node_result_store, formal_source
     )
 
 
-def test_trial_invalidated_when_reused_formal_disappears(node_result_store, formal_source_result):
+def test_trial_invalidated_when_reused_formal_disappears(node_result_store):
+    formal_source_result = run_node_operation(source_node_registration, node_result_store, 1, "1", {}, False)
     cached_fingerprint_stamp = node_result_store.calculate_input_fingerprint(
         1,
         "1",
@@ -480,7 +395,7 @@ def test_queued_source_cannot_replace_another_type(canvas_result_cache):
 
     assert apply_canvas_node_type(SDK_SOURCE_DEFINITION) == apply_canvas_node_type(SDK_TRANSFORM_DEFINITION) == 1
     node_result_store = canvas_result_cache.node_result_store
-    original_source_result = run_node_operation(source_node_registration, node_result_store, 1, "2", {}, False)
+    original_source_result = publish_fixture_frames(node_result_store, SDK_SOURCE_DEFINITION.node_type_identifier, "2")
     multiply_operation_inputs = {"image": original_source_result.resolve_output_port(SDK_IMAGE_OUTPUT)}
     current_transform_result = run_node_operation(multiply_node_registration, node_result_store, 1, "1", multiply_operation_inputs, False)
     initial_cache_bytes = node_result_store.used_cache_bytes

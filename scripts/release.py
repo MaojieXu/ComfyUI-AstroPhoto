@@ -54,7 +54,6 @@ REQUIRED_FILES = {
 }
 EXCLUDED_SOFTWARE_FILES = {
     "src/astrophoto_software/image_demo.py",
-    "src/astrophoto_software/siril/nodes/stretch/auto_stretch.py",
     "src/astrophoto_software/siril/i18n/en/stretch/auto_stretch.json",
     "src/astrophoto_software/siril/i18n/zh-CN/stretch/auto_stretch.json",
 }

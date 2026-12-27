@@ -14,6 +14,7 @@ import { createViewWidget, needsView, viewName, viewType } from '@/host/widgets/
 import type { Definition } from '@/contracts/nodeEditor'
 import type { ReadImage } from '@/host/nodeRender'
 import { hostNotifications } from '@/host/notifications'
+import { registerFrameCatalog } from '@/host/workflow/graph'
 import { installBridge } from '@/host/workflow/bridge'
 import { nodePreviewBridge } from '@/host/workflow/preview'
 import { observeCanvases, observeTitleCommits } from '@/host/canvasCache'
@@ -41,6 +42,7 @@ export function registerExtension(host: Host, apiClient: ApiClient) {
     getCustomWidgets: () => ({ [viewType]: createViewWidget }),
     afterConfigureGraph() { cache?.schedule(); restoreViews(host, restoreReceipts) },
     beforeRegisterNodeDef(_, data) {
+      registerFrameCatalog(data.name, data.input.optional?.astrophoto_preview)
       const definition = nodeDefinition(data.input)
       if (definition) producers.set(data.name, definition)
       if (definition && needsView(definition)) {
@@ -71,7 +73,7 @@ export function registerExtension(host: Host, apiClient: ApiClient) {
       const runtime = {
         ...connection,
         client: connection.createScopedClient([
-          'POST /cache/sync', 'POST /cache/close', 'POST /nodes/render', 'POST /nodes/members', 'POST /nodes/pick-source',
+          'POST /cache/sync', 'POST /cache/close', 'POST /nodes/render', 'POST /nodes/members',
           'GET /assets', 'GET /assets/:id', 'GET /asset-imports/:id', 'GET /equipment', 'GET /equipment-setups',
         ]),
       }
@@ -81,16 +83,16 @@ export function registerExtension(host: Host, apiClient: ApiClient) {
       })
       watch(() => sync.changeCount('library'), () => invalidateLibraryViews(host))
       resources.value = {
-        component: NodeResourceControls,
-        props: { owner: runtime, sync, sourcePicker: NodeSourcePicker, importSettings: NodeImportSettings, taskDetail: TaskDetailDialog },
-        async names(ref, signal) {
+        controlsComponent: NodeResourceControls,
+        controlProps: { owner: runtime, sync, sourcePicker: NodeSourcePicker, importSettings: NodeImportSettings, taskDetail: TaskDetailDialog },
+        async listMemberNames(ref, signal) {
           if (runtime.state.value.phase !== 'ready') await runtime.refresh()
-          const target = runtime.availableStorageTarget('canvas_cache')
-          if (!target) throw new Error('Canvas cache unavailable')
-          const result = await runtime.client.json('/nodes/members', { target, signal, method: 'POST', body: ref })
-          if (!isRecord(result) || !Array.isArray(result.names) || !result.names.every(name => typeof name === 'string'))
+          const cacheTarget = runtime.availableStorageTarget('canvas_cache')
+          if (!cacheTarget) throw new Error('Canvas cache unavailable')
+          const memberResponse = await runtime.client.json('/nodes/members', { target: cacheTarget, signal, method: 'POST', body: ref })
+          if (!isRecord(memberResponse) || !Array.isArray(memberResponse.names) || !memberResponse.names.every(name => typeof name === 'string'))
             throw new TypeError('Invalid member list')
-          return result.names
+          return memberResponse.names
         },
       }
       read = async (source, baseline, mode, linked, signal, viewport, level) => {
@@ -106,7 +108,9 @@ export function registerExtension(host: Host, apiClient: ApiClient) {
         const target = runtime.availableStorageTarget('canvas_cache')
         if (!target) throw new Error('Canvas cache unavailable')
         const path = 'nodes' in body ? '/cache/sync' : '/cache/close'
-        return runtime.client.json(path, { method: 'POST', target, body })
+        return runtime.client.json(path, { method: 'POST', target, body,
+          ...('nodes' in body && body.nodes?.some(node => node.asset_locator) ? { timeoutMs: null } : {}),
+        })
       }, ownedTypes)
       restoreReceipts = bindReceipts(host, id => cache?.findOwner(id))
       observeTitleCommits(document, cache.schedule)

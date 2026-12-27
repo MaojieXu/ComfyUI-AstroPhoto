@@ -17,16 +17,17 @@ from ...database.models.assets import ManagedFileRecord, MediaAssetRecord
 from ...database.repositories.assets.files import build_file_identity_statement, get_node_source_asset, load_node_file_members
 from ...nodes import NodeRegistrationRecord
 from ...schemas.media import HostPathsSource, MediaImportInput
-from ...storage.matrices import ZARR_IMAGE_SUFFIX
+from ...storage.matrices import ZARR_IMAGE_SUFFIX, inspect_image_array, write_staged_frame
 from ...storage.media import MediaFileIdentity
-from ...storage.media.identity import MEDIA_COPY_CHUNK_BYTES
-from ...storage.media.reading import read_authorized_source_identity
+from ...storage.media.identity import read_media_file_identity
+from ...storage.media.staging import write_image_directory
+from ..media.decoding import MediaProbeFactsRecord, MediaProbeResult
 from ..media.imports.commit import commit_import_plan
 from ..media.imports.models import _ImportSourceSnapshot
 from ..media.imports.preview import build_import_preview, cancel_import_plan
-from ..media.imports.sources import validate_external_source_path
 from ..media.receipts import lookup_operation_receipt
 from ..media.runtime import MediaLibraryService
+from .cache import CanvasCacheSnapshotRecord, CanvasResultCache, CanvasResultScope
 from .execution import PublishedNodeExecutionResult
 from .results import (
     AuthorizedSourceFile,
@@ -85,8 +86,9 @@ def resolve_asset_node_source(
             source_display_title = library_asset_record.media_asset_name
             if library_asset_record.asset_media_type == "image":
                 _resolve_matrix_member(media_runtime_service, database_read_session, library_asset_record)
-                return AssetNodeSourceRecord("AstroPhotoImageSource", source_display_title, source_input_locator)
-            is_folder_source = library_asset_record.asset_media_type == "sequence"
+                return AssetNodeSourceRecord("AstroPhotoFileSource", source_display_title, source_input_locator)
+            if library_asset_record.asset_media_type != "sequence":
+                raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         else:
             matched_file_row = load_node_file_members(database_read_session, {target_asset_identifier}, {managed_file_identifier}).get(
                 managed_file_identifier
@@ -94,10 +96,10 @@ def resolve_asset_node_source(
             if matched_file_row is None or matched_file_row[0].asset_media_type != "sequence" or matched_file_row[1].is_file_excluded:
                 raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
             source_display_title = matched_file_row[1].managed_file_original_filename
-            return AssetNodeSourceRecord("AstroPhotoImageSource", source_display_title, f"{source_input_locator}:{managed_file_identifier}")
+            return AssetNodeSourceRecord("AstroPhotoFileSource", source_display_title, f"{source_input_locator}:{managed_file_identifier}")
 
     return AssetNodeSourceRecord(
-        "AstroPhotoFolderSource" if is_folder_source else "AstroPhotoFileSource",
+        "AstroPhotoFolderSource",
         source_display_title,
         source_input_locator,
     )
@@ -133,48 +135,18 @@ def list_source_file_members(
     source_selector_value: str,
     is_folder_source: bool,
 ) -> tuple[NodeSourceMemberRecord[AuthorizedSourceFile], ...]:
-    """Resolve a host path or library locator into ordered source file members.
+    """Resolve a library locator into ordered source file members.
 
     Args:
         media_runtime_service: Managed media runtime supplying database and file operations.
-        source_selector_value: Host path or library asset locator.
+        source_selector_value: Library asset locator.
         is_folder_source: Whether the selected source is a folder sequence.
 
     Returns:
         Ordered source file member records.
     """
     if not source_selector_value.startswith(_ASSET_LOCATOR_PREFIX):
-        resolved_source_path = validate_external_source_path(media_runtime_service, source_selector_value)
-        if not is_folder_source and resolved_source_path.is_file():
-            return (
-                NodeSourceMemberRecord(
-                    resolved_source_path.name,
-                    AuthorizedSourceFile(
-                        resolved_source_path,
-                        read_authorized_source_identity(resolved_source_path),
-                    ),
-                ),
-            )
-        if is_folder_source and resolved_source_path.is_dir():
-            source_directory_entries = sorted(
-                resolved_source_path.iterdir(),
-                key=lambda source_directory_entry: (
-                    source_directory_entry.name.casefold(),
-                    source_directory_entry.name,
-                ),
-            )
-            return tuple(
-                NodeSourceMemberRecord(
-                    source_directory_entry.name,
-                    AuthorizedSourceFile(
-                        source_directory_entry,
-                        read_authorized_source_identity(source_directory_entry),
-                    ),
-                )
-                for source_directory_entry in source_directory_entries
-                if not source_directory_entry.is_symlink() and source_directory_entry.is_file()
-            )
-        raise FileNotFoundError("Selected source is unavailable")
+        raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
     (
         library_instance_identifier,
         _,
@@ -198,7 +170,7 @@ def list_source_file_members(
     database_asset_identifier = int(asset_identifier_text)
     with media_runtime_service.database_transaction_manager.open_read_session() as database_read_session:
         library_asset_record = get_node_source_asset(database_read_session, database_asset_identifier)
-        accepted_media_types = ("sequence",) if is_folder_source or member_separator_text else ("image", "video")
+        accepted_media_types = ("sequence",) if is_folder_source or member_separator_text else ("image",)
         if library_asset_record is None or library_asset_record.asset_media_type not in accepted_media_types:
             raise AstroPhotoError(
                 ApplicationErrorCode.RESOURCE_NOT_FOUND,
@@ -424,70 +396,100 @@ def _select_named_members(
         raise FileNotFoundError("Selected file is no longer in the input folder") from member_selection_error
 
 
-def _copy_source_members(
-    registered_node_entry: NodeRegistrationRecord,
-    node_result_store: NodeResultStore,
-    target_canvas_identifier: int,
-    canvas_node_identifier: str,
-    output_port_identifier: str,
-    source_member_records: tuple[PublishedSourceMemberAlias, ...],
-    copy_checkpoint_callback: Callable[[], None],
-) -> PublishedNodeExecutionResult:
-    """Copy selected source members into a single staged output publication.
+def sync_canvas_sources(
+    canvas_result_cache: CanvasResultCache, media_runtime_service: MediaLibraryService,
+    canvas_cache_snapshot: CanvasCacheSnapshotRecord,
+) -> CanvasResultScope:
+    """Capture selected frames after releasing the canvas lifecycle lock.
 
     Args:
-        registered_node_entry: Registered resource node entry handling the copy.
-        node_result_store: Store owning publication leases and staged output.
-        target_canvas_identifier: Canvas identifier that owns the node.
-        canvas_node_identifier: Node identifier within that canvas.
-        output_port_identifier: Declared output port root name.
-        source_member_records: Ordered source members to copy.
-        copy_checkpoint_callback: Callback checking cancellation between copy blocks.
-
-    Returns:
-        Published formal result references for the copied files.
+        canvas_result_cache: Active cache owner.
+        media_runtime_service: Current library.
+        canvas_cache_snapshot: Current graph and optional source selections.
     """
-    with ExitStack() as resource_lease_stack:
-        leased_source_entries = [
-            resource_lease_stack.enter_context(node_result_store.acquire_result_with_metadata(source_member_record.node_result_reference))
-            for source_member_record in source_member_records
-        ]
-        total_stage_bytes = sum(source_filesystem_path.stat().st_size for source_filesystem_path, _, _ in leased_source_entries)
-        with node_result_store.begin_result_stage(
-            target_canvas_identifier,
-            canvas_node_identifier,
-            "output",
-            source_member_records,
-            total_stage_bytes,
-            registered_node_type=registered_node_entry.declared_node_definition.node_type_identifier,
-        ) as result_execution_session:
-            for source_member_index, (
-                source_member_record,
-                (source_filesystem_path, _, upstream_result_metadata),
-            ) in enumerate(zip(source_member_records, leased_source_entries, strict=True)):
-                output_port_id = f"{output_port_identifier}.{source_member_index}"
-                target_output_path = result_execution_session.staged_result_store.allocate_output_file_path(
-                    output_port_id,
-                    source_member_record.member_display_filename,
-                )
-                with source_filesystem_path.open("rb") as source_file_handle, target_output_path.open("xb") as destination_file_handle:
-                    while source_chunk_bytes := source_file_handle.read(MEDIA_COPY_CHUNK_BYTES):
-                        copy_checkpoint_callback()
-                        if result_execution_session.node_cancellation_event.is_set():
-                            raise RuntimeError("Node removed")
-                        destination_file_handle.write(source_chunk_bytes)
-                source_origin_reference = node_result_store.resolve_source_origin(source_member_record.node_result_reference)
-                result_execution_session.result_metadata_by_port[output_port_id] = replace(
-                    upstream_result_metadata,
-                    member_frame_count=len(source_member_records),
-                    display_file_name=source_member_record.member_display_filename,
-                    source_origin_reference_or_path=source_origin_reference,
-                )
+    canvas_result_scope = canvas_result_cache.sync_canvas_cache(canvas_cache_snapshot)
+    if canvas_result_scope.scope_canvas_identifier is not None:
+        for cache_node_record in canvas_cache_snapshot.cache_node_records or ():
+            if cache_node_record.source_input_locator and cache_node_record.cache_node_registered_type in (
+                "AstroPhotoFileSource", "AstroPhotoFolderSource",
+            ):
+                try:
+                    cache_library_source(
+                        canvas_result_cache.node_result_store, media_runtime_service,
+                        canvas_result_scope.scope_canvas_identifier, cache_node_record.cache_node_identifier,
+                        cache_node_record.cache_node_registered_type, cache_node_record.source_input_locator,
+                        cache_node_record.cache_node_registered_type == "AstroPhotoFolderSource",
+                    )
+                except (AstroPhotoError, ValueError, OSError):
+                    # A missing source must not prevent other nodes from acquiring a canvas scope.
+                    # Execution retries the snapshot and reports errors on the affected node.
+                    continue
+    return canvas_result_scope
+
+
+def cache_library_source(
+    node_result_store: NodeResultStore,
+    media_runtime_service: MediaLibraryService,
+    target_canvas_identifier: int,
+    canvas_node_identifier: str,
+    registered_node_type: str,
+    source_selector_value: str,
+    is_folder_source: bool,
+    copy_checkpoint_callback: Callable[[], None] | None = None,
+) -> PublishedNodeExecutionResult:
+    """Snapshot a library selection once for the lifetime of its canvas publication.
+
+    Args:
+        node_result_store: Canvas publication owner.
+        media_runtime_service: Active library.
+        target_canvas_identifier: Owning canvas.
+        canvas_node_identifier: Source node.
+        registered_node_type: Source declaration identifier.
+        source_selector_value: Library locator.
+        is_folder_source: Whether to publish an ordered sequence.
+        copy_checkpoint_callback: Optional host interruption check between frames.
+    """
+    source_cache_key = ("source", source_selector_value)
+    cached_source_result = node_result_store.lookup_published_results(
+        target_canvas_identifier, canvas_node_identifier, source_cache_key,
+        registered_node_type=registered_node_type, is_formal_only_lookup=True,
+    )
+    if cached_source_result:
+        return PublishedNodeExecutionResult(*cached_source_result)
+    source_member_records = list_source_file_members(media_runtime_service, source_selector_value, is_folder_source)
+    if not source_member_records:
+        raise ValueError("No included frames")
+    total_stage_bytes = sum(
+        source_member_record.node_result_reference.tracked_file_identity.media_size_bytes
+        for source_member_record in source_member_records
+    )
+    with node_result_store.begin_result_stage(
+        target_canvas_identifier, canvas_node_identifier, "output", source_cache_key,
+        total_stage_bytes, registered_node_type=registered_node_type,
+    ) as result_execution_session:
+        for source_member_index, source_member_record in enumerate(source_member_records):
+            if copy_checkpoint_callback:
+                copy_checkpoint_callback()
+            if result_execution_session.node_cancellation_event.is_set():
+                raise RuntimeError("Node removed")
+            authorized_source_file = source_member_record.node_result_reference
+            output_port_id = f"folder_path.{source_member_index}" if is_folder_source else "file_path"
+            target_output_path = result_execution_session.staged_result_store.allocate_output_file_path(
+                output_port_id, source_member_record.member_display_filename,
+            )
+            write_image_directory(
+                target_output_path, authorized_source_file.source_filesystem_path, authorized_source_file.tracked_file_identity,
+            )
+            result_execution_session.result_metadata_by_port[output_port_id] = PublishedResultMetadata(
+                member_frame_count=len(source_member_records),
+                display_file_name=source_member_record.member_display_filename,
+                source_origin_reference_or_path=authorized_source_file.source_filesystem_path,
+                is_unscaled_source=True,
+            )
         return PublishedNodeExecutionResult(
-            "output",
-            tuple(
+            "output", tuple(
                 result_execution_session.create_node_reference(output_port_id)
-                for output_port_id in result_execution_session.staged_result_store.relative_file_keys_by_port
+                for output_port_id in result_execution_session.result_metadata_by_port
             ),
         )
 
@@ -523,12 +525,36 @@ def run_resource_operation(
     result_publication_kind: NodePublicationKind = "preview" if is_trial_execution else "output"
     execution_checkpoint_callback()
     if selected_resource_action in ("file", "folder"):
-        source_member_records = list_source_file_members(
-            media_runtime_service,
-            supplied_parameter_values["source"],
-            selected_resource_action == "folder",
+        return cache_library_source(
+            node_result_store, media_runtime_service, target_canvas_identifier, canvas_node_identifier,
+            registered_node_entry.declared_node_definition.node_type_identifier,
+            supplied_parameter_values["source"], selected_resource_action == "folder", execution_checkpoint_callback,
         )
-    elif selected_resource_action in ("collect_image", "collect_folder"):
+    if selected_resource_action == "from_image":
+        import torch
+
+        input_image_tensor = supplied_parameter_values["image"]
+        if (
+            not isinstance(input_image_tensor, torch.Tensor) or not input_image_tensor.is_floating_point()
+            or input_image_tensor.ndim != 4 or input_image_tensor.shape[0] != 1
+            or input_image_tensor.shape[-1] not in (1, 3) or not input_image_tensor.numel()
+        ):
+            raise ValueError("Expected one floating point grayscale or RGB IMAGE")
+        with node_result_store.begin_result_stage(
+            target_canvas_identifier, canvas_node_identifier, result_publication_kind, host_prompt_identifier,
+            input_image_tensor.numel() * 4, registered_node_type=registered_node_entry.declared_node_definition.node_type_identifier,
+        ) as result_execution_session:
+            target_output_path = result_execution_session.staged_result_store.allocate_output_file_path("image", "image.zarr")
+            frame_pixel_matrix = input_image_tensor.detach().to(device="cpu", dtype=torch.float32).numpy()[0]
+            write_staged_frame(
+                target_output_path, frame_pixel_matrix, runtime_zarr_settings=media_runtime_service.media_runtime_settings.runtime_zarr_settings,
+            )
+            execution_checkpoint_callback()
+            result_execution_session.result_metadata_by_port["image"] = PublishedResultMetadata(
+                (frame_pixel_matrix.shape[1], frame_pixel_matrix.shape[0]), (0.0, 1.0), display_file_name="image.zarr",
+            )
+            return PublishedNodeExecutionResult(result_publication_kind, (result_execution_session.create_node_reference("image"),))
+    if selected_resource_action == "collect":
         if is_trial_execution:
             raise ValueError("Import nodes require a formal run")
         if not host_prompt_identifier:
@@ -543,7 +569,7 @@ def run_resource_operation(
             node_result_store,
             source_member_records,
             supplied_parameter_values["catalog"],
-            selected_resource_action == "collect_folder",
+            isinstance(supplied_parameter_values["source"], tuple),
             host_prompt_identifier,
             canvas_node_identifier,
         )
@@ -597,26 +623,6 @@ def run_resource_operation(
     if not source_member_records:
         raise ValueError("The source contains no available files")
     declared_output_port = registered_node_entry.registered_output_ports[0]
-    if selected_resource_action in ("aggregate", "select"):
-        if not is_trial_execution:
-            return _copy_source_members(
-                registered_node_entry,
-                node_result_store,
-                target_canvas_identifier,
-                canvas_node_identifier,
-                declared_output_port.node_port_identifier,
-                source_member_records,
-                execution_checkpoint_callback,
-            )
-        matched_formal_publication = node_result_store.lookup_published_results(
-            target_canvas_identifier,
-            canvas_node_identifier,
-            source_member_records,
-            registered_node_type=registered_node_entry.declared_node_definition.node_type_identifier,
-            is_formal_only_lookup=True,
-        )
-        if matched_formal_publication:
-            return PublishedNodeExecutionResult(*matched_formal_publication)
     source_references_by_port: dict[str, AuthorizedSourceFile | PublishedNodeReference] = {}
     reference_metadata_by_port = {}
     for source_member_index, source_member_record in enumerate(source_member_records):
@@ -692,6 +698,33 @@ def _parse_import_catalog(raw_catalog_payload: str, *, is_folder_import: bool) -
     return accepted_catalog_values_by_field
 
 
+def _build_workflow_snapshot(source_file_path: Path, source_file_name: str) -> _ImportSourceSnapshot:
+    """Describe a leased canvas array without decoding its compressed pixels.
+
+    Args:
+        source_file_path: Output under the active cache lease.
+        source_file_name: Logical filename in the connected sequence.
+    """
+    if source_file_path.suffix.lower() != ZARR_IMAGE_SUFFIX:
+        return _ImportSourceSnapshot(source_file_path, source_file_name, None, is_path_admitted=True)
+    source_file_identity = read_media_file_identity(source_file_path, is_single_link_required=True)
+    stored_image_array = inspect_image_array(source_file_path, source_file_identity)
+    image_height_pixels, image_width_pixels, image_channel_count = stored_image_array.shape
+    media_probe_facts = MediaProbeFactsRecord(
+        "zarr", source_file_identity.media_size_bytes, image_width_pixels, image_height_pixels, image_channel_count,
+        "mono" if image_channel_count == 1 else "rgb", stored_image_array.dtype.itemsize * 8,
+        stored_image_array.dtype.name, {"array_shape": list(stored_image_array.shape)},
+    )
+    media_probe_result = MediaProbeResult(
+        "copy", "zarr", "zarr", media_probe_facts.pixel_value_representation, media_probe_facts.sample_bit_depth,
+        "unknown", media_probe_facts.media_format_properties, source_file_identity.media_size_bytes, (), (), media_probe_facts,
+    )
+    return _ImportSourceSnapshot(
+        source_file_path, source_file_name, None, source_file_fingerprint=source_file_identity,
+        media_probe_result=media_probe_result, is_path_admitted=True,
+    )
+
+
 def _import_source_members(
     media_runtime_service: MediaLibraryService,
     node_result_store: NodeResultStore,
@@ -746,11 +779,9 @@ def _import_source_members(
 
     try:
         import_workflow_sources = [
-            _ImportSourceSnapshot(
+            _build_workflow_snapshot(
                 lease_context_stack.enter_context(node_result_store.acquire_result_path(source_member_record.node_result_reference)),
                 source_member_record.member_display_filename,
-                None,
-                is_path_admitted=True,
             )
             for source_member_record in source_member_records
         ]

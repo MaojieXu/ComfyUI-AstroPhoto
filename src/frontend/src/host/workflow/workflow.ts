@@ -3,6 +3,7 @@
 import type { ComfyApp } from '@comfyorg/comfyui-frontend-types'
 import { available } from '@/api/software'
 import { isRecord } from '@/api/errors'
+import type { nodePreviewBridge } from './preview'
 import { applyEdits, catalog, required, type Args } from './graph'
 
 type Workflow = ComfyApp['extensionManager']['workflow']['openWorkflows'][number]
@@ -20,7 +21,7 @@ function filename(name: unknown) {
   return name.trim().replace(/\.json$/i, '') + '.json'
 }
 
-export function controller(app: ComfyApp, preview?: (op: string, args: Args) => Promise<{ ok: boolean; data: unknown }>) {
+export function controller(app: ComfyApp, preview?: ReturnType<typeof nodePreviewBridge>) {
   const store = app.extensionManager.workflow
   function requireManualEdits() {
     // The host's ChangeTracker can enqueue a prompt even without a queuePrompt call.
@@ -84,7 +85,10 @@ export function controller(app: ComfyApp, preview?: (op: string, args: Args) => 
   }
 
   return async (op: string, args: Args) => {
-    if (op === 'list_node' || op === 'get_node_definition') return { ok: true, data: catalog(op, args) }
+    if (op === 'list_node' || op === 'get_node_definition') {
+      const language = String(app.extensionManager.setting?.get('Comfy.Locale') || navigator.language).startsWith('zh') ? 'zh' : 'en'
+      return { ok: true, data: catalog(op, args, language) }
+    }
     if (!app.isGraphReady || app.configuringGraph) throw new Error('GRAPH_BUSY')
     if (op === 'list_canvas') {
       const workflows = store.openWorkflows.map(summary)

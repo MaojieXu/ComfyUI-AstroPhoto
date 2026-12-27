@@ -7,16 +7,15 @@ from unittest.mock import patch
 
 import numpy
 import pytest
-from astropy.io import fits
+import zarr
 from sqlalchemy import select
 from tests.support.application import open_test_application
-from tests.support.nodes.canvas import bind_resource_canvas_nodes, create_resource_test_application, write_constant_fits_frame
+from tests.support.nodes.canvas import (
+    bind_resource_canvas_nodes,
+    create_resource_test_application,
+)
 from tests.support.nodes.resources import (
-    build_collect_folder_node,
-    build_collect_image_node,
-    build_extract_files_node,
-    build_file_source_node,
-    build_folder_source_node,
+    build_library_save_node,
     register_fixture_resource_nodes,
 )
 
@@ -29,17 +28,31 @@ from astrophoto.services.media.receipts import read_import_receipt
 from astrophoto.services.media.runner import MediaQueueFullError
 from astrophoto.services.nodes import resources
 from astrophoto.services.nodes.resources import list_source_file_members, resolve_asset_node_source
+from astrophoto.services.nodes.results import PublishedResultMetadata
+from astrophoto.storage.media.staging import write_image_directory
+
+
+def _stage_import_frames(node_result_store, canvas_scope_identifier, save_node_identifier, frame_values_by_name):
+    """Supply compressed input frames directly to the save node.
+
+    Args:
+        node_result_store: Isolated result cache.
+        canvas_scope_identifier: Test canvas scope.
+        save_node_identifier: Test cache owner.
+        frame_values_by_name: Ordered frame names and constant pixel values.
+    """
+    with node_result_store.begin_result_stage(
+        canvas_scope_identifier, save_node_identifier, "output", (), 4096, registered_node_type="TestSaveToLibrary",
+    ) as input_frame_stage:
+        for frame_display_name, constant_pixel_value in frame_values_by_name.items():
+            frame_cache_path = input_frame_stage.staged_result_store.allocate_output_file_path(frame_display_name, frame_display_name)
+            write_image_directory(frame_cache_path, numpy.full((8, 8), constant_pixel_value, dtype=numpy.int16), None)
+            input_frame_stage.result_metadata_by_port[frame_display_name] = PublishedResultMetadata(display_file_name=frame_display_name)
+        return tuple(input_frame_stage.create_node_reference(frame_display_name) for frame_display_name in frame_values_by_name)
 
 
 def test_queued_workflow_retry_requires_fresh_source_for_temporary_file(tmp_path, monkeypatch):
-    source_folder_path = tmp_path / "frames"
-    source_folder_path.mkdir()
-    write_constant_fits_frame(source_folder_path / "A.fits", 1)
-    resource_node_entries = register_fixture_resource_nodes(
-        build_folder_source_node(),
-        build_extract_files_node(),
-        build_collect_folder_node(),
-    )
+    resource_node_entries = register_fixture_resource_nodes(build_library_save_node())
 
     async def run_retry_invalidation_scenario():
         """Retry after temporary input invalidation and inspect the outcome."""
@@ -48,19 +61,13 @@ def test_queued_workflow_retry_requires_fresh_source_for_temporary_file(tmp_path
         try:
             with resource_host_application.library_storage_manager.acquire_library_service_binding() as library_service_binding:
                 media_library_runtime = library_service_binding.active_library_services.library_media_runtime
-                run_fixture_node, *_ = bind_resource_canvas_nodes(
+                run_fixture_node, node_result_store, canvas_scope_identifier, canvas_node_ids_by_type, _ = bind_resource_canvas_nodes(
                     resource_host_application,
                     media_library_runtime,
                     resource_node_entries,
                 )
-                folder_source_result = run_fixture_node(
-                    "TestFolderSource",
-                    source=str(source_folder_path),
-                )
-                extracted_folder_result = run_fixture_node(
-                    "TestExtractFiles",
-                    folder_path=folder_source_result.execution_result_references,
-                    selection='["A.fits"]',
+                staged_frame_references = _stage_import_frames(
+                    node_result_store, canvas_scope_identifier, canvas_node_ids_by_type["TestSaveToLibrary"], {"A.zarr": 1},
                 )
 
                 def raise_queue_full_error(*operation_submission_arguments):
@@ -70,9 +77,9 @@ def test_queued_workflow_retry_requires_fresh_source_for_temporary_file(tmp_path
                 def submit_folder_import():
                     """Submit the same ordered selection with a stable prompt key."""
                     return run_fixture_node(
-                        "TestCollectFolder",
+                        "TestSaveToLibrary",
                         workflow_prompt_identifier="job",
-                        source=extracted_folder_result.execution_result_references,
+                        source=staged_frame_references,
                         catalog='{"catalog":{"name":"Sequence","role":"result"}}',
                     )
 
@@ -141,33 +148,33 @@ def test_queued_workflow_retry_requires_fresh_source_for_temporary_file(tmp_path
     asyncio.run(run_retry_invalidation_scenario())
 
 
-def _assert_invalid_imports_leave_library_empty(
+def _assert_invalid_imports_create_no_results(
     run_fixture_node,
-    first_file_result,
-    selected_folder_result,
+    first_frame_reference,
+    staged_frame_references,
     media_library_runtime,
 ):
     """Reject preview, obsolete catalogs and invalid roles before queueing any work.
 
     Args:
         run_fixture_node: Callback executing one fixture resource node.
-        first_file_result: Published result for the first single-file source node.
-        selected_folder_result: Published result for the selected folder node.
+        first_frame_reference: Single staged frame.
+        staged_frame_references: Staged frames in save order.
         media_library_runtime: Managed media runtime queried after validation.
     """
     with pytest.raises(ValueError, match="formal run"):
         run_fixture_node(
-            "TestCollectImage",
+            "TestSaveToLibrary",
             True,
-            source=first_file_result.execution_result_references[0],
+            source=first_frame_reference,
             catalog='{"catalog":{"name":"Preview","role":"result"}}',
         )
     for invalid_catalog_name in (None, 3, "  "):
         with pytest.raises(ValueError, match="Enter the asset name"):
             run_fixture_node(
-                "TestCollectImage",
+                "TestSaveToLibrary",
                 workflow_prompt_identifier="invalid-name",
-                source=first_file_result.execution_result_references[0],
+                source=first_frame_reference,
                 catalog=json.dumps({"catalog": {"name": invalid_catalog_name}}),
             )
     for obsolete_catalog_text in (
@@ -176,9 +183,9 @@ def _assert_invalid_imports_leave_library_empty(
     ):
         with pytest.raises(ValueError, match="Edit import settings"):
             run_fixture_node(
-                "TestCollectImage",
+                "TestSaveToLibrary",
                 workflow_prompt_identifier="obsolete",
-                source=first_file_result.execution_result_references[0],
+                source=first_frame_reference,
                 catalog=obsolete_catalog_text,
             )
     invalid_catalog_roles = ("capture", "unknown", None, "invalid")
@@ -188,13 +195,13 @@ def _assert_invalid_imports_leave_library_empty(
         catalog_role_values,
     ) in (
         (
-            "TestCollectImage",
-            first_file_result.execution_result_references[0],
+            "TestSaveToLibrary",
+            first_frame_reference,
             invalid_catalog_roles,
         ),
         (
-            "TestCollectFolder",
-            selected_folder_result.execution_result_references,
+            "TestSaveToLibrary",
+            staged_frame_references,
             (*invalid_catalog_roles, "master"),
         ),
     ):
@@ -208,21 +215,11 @@ def _assert_invalid_imports_leave_library_empty(
                     catalog=invalid_catalog_text,
                 )
     with media_library_runtime.database_transaction_manager.open_read_session() as database_read_session:
-        assert list(database_read_session.scalars(select(MediaAssetRecord))) == []
+        assert list(database_read_session.scalars(select(MediaAssetRecord).where(MediaAssetRecord.media_asset_origin == "workflow"))) == []
 
 
 def test_formal_import_survives_canvas_close_and_uses_durable_operation(tmp_path):
-    source_folder_path = tmp_path / "frames"
-    source_folder_path.mkdir()
-    input_frame_path = write_constant_fits_frame(source_folder_path / "A.fits", 11)
-    write_constant_fits_frame(source_folder_path / "B.fits", 12)
-    resource_node_entries = register_fixture_resource_nodes(
-        build_file_source_node(),
-        build_folder_source_node(),
-        build_extract_files_node(),
-        build_collect_image_node(),
-        build_collect_folder_node(),
-    )
+    resource_node_entries = register_fixture_resource_nodes(build_library_save_node())
 
     async def run_durable_import_scenario():
         """Close the canvas and verify the import can still be reconciled."""
@@ -243,23 +240,15 @@ def test_formal_import_survives_canvas_close_and_uses_durable_operation(tmp_path
                     media_library_runtime,
                     resource_node_entries,
                 )
-                first_file_result = run_fixture_node(
-                    "TestFileSource",
-                    source=str(input_frame_path),
+                staged_frame_references = _stage_import_frames(
+                    node_result_store, canvas_scope_identifier, canvas_node_ids_by_type["TestSaveToLibrary"],
+                    {"B.zarr": 12, "A.zarr": 11},
                 )
-                folder_source_result = run_fixture_node(
-                    "TestFolderSource",
-                    source=str(source_folder_path),
-                )
-                selected_folder_result = run_fixture_node(
-                    "TestExtractFiles",
-                    folder_path=folder_source_result.execution_result_references,
-                    selection='["B.fits","A.fits"]',
-                )
-                _assert_invalid_imports_leave_library_empty(
+                first_frame_reference = staged_frame_references[1]
+                _assert_invalid_imports_create_no_results(
                     run_fixture_node,
-                    first_file_result,
-                    selected_folder_result,
+                    first_frame_reference,
+                    staged_frame_references,
                     media_library_runtime,
                 )
                 queue_barrier_future = media_library_runtime.media_operation_runner.submit_media_operation(
@@ -268,38 +257,38 @@ def test_formal_import_survives_canvas_close_and_uses_durable_operation(tmp_path
                 )
                 sequence_catalog_text = '{"catalog":{"name":"Sequence"}}'
                 sequence_import_id = run_fixture_node(
-                    "TestCollectFolder",
+                    "TestSaveToLibrary",
                     workflow_prompt_identifier="job",
-                    source=selected_folder_result.execution_result_references,
+                    source=staged_frame_references,
                     catalog=sequence_catalog_text,
                 )
                 assert sequence_import_id == run_fixture_node(
-                    "TestCollectFolder",
+                    "TestSaveToLibrary",
                     workflow_prompt_identifier="job",
-                    source=selected_folder_result.execution_result_references,
+                    source=staged_frame_references,
                     catalog=sequence_catalog_text,
                 )
                 master_import_id = run_fixture_node(
-                    "TestCollectImage",
-                    workflow_prompt_identifier="job",
-                    source=first_file_result.execution_result_references[0],
+                    "TestSaveToLibrary",
+                    workflow_prompt_identifier="master",
+                    source=first_frame_reference,
                     catalog='{"catalog":{"name":"Master","role":"master","frame_type":"dark"}}',
                 )
                 assert sequence_import_id != master_import_id
                 result_import_id = run_fixture_node(
-                    "TestCollectImage",
+                    "TestSaveToLibrary",
                     workflow_prompt_identifier="result",
-                    source=first_file_result.execution_result_references[0],
+                    source=first_frame_reference,
                     catalog='{"catalog":{"name":"Result"}}',
                 )
                 intermediate_import_id = run_fixture_node(
-                    "TestCollectImage",
+                    "TestSaveToLibrary",
                     workflow_prompt_identifier="stage",
-                    source=first_file_result.execution_result_references[0],
+                    source=first_frame_reference,
                     catalog='{"catalog":{"name":"Stage","role":"intermediate"}}',
                 )
-                with node_result_store.acquire_result_path(selected_folder_result.execution_result_references[0]) as copied_member_path:
-                    assert copied_member_path.is_file()
+                with node_result_store.acquire_result_path(staged_frame_references[0]) as leased_frame_path:
+                    assert leased_frame_path.is_dir()
                 canvas_closing_task = asyncio.create_task(
                     asyncio.to_thread(
                         resource_host_application.canvas_result_cache.remove_canvas_cache,
@@ -309,22 +298,22 @@ def test_formal_import_survives_canvas_close_and_uses_durable_operation(tmp_path
                 for _ in range(100):
                     if (
                         canvas_scope_identifier,
-                        canvas_node_ids_by_type["TestExtractFiles"],
+                        canvas_node_ids_by_type["TestSaveToLibrary"],
                     ) not in node_result_store.node_states_by_identifier:
                         break
                     await asyncio.sleep(0.01)
                 assert (
                     (
                         canvas_scope_identifier,
-                        canvas_node_ids_by_type["TestExtractFiles"],
+                        canvas_node_ids_by_type["TestSaveToLibrary"],
                     )
                     not in node_result_store.node_states_by_identifier
                     and not canvas_closing_task.done()
-                    and copied_member_path.is_file()
+                    and leased_frame_path.is_dir()
                 )
                 import_release_event.set()
                 await asyncio.wait_for(canvas_closing_task, 20)
-                assert queue_barrier_future.done() and not copied_member_path.exists()
+                assert queue_barrier_future.done() and not leased_frame_path.exists()
                 for import_operation_identifier in (
                     sequence_import_id,
                     master_import_id,
@@ -365,8 +354,8 @@ def test_formal_import_survives_canvas_close_and_uses_durable_operation(tmp_path
                         )
                     )
                     assert [managed_frame_record.managed_file_original_filename for managed_frame_record in managed_frame_records] == [
-                        "B.fits",
-                        "A.fits",
+                        "B.zarr",
+                        "A.zarr",
                     ]
                     managed_frame_records[0].is_file_excluded = True
                     imported_asset_identifier = sequence_asset_record.media_asset_id
@@ -403,7 +392,7 @@ def test_formal_import_survives_canvas_close_and_uses_durable_operation(tmp_path
                     remaining_stored_filename
                 ]
                 numpy.testing.assert_array_equal(
-                    fits.getdata(source_member_records[0].node_result_reference.read_verified_source_path()),
+                    zarr.open_array(store=source_member_records[0].node_result_reference.read_verified_source_path(), mode="r")[:, :, 0],
                     numpy.full((8, 8), 11, dtype=numpy.int16),
                 )
 

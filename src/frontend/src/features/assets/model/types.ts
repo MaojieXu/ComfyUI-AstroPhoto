@@ -1,3 +1,4 @@
+import type { AssetDetailPageResponse, AssetFileResponse, AssetPageResponse } from '../schemas/assetResponses'
 import type { RequestTarget } from '@/api/types'
 import type { useRuntimeStatus } from '@/runtime/composables/useRuntimeStatus'
 import type { useRuntimeSync } from '@/runtime/composables/useRuntimeSync'
@@ -22,7 +23,7 @@ export interface AssetSummary {
   origin: 'imported' | 'workflow' | 'library_copy'
   row_version: number
   file_count: number
-  source_node_type?: 'AstroPhotoImageSource'
+  source_node_type?: 'AstroPhotoFileSource'
   excluded_count: number
   created_at_utc: string
   updated_at_utc: string
@@ -41,11 +42,7 @@ export interface AssetSummary {
   match: { file_id: number; position: number; name: string; stored_filename: string } | null
 }
 
-export interface AssetPage {
-  items: AssetSummary[]
-  total: number
-  next_cursor: string | null
-}
+export type AssetPage = AssetPageResponse<AssetSummary>
 
 export interface CaptureFields {
   target?: string | null
@@ -74,33 +71,11 @@ export interface AssetDetail extends AssetSummary {
   size_bytes: number
 }
 
-export interface AssetFile {
-  file_id: number
-  position: number
-  name: string
-  stored_filename: string
-  file_format: string
-  size_bytes: number
-  read_state: 'unchecked' | 'readable' | 'partial' | 'missing' | 'unavailable' | 'changed'
-  media_properties: {
-    width: number | null
-    height: number | null
-    channels: number | null
-    bit_depth: number | null
-    pixel_representation: string | null
-    sample_type: string | null
-  }
-  conversion: { source_format: string; conversion_method: string; decoder_name: string | null; decoder_version: string | null }
-  excluded?: boolean
-}
+export type AssetFile = AssetFileResponse
 
-export interface FilePage {
-  asset_id: number
+export interface FilePage extends AssetDetailPageResponse<AssetFile> {
   row_version: number
-  total: number
   excluded_count: number
-  items: AssetFile[]
-  next_cursor: string | null
 }
 
 export interface AssetFilters {
@@ -128,18 +103,9 @@ export interface AssetFilters {
 }
 
 export type AssetRelation = AssetReference['relation']
-export interface ReferencePage {
-  asset_id: number
+export interface ReferencePage extends AssetDetailPageResponse<AssetReference> {
   row_version: number
   counts: Partial<Record<AssetRelation, number>>
-  items: AssetReference[]
-  total: number
-  next_cursor: string | null
 }
 
-export interface SourcePage {
-  asset_id: number
-  items: { position: number; source_asset_id: number; name: string; media_type: MediaType; row_version: number; source_deleted: boolean; source_file_id?: number; frame_index?: number; time_offset_s?: number; workflow_ref?: string; external_reference?: string }[]
-  total: number
-  next_cursor: string | null
-}
+export type SourcePage = AssetDetailPageResponse<{ position: number; source_asset_id: number; name: string; media_type: MediaType; row_version: number; source_deleted: boolean; source_file_id?: number; frame_index?: number; time_offset_s?: number; workflow_ref?: string; external_reference?: string }>

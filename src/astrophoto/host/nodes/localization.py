@@ -33,6 +33,8 @@ def build_node_locale_entry(node_registration_entry: NodeRegistrationRecord) -> 
             "parameter_description_text",
             None,
         )
+        if isinstance(declared_node_field, NodeInputPort):
+            projected_tooltip_text = declared_node_field.port_description_text
         if projected_tooltip_text is not None and (
             projected_tooltip_text.english_text_value != declared_field_label.english_text_value
             or projected_tooltip_text.chinese_text_value != declared_field_label.chinese_text_value

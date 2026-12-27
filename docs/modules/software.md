@@ -1,6 +1,6 @@
 # Software 开发指南
 
-一个 Software 是一组共用算法环境和开关的节点。扩展随包交付 [Basic Nodes](../../src/astrophoto_software/basic_nodes/)，提供 27 个算法节点。逐帧类型由 SDK 派生，当前顺序见[清单](../../src/astrophoto_software/basic_nodes/registry.py)。`AstroPhotoResult` 依赖文本和整数输出，当前 SDK 尚无该端口协议，暂不注册。正式清单还包含 11 个 Siril 文件节点。具体软件分开运行 CI。
+一个 Software 是一组共用算法环境和开关的节点。扩展随包交付 [Basic Nodes](../../src/astrophoto_software/basic_nodes/)，提供 27 个算法节点。逐帧类型由 SDK 派生，当前顺序见[清单](../../src/astrophoto_software/basic_nodes/registry.py)。`AstroPhotoResult` 依赖文本和整数输出，当前 SDK 尚无该端口协议，暂不注册。正式清单还包含 2 个 Siril 节点及自动拉伸的批量版。具体软件分开运行 CI。
 
 ## Software 结构
 
@@ -58,13 +58,13 @@ execute 通过 ctx.env 读写 FITS，直接使用工作像素，只有算法承�
 
 ### 基础节点
 
-本机工作台通过 [Core 声明](../../src/astrophoto_software/basic_nodes/nodes/resources/bundle.py) 注册导入文件、导入文件夹、汇集文件、提取单图、筛选文件、结果入库和目录入库。七个类型保留原节点 ID、端口顺序和工作流字段。将素材侧栏的单图或视频拖到画布会创建导入文件节点，拖动序列会创建导入文件夹节点。拖动时显示节点预览，放下时填入该素材的引用。节点也可切换本地选择和素材库。视频来源提供托管 SER 文件引用。
+[公用节点](../../src/astrophoto_software/basic_nodes/nodes/resources/bundle.py)分为素材、序列和格式转换三组。拖入单图或未排除的序列帧创建「图像来源」，输出 `IMAGE_PATH`。拖入整组创建「序列来源」，输出 `FOLDER_PATH`。仅从当前素材库选择，不接收视频或本机路径。画布同步时把所选 Zarr 独立复制到节点缓存，执行时复用，未缓存时重新取源。快照在当前画布缓存有效期内保留，修改素材不会自动更新快照。
 
-资源节点通过 [同一个 V3 工厂](../../src/astrophoto/host/nodes/factory.py) 接入。预览只读取候选成员或已有正式图像。汇集与筛选正式运行时会发布新目录，提取单图沿用原件引用。目录输出仍使用 FOLDER_PATH，单图使用 IMAGE_PATH。新版图像计算节点可直接接收这些素材引用。
+「合并序列」按连接的图像和序列合并并去重。「提取图像」按帧名输出单图。「筛选序列」按选中的帧名列表输出序列。三者共享上游缓存，预览和正式运行都不复制像素。
 
-单图与选定帧经 `AstroPhotoImageSource` 从库内数组直接生成原生 IMAGE。整条序列仍从文件夹节点进入文件型算法。文件型来源节点按版本和端口（含帧号）缓存全尺寸格式转换文件。已符合契约的 float32 直接复用。经筛选等节点转发时，缓存仍归实际来源版本。试算可命中正式结果，正式运行不能将试算直接入库。缓存只在当前宿主会话内有效，沿用容量回收和读取租约。来源失效、节点移除或画布关闭后，待读者释放再清理。
+「转为 ComfyUI IMAGE」将一帧转为 float32 RGB 张量，灰度扩展为三通道，不自动拉伸。「转为 AstroPhoto 图像」接收批大小为 1 的灰度或 RGB 浮点张量，写入 Zarr 画布缓存。两种转换均使用 `image` 作为输入和输出名。
 
-正式入库复用素材导入计划和任务回执。任务接管节点结果的读取保护，画布关闭后已提交任务仍可完成。若来源是画布临时文件，失败后可重新执行入库节点，或在任务栏重选来源。工作流内的素材引用绑定所属素材库，换库后需要重选。没有库身份的早期引用也需要重选。
+「保存至素材库」可接单图或序列，单帧序列也按序列保存。预览不写库，正式运行时直接复制压缩数组，保留独立副本。正式入库复用素材导入计划和任务回执。任务接管节点结果的读取保护，画布关闭后已提交任务仍可完成。若来源是画布临时文件，失败后可重新执行入库节点，或在任务栏重选来源。工作流内的素材引用绑定所属素材库，换库后需要重选。没有库身份的早期引用也需要重选。
 
 入库节点将设置保存在 `catalog` 对象内，用 `role` 和 `frame_type` 表示用途和帧类型。单图允许 `result`（默认）、`intermediate` 和 `master`，序列允许 `intermediate`（默认）和 `result`。仅省略用途时采用默认值。显式传入其他用途（包括 `capture`、`unknown`）、直接保存旧式设置或使用 `asset_type`、`kind`、`master_type` 时，节点拒绝入库。编辑器提示重新填写并保存，取消不改原设置。此限制仅适用于工作流入库，外部素材导入和校准状态规则保持不变。
 
@@ -94,9 +94,11 @@ components = (viewer, RectSelector(viewer, area, crop_output=result))
 
 程序缺失或变化时保留启用意愿，重新检测并保存后恢复。程序路径、版本和文件身份参与节点缓存判断。有效程序变化时，旧的节点预览回执及其下游结果失效。
 
-正式清单包含 Asinh、线性拉伸、中间调变换、反相、像素合并、水平/垂直轴翻转、180 度旋转、高斯模糊、反锐化掩模和去除绿色噪声，全部是单图声明并通过公共 `Batch` 派生逐帧类型。节点在各自文件内构造固定的参数 token，由 [驱动](../../src/astrophoto_software/siril/adapter/driver.py) 执行 load → 固定命令 → save → close。首次计算时启动离线 Siril CLI，后续通过[命名管道会话](../../src/astrophoto_software/siril/adapter/session.py)串行复用进程；每次调用使用独立任务目录，检查输入身份、校验输出后无覆盖发布，不跨帧保留图像。执行中取消、超时或管道命令失败时销毁会话，下次计算按需重建。更换程序、受控关闭应用或正常退出 Python 时释放会话。
+[Siril 注册表](../../src/astrophoto_software/siril/registry.py) 只发布自动拉伸、批量自动拉伸和合并 RGB。其余 11 个旧版节点保留源码，暂不注册，也不生成批量版。
 
-默认暗部截断 -2.8、目标背景 0.25、通道联动。试算与正式运行均使用全尺寸输入统计。Siril 直接加载公共层的 float32 输入，驱动仅接受 float32 结果，自动拉伸声明显示范围 0～1，Preview(linear_display=True) 初始不再做显示拉伸。测试见 [Siril 专项](../../src/astrophoto_software/siril/tests/)。 驱动冷热对照、宿主分段和浏览器绘制见 [Siril 性能实验](../../src/astrophoto_software/siril/tests/performance/README.md)。
+[自动拉伸](../../src/astrophoto_software/siril/nodes/stretch/auto_stretch.py) 是首个[逐帧模板](../../src/astrophoto/nodes/template.py)节点。单图和批量分别连接 `IMAGE_PATH` 和 `FOLDER_PATH`。默认暗部截断 -2.8、目标背景 0.25、通道联动，预览输出默认不再拉伸。节点内声明双语文案、控件范围和固定命令。SDK 按 `Annotated` 标明的 ID 绑定参数，生成画布控件与 MCP 搜索和详情。相同上游引用复用常驻工作进程的临时 Float32 FITS，重新加载原图执行命令，读取临时 FITS 结果后逐帧写回 Zarr。试算和正式运行共用执行路径。测试见 [Siril 专项](../../src/astrophoto_software/siril/tests/)。 驱动冷热对照、宿主分段和浏览器绘制见 [Siril 性能实验](../../src/astrophoto_software/siril/tests/performance/README.md)。
+
+[Siril 合并 RGB](../../src/astrophoto_software/siril/nodes/color/rgb_composition.py) 位于「Siril → 色彩」。把三张已配准、尺寸一致的单色图分别接入红、绿、蓝端口。适配器逐通道准备临时 FITS，由官方 `rgbcomp` 直接写出指定的临时 FITS，读取后删除结果文件，节点发布一张 Zarr 图像。预览拉伸不改变输出像素。输入只在工作进程临时目录中复用，关闭会话时清理。
 
 设置 → 软件管理展示 [公共页面](../../src/frontend/src/features/settings/SoftwarePage.vue)。点击名称查看基础、派生数量和分组。开关保存到宿主环境，切换素材库不重置，默认值来自软件声明。具体软件无需单独维护开关页面。 其他页面更新程序配置时，未编辑的详情跟随刷新，已编辑的草稿保留原版本以防覆盖新配置。
 
@@ -143,11 +145,11 @@ Siril 等外部软件的节点只验证本项目负责的适配行为。项目�
 
 [Demo 注册入口](../../src/astrophoto_software/image_demo.py)组合现行节点接口、软件双语帮助与图像桥接，类型为 `AstroPhotoSirilImageAutoStretch`。[宿主](../../src/astrophoto/host/nodes/image.py)接收一张灰度或 RGB 图像，转成 CPU Float32 BHWC 数组，调用 `image_backend` 后返回 IMAGE。
 
-[图像桥接](../../src/astrophoto_software/siril/adapter/image_bridge.py)可按上游结果引用复用 XISF 输入。[常驻工作进程](../../src/astrophoto_software/siril/adapter/image_worker.py)每次重新加载输入，执行 Siril 命令并保存 TIFF32，桥接层映射读取结果。复用输入仍会重新计算。见[性能实验](../../src/astrophoto_software/siril/tests/performance/README.md)。
+[图像桥接](../../src/astrophoto_software/siril/adapter/image_bridge.py)可按上游结果引用复用临时 FITS 输入。[常驻工作进程](../../src/astrophoto_software/siril/adapter/image_worker.py)每次重新加载输入，执行 Siril 命令并保存临时 FITS，桥接层读取 Float32 结果。复用输入仍会重新计算。见[性能实验](../../src/astrophoto_software/siril/tests/performance/README.md)。
 
 ## 原生 IMAGE 节点设计
 
-以下是已确定的目标接口。[未来接口样板](../../src/astrophoto_software/siril/nodes/stretch/auto_stretch.py)保留供设计参照，未注册或打包。Demo 用现行 `image_backend` 读取 [Siril 文案](../../src/astrophoto_software/siril/i18n/)，只在含实验源码的专用副本 `.artifact/image-demo/.astrophoto` 中启用。
+以下仅描述原生 IMAGE 实验。正式自动拉伸使用上面的逐帧模板。Demo 用现行 `image_backend` 读取 [Siril 文案](../../src/astrophoto_software/siril/i18n/)，只在含实验源码的专用副本 `.artifact/image-demo/.astrophoto` 中启用。
 
 ### 节点与执行入口
 
@@ -179,7 +181,7 @@ def execute(image, shadowsclip, targetbg, linked):
 
 ### 每个 Software 独立维护参数帮助
 
-节点源码与翻译文件按相同的分类和文件名对应。例如 `siril/nodes/stretch/auto_stretch.py` 对应 `siril/i18n/zh-CN/stretch/auto_stretch.json` 和 `siril/i18n/en/stretch/auto_stretch.json`。静态帮助随软件版本提交 Git，无需写入数据库。
+节点源码与翻译文件按相同的分类和文件名对应。例如原生 IMAGE 实验使用 `siril/i18n/zh-CN/stretch/auto_stretch.json` 和 `siril/i18n/en/stretch/auto_stretch.json`。静态帮助随软件版本提交 Git，无需写入数据库。
 
 节点在模块顶部调用一次 `load_i18n(__file__)`。加载器同时读取 `en` 与 `zh-CN`，要求非空对象且键集、类型和列表结构一致，拒绝重复键与未声明字段；缺少任一语言时在导入阶段明确失败，不静默回退。资源不写回磁盘，也不读取数据库。
 

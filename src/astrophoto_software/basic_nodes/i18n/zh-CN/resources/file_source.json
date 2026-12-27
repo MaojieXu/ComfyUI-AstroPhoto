@@ -1,15 +1,15 @@
 {
-  "title": "导入文件",
-  "description": "读取本地文件、素材库单图或视频。",
+  "title": "图像来源",
+  "description": "从素材库选择一张图像或序列中的一帧。",
   "inputs": {},
   "outputs": {
-    "file_path": "来源 · 文件路径"
+    "file_path": "图像路径"
   },
   "parameters": {
     "source": {
-      "label": "文件",
-      "summary": "文件",
-      "description": "文件"
+      "label": "图像",
+      "summary": "图像",
+      "description": "从素材库选择一张图像或序列中的一帧。"
     }
   }
 }

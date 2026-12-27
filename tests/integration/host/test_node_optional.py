@@ -10,6 +10,7 @@ import numpy
 import pytest
 from astropy.io import fits
 from numpy.typing import NDArray
+from tests.support.nodes.canvas import publish_fixture_frames
 
 from astrophoto.core.config.system import RuntimeCacheSettings
 from astrophoto.host.nodes.localization import build_node_locale_entry
@@ -112,7 +113,6 @@ def _read_fits_pixels(
 class OptionalImageFixtureRecord:
     """Registered optional-image node fixtures and their shared result store."""
 
-    source_node_registration: NodeRegistrationRecord
     single_node_registration: NodeRegistrationRecord
     batch_node_registration: NodeRegistrationRecord
     result_node_store: NodeResultStore
@@ -131,33 +131,6 @@ def _build_optional_fixture(
         Fixture record containing registrations, result store, and observations.
     """
     seen_execution_records: list[dict[str, object]] = []
-
-    def write_synthetic_sources(node_execution_context: NodeExecutionContext) -> None:
-        """Write synthetic single images and a two-frame sequence.
-
-        Args:
-            node_execution_context: Node context supplying staged output paths.
-        """
-        fits_header_record = fits.Header({"ROWORDER": "TOP-DOWN"})
-        _write_fits_pixels(
-            node_execution_context.get_output_path(SOURCE_IMAGE_OUTPUT),
-            numpy.full((6, 8), 2.0, dtype=numpy.float32),
-            fits_header_record.copy(),
-        )
-        _write_fits_pixels(
-            node_execution_context.get_output_path(SOURCE_REFERENCE_OUTPUT),
-            numpy.full((6, 8), 5.0, dtype=numpy.float32),
-            fits_header_record.copy(),
-        )
-        for frame_ordinal_index, frame_fill_value in enumerate((1.0, 10.0)):
-            _write_fits_pixels(
-                node_execution_context.get_output_path(
-                    SOURCE_FRAMES_OUTPUT,
-                    frame_ordinal_index,
-                ),
-                numpy.full((6, 8), frame_fill_value, dtype=numpy.float32),
-                fits_header_record.copy(),
-            )
 
     def apply_optional_inputs(node_execution_context: NodeExecutionContext) -> None:
         """Apply connected optional reference and gain images to the input.
@@ -196,16 +169,6 @@ def _build_optional_fixture(
                 IMAGE_DISPLAY_LABEL,
                 (
                     HostNodeDefinition(
-                        "AstroPhotoSdkOptionalSource",
-                        IMAGE_DISPLAY_LABEL,
-                        (
-                            SOURCE_IMAGE_OUTPUT,
-                            SOURCE_REFERENCE_OUTPUT,
-                            SOURCE_FRAMES_OUTPUT,
-                        ),
-                        write_synthetic_sources,
-                    ),
-                    HostNodeDefinition(
                         "AstroPhotoSdkOptionalInput",
                         IMAGE_DISPLAY_LABEL,
                         (RESULT_IMAGE_OUTPUT,),
@@ -230,12 +193,10 @@ def _build_optional_fixture(
             )
         )
     }
-    source_node_entry = registrations_by_node_type["AstroPhotoSdkOptionalSource"]
     single_node_entry = registrations_by_node_type["AstroPhotoSdkOptionalInput"]
     batch_node_entry = registrations_by_node_type["AstroPhotoSdkOptionalInputBatch"]
     result_node_store = NodeResultStore(RuntimeCacheSettings(minimum_free_bytes=0))
     for cache_node_identifier, registered_node_entry in (
-        ("1", source_node_entry),
         ("2", single_node_entry),
         ("3", batch_node_entry),
     ):
@@ -247,8 +208,10 @@ def _build_optional_fixture(
             node_cache_directory,
             registered_node_entry.declared_node_definition.node_type_identifier,
         )
+    fixture_cache_directory = temporary_data_root / "1"
+    fixture_cache_directory.mkdir()
+    result_node_store.attach_node_cache(1, "1", fixture_cache_directory, "OptionalFixture")
     return OptionalImageFixtureRecord(
-        source_node_entry,
         single_node_entry,
         batch_node_entry,
         result_node_store,
@@ -394,10 +357,12 @@ def test_host_schema_marks_optional_image_port(monkeypatch: pytest.MonkeyPatch) 
         required_input_widget = loaded_factory_module._build_input_port(
             IMAGE_INPUT_PORT,
             False,
+            is_sequence_allowed=False,
         )
         optional_input_widget = loaded_factory_module._build_input_port(
             REFERENCE_INPUT_PORT,
             False,
+            is_sequence_allowed=False,
         )
     finally:
         sys.modules.pop(factory_module_name, None)
@@ -420,13 +385,14 @@ def test_host_schema_marks_optional_image_port(monkeypatch: pytest.MonkeyPatch) 
 
 def test_optional_image_defaults_to_none_and_disconnect_invalidates_cache(tmp_path: Path) -> None:
     optional_image_fixture = _build_optional_fixture(tmp_path)
-    generated_source_result = run_node_operation(
-        optional_image_fixture.source_node_registration,
-        optional_image_fixture.result_node_store,
-        1,
-        "1",
-        {},
-        False,
+    generated_source_result = publish_fixture_frames(
+        optional_image_fixture.result_node_store, "OptionalFixture",
+        pixels_by_port={
+            "image": numpy.full((6, 8), 2.0, dtype=numpy.float32),
+            "reference": numpy.full((6, 8), 5.0, dtype=numpy.float32),
+            "frames.0": numpy.full((6, 8), 1.0, dtype=numpy.float32),
+            "frames.1": numpy.full((6, 8), 10.0, dtype=numpy.float32),
+        },
     )
     base_image_reference = generated_source_result.resolve_output_port(SOURCE_IMAGE_OUTPUT)
     reference_image_reference = generated_source_result.resolve_output_port(SOURCE_REFERENCE_OUTPUT)
@@ -568,13 +534,14 @@ def test_optional_image_defaults_to_none_and_disconnect_invalidates_cache(tmp_pa
 
 def test_optional_image_is_fixed_for_batch_preview_and_formal(tmp_path: Path) -> None:
     optional_image_fixture = _build_optional_fixture(tmp_path)
-    generated_source_result = run_node_operation(
-        optional_image_fixture.source_node_registration,
-        optional_image_fixture.result_node_store,
-        1,
-        "1",
-        {},
-        False,
+    generated_source_result = publish_fixture_frames(
+        optional_image_fixture.result_node_store, "OptionalFixture",
+        pixels_by_port={
+            "image": numpy.full((6, 8), 2.0, dtype=numpy.float32),
+            "reference": numpy.full((6, 8), 5.0, dtype=numpy.float32),
+            "frames.0": numpy.full((6, 8), 1.0, dtype=numpy.float32),
+            "frames.1": numpy.full((6, 8), 10.0, dtype=numpy.float32),
+        },
     )
     source_frame_references = generated_source_result.resolve_output_port(SOURCE_FRAMES_OUTPUT)
     reference_image_reference = generated_source_result.resolve_output_port(SOURCE_REFERENCE_OUTPUT)

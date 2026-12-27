@@ -16,9 +16,7 @@ from astrophoto_software.basic_nodes.bundle import BASIC_NODES_BUNDLE
 from astrophoto_software.basic_nodes.environment import BasicNodesEnvironment
 from astrophoto_software.basic_nodes.nodes.detail import gaussian_denoise
 from astrophoto_software.basic_nodes.nodes.pixel_math import (
-    merge_rgb,
     pixel_math,
-    split_rgb,
 )
 from astrophoto_software.basic_nodes.nodes.stretch import (
     auto_stretch,
@@ -112,64 +110,6 @@ def test_float32_output_does_not_depend_on_viewer_range(
     numpy.testing.assert_array_equal(
         fits.getdata(source_fits_path), source_image_pixels
     )
-
-
-def test_split_merge_round_trip_preserves_pixels_and_grid(tmp_path):
-    """Split and merge RGB FITS images while preserving grid metadata."""
-    rgb_image_pixels = numpy.linspace(-0.5, 2.0, 60, dtype="f4").reshape(
-        3, 4, 5
-    )
-    rgb_image_pixels[1, 0, 0] = numpy.nan
-    source_fits_path = tmp_path / "rgb.fits"
-    fits.writeto(
-        source_fits_path,
-        rgb_image_pixels,
-        fits.Header({"CRPIX1": 2.5, "CTYPE3": "RGB"}),
-    )
-    plane_fits_paths = [
-        tmp_path / f"{split_output_port.node_port_identifier}.fits"
-        for split_output_port in split_rgb.SPLIT_RGB_OUTPUTS
-    ]
-    basic_nodes_environment = BasicNodesEnvironment()
-    split_rgb.run_split_rgb_node(
-        NodeExecutionContext(
-            {split_rgb.SOURCE_IMAGE_INPUT: source_fits_path},
-            {
-                split_output_port: (plane_file_path,)
-                for split_output_port, plane_file_path in zip(
-                    split_rgb.SPLIT_RGB_OUTPUTS,
-                    plane_fits_paths,
-                    strict=True,
-                )
-            },
-            basic_nodes_environment,
-            lambda: None,
-        )
-    )
-    for plane_file_path in plane_fits_paths:
-        assert "CTYPE3" not in fits.getheader(plane_file_path)
-    round_trip_fits_path = tmp_path / "roundtrip.fits"
-    merge_rgb.run_merge_rgb_node(
-        NodeExecutionContext(
-            dict(
-                zip(
-                    merge_rgb.MERGE_RGB_NODE_DEFINITION.declared_input_ports,
-                    plane_fits_paths,
-                    strict=True,
-                )
-            ),
-            {merge_rgb.MERGED_RGB_IMAGE_OUTPUT: (round_trip_fits_path,)},
-            basic_nodes_environment,
-            lambda: None,
-        )
-    )
-    round_trip_pixels, round_trip_header_values = fits.getdata(
-        round_trip_fits_path, header=True
-    )
-    numpy.testing.assert_array_equal(round_trip_pixels, rgb_image_pixels)
-    assert round_trip_header_values["CRPIX1"] == 2.5
-    assert round_trip_header_values["CTYPE3"] == "RGB"
-    assert round_trip_header_values["BITPIX"] == -32
 
 
 def test_full_grid_gaussian_trials_and_formal_read_the_same_source(

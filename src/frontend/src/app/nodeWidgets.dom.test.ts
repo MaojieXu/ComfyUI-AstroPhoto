@@ -36,8 +36,8 @@ afterEach(() => {
 it('does not commit a loading placeholder as a graph resize between two previews', () => {
   let measure!: (height: number) => void
   vi.stubGlobal('ResizeObserver', class {
-    constructor(callback: (entries: { contentRect: { height: number } }[]) => void) {
-      measure = height => callback([{ contentRect: { height } }])
+    constructor(onResize: (entries: { contentRect: { height: number } }[]) => void) {
+      measure = height => onResize([{ contentRect: { height } }])
     }
     observe() {}
     disconnect() {}
@@ -112,13 +112,13 @@ function mountFixture(extra: (Control & { value: unknown; disabled?: boolean })[
       events.dispatchEvent(new CustomEvent('status', { detail: { exec_info: { queue_remaining: 0 } } }))
       return Response.json({ prompt_id: 'job' })
     }
-    const output = (node_id: string, type: string) => ({ astrophoto_result: [{
-      canvas_id: 1, node_id, type, generation: 1, kind: 'preview', trial: true,
-      parameters: node_id === '1' ? { factor: nodes.get(1)?.widgets?.[0].value } : {},
+    const buildReceipt = (nodeId: string, nodeType: string) => ({ astrophoto_result: [{
+      canvas_id: 1, node_id: nodeId, type: nodeType, generation: 1, kind: 'preview', trial: true,
+      parameters: nodeId === '1' ? { factor: nodes.get(1)?.widgets?.[0].value } : {},
       parents: {}, ports: [{ id: 'image', sequence: false, count: 1 }],
     }] })
     return Response.json({ job: { outputs: {
-      astrophoto_preview_target: { generation: [1] }, '1': output('1', 'Source'), '2': output('2', 'Multiply'),
+      astrophoto_preview_target: { generation: [1] }, '1': buildReceipt('1', 'Source'), '2': buildReceipt('2', 'Multiply'),
     } } })
   })
   const autoPreview = ref(false)
@@ -126,10 +126,10 @@ function mountFixture(extra: (Control & { value: unknown; disabled?: boolean })[
   const setting = { get: (id: string) => id === 'Comfy.Locale' ? 'zh' : undefined }
   const api = Object.assign(events, {
     fetchApi,
-    addCustomEventListener: (type: string, callback: ((event: CustomEvent<unknown>) => void) | null) =>
-      events.addEventListener(type, callback as EventListener | null),
-    removeCustomEventListener: (type: string, callback: ((event: CustomEvent<unknown>) => void) | null) =>
-      events.removeEventListener(type, callback as EventListener | null),
+    addCustomEventListener: (eventType: string, onHostEvent: ((event: CustomEvent<unknown>) => void) | null) =>
+      events.addEventListener(eventType, onHostEvent as EventListener | null),
+    removeCustomEventListener: (eventType: string, onHostEvent: ((event: CustomEvent<unknown>) => void) | null) =>
+      events.removeEventListener(eventType, onHostEvent as EventListener | null),
   })
   const tabs: { id: string }[] = []
   const host = {
@@ -243,10 +243,10 @@ it('folds advanced native widgets on the canvas while hidden values keep seriali
       visibleWhen: { field: 'mode', values: ['manual'] } },
   ])
   const { node, view } = add(1, [])
-  const widget = (name: string) => node.widgets!.find(item => item.name === name)!
-  const offset = widget('offset')
-  const mode = widget('mode')
-  const bound = widget('bound')
+  const findWidget = (name: string) => node.widgets!.find(controlWidget => controlWidget.name === name)!
+  const offset = findWidget('offset')
+  const mode = findWidget('mode')
+  const bound = findWidget('bound')
   const setSize = vi.mocked(node.setSize)
   const dirty = vi.mocked(node.setDirtyCanvas)
   expect(node.showAdvanced).toBe(false)
@@ -350,7 +350,7 @@ it('revalidates mounted previews only for matching software program changes', as
 
   const status = readyStatus()
   let softwareLoads = 0
-  const transport = async (route: string) => {
+  const fetchExtensionRoute = async (route: string) => {
     if (route.endsWith('/status')) return Response.json(status)
     if (route === '/astrophoto/v1/software') {
       softwareLoads++
@@ -358,7 +358,7 @@ it('revalidates mounted previews only for matching software program changes', as
     }
     return Response.json({})
   }
-  registerExtension(host, createApiClient(transport))
+  registerExtension(host, createApiClient(fetchExtensionRoute))
   const register = host.registerExtension as unknown as ReturnType<typeof vi.fn>
   const extension = register.mock.calls[0][0] as { setup(): void }
   extension.setup()
@@ -393,7 +393,8 @@ it('revalidates mounted previews only for matching software program changes', as
   expect(graphToPrompt).toHaveBeenCalledTimes(2)
 })
 
-it.each(['AstroPhotoCollectResult', 'AstroPhotoCollectFolder'])('mounts %s before graph attachment and keeps import receipts on their own canvas', async type => {
+it.each(['IMAGE_PATH', 'FOLDER_PATH'])('mounts the %s sink before graph attachment and keeps import receipts on their own canvas', async sourceType => {
+  const type = 'AstroPhotoCollectResult'
   const tabs = [{ path: 'A.json' }, { path: 'B.json' }]
   const workflow = { openWorkflows: tabs, activeWorkflow: tabs[0] }
   const api = new EventTarget()
@@ -403,7 +404,7 @@ it.each(['AstroPhotoCollectResult', 'AstroPhotoCollectFolder'])('mounts %s befor
   const layout = new Map<string, Definition>([[type, {
     controls: [{ id: 'catalog', kind: 'image-catalog', default: '' }], inputs: ['source'], viewers: [], importSink: true,
   }]])
-  const Controls = defineComponent({ props: ['task', 'upstream'], setup: props => () => h('span', props.upstream + ':' + (props.task ?? '')) })
+  const Controls = defineComponent({ props: ['task', 'upstream'], setup: controlProps => () => h('span', controlProps.upstream + ':' + (controlProps.task ?? '')) })
   const restore = bindReceipts(host, id => host.extensionManager.workflow.openWorkflows[id - 1])
   const nodes = tabs.map(tab => {
     const view = { options: {}, onRemove: vi.fn() }
@@ -411,9 +412,10 @@ it.each(['AstroPhotoCollectResult', 'AstroPhotoCollectFolder'])('mounts %s befor
     document.body.append(element)
     const raw = {
       id: '1', type, graph: null as LGraphNode['graph'], size: [280, 150], widgets: [{ name: 'catalog', value: '' }],
+      getInputLink: () => ({ origin_slot: 0 }),
       getInputNode: () => {
         if (!raw.graph) throw new Error('NullGraphError')
-        return { title: tab.path }
+        return { title: tab.path, outputs: [{ type: sourceType }] }
       },
       addDOMWidget: (_name: string, _type: string, content: HTMLElement) => { element.append(content); return view },
       computeSize: () => [280, 150], setSize: vi.fn(),
@@ -421,7 +423,7 @@ it.each(['AstroPhotoCollectResult', 'AstroPhotoCollectFolder'])('mounts %s befor
     const node = raw as unknown as LGraphNode
     createViewWidget(node, viewName)
     mountNode(NodeView, host, node, async () => 1, layout, read, () => ({
-      component: Controls, props: {}, names: async () => [],
+      controlsComponent: Controls, controlProps: {}, listMemberNames: async () => [],
     }))
     const graph = { id: tab.path, isRootGraph: true, getNodeById: () => node }
     raw.graph = graph as unknown as NonNullable<LGraphNode['graph']>

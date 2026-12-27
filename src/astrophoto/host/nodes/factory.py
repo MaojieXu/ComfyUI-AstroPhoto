@@ -64,12 +64,13 @@ def _build_parameter_widget(declared_node_parameter: NodeParameterDescriptor[Any
     )
 
 
-def _build_input_port(declared_node_input: NodeInputPort[Any], is_legacy_port_enabled: bool) -> io.Input:
+def _build_input_port(declared_node_input: NodeInputPort[Any], is_legacy_port_enabled: bool, is_sequence_allowed: bool) -> io.Input:
     """Build the native ComfyUI input port accepting legacy and modern file types.
 
     Args:
         declared_node_input: Declared image or sequence input port.
         is_legacy_port_enabled: Whether resource nodes prefer legacy host types first.
+        is_sequence_allowed: Allow either an image or a sequence at the library sink.
 
     Returns:
         Native ComfyUI input descriptor accepting both host interface variants.
@@ -80,6 +81,8 @@ def _build_input_port(declared_node_input: NodeInputPort[Any], is_legacy_port_en
     port_type_options = (
         (legacy_input_port_type, modern_input_port_type) if is_legacy_port_enabled else (modern_input_port_type, legacy_input_port_type)
     )
+    if is_sequence_allowed:
+        port_type_options = (*port_type_options, io.Custom("FOLDER_PATH"), io.Custom("ASTROPHOTO_SEQUENCE"))
     if declared_node_input.dynamic_port_prefix:
         prefix_port_template = io.MultiType.Input(
             declared_node_input.dynamic_port_prefix,
@@ -101,6 +104,7 @@ def _build_input_port(declared_node_input: NodeInputPort[Any], is_legacy_port_en
         list(port_type_options),
         display_name=declared_node_input.port_display_label.english_text_value,
         optional=declared_node_input.is_port_optional,
+        tooltip=declared_node_input.port_description_text.english_text_value if declared_node_input.port_description_text else None,
     )
 
 
@@ -122,7 +126,7 @@ def build_host_node_adapter(
     component_layout_schema = build_view_schema(node_registration_entry)
     is_resource_node = declared_node_definition.resource_action_kind is not None
     is_native_image_node = (
-        declared_node_definition.resource_action_kind == "matrix" or declared_node_definition.image_backend_callback is not None
+        declared_node_definition.resource_action_kind in ("matrix", "to_image") or declared_node_definition.image_backend_callback is not None
     )
 
     def get_software_block_reason() -> str | None:
@@ -148,8 +152,11 @@ def build_host_node_adapter(
                     declared_node_input.node_port_identifier,
                     display_name=declared_node_input.port_display_label.english_text_value,
                 )
-                if is_native_image_node
-                else _build_input_port(declared_node_input, is_resource_node)
+                if declared_node_definition.image_backend_callback is not None or declared_node_definition.resource_action_kind == "from_image"
+                else _build_input_port(
+                    declared_node_input, is_resource_node or declared_node_definition.is_frame_adapter_enabled,
+                    declared_node_definition.resource_action_kind == "collect",
+                )
                 for declared_node_input in node_registration_entry.registered_input_ports
             ]
             schema_input_descriptors.extend(
@@ -194,7 +201,7 @@ def build_host_node_adapter(
                 description=declared_node_definition.display_description_text.english_text_value,
                 inputs=schema_input_descriptors,
                 hidden=[io.Hidden.unique_id, io.Hidden.prompt] if is_native_image_node else [io.Hidden.unique_id],
-                search_aliases=[declared_node_definition.display_title_text.chinese_text_value],
+                search_aliases=[declared_node_definition.display_title_text.chinese_text_value, *declared_node_definition.node_search_aliases],
                 outputs=[
                     io.Image.Output(
                         id=declared_output_port.node_port_identifier,
@@ -202,8 +209,8 @@ def build_host_node_adapter(
                     )
                     if is_native_image_node
                     else io.Custom(
-                        ("FOLDER_PATH" if declared_output_port.port_media_kind == "folder" else "IMAGE_PATH")
-                        if is_resource_node
+                        ("FOLDER_PATH" if declared_output_port.port_media_kind in ("folder", "sequence") else "IMAGE_PATH")
+                        if is_resource_node or declared_node_definition.is_frame_adapter_enabled
                         else "ASTROPHOTO_" + declared_output_port.port_media_kind.upper()
                     ).Output(
                         id=declared_output_port.node_port_identifier,
@@ -239,8 +246,8 @@ def build_host_node_adapter(
             if declared_node_definition.resource_action_kind in (
                 "file",
                 "folder",
-                "collect_image",
-                "collect_folder",
+                "collect",
+                "from_image",
             ):
                 from comfy_execution.utils import current_prompt_id
 

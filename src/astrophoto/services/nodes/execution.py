@@ -3,9 +3,11 @@
 from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
+from ...core.config.system import RUNTIME_DEFAULT_ZARR_SETTINGS
 from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError
 from ...database.repositories.assets.files import load_node_file_members
@@ -20,6 +22,7 @@ from ...nodes import (
     RegionGroupSelectorControl,
 )
 from ...nodes.declarations.ports import resolve_display_range
+from ...storage.matrices import ZARR_IMAGE_SUFFIX, write_staged_frame
 from ...storage.media.reading import read_managed_file_identity
 from ..media.runtime import MediaLibraryService
 from ..software import SoftwareProgramSnapshot
@@ -28,6 +31,7 @@ from .preview.frames import (
     convert_fits_working_file,
     inspect_preview_input,
     open_fits_image,
+    read_working_pixels,
     should_convert_fits_pixels,
 )
 from .preview.geometry import parse_geometry_selection, validate_rectangle_bounds
@@ -194,6 +198,8 @@ def _inspect_output_dimensions(
     Returns:
         Width and height of the staged FITS image in pixels.
     """
+    if output_filesystem_path.suffix == ZARR_IMAGE_SUFFIX:
+        return inspect_preview_input(output_filesystem_path)[0].working_pixel_dimensions
     with open_fits_image(output_filesystem_path) as opened_fits_hdu:
         if should_convert_fits_pixels(opened_fits_hdu.header):
             raise ValueError("Node output must be unscaled float32 FITS (BITPIX=-32)")
@@ -231,6 +237,8 @@ def run_node_operation(
         Published result kind and ordered node references.
     """
     registered_node_definition = registered_node_entry.declared_node_definition
+    is_frame_adapter_enabled = registered_node_definition.is_frame_adapter_enabled
+    result_file_suffix = ZARR_IMAGE_SUFFIX if is_frame_adapter_enabled else ".fits"
     image_backend_callback = registered_node_definition.execution_backend_callback
     if image_backend_callback is None:
         raise ValueError("Expected an image computation")
@@ -385,19 +393,23 @@ def run_node_operation(
                         inspected_working_frame,
                         required_conversion_bytes,
                     ) = inspect_preview_input(managed_paths_by_member[input_member_reference])
-                    if required_conversion_bytes:
+                    if required_conversion_bytes and not (is_frame_adapter_enabled and inspected_working_frame.working_filesystem_path.suffix == ZARR_IMAGE_SUFFIX):
                         conversion_member_references.append(input_member_reference)
                         estimated_stage_bytes += required_conversion_bytes
                 else:
                     inspected_working_frame = resource_context_stack.enter_context(
                         node_result_store.acquire_working_frame(
                             input_member_reference,
+                            can_read_image_array=is_frame_adapter_enabled,
                             is_formal_lease=not is_preview_execution,
                             execution_interrupt_callback=execution_interrupt_callback,
                         )
                     )
                 working_frames_by_reference[input_member_reference] = inspected_working_frame
-                estimated_stage_bytes += inspected_working_frame.working_filesystem_path.stat().st_size
+                if is_frame_adapter_enabled and inspected_working_frame.stored_image_bytes is not None:
+                    estimated_stage_bytes += inspected_working_frame.stored_image_bytes
+                else:
+                    estimated_stage_bytes += inspected_working_frame.working_filesystem_path.stat().st_size
         with node_result_store.begin_result_stage(
             target_canvas_identifier,
             canvas_node_identifier,
@@ -496,7 +508,7 @@ def run_node_operation(
                         ]
                     )
                     output_paths_by_port[declared_output_port] = tuple(
-                        result_execution_session.staged_result_store.allocate_output_file_path(output_port_name, output_port_name + ".fits")
+                        result_execution_session.staged_result_store.allocate_output_file_path(output_port_name, output_port_name + result_file_suffix)
                         for output_port_name in output_port_names
                     )
                 node_execution_context = NodeExecutionContext(
@@ -507,7 +519,34 @@ def run_node_operation(
                     input_sizes_by_port=input_dimensions_by_field,
                     input_ranges_by_port=input_bounds_by_field,
                 )
-                image_backend_callback(node_execution_context)
+                if is_frame_adapter_enabled:
+                    (target_image_port,) = registered_node_definition.declared_output_ports
+                    frame_paths_by_port = {
+                        source_image_port.node_port_identifier: node_execution_context[source_image_port]
+                        for source_image_port in registered_node_definition.declared_input_ports
+                        if source_references_by_field[source_image_port]
+                    }
+                    frame_input_references = tuple(
+                        (source_image_port.node_port_identifier, source_frame_references[
+                            selection_position_index if source_image_port is batch_source_field else 0
+                        ])
+                        for source_image_port, source_frame_references in source_references_by_field.items()
+                        if source_frame_references
+                    )
+                    with backend_execution_environment.open_image_frame(
+                        frame_paths_by_port,
+                        node_execution_context.get_output_path(target_image_port),
+                        validate_execution_checkpoint,
+                        (tuple(frame_paths_by_port.values()), frame_input_references),
+                        read_working_pixels,
+                        partial(write_staged_frame, runtime_zarr_settings=(
+                            media_runtime_service.media_runtime_settings.runtime_zarr_settings if media_runtime_service else RUNTIME_DEFAULT_ZARR_SETTINGS
+                        )),
+                    ) as frame_operation_adapter:
+                        node_execution_context.software_environment_context = frame_operation_adapter
+                        image_backend_callback(node_execution_context)
+                else:
+                    image_backend_callback(node_execution_context)
                 validate_execution_checkpoint()
                 inherited_display_bounds = input_bounds_by_field.get(display_range_source_port) if display_range_source_port else None
                 first_output_path = output_paths_by_port[registered_node_definition.declared_output_ports[0]][0]
@@ -530,6 +569,7 @@ def run_node_operation(
                             or inherited_display_bounds,
                             crop_placement_rect,
                             source_frame_count if batch_source_field else len(output_file_paths),
+                            display_file_name=staged_output_path.name if is_frame_adapter_enabled else None,
                             measured_region_reports=tuple(node_execution_context.region_statistics_records)
                             if should_attach_frame_report
                             else (),

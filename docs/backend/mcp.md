@@ -133,7 +133,7 @@ names 省略或 null 表示摘要。空列表、重复名、空白名或未指�
 
 ## 实时画布
 
-通过 `list_category_tools({"category":"workflow"})` 查看[实时操作](../../src/astrophoto/mcp/operations/workflow.py)。先用 `call_tool({"name":"list_canvas","arguments":{}})` 查询已打开标签。多页面返回 SELECT_CLIENT，使用返回的 client_id 定向请求。canvas_id 是页面会话内的数字，刷新后重新查询。节点类型用 list_node 发现，实例用 list_workflow_nodes 查询。
+通过 `list_category_tools({"category":"workflow"})` 查看[实时操作](../../src/astrophoto/mcp/operations/workflow.py)。先用 `call_tool({"name":"list_canvas","arguments":{}})` 查询已打开标签。多页面返回 SELECT_CLIENT，使用返回的 client_id 定向请求。canvas_id 是页面会话内的数字，刷新后重新查询。节点类型用 `list_node` 发现，默认每页 10 项，实例用 `list_workflow_nodes` 查询。逐帧模板节点支持按中英文标题和别名检索，`nodes` 给出摘要和端口类型。用 `get_node_definition` 传入 `type` 获取当前宿主语言的端口和参数说明，`add_node`、`update_node` 按参数 ID 设置值。
 
 前端通过同源 POST /workflow/register 注册官方 WebSocket 客户端，宿主定向发送 astrophoto.workflow，前端编辑原生 Graph 并 POST /workflow/reply 回执。两个路径都使用运行实例身份和 /astrophoto/v1 前缀。服务仅关联在途请求。读取 get_workflow 可取得官方 JSON，未加载的后台标签在列表中节点数为 null。工作流由宿主管理，无需另存或提交执行。
 
@@ -149,7 +149,7 @@ names 省略或 null 表示摘要。空列表、重复名、空白名或未指�
 {"name":"add_asset_node","arguments":{"canvas_id":101,"asset_id":12,"file_id":27,"position":[320,180]}}
 ```
 
-单图、序列子图和视频生成「导入文件」，整组序列生成「导入文件夹」。节点标题来自素材名或子图文件名。工具沿用画布编辑回执，成功后用 `data.node_id` 继续查询、连线或预览。无效归属或已排除的子图在发出画布命令前返回 RESOURCE_NOT_FOUND。素材引用只在读取时打开文件。
+单图或序列子图生成「图像来源」，整组序列生成「序列来源」。视频不可添加。节点标题来自素材名或子图文件名。工具沿用画布编辑回执，成功后用 `data.node_id` 继续查询、连线或预览。无效归属或已排除的子图在发出画布命令前返回 RESOURCE_NOT_FOUND。画布同步时创建独立缓存，转换为原生 IMAGE 需连接「转为 ComfyUI IMAGE」。
 
 ## 设备操作
 

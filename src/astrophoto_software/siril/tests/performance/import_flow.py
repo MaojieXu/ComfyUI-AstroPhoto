@@ -123,7 +123,7 @@ def launch_isolated_session(
     Args:
         experiment_folder_path: Experiment epoch folder receiving launch evidence.
         sample_image_path: Source FITS image path passed to the browser driver.
-        launch_mode_name: Launch mode selecting direct, browser, or tune behavior.
+        launch_mode_name: Launch mode selecting direct or browser import.
         sampler_factory_callback: Factory creating the resource sampler for host and driver.
     """
     isolated_workspace_path = experiment_folder_path.parent.parent / (
@@ -140,12 +140,7 @@ def launch_isolated_session(
     launch_environment_values["ASTROPHOTO_IMPORT_PLAN"] = str(
         experiment_folder_path / "plan.json"
     )
-    if launch_mode_name == "tune":
-        launch_environment_values["ASTROPHOTO_TUNE_PLAN"] = (
-            launch_environment_values["ASTROPHOTO_IMPORT_PLAN"]
-        )
-    else:
-        launch_environment_values.pop("ASTROPHOTO_TUNE_PLAN", None)
+    launch_environment_values.pop("ASTROPHOTO_TUNE_PLAN", None)
     with (experiment_folder_path / "host.log").open(
         "w", encoding="utf8"
     ) as host_log_stream:
@@ -202,13 +197,10 @@ def launch_isolated_session(
         else:
             raise TimeoutError("Isolated host did not become ready")
 
-        browser_script_name = (
-            "image_atoms.mjs" if launch_mode_name == "tune" else "import_flow.mjs"
-        )
         browser_driver_process = subprocess.Popen(
             [
                 "node",
-                str(performance_test_directory_path / browser_script_name),
+                str(performance_test_directory_path / "import_flow.mjs"),
                 str(isolated_workspace_path),
                 str(sample_image_path),
                 launch_mode_name,

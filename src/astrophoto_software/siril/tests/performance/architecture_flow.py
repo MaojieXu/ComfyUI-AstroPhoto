@@ -1,20 +1,16 @@
-"""Single warm RGB comparison per architecture, with offline reporting."""
+"""Read archived RGB architecture measurements without launching a workflow."""
 
 import argparse
 import json
-import threading
-import time
 
 import numpy
-import psutil
 import zarr
 from astropy.io import fits
 from import_flow import (
-    launch_isolated_session,
     repository_root_path,
     resolve_workspace_directory,
 )
-from perf_resources import Sampler, intervals
+from perf_resources import intervals
 from perf_tree import read, save
 from tests.support.postgres import open_postgres_connection
 from tune_flow import (
@@ -22,13 +18,11 @@ from tune_flow import (
     TUNING_SOURCE_IMAGE_PATH,
     build_tuning_contract,
     calculate_display_samples,
-    check_tuning_preflight,
     select_edit_requests,
 )
 
 ARCHITECTURE_BASELINE_DIRECTORY = repository_root_path / ".artifact/performance/rgb-arch"
 COMPARISON_BLOCK_ROWS = 64
-PEER_DISCOVERY_INTERVAL_SECONDS = 0.01
 MEASURED_ARCHITECTURE_VARIANTS = (
     *"ABCDEF",
     "E5",
@@ -40,125 +34,6 @@ MEASURED_ARCHITECTURE_VARIANTS = (
     "EX-live",
     "EX-ref",
 )
-
-
-class PeerProcessSamplingWorker(Sampler):
-    """Sample CPU and I/O counters for the Siril and worker peer processes."""
-
-    def __init__(
-        self,
-        host_process_id,
-        browser_driver_pid,
-        workspace_directory_path,
-    ):
-        """Initialize peer sampling bound to the recorded peers file.
-
-        Args:
-            host_process_id: PID of the isolated ComfyUI host.
-            browser_driver_pid: PID of the browser automation driver.
-            workspace_directory_path: Benchmark workspace containing peers.json.
-        """
-        super().__init__(host_process_id, browser_driver_pid)
-        self.peers_file_path = workspace_directory_path / "peers.json"
-        self.peer_observer_thread = threading.Thread(
-            target=self.scan_peer_processes
-        )
-        self.peer_observer_thread.start()
-
-    def scan_peer_processes(self):
-        """Poll peer process counters until sampling stops or a peer exits."""
-        while not self.stop.wait(PEER_DISCOVERY_INTERVAL_SECONDS):
-            try:
-                recorded_peer_pids = read(self.peers_file_path)
-                break
-            except (FileNotFoundError, json.JSONDecodeError):
-                continue
-        else:
-            return
-        peer_process_handles = [
-            psutil.Process(peer_pid_value)
-            for peer_pid_value in recorded_peer_pids
-        ]
-        while not self.stop.is_set():
-            for peer_role_name, peer_process_handle in zip(
-                ("siril", "worker"), peer_process_handles, strict=True
-            ):
-                try:
-                    with peer_process_handle.oneshot():
-                        process_cpu_times = peer_process_handle.cpu_times()
-                        process_io_counters = peer_process_handle.io_counters()
-                        self.rows.append(
-                            dict(
-                                pid=peer_process_handle.pid,
-                                role=peer_role_name,
-                                ns=time.time_ns(),
-                                rss=peer_process_handle.memory_info().rss,
-                                cpu_ms=(
-                                    process_cpu_times.user
-                                    + process_cpu_times.system
-                                )
-                                * 1000,
-                                read=process_io_counters.read_bytes,
-                                write=process_io_counters.write_bytes,
-                            )
-                        )
-                except psutil.Error:
-                    return
-            self.stop.wait(self.interval)
-
-    def finish_peer_process_sampling(self, output_file_path):
-        """Stop peer observation and let the base sampler write its output.
-
-        Args:
-            output_file_path: Destination path passed to the base sampler.
-        """
-        self.stop.set()
-        self.peer_observer_thread.join()
-        super().finish(output_file_path)
-
-
-PeerProcessSamplingWorker.finish = (
-    PeerProcessSamplingWorker.finish_peer_process_sampling
-)
-
-
-def run_architecture_variant(architecture_variant_name):
-    """Run the baseline reference architecture session and record its plan.
-
-    Args:
-        architecture_variant_name: Architecture variant to execute.
-    """
-    if architecture_variant_name != "EX-ref":
-        raise ValueError("Use --offline for archived variants")
-    check_tuning_preflight([])
-    run_folder_path = (
-        ARCHITECTURE_BASELINE_DIRECTORY / architecture_variant_name
-    )
-    run_folder_path.mkdir(parents=True)
-    save(
-        run_folder_path / "plan.json",
-        dict(
-            expanded=[
-                "render",
-                "render.server",
-                "render.server.panel",
-            ],
-            architecture=architecture_variant_name,
-        ),
-    )
-    save(run_folder_path / "contract.json", build_tuning_contract())
-    if read(ARCHITECTURE_BASELINE_DIRECTORY / "A/contract.json") != build_tuning_contract():
-        raise ValueError("Input changed")
-    launch_isolated_session(
-        run_folder_path,
-        TUNING_SOURCE_IMAGE_PATH,
-        "tune",
-        lambda host_process_id, browser_driver_pid: PeerProcessSamplingWorker(
-            host_process_id,
-            browser_driver_pid,
-            resolve_workspace_directory(run_folder_path),
-        ),
-    )
 
 
 def compare_pixel_arrays(candidate_image_pixels: numpy.ndarray, reference_image_pixels: numpy.ndarray) -> list[int | float]:
@@ -455,12 +330,7 @@ if __name__ == "__main__":
     command_argument_parser.add_argument(
         "architecture_variant_name", choices=MEASURED_ARCHITECTURE_VARIANTS
     )
-    command_argument_parser.add_argument("--offline", action="store_true")
     parsed_command_arguments = command_argument_parser.parse_args()
-    if not parsed_command_arguments.offline:
-        run_architecture_variant(
-            parsed_command_arguments.architecture_variant_name
-        )
     report_architecture_variant(
         parsed_command_arguments.architecture_variant_name
     )

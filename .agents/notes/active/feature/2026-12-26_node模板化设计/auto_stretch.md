@@ -2,7 +2,7 @@
 
 [node模板化设计](plan.md) · [原始样板 auto_stretch.py](../../../../../src/astrophoto_software/siril/nodes/stretch/auto_stretch.py)
 
-以下是目标写法，供评审。节点在一个 Python 文件中声明端口、双语文案、参数和执行函数。示例中的字典端口和按名称取路径需要 SDK 支持。
+这是供评审的目标写法。开发者在节点文件中维护端口、参数和双语文案。前端和 [MCP](mcp.md) 共用这份声明。节点介绍的首句独立说明用途，供搜索结果直接展示。
 
 ```python
 """Apply Siril auto-stretch to a single image or each frame of a sequence."""
@@ -10,24 +10,25 @@
 from astrophoto.nodes import (
     IMAGE_PATH,
     BatchExecutionPolicy,
+    Input,
     NodeDefinition,
-    NodeExecutionContext,
+    Output,
     Parameter,
     Preview,
 )
+
+from ...adapter.driver import Siril
 
 
 SHADOWS_CLIPPING_PARAMETER = Parameter.float(
     id="shadowsclip",
     title={"en": "Shadows Clip", "zh": "暗部截断"},
     description={
-        "en": "Set the black point relative to the main histogram peak in units of σ. "
-              "Raising it from -2.8 to -2.5 clips more shadows to black. "
-              "If faint edges of a nebula disappear, try -3.1 on the original input. "
-              "More background noise may become visible.",
-        "zh": "以直方图主峰为基准，用标准差（σ）表示黑场偏移。"
-              "从 -2.8 调高到 -2.5，会让更多暗部变成纯黑。"
-              "若星云边缘消失，可用原图尝试 -3.1，保留更多暗部细节，但背景噪声也可能更明显。",
+        "en": "Offset the black point from the histogram peak in units of σ. "
+              "Raising the value clips more shadows to black. If faint edges disappear, "
+              "keep Target Background fixed and try a more negative value on the original input.",
+        "zh": "以直方图主峰为基准，用标准差（σ）表示黑场偏移。调高会截去更多暗部细节。"
+              "若星云边缘消失，先保持目标背景不变，用原图尝试更负的值。",
     },
     default=-2.8,
     min=-10.0,
@@ -39,13 +40,11 @@ TARGET_BACKGROUND_PARAMETER = Parameter.float(
     id="targetbg",
     title={"en": "Target Background", "zh": "目标背景"},
     description={
-        "en": "Set the target sky brightness after stretching on a scale from 0 to 1. "
-              "Raise it to reveal faint structures or lower it if the sky looks washed out. "
-              "Compare the same patch of empty sky each time. Raising this value cannot "
-              "recover detail already clipped to black.",
-        "zh": "设置拉伸后天空背景的目标亮度，取值为 0 到 1。"
-              "微弱结构太暗时可调高，背景发灰时可调低。每次对比同一块无星背景。"
-              "若细节已被截成纯黑，调高目标背景也无法恢复。",
+        "en": "Set the sky brightness after adjusting Shadows Clip. Raise it to reveal "
+              "faint structures or lower it if the sky looks washed out. "
+              "This cannot restore clipped detail.",
+        "zh": "确定暗部截断后，再调整拉伸后的天空亮度。微弱结构太暗时调高，背景发灰时调低。"
+              "调高亮度无法恢复已截掉的细节。",
     },
     default=0.25,
     min=0.0,
@@ -57,31 +56,34 @@ LINKED_CHANNELS_PARAMETER = Parameter.boolean(
     id="linked",
     title={"en": "Linked Channels", "zh": "联动通道"},
     description={
-        "en": "Enable to stretch red, green and blue with the same curve. "
-              "Disable to stretch each channel independently, which can change star colors "
-              "and white balance. Keep enabled after color calibration. "
-              "This setting has no effect on grayscale images.",
-        "zh": "开启时，红、绿、蓝三个通道共用一条拉伸曲线。"
-              "关闭时，各通道独立拉伸，可能改变恒星颜色和白平衡。"
-              "完成颜色校准后请保持开启。此设置对单通道灰度图无影响。",
+        "en": "Keep RGB channels linked after color calibration. Stretching each channel "
+              "independently can change white balance. No effect on grayscale images.",
+        "zh": "校色后请保持开启，让 RGB 通道共用拉伸曲线。关闭后各通道独立拉伸，可能改变白平衡。"
+              "对灰度图无影响。",
     },
     default=True,
 )
 
 
-def run_siril_auto_stretch_node(node_execution_context: NodeExecutionContext) -> None:
-    """Stretch one frame into the output directory assigned by the SDK.
+def run_siril_auto_stretch_node(
+    siril: Siril,
+    shadowsclip: float,
+    targetbg: float,
+    linked: bool,
+) -> None:
+    """Build the auto-stretch command for the current frame.
 
     Args:
-        node_execution_context: Paths, parameters and cancellation check for this frame.
+        siril: Adapter bound to the current frame by the SDK.
+        shadowsclip: Black point offset in units of sigma.
+        targetbg: Target background brightness after stretching.
+        linked: Whether RGB channels share one stretch curve.
     """
-    node_execution_context.software_environment_context.run_autostretch_operation(
-        node_execution_context["image"],
-        node_execution_context.get_output_path("image"),
-        shadows_clipping_value=node_execution_context[SHADOWS_CLIPPING_PARAMETER],
-        target_background_value=node_execution_context[TARGET_BACKGROUND_PARAMETER],
-        is_linked_channels=node_execution_context[LINKED_CHANNELS_PARAMETER],
-        operation_cancellation_callback=node_execution_context.execution_checkpoint_callback,
+    siril.execute(
+        "autostretch",
+        "-linked" if linked else None,
+        shadowsclip,
+        targetbg,
     )
 
 
@@ -90,20 +92,36 @@ SIRIL_AUTO_STRETCH_NODE_DEFINITION = NodeDefinition(
     title={"en": "Siril Auto Stretch", "zh": "Siril 自动拉伸"},
     category={"en": "Stretch", "zh": "拉伸"},
     description={
-        "en": "Use Siril to stretch a linear image and reveal faint nebulosity or the "
-              "outer regions of a galaxy. Siril automatically adjusts the black point "
-              "and midtones. Downstream nodes receive a nonlinear image. "
-              "To inspect the image while keeping the data linear, use preview stretch only.",
-        "zh": "用 Siril 拉伸线性图像，显现暗淡的星云和星系外围结构。"
-              "Siril 自动调整黑场和中间调，向下游节点输出非线性图像。"
-              "若只想查看细节并保留线性数据，请仅开启预览拉伸。",
+        "en": "Stretch linear images to reveal faint nebulae and galaxy outskirts. "
+              "Siril adjusts the black point and midtones. Use preview stretch only "
+              "if downstream processing still requires linear data.",
+        "zh": "拉伸线性图像，显现暗淡的星云和星系外围结构。"
+              "Siril 自动调整黑场和中间调。若下游仍需线性数据且只想查看细节，请仅开启预览拉伸。",
     },
     search_aliases=[
         "AutoStretch", "Histogram Stretch", "Nonlinear Stretch",
         "直方图拉伸", "非线性拉伸", "暗部增强",
     ],
-    inputs={"image": IMAGE_PATH},
-    outputs={"image": IMAGE_PATH},
+    inputs={
+        "image": Input(
+            type=IMAGE_PATH,
+            title={"en": "Input Image Path", "zh": "输入图像路径"},
+            description={
+                "en": "Connect a linear grayscale or RGB image.",
+                "zh": "连接待拉伸的线性灰度或 RGB 图像。",
+            },
+        ),
+    },
+    outputs={
+        "image": Output(
+            type=IMAGE_PATH,
+            title={"en": "Output Image Path", "zh": "输出图像路径"},
+            description={
+                "en": "Nonlinear image after stretching.",
+                "zh": "拉伸后的非线性图像。",
+            },
+        ),
+    },
     parameters=(
         SHADOWS_CLIPPING_PARAMETER,
         TARGET_BACKGROUND_PARAMETER,
@@ -117,10 +135,49 @@ SIRIL_AUTO_STRETCH_NODE_DEFINITION = NodeDefinition(
 
 ## 端口与执行
 
-输入和输出都叫 `image`，分别指向两个独立的 Zarr 目录。`node_execution_context["image"]` 返回只读输入路径，`get_output_path("image")` 返回 SDK 分配的输出路径。批量执行时，SDK 按输入序列逐帧调用同一函数。
+`Input` 和 `Output` 的 `type` 必填，`title` 和 `description` 各自可选。只有输入声明 `required`，默认值为 `True`。必接输入和输出省略文案时可简写为 `inputs={"image": IMAGE_PATH}` 和 `outputs={"image": IMAGE_PATH}`。可选输入显式写 `required=False`。
 
-Siril 适配器将输入解压为临时 TIFF32，调用 Siril 自动拉伸，将输出 TIFF32 压缩写入指定的 Zarr 目录，最后清理临时文件。预览默认直接显示输出，避免二次拉伸。
+`BatchExecutionPolicy("image")` 让 SDK 派生批量节点，按序列逐帧调用同一函数。`Preview(stretch="none")` 直接显示拉伸结果，避免二次拉伸。
 
-## 搜索与调参
+## parameters 与 UI 自动适配
 
-SDK 合并中英文标题和可选的 `search_aliases`，供前端与 MCP 的 `list_node` 搜索。界面按当前语言展示文案。Agent 通过 `get_node_definition` 读取功能、端口和参数帮助，通过 `add_node` 或 `update_node` 按参数 ID 设置值，例如 `{"parameters":{"targetbg":0.3,"linked":true}}`。
+SDK 按 `parameters` 的声明顺序生成控件。省略 `ui` 时，由参数类型和取值范围决定默认控件。前端复用现有控件，直接读取参数声明中的默认值、上下限、步长和选项。
+
+| 参数声明 | 默认控件 | 可手动指定 |
+|---|---|---|
+| `float`、`int` 同时有 `min` 和 `max` | 滑块和数值输入框 | `UI.slider()`、`UI.number()` |
+| `float`、`int` 缺少任一边界 | 数值输入框 | `UI.number()` |
+| `boolean` | 开关 | `UI.toggle()` |
+| `choice` | 下拉选择器 | `UI.select()`、`UI.segmented()` |
+| `string` 普通文本 | 文本输入框 | 沿用默认控件 |
+
+本例无需指定控件。「暗部截断」和「目标背景」显示为可输入数值的滑块，步长分别为 `0.1` 和 `0.01`。「联动通道」显示为开关。重置时恢复各参数的 `default`。
+
+### 手动指定控件
+
+若希望「目标背景」只显示数值输入框，在显式导入列表中加入 `UI`，并在原有的 `TARGET_BACKGROUND_PARAMETER` 声明中增加一行 `ui=UI.number(),`。删除这一行即可恢复自动选择。
+
+显式指定的控件优先。SDK 在注册时检查兼容性，例如给缺少上限的参数指定滑块时，报错指出参数 ID 和缺失的边界。控件选择不改变参数类型、取值范围或执行函数收到的值。
+
+可用 `advanced=True` 将参数放入高级设置，用 `visible_when` 根据其他参数的值控制显示。折叠或隐藏控件时保留已有值。
+
+### 标签与帮助
+
+控件标签取当前语言的 `title`。提示优先显示 `summary`，缺省时取 `description` 首句。只提供 `description` 也能查看完整说明，无需另写摘要或提示。前端只在有额外内容时展示可展开的详情。MCP 返回参数定义和调节说明，省略控件及布局配置。
+
+## 前端与 MCP 调参
+
+前端控件和 MCP 的 `update_node` 按参数 ID 修改同一画布实例的值。沿用 [MCP 第二轮预览](mcp.md) 的设置，将 `targetbg` 调到 `0.35`，保持 `shadowsclip=-2.8`。节点根据 `linked` 组合命令。
+
+| 联动通道 | 交给 Siril 执行的命令 |
+|---|---|
+| 开启 | `autostretch -linked -2.8 0.35` |
+| 关闭 | `autostretch -2.8 0.35` |
+
+关闭联动时，节点用 `None` 表示省略该开关。适配器按 `arg is not None` 过滤参数，保留其余参数的顺序和合法零值（`0`、`0.0`）。
+
+## 执行分工
+
+- **SDK** 注册时核对参数 ID 与函数形参。试算和正式执行时，SDK 把当前帧的只读输入路径、独立输出路径和取消检查交给适配器，向节点函数注入 `siril` 及按参数 ID 绑定的同名关键字参数。
+- **节点** 决定算法、选项和参数顺序。命令名由节点代码指定，前端和 MCP 只能设置已声明的参数。
+- **Siril 适配器** 管理 CLI 会话，通过通用的 `execute(command, *args)` 校验并执行命令。每帧从 Zarr 解压为临时 TIFF32，依次执行 `load`、节点命令、`savetif32` 和 `close`，将结果压缩写入输出 Zarr。适配器负责超时、取消和临时文件清理，无需为每种算法新增专用方法。

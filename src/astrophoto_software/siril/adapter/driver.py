@@ -10,13 +10,16 @@ import stat
 import subprocess
 import tempfile
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal
 
+import numpy
 from astropy.io import fits
 
 from . import session
 from .arguments import ensure_boolean_value, validate_finite_number
+from .image_bridge import siril_image_exchange_adapter
 from .workspace import remove_workspace_directory
 
 type SirilProgramStatus = Literal["ready", "not_found", "invalid", "unsupported"]
@@ -627,6 +630,36 @@ def _publish_no_overwrite(
         raise
 
 
+class SirilFrameAdapter:
+    """Collect trusted node operations for one serialized CLI exchange."""
+
+    def __init__(self) -> None:
+        """Start with no commands for this frame."""
+        self.frame_operation_commands: list[tuple[str, ...]] = []
+        self.file_input_identifiers: tuple[str, ...] = ()
+
+    def run_file_command(self, operation_command_name: str, *input_port_identifiers: str) -> None:
+        """Bind ordered input ports to a command that writes its own output.
+
+        Args:
+            operation_command_name: Trusted file command.
+            input_port_identifiers: Input ports in command order.
+        """
+        self.file_input_identifiers = input_port_identifiers
+        self.run_frame_command(operation_command_name, *(f"channel{channel_position_index}.fit" for channel_position_index in range(len(input_port_identifiers))))
+
+    def run_frame_command(self, operation_command_name: str, *operation_argument_values: str | float | None) -> None:
+        """Append a validated operation, retaining numeric zero.
+
+        Args:
+            operation_command_name: Fixed command supplied by node code.
+            operation_argument_values: Ordered options and numeric parameters.
+        """
+        operation_command_tokens = (operation_command_name, *(str(operation_argument_value) for operation_argument_value in operation_argument_values if operation_argument_value is not None))
+        _render_operation_command(operation_command_tokens)
+        self.frame_operation_commands.append(operation_command_tokens)
+
+
 class SirilCommandDriver:
     """Run fixed Siril operations using one previously validated local executable."""
 
@@ -637,6 +670,50 @@ class SirilCommandDriver:
             executable_filesystem_path: Previously validated local Siril CLI executable path.
         """
         self.executable_filesystem_path = executable_filesystem_path
+
+    @contextmanager
+    def open_image_frame(
+        self,
+        frame_paths_by_port: dict[str, Path],
+        target_filesystem_path: Path,
+        operation_cancellation_callback: Callable[[], None],
+        input_generation_key: object,
+        frame_reader_callback: Callable[[Path], numpy.ndarray],
+        frame_writer_callback: Callable[[Path, numpy.ndarray], None],
+    ) -> Iterator[SirilFrameAdapter]:
+        """Exchange a single frame through the resident FITS worker.
+
+        Args:
+            frame_paths_by_port: Leased paths keyed by input port.
+            target_filesystem_path: Unpublished result.
+            operation_cancellation_callback: Interrupt checkpoint.
+            input_generation_key: Immutable input reference used for hot edits.
+            frame_reader_callback: SDK reader returning HWC float32.
+            frame_writer_callback: SDK writer accepting HWC float32.
+        """
+        frame_command_adapter = SirilFrameAdapter()
+        yield frame_command_adapter
+        operation_cancellation_callback()
+
+        def read_input_batch() -> numpy.ndarray:
+            """Decode the current input only on a cache miss."""
+            (source_filesystem_path,) = frame_paths_by_port.values()
+            return frame_reader_callback(source_filesystem_path)[None]
+
+        def read_channel_planes() -> Iterator[numpy.ndarray]:
+            """Decode aligned monochrome planes one at a time."""
+            for channel_port_identifier in frame_command_adapter.file_input_identifiers:
+                operation_cancellation_callback()
+                yield frame_reader_callback(frame_paths_by_port[channel_port_identifier])
+
+        decoded_result_pixels = siril_image_exchange_adapter.run_frame_exchange(
+            self.executable_filesystem_path, read_input_batch,
+            tuple(frame_command_adapter.frame_operation_commands),
+            operation_cancellation_callback, input_generation_key, IMAGE_OPERATION_TIMEOUT_SECONDS,
+            channel_reader_callback=read_channel_planes if frame_command_adapter.file_input_identifiers else None,
+        )
+        operation_cancellation_callback()
+        frame_writer_callback(target_filesystem_path, decoded_result_pixels[0])
 
     def is_rgb_image(self, source_filesystem_path: Path) -> bool:
         """Identify a channel-first RGB image without scaling stored samples.

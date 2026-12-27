@@ -28,13 +28,24 @@ function setup() {
   vi.stubGlobal('window', { LiteGraph: { registered_node_types: {
     [owned]: { title: 'Default' }, MarkdownNote: { title: 'Markdown Note' },
   } } })
-  const cache = observeCanvases(host as unknown as Host, publish, new Set([owned]))
+  const cache = observeCanvases(host as unknown as Host, publish, new Set([owned, 'AstroPhotoFileSource']))
   async function change() {
     api.dispatchEvent(new Event('graphChanged'))
     await vi.runAllTimersAsync()
   }
   return { cache, nodes, workflow, publish, api, notifyActionCompleted, change, other }
 }
+
+it('sends a new library snapshot when the source selection changes', async () => {
+  const { nodes, cache, publish, change } = setup()
+  const sourceWidget = { name: 'source', value: 'asset:test:3' }
+  nodes.push(Object.assign(createNode(1, 'AstroPhotoFileSource'), { widgets: [sourceWidget] }))
+  await cache.getScope()
+  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ nodes: [expect.objectContaining({ asset_locator: 'asset:test:3' })] }))
+  sourceWidget.value = 'asset:test:4'
+  await change()
+  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ nodes: [expect.objectContaining({ asset_locator: 'asset:test:4' })] }))
+})
 
 it('flushes a new node before prompt serialization and rejects closed scopes', async () => {
   const { nodes, cache, publish, notifyActionCompleted } = setup()
@@ -90,7 +101,7 @@ it('ignores empty, unloaded and ordinary tabs even with a misleading title', asy
 })
 
 it('mirrors every mixed node, then closes only after the last owned instance disappears', async () => {
-  const { nodes, change, api, publish, cache } = setup()
+  const { nodes, change, api, publish, cache: canvasCache } = setup()
   nodes.push(createNode(1, ordinary))
   for (const id of [4, 9]) {
     nodes.push(createNode(id))
@@ -110,8 +121,8 @@ it('mirrors every mixed node, then closes only after the last owned instance dis
   expect(publish).toHaveBeenLastCalledWith({ canvas: 'Unsaved Workflow' })
   nodes.push(createNode(4))
   await change()
-  cache.disconnect()
-  cache.reconnect()
+  canvasCache.disconnect()
+  canvasCache.reconnect()
   await vi.runAllTimersAsync()
   expect(publish).toHaveBeenCalledTimes(5)
 })

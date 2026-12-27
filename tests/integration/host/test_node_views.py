@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from tests.support.nodes.canvas import publish_fixture_frames
 from tests.support.nodes.examples import SDK_EXAMPLE_BUNDLE, SDK_FRAMES_OUTPUT
 from tests.support.nodes.geometry import SDK_GEOMETRY_BUNDLE
 
@@ -112,23 +113,8 @@ def test_receipt_has_original_frame_id_and_exact_parent(tmp_path: Path):
             node_cache_directory,
             registered_node_entry.declared_node_definition.node_type_identifier,
         )
-    first_execution_result = run_node_operation(
-        source_node_registration,
-        node_result_store,
-        1,
-        "1",
-        {},
-        False,
-    )
-    assert (
-        build_execution_receipt(
-            source_node_registration,
-            node_result_store,
-            first_execution_result,
-            {},
-            execution_node_identifier="1",
-        )["ports"][1]["count"]
-        == 2
+    first_execution_result = publish_fixture_frames(
+        node_result_store, source_node_registration.declared_node_definition.node_type_identifier,
     )
     supplied_parameter_values = {
         "image": first_execution_result.resolve_output_port(SDK_FRAMES_OUTPUT),

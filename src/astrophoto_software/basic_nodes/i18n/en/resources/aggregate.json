@@ -1,12 +1,12 @@
 {
-  "title": "Collect Files",
-  "description": "Collect files and first-level folder members.",
+  "title": "Merge Sequences",
+  "description": "Combine connected images and sequences without duplicating frames.",
   "inputs": {
-    "files": "Files",
-    "folders": "Folders"
+    "files": "Images",
+    "folders": "Sequences"
   },
   "outputs": {
-    "folder_path": "Collected folder"
+    "folder_path": "Sequence path"
   },
   "parameters": {}
 }

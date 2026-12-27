@@ -13,7 +13,7 @@ description: Discover available AstroPhoto operations and safely inspect their r
 
 Refresh discovery after a permission, capability or connection change.
 
-To add a library source to an open canvas, use `asset_search`, `list_canvas`, then `workflow.add_asset_node` through `call_tool`. For a single image in a sequence, pass a selected `file_id` from `asset_files` or the search match. Omit it for the entire asset. Use the returned `node_id` for edits or previews.
+To add a library source to an open canvas, use `asset_search`, `list_canvas`, then `workflow.add_asset_node` through `call_tool`. For a single image in a sequence, pass a selected `file_id` from `asset_files` or the search match. Omit it for a single image or a whole sequence. Images and included frames return an `IMAGE_PATH` source, whole sequences a `FOLDER_PATH` source. Videos cannot be added. Use the returned `node_id` for edits or previews. Connect `AstroPhotoToComfyImage` to feed a native `IMAGE` input. `AstroPhotoFromComfyImage` accepts a batch of one. `AstroPhotoCollectResult` saves a connected image or sequence on formal execution only.
 
 ## Node image previews
 

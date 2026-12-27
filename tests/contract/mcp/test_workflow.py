@@ -274,7 +274,7 @@ def test_add_asset_node_resolves_selection_before_dispatch(tmp_path):
                         workflow_command_arguments,
                     ) = sent_workflow_commands[-1]
                     registered_node_type = workflow_command_arguments["type"]
-                    assert isinstance(registered_node_type, str) and registered_node_type
+                    assert registered_node_type == "AstroPhotoFileSource"
                     assert add_node_tool_reply["data"] == {
                         "node_id": 0,
                         "node_type": registered_node_type,
@@ -303,7 +303,7 @@ def test_add_asset_node_resolves_selection_before_dispatch(tmp_path):
                     workflow_command_arguments,
                 ) = sent_workflow_commands[-1]
                 image_node_type = workflow_command_arguments["type"]
-                assert isinstance(image_node_type, str) and image_node_type
+                assert image_node_type == "AstroPhotoFileSource"
                 assert image_tool_reply["data"] == {
                     "node_id": 0,
                     "node_type": image_node_type,

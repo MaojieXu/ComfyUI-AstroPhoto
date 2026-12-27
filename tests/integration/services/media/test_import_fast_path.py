@@ -423,7 +423,7 @@ def test_single_image_import_registers_native_node_source(media_runtime_factory,
     read_database_engine = media_runtime_service.database_transaction_manager._database_read_engine
     with service_select_recorder(read_database_engine, "from assets", "from managed_files") as matrix_source_queries:
         selected_source_record = resolve_asset_node_source(media_runtime_service, imported_asset_id, None)
-    assert selected_source_record.registered_node_type == "AstroPhotoImageSource"
+    assert selected_source_record.registered_node_type == "AstroPhotoFileSource"
     assert selected_source_record.source_input_locator == source_input_locator
     assert selected_source_record.source_display_title == planned_import_item.planned_asset_name
     _, resolved_file_id, matrix_source_file = resolve_matrix_source_record(media_runtime_service, source_input_locator)

@@ -15,6 +15,9 @@
     "Color Calibration": "色彩校正",
     "Color Adjustment": "调色",
     "Channels & Math": "通道与运算",
-    "Color": "色彩"
+    "Color": "色彩",
+    "Assets": "素材",
+    "Sequences": "序列",
+    "Format Conversion": "格式转换"
   }
 }

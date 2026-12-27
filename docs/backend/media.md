@@ -84,6 +84,6 @@
 
 ## 图像预览与节点
 
-素材预览按成员读取 Zarr 数组，在内存中缩放和拉伸。单图或序列中选定的一帧可由 `AstroPhotoImageSource` 输出 ComfyUI IMAGE。整数样本在计算边界归一化，灰度扩展为 RGB。文件型外部软件需要 FITS 时才生成隔离的工作文件。见[节点接口](../modules/software.md#原生-image-节点设计)。
+素材预览按成员读取 Zarr 数组，在内存中缩放和拉伸。单图或序列中选定的一帧由 `AstroPhotoFileSource` 输出 IMAGE_PATH，连接 `AstroPhotoToComfyImage` 后输出 ComfyUI IMAGE。整数样本在计算边界归一化，灰度扩展为 RGB。文件型外部软件需要 FITS 时才生成隔离的工作文件。见[节点接口](../modules/software.md#原生-image-节点设计)。
 
 读取 FITS 主图时，只有关闭文件映射、由本次解码独占且可写、连续并覆盖完整底层分配的矩阵才原地交换字节序，再按原精度解释为本机字节序。其他情况沿用数组转换。

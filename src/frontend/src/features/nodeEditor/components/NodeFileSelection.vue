@@ -26,7 +26,7 @@ const chosen = computed<string[]>(() => {
   } catch { return [] }
 })
 const visible = computed(() => names.value.filter(name => name.toLocaleLowerCase().includes(filter.value.toLocaleLowerCase().trim())))
-const missing = computed(() => {
+const missingFrames = computed(() => {
   const available = new Set(names.value)
   return chosen.value.filter(name => !available.has(name))
 })
@@ -38,7 +38,7 @@ watch([open, () => props.revision, retry], async ([shown], _, cleanup) => {
   error.value = ''
   try {
     const memberNames = await props.loadResourceMembers(props.field.relativeTo, memberListController.signal)
-    if (!memberListController.signal.aborted) names.value = multi.value ? memberNames : memberNames.filter(name => /\.(fits?|fts)$/i.test(name))
+    if (!memberListController.signal.aborted) names.value = multi.value ? memberNames : memberNames.filter(name => /\.(fits?|fts|zarr)$/i.test(name))
   } catch (cause) {
     if (!memberListController.signal.aborted) {
       names.value = []
@@ -92,7 +92,7 @@ function changeRange(range: string[], invert = false) {
           </div>
         </template>
       </template>
-      <small v-if="missing.length" role="status">{{ t('nodeMissingSelection', { count: missing.length }) }}</small>
+      <small v-if="missingFrames.length" role="status">{{ t('nodeMissingSelection', { count: missingFrames.length }) }}</small>
     </template>
   </div>
 </template>

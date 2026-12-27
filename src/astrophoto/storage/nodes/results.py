@@ -6,6 +6,8 @@ from pathlib import Path
 
 from ...core.filesystem.operations import rename_without_replacement
 from ...core.filesystem.paths import inspect_storage_key, join_storage_key, resolve_checked_path
+from ..matrices import ZARR_IMAGE_SUFFIX
+from ..media.identity import read_media_file_identity
 from .cache import encode_cache_label, remove_cache_tree, resolve_owned_cache_paths, validate_cache_membership
 
 
@@ -179,7 +181,10 @@ class NodeResultStageStore:
             raise ValueError("No result ports")
         measured_output_bytes = 0
         for relative_file_key in self.relative_file_keys_by_port.values():
-            _, output_file_stat = self._inspect_staged_output(relative_file_key)
+            output_file_path, output_file_stat = self._inspect_staged_output(relative_file_key)
+            if output_file_path.suffix == ZARR_IMAGE_SUFFIX:
+                measured_output_bytes += read_media_file_identity(output_file_path, is_single_link_required=True).media_size_bytes
+                continue
             if output_file_stat is None or not stat.S_ISREG(output_file_stat.st_mode):
                 raise ValueError("Missing result file")
             measured_output_bytes += output_file_stat.st_size

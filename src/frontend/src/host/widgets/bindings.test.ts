@@ -10,7 +10,7 @@ const resources = [
   ['AstroPhotoExtractFile', 'selection', 'member', 'A.fit'],
   ['AstroPhotoExtractFiles', 'selection', 'members', '["B.fit","A.fit"]'],
   ['AstroPhotoCollectResult', 'catalog', 'image-catalog', '{"name":"Result"}'],
-  ['AstroPhotoCollectFolder', 'catalog', 'folder-catalog', '{"name":"Sequence"}'],
+  ['AstroPhotoCollectResult', 'catalog', 'folder-catalog', '{"name":"Sequence"}'],
 ] as const
 
 function definition(id?: string, kind?: Control['kind'], control?: Partial<Control>) {

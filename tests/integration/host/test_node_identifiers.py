@@ -11,6 +11,7 @@ from unittest.mock import patch
 import numpy
 import pytest
 from pydantic import ValidationError
+from tests.support.nodes.canvas import publish_fixture_frames
 from tests.support.nodes.examples import SDK_EXAMPLE_BUNDLE, SDK_FRAMES_OUTPUT, SDK_IMAGE_OUTPUT
 
 from astrophoto.core.config.system import RuntimeCacheSettings, RuntimeSystemSettings
@@ -392,13 +393,8 @@ def test_non_native_receipt_preserves_execution_parents_and_cache_storage(
             tmp_path,
             node_registration_entry.declared_node_definition.node_type_identifier,
         )
-    source_node_publication = run_node_operation(
-        source_node_registration,
-        node_result_store,
-        1,
-        source_cache_node_identifier,
-        {},
-        False,
+    source_node_publication = publish_fixture_frames(
+        node_result_store, source_node_registration.declared_node_definition.node_type_identifier, source_cache_node_identifier,
     )
     source_frame_outputs = source_node_publication.resolve_output_port(SDK_FRAMES_OUTPUT)
     batch_node_parameters = {"image": source_frame_outputs, "factor": 4}
@@ -525,6 +521,38 @@ def test_native_image_execution_uses_execution_prompt_and_cache_storage(
     assert (1, cache_node_identifier) in node_result_store.node_states_by_identifier
     if cache_node_identifier != execution_node_identifier:
         assert (1, execution_node_identifier) not in node_result_store.node_states_by_identifier
+
+
+def test_cached_frame_converts_to_comfy_image(tmp_path, provide_fake_comfy_modules):
+    """Decode a leased grayscale array without mutating its storage."""
+    from astrophoto.host.nodes.image import run_native_image_operation
+
+    conversion_node_definition = replace(
+        MATRIX_SOURCE_DEFINITION,
+        node_type_identifier="TestToComfyImage",
+        resource_action_kind="to_image",
+        declared_input_ports=(NodeInputPort.create_image_input("image", port_display_label=LocalizedTextValue("Image", "图像")),),
+    )
+    conversion_node_registration = register_software_bundles(
+        replace(SDK_EXAMPLE_BUNDLE, declared_node_definitions=(conversion_node_definition,))
+    )[0]
+    node_result_store = NodeResultStore(RuntimeCacheSettings(minimum_free_bytes=0))
+    attach_test_node_cache(node_result_store, 1, "1", tmp_path, "Source")
+    attach_test_node_cache(node_result_store, 1, "2", tmp_path, "TestToComfyImage")
+    source_pixel_values = numpy.array([[0, 32768, 65535]], dtype=numpy.uint16)
+    with node_result_store.begin_result_stage(1, "1", "output", (), 1024, registered_node_type="Source") as source_result_stage:
+        staged_frame_path = source_result_stage.staged_result_store.allocate_output_file_path("image", "input.zarr")
+        write_image_directory(staged_frame_path, source_pixel_values, None)
+        source_result_stage.result_metadata_by_port["image"] = PublishedResultMetadata()
+        source_node_reference = source_result_stage.create_node_reference("image")
+    active_library_services = SimpleNamespace(canvas_result_cache=SimpleNamespace(node_result_store=node_result_store))
+    converted_node_output = run_native_image_operation(
+        SimpleNamespace(), active_library_services, conversion_node_registration, 1, "2", "2", False,
+        {"image": source_node_reference}, {}, lambda: None,
+    )
+    expected_image_pixels = numpy.repeat((source_pixel_values / 65535).astype(numpy.float32)[None, :, :, None], 3, axis=-1)
+    numpy.testing.assert_array_equal(converted_node_output.values[0].numpy(), expected_image_pixels, strict=True)
+    assert converted_node_output.ui["astrophoto_result"][0]["parents"]["image"][0] == "1"
 
 
 def test_native_matrix_uses_registered_file_and_rechecks_revision(tmp_path, provide_fake_comfy_modules):

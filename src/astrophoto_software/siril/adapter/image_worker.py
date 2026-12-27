@@ -9,59 +9,44 @@ from time import perf_counter_ns
 import sirilpy
 
 REQUEST_PAYLOAD_MAX_BYTES = 1024
-MINIMUM_SHADOWS_CLIP_SIGMA = -10
-MAXIMUM_SHADOWS_CLIP_SIGMA = 10
-NORMALIZED_BACKGROUND_MINIMUM_VALUE = 0
-NORMALIZED_BACKGROUND_MAXIMUM_VALUE = 1
 
 
 def run_worker_request(
     connected_siril_interface, expected_request_number: int, image_request_parameters: list
 ) -> list[int]:
-    """Run one ordered load, optional stretch, and TIFF save request in Siril.
+    """Run one ordered load, node operations, and FITS save request in Siril.
 
     Args:
         connected_siril_interface: Connected Siril Python interface owned by this worker.
         expected_request_number: Next number in the worker's ordered exchange.
-        image_request_parameters: Sequence number, clipping value, target background, and link flag.
+        image_request_parameters: Sequence number and trusted node command tokens.
 
     Returns:
         Nanosecond timestamps recorded before and after each Siril command stage.
 
     Raises:
-        ValueError: The request sequence or stretch parameters violate the worker protocol.
+        ValueError: The request sequence violates the worker protocol.
     """
-    (
-        request_sequence_number,
-        shadows_clip_sigma,
-        target_background_level,
-        is_linked_channels,
-    ) = image_request_parameters
+    request_sequence_number, frame_operation_commands, is_file_operation = image_request_parameters
     if request_sequence_number != expected_request_number:
         raise ValueError("Invalid job")
-    if (
-        type(is_linked_channels) is not bool
-        or not MINIMUM_SHADOWS_CLIP_SIGMA <= shadows_clip_sigma <= MAXIMUM_SHADOWS_CLIP_SIGMA
-        or (
-            target_background_level is not None
-            and not NORMALIZED_BACKGROUND_MINIMUM_VALUE <= target_background_level <= NORMALIZED_BACKGROUND_MAXIMUM_VALUE
-        )
-    ):
-        raise ValueError("Invalid stretch parameters")
     stage_timestamps_ns = [perf_counter_ns()]
-    connected_siril_interface.cmd("load", "input.xisf")
+    result_file_name = f"result{expected_request_number}.fit"
+    if is_file_operation:
+        (file_command_tokens,) = frame_operation_commands
+        stage_timestamps_ns.append(perf_counter_ns())
+        connected_siril_interface.cmd(*file_command_tokens, f"-out={result_file_name}")
+        stage_timestamps_ns.append(perf_counter_ns())
+    else:
+        connected_siril_interface.cmd("load", "input.fit")
+        stage_timestamps_ns.append(perf_counter_ns())
+        for frame_command_tokens in frame_operation_commands:
+            connected_siril_interface.cmd(*frame_command_tokens)
+        stage_timestamps_ns.append(perf_counter_ns())
+        connected_siril_interface.cmd("save", result_file_name)
     stage_timestamps_ns.append(perf_counter_ns())
-    if target_background_level is not None:
-        stretch_option_tokens = ["-linked"] if is_linked_channels else []
-        connected_siril_interface.cmd(
-            "autostretch",
-            *stretch_option_tokens,
-            repr(shadows_clip_sigma),
-            repr(target_background_level),
-        )
-    stage_timestamps_ns.append(perf_counter_ns())
-    connected_siril_interface.cmd("savetif32", f"result{expected_request_number}")
-    stage_timestamps_ns.append(perf_counter_ns())
+    if not is_file_operation or connected_siril_interface.is_image_loaded():
+        connected_siril_interface.cmd("close")
     return stage_timestamps_ns
 
 

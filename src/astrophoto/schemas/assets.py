@@ -319,7 +319,7 @@ class AssetSummaryRecord(ProtocolOutputModel):
     asset_origin_kind: AssetOriginKind = Field(alias="origin")
     asset_row_version: RecordRowVersionValue = Field(alias="row_version")
     asset_file_count: NonNegativeInt = Field(alias="file_count")
-    source_node_type: Literal["AstroPhotoImageSource"] | MISSING = MISSING
+    source_node_type: Literal["AstroPhotoFileSource"] | MISSING = MISSING
     excluded_file_count: NonNegativeInt = Field(alias="excluded_count")
     created_at_utc: UtcTimestampValue
     updated_at_utc: UtcTimestampValue

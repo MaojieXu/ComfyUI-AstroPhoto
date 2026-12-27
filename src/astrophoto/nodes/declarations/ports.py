@@ -21,6 +21,7 @@ class NodeInputPort[T]:
     port_display_label: LocalizedTextValue
     dynamic_port_prefix: str | None = None
     is_port_optional: bool = False
+    port_description_text: LocalizedTextValue | None = None
 
     @staticmethod
     def create_image_input(declared_port_identifier: str, *, port_display_label: LocalizedTextValue) -> "NodeInputPort[Path]":
@@ -52,6 +53,7 @@ class NodeOutputPort:
 
     sequence_member_count: int = 1
     declared_display_range: DisplayRangeDescriptor | None = None
+    port_description_text: LocalizedTextValue | None = None
 
     def __post_init__(self) -> None:
         """Validate static display bounds before execution."""

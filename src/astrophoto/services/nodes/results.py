@@ -16,6 +16,7 @@ from ...core.filesystem.paths import resolve_checked_path
 from ...core.logging import write_fallback_message
 from ...nodes import NodeRegistrationRecord
 from ...nodes.context import RegionStatisticsRecord
+from ...storage.matrices import ZARR_IMAGE_SUFFIX
 from ...storage.media import MediaFileIdentity
 from ...storage.media.reading import read_authorized_source_identity
 from ...storage.nodes.cache import remove_cache_tree
@@ -26,6 +27,18 @@ from .preview.frames import (
     convert_fits_working_file,
     inspect_preview_input,
 )
+
+
+def _has_published_output(result_filesystem_path: Path) -> bool:
+    """Check the expected result kind without decoding it.
+
+    Args:
+        result_filesystem_path: Checked path in a published cache version.
+    """
+    if result_filesystem_path.suffix == ZARR_IMAGE_SUFFIX:
+        return result_filesystem_path.is_dir()
+    return result_filesystem_path.is_file()
+
 
 type NodePublicationKind = Literal["output", "preview"]
 
@@ -191,7 +204,7 @@ class CanvasNodeCacheState:
         """
         version_directory_path = self.resolve_version_directory(result_publication_kind, cached_version_record)
         return all(
-            resolve_checked_path(version_directory_path / relative_output_key).is_file()
+            _has_published_output(resolve_checked_path(version_directory_path / relative_output_key))
             for relative_output_key in cached_version_record.published_file_keys_by_port.values()
         )
 
@@ -1124,7 +1137,7 @@ class NodeResultStore:
                 leaf_source_file = leaf_file_source
             else:
                 verified_source_path = leaf_file_source
-                if not verified_source_path.is_file():
+                if not _has_published_output(verified_source_path):
                     raise FileNotFoundError("Missing node output")
                 leaf_source_file = None
             # A wrapper replaces both member fields. Only the outermost pair survives.
@@ -1220,11 +1233,13 @@ class NodeResultStore:
         node_result_reference: PublishedNodeReference,
         *,
         is_formal_lease: bool = True,
+        can_read_image_array: bool = False,
         execution_interrupt_callback: Callable[[], None] | None = None,
     ) -> Iterator[PreparedWorkingImageRecord]:
         """Lease the full reference chain and any decoded file for the same lifetime.
 
         Args:
+            can_read_image_array: Pass through a leased Zarr image without conversion.
             node_result_reference: Published result reference to prepare and lease.
             is_formal_lease: Whether only a formal output may match.
             execution_interrupt_callback: Optional cancellation callback checked during conversion.
@@ -1241,7 +1256,11 @@ class NodeResultStore:
                 self._mark_working_reference_stale(node_result_reference)
                 raise
             leased_result_metadata = source_lease_record.published_result_metadata
-            if not leased_result_metadata.is_unscaled_source and leased_result_metadata.original_pixel_dimensions is not None:
+            if source_lease_record.source_filesystem_path.suffix == ZARR_IMAGE_SUFFIX:
+                if can_read_image_array:
+                    yield inspect_preview_input(source_lease_record.source_filesystem_path)[0]
+                    return
+            elif not leased_result_metadata.is_unscaled_source and leased_result_metadata.original_pixel_dimensions is not None:
                 yield PreparedWorkingImageRecord(
                     source_lease_record.source_filesystem_path,
                     leased_result_metadata.original_pixel_dimensions,

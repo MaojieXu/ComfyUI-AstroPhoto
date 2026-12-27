@@ -19,7 +19,7 @@
 
 ## 节点图像显示
 
-基础节点用 `POST /nodes/members` 读取现有代次的成员名称。请求使用与节点渲染相同的引用对象。响应只包含有序成员名称及公共请求编号，目录扫描与预览均不提交素材任务。`POST /nodes/pick-source` 可让同源本机工作台的用户打开 Windows 文件或目录选择器，取消时保留当前选择。
+基础节点用 `POST /nodes/members` 读取现有代次的成员名称。请求使用与节点渲染相同的引用对象。响应只包含有序成员名称及公共请求编号，预览不提交素材任务。`POST /nodes/pick-source` 仅供软件设置选择程序。`POST /cache/sync` 的来源节点可附带素材库定位符 `asset_locator`，同步时创建独立快照。
 
 `POST /nodes/render` 属于 canvas_cache，使用同源浏览器、本机标记、运行时和存储身份。仅按当前已发布的引用渲染，不接收文件路径，不调度节点。
 
@@ -99,4 +99,4 @@ Agent 连接[内置 MCP](../modules/mcp.md)，先调用 `usage_guide` 和 `list_
 
 ## 图像素材与原生 IMAGE
 
-外部图像预检使用 `action=to_zarr`、`internal_format=zarr`，素材概要可返回 `source_node_type=AstroPhotoImageSource`。节点 `POST /nodes/render` 的 `X-AstroPhoto-Pixel-Format` 对矩阵为 `uint8`，对文件为 `uint16le`。按宽、高、通道与样本字节数核对响应。MCP 的 node_preview 操作沿用原参数，矩阵返回 PNG8。
+外部图像预检使用 `action=to_zarr`、`internal_format=zarr`，素材概要可返回 `source_node_type=AstroPhotoFileSource`。节点 `POST /nodes/render` 的 `X-AstroPhoto-Pixel-Format` 对矩阵和 Zarr 为 `uint8`，对 FITS 为 `uint16le`。按宽、高、通道与样本字节数核对响应。MCP 的 node_preview 操作沿用原参数，矩阵返回 PNG8。

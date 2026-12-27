@@ -1,15 +1,15 @@
 {
-  "title": "Import File",
-  "description": "Read a local file, library image or video.",
+  "title": "Image Source",
+  "description": "Choose a library image or a single sequence frame.",
   "inputs": {},
   "outputs": {
-    "file_path": "Source · File path"
+    "file_path": "Image path"
   },
   "parameters": {
     "source": {
-      "label": "File",
-      "summary": "File",
-      "description": "File"
+      "label": "Image",
+      "summary": "Image",
+      "description": "Choose a library image or a single sequence frame."
     }
   }
 }

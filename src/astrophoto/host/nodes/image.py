@@ -12,9 +12,11 @@ from ...nodes import NodeRegistrationRecord
 from ...services import LibraryServiceRegistry
 from ...services.media.runtime import MediaLibraryService
 from ...services.nodes.execution import PublishedNodeExecutionResult
+from ...services.nodes.preview.frames import read_working_pixels
 from ...services.nodes.resources import resolve_matrix_source_record
 from ...services.nodes.results import AuthorizedSourceFile, ImageParameterTrialRecord, PublishedResultMetadata
-from ...storage.matrices import read_image_array
+from ...storage.matrices import ZARR_IMAGE_SUFFIX, read_image_array
+from ...storage.media.identity import read_media_file_identity
 from .identifiers import convert_execution_to_cache_node_identifier
 from .views import build_execution_receipt, resolve_node_parameter_values
 
@@ -92,23 +94,32 @@ def run_native_image_operation(
                 raise RuntimeError("Image computation cancelled")
 
         check_execution_cancellation()
-        if declared_node_definition.resource_action_kind == "matrix":
-            source_file_signature = resolve_source_signature(
-                active_library_services.library_media_runtime,
-                working_parameter_values["source"],
-            )
-            authorized_source_file = source_file_signature[-1]
-            raw_matrix_pixels = read_image_array(
-                authorized_source_file.source_filesystem_path, authorized_source_file.tracked_file_identity
-            )
-            if (
-                resolve_source_signature(
-                    active_library_services.library_media_runtime,
-                    working_parameter_values["source"],
+        if declared_node_definition.resource_action_kind in ("to_image", "matrix"):
+            if declared_node_definition.resource_action_kind == "to_image":
+                source_node_reference = working_parameter_values["image"]
+                if source_node_reference.target_canvas_identifier != target_canvas_identifier:
+                    raise ValueError("Expected a frame from this canvas")
+                with node_result_store.acquire_result_path(
+                    source_node_reference, is_formal_lease=not is_preview_execution,
+                ) as leased_frame_path:
+                    if leased_frame_path.suffix.lower() == ZARR_IMAGE_SUFFIX:
+                        raw_matrix_pixels = read_image_array(
+                            leased_frame_path, read_media_file_identity(leased_frame_path, is_single_link_required=True),
+                        )
+                    else:
+                        raw_matrix_pixels = read_working_pixels(leased_frame_path)
+            else:
+                source_file_signature = resolve_source_signature(
+                    active_library_services.library_media_runtime, working_parameter_values["source"],
                 )
-                != source_file_signature
-            ):
-                raise RuntimeError("Source changed")
+                authorized_source_file = source_file_signature[-1]
+                raw_matrix_pixels = read_image_array(
+                    authorized_source_file.source_filesystem_path, authorized_source_file.tracked_file_identity,
+                )
+                if resolve_source_signature(
+                    active_library_services.library_media_runtime, working_parameter_values["source"],
+                ) != source_file_signature:
+                    raise RuntimeError("Source changed")
             computed_output_pixels = raw_matrix_pixels.astype(numpy.float32, copy=False)
             if raw_matrix_pixels.dtype.kind in "ui":
                 integer_dtype_limits = numpy.iinfo(raw_matrix_pixels.dtype)

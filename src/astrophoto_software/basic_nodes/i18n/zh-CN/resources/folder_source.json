@@ -1,15 +1,15 @@
 {
-  "title": "导入文件夹",
-  "description": "读取本地文件夹或素材库序列。",
+  "title": "序列来源",
+  "description": "使用素材库序列中未排除的帧。",
   "inputs": {},
   "outputs": {
-    "folder_path": "目录路径"
+    "folder_path": "序列路径"
   },
   "parameters": {
     "source": {
-      "label": "文件夹",
-      "summary": "文件夹",
-      "description": "文件夹"
+      "label": "序列",
+      "summary": "序列",
+      "description": "使用素材库序列中未排除的帧。"
     }
   }
 }

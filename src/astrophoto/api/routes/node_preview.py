@@ -19,8 +19,9 @@ from ...schemas.schema_models import ProtocolInputModel, ProtocolOutputModel
 from ...services.media.pixels import PixelFrameBuffer
 from ...services.nodes.cache import CanvasResultCache
 from ...services.nodes.preview.display import render_preview_pixels
-from ...services.nodes.preview.frames import PublishedMatrixFrameRecord
+from ...services.nodes.preview.frames import PublishedMatrixFrameRecord, read_working_pixels
 from ...services.nodes.results import NodeResultStore, PublishedNodeReference, PublishedResultMetadata
+from ...storage.matrices import ZARR_IMAGE_SUFFIX
 from ..dependencies import (
     HttpRequestContext,
     RequestStorageScope,
@@ -49,7 +50,7 @@ class MemberNamesOutput(ProtocolOutputModel):
 class SourcePickerInput(ProtocolInputModel):
     """Declare the localized host source-picker request."""
 
-    requested_source_kind: Literal["file", "folder", "program"] = Field(alias="kind")
+    requested_source_kind: Literal["program"] = Field(alias="kind")
     dialog_language_code: Literal["zh", "en"] = Field(default="en", alias="language")
 
 
@@ -71,14 +72,9 @@ def _resolve_source_selection(
     Returns:
         Host picker outcome mapping with a safe optional selected path.
     """
-    if source_picker_input.requested_source_kind == "program":
-        return select_host_source_path(
-            "file",
-            translate_public_message("dialogs.select_program", source_picker_input.dialog_language_code),
-        )
     return select_host_source_path(
-        source_picker_input.requested_source_kind,
-        translate_public_message("dialogs.select_source", source_picker_input.dialog_language_code),
+        "file",
+        translate_public_message("dialogs.select_program", source_picker_input.dialog_language_code),
     )
 
 
@@ -158,6 +154,8 @@ def _render_node_preview(
                     baseline_display_value_bounds = baseline_result_metadata.display_value_bounds
             except (FileNotFoundError, KeyError, RuntimeError) as published_metadata_error:
                 raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND) from published_metadata_error
+        if isinstance(published_image_source, Path) and published_image_source.suffix.lower() == ZARR_IMAGE_SUFFIX:
+            published_image_source = PublishedMatrixFrameRecord(read_working_pixels(published_image_source))
         original_pixel_shape = (
             published_image_source.matrix_pixel_shape[-2:] if isinstance(published_image_source, PublishedMatrixFrameRecord) else None
         )

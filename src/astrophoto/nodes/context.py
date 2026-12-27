@@ -24,7 +24,7 @@ class RegionStatisticsRecord(TypedDict):
 
 @dataclass
 class NodeExecutionContext:
-    """Image inputs and outputs use unscaled float32 FITS. Working values may extend beyond [0, 1]."""
+    """Bind frame paths, controls and allocated outputs for one execution."""
 
     declared_input_value_map: Mapping[NodeInputPort[Any] | NodeParameterDescriptor[Any], object]
     output_paths_by_port: Mapping[NodeOutputPort, tuple[Path, ...]]

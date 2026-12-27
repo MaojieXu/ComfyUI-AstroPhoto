@@ -1,6 +1,7 @@
 import { managedNodeTypes, parseSoftware, software } from '@/api/software'
 import type { ComfyApp } from '@comfyorg/comfyui-frontend-types'
 import { afterEach, expect, it, vi } from 'vitest'
+import { catalog, registerFrameCatalog } from './graph'
 import { controller } from './workflow'
 
 afterEach(() => { software.value = undefined; managedNodeTypes.clear(); vi.unstubAllGlobals() })
@@ -243,4 +244,29 @@ it('keeps managed software unavailable during a failed status refresh and allows
     { id: 'demo', name, description: name, enabled: true, available: true, external: null, node_ids: ['Demo'], groups: [] },
   ] })
   expect(await run('list_node', {})).toMatchObject({ data: { total: 1 } })
+})
+
+it('finds frame aliases across languages and exposes only the selected language and public ports', () => {
+  const frameNodeType = 'ExampleFrameNode'
+  vi.stubGlobal('window', { LiteGraph: { registered_node_types: { [frameNodeType]: {} } } })
+  const frameNodeFields = {
+    inputs: { image: { type: 'IMAGE_PATH' } }, outputs: { image: { type: 'IMAGE_PATH' } },
+    parameters: { targetbg: { default: 0.25 } },
+  }
+  const frameCatalog = {
+    en: { ...frameNodeFields, title: 'Stretch', description: 'Stretch image. More.' },
+    zh: { ...frameNodeFields, title: '自动拉伸', description: '拉伸图像。更多。' },
+    aliases: ['Histogram Stretch'],
+  }
+  registerFrameCatalog(frameNodeType, ['BOOLEAN', { astrophoto_components: { frameCatalog } }])
+  try {
+    expect(catalog('list_node', { search: 'histogram' }, 'zh')).toMatchObject({
+      total: 1, nodes: [{ title: '自动拉伸', description: '拉伸图像。', outputs: ['IMAGE_PATH'] }],
+    })
+    expect(catalog('get_node_definition', { type: frameNodeType }, 'en')).toEqual({
+      type: frameNodeType, ...frameCatalog.en,
+    })
+  } finally {
+    registerFrameCatalog(frameNodeType, undefined)
+  }
 })

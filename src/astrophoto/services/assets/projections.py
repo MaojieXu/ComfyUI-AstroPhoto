@@ -69,7 +69,7 @@ def _project_asset_summary(
         asset_origin_kind=managed_asset_record.media_asset_origin,
         asset_row_version=managed_asset_record.asset_row_version,
         asset_file_count=registered_file_count,
-        source_node_type="AstroPhotoImageSource"
+        source_node_type="AstroPhotoFileSource"
         if has_matrix_format and registered_file_count == 1 and not excluded_file_count and managed_asset_record.asset_media_type == "image"
         else MISSING,
         excluded_file_count=excluded_file_count,

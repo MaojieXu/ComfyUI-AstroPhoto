@@ -57,8 +57,13 @@ function dragEvents() {
     { dataTransfer: transfer }) as unknown as DragEvent
 }
 
+it('keeps videos out of the image workflow', () => {
+  const { tree, row } = fixture('video')
+  expect(tree.canDrag!(row)).toBe(false)
+})
+
 it.each([
-  ['image', 'AstroPhotoFileSource'], ['sequence', 'AstroPhotoFolderSource'], ['video', 'AstroPhotoFileSource'],
+  ['image', 'AstroPhotoFileSource'], ['sequence', 'AstroPhotoFolderSource'],
 ] as const)('drops a %s asset as a configured native node', async (media, id) => {
   const { canvas, node, createNode, graph, selectItems, captureCanvasState } = host()
   try {
@@ -106,9 +111,9 @@ it('drops a sequence member as a native file node pinned to that file ID', async
 it('clears the floating preview and leaves the graph untouched on Escape', async () => {
   const { canvas, createNode } = host()
   try {
-    const { wrapper, tree, row } = fixture('sequence')
+    const { wrapper, tree: assetTree, row } = fixture('sequence')
     const event = dragEvents()
-    tree.dragNode!(row, event('dragstart'))
+    assetTree.dragNode!(row, event('dragstart'))
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     canvas.dispatchEvent(event('drop'))
     await nextTick()

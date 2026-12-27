@@ -110,15 +110,15 @@ function openNode(node: TreeEntry<LibraryRow>) {
 
 function canDragAsset(node: TreeEntry<LibraryRow>) {
   const row = node.data
-  return !!(row?.asset || (row?.parent && row.frame && !row.frame.file.excluded))
+  return !!((row?.asset && row.asset.media_type !== 'video') || (row?.parent && row.frame && !row.frame.file.excluded))
 }
 
 function dragAsset(node: TreeEntry<LibraryRow>, event: DragEvent) {
   const asset = node.data?.asset ?? node.data?.parent
   const file = node.data?.frame?.file
   const assetTarget = props.owner.availableStorageTarget('assets')
-  if (!asset || file?.excluded || selectingImages.value || !assetTarget) return event.preventDefault()
-  const id = file ? 'AstroPhotoImageSource' : asset.source_node_type ?? (asset.media_type === 'sequence' ? 'AstroPhotoFolderSource' : 'AstroPhotoFileSource')
+  if (!asset || asset.media_type === 'video' || file?.excluded || selectingImages.value || !assetTarget) return event.preventDefault()
+  const id = file ? 'AstroPhotoFileSource' : asset.source_node_type ?? (asset.media_type === 'sequence' ? 'AstroPhotoFolderSource' : 'AstroPhotoFileSource')
   preview.value = undefined
   startDrag(event, { id, title: file?.name ?? asset.name, source: assetSource(assetTarget.instanceId, asset.id, file?.file_id) })
 }
