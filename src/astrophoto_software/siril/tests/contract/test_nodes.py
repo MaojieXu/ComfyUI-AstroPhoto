@@ -3,13 +3,13 @@
 import numpy
 import pytest
 
-from astrophoto.core.config.system import RUNTIME_DEFAULT_ZARR_SETTINGS, RuntimeCacheSettings
+from astrophoto.core.config.system import RuntimeCacheSettings
 from astrophoto.nodes import register_software_bundles
 from astrophoto.services.nodes.execution import run_node_operation
 from astrophoto.services.nodes.preview.frames import read_working_pixels
 from astrophoto.services.nodes.results import NodeResultStore, PublishedResultMetadata
 from astrophoto.services.software import SoftwareProgramSnapshot
-from astrophoto.storage.matrices import write_staged_frame
+from astrophoto.storage.nodes.matrices import write_node_image_matrix
 from astrophoto_software.siril.adapter import driver
 from astrophoto_software.siril.bundle import SIRIL_SOFTWARE_BUNDLE, shutdown_siril_program
 
@@ -62,8 +62,8 @@ def _run_registered_stretch(test_cache_directory, siril_executable_path, **param
     node_result_store.attach_node_cache(1, "2", test_cache_directory / "stretch", stretch_node_identifier)
     input_frame_pixels = numpy.random.default_rng(42).random((80, 100, 3), dtype=numpy.float32) * 0.1
     with node_result_store.begin_result_stage(1, "1", "output", (), 0, registered_node_type="Source") as source_execution_session:
-        input_frame_path = source_execution_session.staged_result_store.allocate_output_file_path("image", "image.zarr")
-        write_staged_frame(input_frame_path, input_frame_pixels, runtime_zarr_settings=RUNTIME_DEFAULT_ZARR_SETTINGS)
+        input_frame_path = source_execution_session.staged_result_store.allocate_output_file_path("image", "image.npy")
+        write_node_image_matrix(input_frame_path, input_frame_pixels)
         source_execution_session.result_metadata_by_port["image"] = PublishedResultMetadata((100, 80))
         source_frame_reference = source_execution_session.create_node_reference("image")
     stretch_execution_result = run_node_operation(
@@ -76,7 +76,7 @@ def _run_registered_stretch(test_cache_directory, siril_executable_path, **param
         configured_external_program=SoftwareProgramSnapshot(siril_executable_path, "test", (0, 0, 0, 0)),
     )
     with node_result_store.acquire_result_path(stretch_execution_result.execution_result_references[0]) as output_frame_path:
-        assert output_frame_path.suffix == ".zarr"
+        assert output_frame_path.suffix == ".npy"
         output_frame_pixels = read_working_pixels(output_frame_path)
         assert output_frame_pixels.shape == input_frame_pixels.shape
         assert numpy.isfinite(output_frame_pixels).all()
@@ -99,7 +99,7 @@ def test_unlinked_frame_exchange(tmp_path, monkeypatch):
 
         Args:
             executable_filesystem_path: Unused executable.
-            input_batch_callback: Lazy Zarr decoder.
+            input_batch_callback: Lazy NPY frame reader.
             frame_operation_commands: Ordered command arguments.
             exchange_runtime_options: Cancellation, source identity and deadline.
             channel_reader_callback: Unused for a single input.
@@ -113,7 +113,7 @@ def test_unlinked_frame_exchange(tmp_path, monkeypatch):
 
 
 def test_siril_rgb_composition(tmp_path, installed_siril_driver):
-    """Verify three distinct channel planes through rgbcomp and Zarr publication."""
+    """Verify three distinct channel planes through rgbcomp and NPY publication."""
     composition_node_identifier = "AstroPhotoSirilRGBComposition"
     composition_registration_entry = next(
         registered_node_entry
@@ -130,13 +130,9 @@ def test_siril_rgb_composition(tmp_path, installed_siril_driver):
     with node_result_store.begin_result_stage(1, "1", "output", (), 0, registered_node_type="Source") as source_execution_session:
         for channel_position_index, channel_port_identifier in enumerate(("red", "green", "blue")):
             input_frame_path = source_execution_session.staged_result_store.allocate_output_file_path(
-                channel_port_identifier, channel_port_identifier + ".zarr"
+                channel_port_identifier, channel_port_identifier + ".npy"
             )
-            write_staged_frame(
-                input_frame_path,
-                expected_rgb_pixels[..., channel_position_index, None],
-                runtime_zarr_settings=RUNTIME_DEFAULT_ZARR_SETTINGS,
-            )
+            write_node_image_matrix(input_frame_path, expected_rgb_pixels[..., channel_position_index, None])
             source_execution_session.result_metadata_by_port[channel_port_identifier] = PublishedResultMetadata((100, 80))
             channel_input_references[channel_port_identifier] = source_execution_session.create_node_reference(channel_port_identifier)
     composition_execution_result = run_node_operation(
@@ -149,6 +145,6 @@ def test_siril_rgb_composition(tmp_path, installed_siril_driver):
         configured_external_program=SoftwareProgramSnapshot(installed_siril_driver.executable_filesystem_path, "test", (0, 0, 0, 0)),
     )
     with node_result_store.acquire_result_path(composition_execution_result.execution_result_references[0]) as output_frame_path:
-        assert output_frame_path.suffix == ".zarr"
+        assert output_frame_path.suffix == ".npy"
         numpy.testing.assert_array_equal(read_working_pixels(output_frame_path), expected_rgb_pixels)
     assert not list(tmp_path.rglob("*.fit*"))

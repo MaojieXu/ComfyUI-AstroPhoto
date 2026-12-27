@@ -17,7 +17,7 @@ class NodeInputPort[T]:
     """Declare a typed argument supplied by an upstream node."""
 
     node_port_identifier: str
-    port_media_kind: Literal["image", "sequence", "folder"]
+    port_media_kind: Literal["image", "sequence", "folder", "native_image", "image_or_sequence"]
     port_display_label: LocalizedTextValue
     dynamic_port_prefix: str | None = None
     is_port_optional: bool = False
@@ -49,7 +49,7 @@ class NodeOutputPort:
 
     node_port_identifier: str
     port_display_label: LocalizedTextValue
-    port_media_kind: Literal["image", "sequence", "folder"] = "image"
+    port_media_kind: Literal["image", "sequence", "folder", "native_image"] = "image"
 
     sequence_member_count: int = 1
     declared_display_range: DisplayRangeDescriptor | None = None

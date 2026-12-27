@@ -3,11 +3,11 @@
 from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass
-from functools import partial
 from pathlib import Path
 from typing import Any
 
-from ...core.config.system import RUNTIME_DEFAULT_ZARR_SETTINGS
+import numpy
+
 from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError
 from ...database.repositories.assets.files import load_node_file_members
@@ -22,8 +22,9 @@ from ...nodes import (
     RegionGroupSelectorControl,
 )
 from ...nodes.declarations.ports import resolve_display_range
-from ...storage.matrices import ZARR_IMAGE_SUFFIX, write_staged_frame
+from ...storage.matrices import ZARR_IMAGE_SUFFIX
 from ...storage.media.reading import read_managed_file_identity
+from ...storage.nodes.matrices import NODE_IMAGE_SUFFIX, open_node_image_matrix, write_node_image_matrix
 from ..media.runtime import MediaLibraryService
 from ..software import SoftwareProgramSnapshot
 from .preview.frames import (
@@ -36,6 +37,7 @@ from .preview.frames import (
 )
 from .preview.geometry import parse_geometry_selection, validate_rectangle_bounds
 from .results import (
+    ImageParameterTrialRecord,
     NodePublicationKind,
     NodeResultStore,
     PublishedNodeReference,
@@ -198,6 +200,12 @@ def _inspect_output_dimensions(
     Returns:
         Width and height of the staged FITS image in pixels.
     """
+    if output_filesystem_path.suffix == NODE_IMAGE_SUFFIX:
+        with open_node_image_matrix(output_filesystem_path) as mapped_image_pixels:
+            if mapped_image_pixels.dtype != numpy.float32:
+                raise ValueError("Node output must be float32")
+            image_height_pixels, image_width_pixels, _ = mapped_image_pixels.shape
+            return image_width_pixels, image_height_pixels
     if output_filesystem_path.suffix == ZARR_IMAGE_SUFFIX:
         return inspect_preview_input(output_filesystem_path)[0].working_pixel_dimensions
     with open_fits_image(output_filesystem_path) as opened_fits_hdu:
@@ -238,7 +246,7 @@ def run_node_operation(
     """
     registered_node_definition = registered_node_entry.declared_node_definition
     is_frame_adapter_enabled = registered_node_definition.is_frame_adapter_enabled
-    result_file_suffix = ZARR_IMAGE_SUFFIX if is_frame_adapter_enabled else ".fits"
+    result_file_suffix = NODE_IMAGE_SUFFIX if is_frame_adapter_enabled else ".fits"
     image_backend_callback = registered_node_definition.execution_backend_callback
     if image_backend_callback is None:
         raise ValueError("Expected an image computation")
@@ -393,7 +401,10 @@ def run_node_operation(
                         inspected_working_frame,
                         required_conversion_bytes,
                     ) = inspect_preview_input(managed_paths_by_member[input_member_reference])
-                    if required_conversion_bytes and not (is_frame_adapter_enabled and inspected_working_frame.working_filesystem_path.suffix == ZARR_IMAGE_SUFFIX):
+                    if required_conversion_bytes and not (
+                        is_frame_adapter_enabled
+                        and inspected_working_frame.working_filesystem_path.suffix in (ZARR_IMAGE_SUFFIX, NODE_IMAGE_SUFFIX)
+                    ):
                         conversion_member_references.append(input_member_reference)
                         estimated_stage_bytes += required_conversion_bytes
                 else:
@@ -508,7 +519,9 @@ def run_node_operation(
                         ]
                     )
                     output_paths_by_port[declared_output_port] = tuple(
-                        result_execution_session.staged_result_store.allocate_output_file_path(output_port_name, output_port_name + result_file_suffix)
+                        result_execution_session.staged_result_store.allocate_output_file_path(
+                            output_port_name, output_port_name + result_file_suffix
+                        )
                         for output_port_name in output_port_names
                     )
                 node_execution_context = NodeExecutionContext(
@@ -519,6 +532,7 @@ def run_node_operation(
                     input_sizes_by_port=input_dimensions_by_field,
                     input_ranges_by_port=input_bounds_by_field,
                 )
+                frame_trial_record = None
                 if is_frame_adapter_enabled:
                     (target_image_port,) = registered_node_definition.declared_output_ports
                     frame_paths_by_port = {
@@ -527,21 +541,39 @@ def run_node_operation(
                         if source_references_by_field[source_image_port]
                     }
                     frame_input_references = tuple(
-                        (source_image_port.node_port_identifier, source_frame_references[
-                            selection_position_index if source_image_port is batch_source_field else 0
-                        ])
+                        (
+                            source_image_port.node_port_identifier,
+                            source_frame_references[selection_position_index if source_image_port is batch_source_field else 0],
+                        )
                         for source_image_port, source_frame_references in source_references_by_field.items()
                         if source_frame_references
                     )
+                    if (
+                        len(registered_node_definition.declared_input_ports) == len(frame_input_references) == 1
+                        and isinstance(frame_input_references[0][1], PublishedNodeReference)
+                        and registered_node_definition.declared_parameter_descriptors
+                        and configured_external_program is not None
+                        and all(
+                            type(resolved_parameter_values[declared_node_parameter]) in (float, int, bool)
+                            for declared_node_parameter in registered_node_definition.declared_parameter_descriptors
+                        )
+                    ):
+                        frame_trial_record = ImageParameterTrialRecord(
+                            registered_node_entry,
+                            frame_input_references[0][1],
+                            {
+                                declared_node_parameter.declared_parameter_identifier: resolved_parameter_values[declared_node_parameter]
+                                for declared_node_parameter in registered_node_definition.declared_parameter_descriptors
+                            },
+                            configured_external_program,
+                        )
                     with backend_execution_environment.open_image_frame(
                         frame_paths_by_port,
                         node_execution_context.get_output_path(target_image_port),
                         validate_execution_checkpoint,
                         (tuple(frame_paths_by_port.values()), frame_input_references),
                         read_working_pixels,
-                        partial(write_staged_frame, runtime_zarr_settings=(
-                            media_runtime_service.media_runtime_settings.runtime_zarr_settings if media_runtime_service else RUNTIME_DEFAULT_ZARR_SETTINGS
-                        )),
+                        write_node_image_matrix,
                     ) as frame_operation_adapter:
                         node_execution_context.software_environment_context = frame_operation_adapter
                         image_backend_callback(node_execution_context)
@@ -570,6 +602,7 @@ def run_node_operation(
                             crop_placement_rect,
                             source_frame_count if batch_source_field else len(output_file_paths),
                             display_file_name=staged_output_path.name if is_frame_adapter_enabled else None,
+                            frame_trial_record=frame_trial_record,
                             measured_region_reports=tuple(node_execution_context.region_statistics_records)
                             if should_attach_frame_report
                             else (),

@@ -62,7 +62,6 @@ def _build_frame_catalog(node_registration_entry: NodeRegistrationRecord) -> dic
         node_registration_entry: Expanded single or batch definition.
     """
     declared_node_definition = node_registration_entry.declared_node_definition
-    selected_resource_action = declared_node_definition.resource_action_kind
     frame_catalog_record = {}
     for language_code_value, language_text_attribute in (("en", "english_text_value"), ("zh", "chinese_text_value")):
         localized_catalog_entry = {
@@ -78,8 +77,8 @@ def _build_frame_catalog(node_registration_entry: NodeRegistrationRecord) -> dic
                 declared_node_port.node_port_identifier: {
                     "slot": declared_port_index,
                     "type": (
-                        "IMAGE_PATH,FOLDER_PATH" if selected_resource_action == "collect" else
-                        "IMAGE" if (selected_resource_action, port_direction_name) in (("to_image", "outputs"), ("from_image", "inputs")) else
+                        "IMAGE_PATH,FOLDER_PATH" if declared_node_port.port_media_kind == "image_or_sequence" else
+                        "IMAGE" if declared_node_port.port_media_kind == "native_image" else
                         "IMAGE_PATH" if declared_node_port.port_media_kind == "image" else "FOLDER_PATH"
                     ),
                     "title": getattr(declared_node_port.port_display_label, language_text_attribute),

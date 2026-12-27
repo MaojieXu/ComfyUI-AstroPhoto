@@ -19,9 +19,9 @@ from ...schemas.schema_models import ProtocolInputModel, ProtocolOutputModel
 from ...services.media.pixels import PixelFrameBuffer
 from ...services.nodes.cache import CanvasResultCache
 from ...services.nodes.preview.display import render_preview_pixels
-from ...services.nodes.preview.frames import PublishedMatrixFrameRecord, read_working_pixels
+from ...services.nodes.preview.frames import PublishedMatrixFrameRecord, open_fits_image
 from ...services.nodes.results import NodeResultStore, PublishedNodeReference, PublishedResultMetadata
-from ...storage.matrices import ZARR_IMAGE_SUFFIX
+from ...storage.nodes.matrices import NODE_IMAGE_SUFFIX
 from ..dependencies import (
     HttpRequestContext,
     RequestStorageScope,
@@ -154,8 +154,8 @@ def _render_node_preview(
                     baseline_display_value_bounds = baseline_result_metadata.display_value_bounds
             except (FileNotFoundError, KeyError, RuntimeError) as published_metadata_error:
                 raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND) from published_metadata_error
-        if isinstance(published_image_source, Path) and published_image_source.suffix.lower() == ZARR_IMAGE_SUFFIX:
-            published_image_source = PublishedMatrixFrameRecord(read_working_pixels(published_image_source))
+        if isinstance(published_image_source, Path) and published_image_source.suffix.lower() == NODE_IMAGE_SUFFIX:
+            published_image_source = publication_lease_stack.enter_context(open_fits_image(published_image_source))
         original_pixel_shape = (
             published_image_source.matrix_pixel_shape[-2:] if isinstance(published_image_source, PublishedMatrixFrameRecord) else None
         )

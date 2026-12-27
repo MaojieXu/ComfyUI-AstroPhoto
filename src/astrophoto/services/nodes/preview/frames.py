@@ -13,6 +13,7 @@ from astropy.io import fits
 from ....core.config.system import RUNTIME_DEFAULT_PREVIEW_LIMITS, RuntimePreviewLimits
 from ....storage.matrices import ZARR_IMAGE_SUFFIX, read_image_array
 from ....storage.media.identity import read_media_file_identity
+from ....storage.nodes.matrices import NODE_IMAGE_SUFFIX, open_node_image_matrix
 from ...media.decoding.fits import estimate_fits_output_bytes
 from ..working_fits import (
     FitsHeaderAlias,
@@ -162,6 +163,15 @@ def open_fits_image(image_frame_or_path: Path | PublishedMatrixFrameRecord) -> I
     if isinstance(image_frame_or_path, PublishedMatrixFrameRecord):
         yield image_frame_or_path
         return
+    if image_frame_or_path.suffix.lower() == NODE_IMAGE_SUFFIX:
+        with open_node_image_matrix(image_frame_or_path) as mapped_image_pixels:
+            if mapped_image_pixels.dtype in (numpy.uint8, numpy.uint16):
+                displayed_image_pixels = mapped_image_pixels.astype(numpy.float32)
+                displayed_image_pixels /= numpy.iinfo(mapped_image_pixels.dtype).max
+            else:
+                displayed_image_pixels = mapped_image_pixels
+            yield PublishedMatrixFrameRecord(displayed_image_pixels)
+        return
     if image_frame_or_path.suffix.lower() == ZARR_IMAGE_SUFFIX:
         yield PublishedMatrixFrameRecord(read_working_pixels(image_frame_or_path))
         return
@@ -175,6 +185,12 @@ def read_working_pixels(image_directory_path: Path) -> numpy.ndarray:
     Args:
         image_directory_path: Leased Zarr frame or normalized file output.
     """
+    if image_directory_path.suffix.lower() == NODE_IMAGE_SUFFIX:
+        with open_node_image_matrix(image_directory_path) as mapped_image_pixels:
+            working_pixel_matrix = numpy.array(mapped_image_pixels, dtype=numpy.float32, copy=True)
+            if mapped_image_pixels.dtype in (numpy.uint8, numpy.uint16):
+                working_pixel_matrix /= numpy.iinfo(mapped_image_pixels.dtype).max
+            return working_pixel_matrix
     if image_directory_path.suffix.lower() != ZARR_IMAGE_SUFFIX:
         with open_fits_image(image_directory_path) as working_image_hdu:
             working_image_pixels = numpy.asarray(working_image_hdu.data, dtype=numpy.float32)
@@ -246,6 +262,17 @@ def inspect_preview_input(
     Returns:
         Prepared working frame metadata and estimated staged output bytes.
     """
+    if input_filesystem_path.suffix.lower() == NODE_IMAGE_SUFFIX:
+        with open_node_image_matrix(input_filesystem_path) as mapped_image_pixels:
+            image_height_pixels, image_width_pixels, image_channel_count = mapped_image_pixels.shape
+            display_value_bounds = (0.0, 1.0)
+            if mapped_image_pixels.dtype.kind in "ui" and mapped_image_pixels.dtype not in (numpy.uint8, numpy.uint16):
+                integer_sample_limits = numpy.iinfo(mapped_image_pixels.dtype)
+                display_value_bounds = (float(integer_sample_limits.min), float(integer_sample_limits.max))
+            return (
+                PreparedWorkingImageRecord(input_filesystem_path, (image_width_pixels, image_height_pixels), display_value_bounds),
+                estimate_fits_output_bytes(image_height_pixels * image_width_pixels * image_channel_count * _FLOAT32_SAMPLE_BYTES),
+            )
     if input_filesystem_path.suffix.lower() == ZARR_IMAGE_SUFFIX:
         from ....storage.matrices import inspect_image_array
 
@@ -284,7 +311,7 @@ def convert_fits_working_file(source_filesystem_path: Path, destination_filesyst
         source_filesystem_path: Authorized FITS input path.
         destination_filesystem_path: Staged working FITS destination path.
     """
-    if source_filesystem_path.suffix.lower() == ZARR_IMAGE_SUFFIX:
+    if source_filesystem_path.suffix.lower() in (ZARR_IMAGE_SUFFIX, NODE_IMAGE_SUFFIX):
         # Only external file-based algorithms require this exchange format.
         working_pixel_matrix = read_working_pixels(source_filesystem_path)
         image_pixel_planes = numpy.moveaxis(working_pixel_matrix, -1, 0)

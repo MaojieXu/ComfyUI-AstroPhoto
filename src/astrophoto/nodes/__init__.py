@@ -1,7 +1,7 @@
 """Host-independent node authoring API."""
 
 from ..core.constants import NODE_SDK_VERSION
-from .context import NodeExecutionContext
+from .context import ImageSourceContext, NodeExecutionContext, ResourceNodeContext
 from .declarations.components import (
     ChoiceSelectControl,
     NodeComponentDescriptor,
@@ -38,7 +38,10 @@ from .registration import (
     register_software_bundles,
 )
 from .template import (
+    COMFY_IMAGE_TYPE,
+    IMAGE_OR_SEQUENCE_TYPE,
     IMAGE_PATH_TYPE,
+    SEQUENCE_PATH_TYPE,
     FrameInputDefinition,
     FrameOutputDefinition,
     FramePreviewPolicy,
@@ -47,12 +50,17 @@ from .template import (
 )
 
 __all__ = [
+    "COMFY_IMAGE_TYPE",
+    "IMAGE_OR_SEQUENCE_TYPE",
     "IMAGE_PATH_TYPE",
+    "SEQUENCE_PATH_TYPE",
     "FrameInputDefinition",
     "FrameOutputDefinition",
     "FramePreviewPolicy",
     "NodeParameterFactory",
     "create_frame_definition",
+    "ImageSourceContext",
+    "ResourceNodeContext",
     "NODE_SDK_VERSION",
     "BatchExecutionPolicy",
     "ChoiceSelectControl",

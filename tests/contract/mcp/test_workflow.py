@@ -55,7 +55,7 @@ def test_live_workflow_contract_roundtrip(tmp_path):
                 Client(create_mcp_server(build_operation_catalog(isolated_application_context))) as mcp_protocol_client,
             ):
                 workflow_tool_definitions = await fetch_category_definitions(mcp_protocol_client, "workflow")
-                assert len({tool_description_record["name"] for tool_description_record in workflow_tool_definitions}) == 21
+                assert len({tool_description_record["name"] for tool_description_record in workflow_tool_definitions}) == 23
                 list_canvas_request = {"name": "list_canvas", "arguments": {}}
                 offline_tool_response = await mcp_protocol_client.call_tool(
                     "call_tool",
@@ -98,7 +98,9 @@ def test_live_workflow_contract_roundtrip(tmp_path):
                     204,
                     json=workflow_reply_receipt,
                 )
-                listed_workflow_records = (await workflow_tool_task).structured_content["data"]["workflows"]
+                listed_canvas_payload = (await workflow_tool_task).structured_content["data"]
+                selected_page_identifier = listed_canvas_payload["client_id"]
+                listed_workflow_records = listed_canvas_payload["workflows"]
                 selected_canvas_identifier = listed_workflow_records[0]["canvas_id"]
                 assert type(selected_canvas_identifier) is int and selected_canvas_identifier > 0
                 assert listed_workflow_records == [{"canvas_id": selected_canvas_identifier, "saved": False}]
@@ -132,6 +134,7 @@ def test_live_workflow_contract_roundtrip(tmp_path):
                     json=workflow_reply_receipt,
                 )
                 assert (await workflow_tool_task).structured_content["data"] == {
+                    "client_id": selected_page_identifier,
                     "canvas_id": selected_canvas_identifier,
                     "workflow": {"id": "native", "canvas_id": 7},
                 }
@@ -243,8 +246,11 @@ def test_add_asset_node_resolves_selection_before_dispatch(tmp_path):
                 assert set(add_node_tool_description["inputSchema"]["required"]) == {
                     "canvas_id",
                     "asset_id",
+                    "expected_version",
                 }
-                selected_canvas_identifier = (await invoke_public_operation("list_canvas"))["data"]["workflows"][0]["canvas_id"]
+                canvas_listing_payload = (await invoke_public_operation("list_canvas"))["data"]
+                selected_canvas_identifier = canvas_listing_payload["workflows"][0]["canvas_id"]
+                selected_page_identifier = canvas_listing_payload["client_id"]
                 asset_file_items = (
                     await invoke_public_operation(
                         "asset_files",
@@ -264,6 +270,7 @@ def test_add_asset_node_resolves_selection_before_dispatch(tmp_path):
                     add_node_tool_reply = await invoke_public_operation(
                         "add_asset_node",
                         canvas_id=selected_canvas_identifier,
+                        expected_version=1,
                         asset_id=sequence_asset_identifier,
                         file_id=sequence_file_identifier,
                         position=[4, 5],
@@ -281,6 +288,7 @@ def test_add_asset_node_resolves_selection_before_dispatch(tmp_path):
                         "title": asset_file_item["name"],
                         "asset_id": sequence_asset_identifier,
                         "file_id": sequence_file_identifier,
+                        "client_id": selected_page_identifier,
                     }
                     assert (
                         target_browser_client_id,
@@ -295,6 +303,7 @@ def test_add_asset_node_resolves_selection_before_dispatch(tmp_path):
                 image_tool_reply = await invoke_public_operation(
                     "add_asset_node",
                     canvas_id=selected_canvas_identifier,
+                    expected_version=1,
                     asset_id=image_asset_identifier,
                 )
                 (
@@ -309,6 +318,7 @@ def test_add_asset_node_resolves_selection_before_dispatch(tmp_path):
                     "node_type": image_node_type,
                     "title": "Single",
                     "asset_id": image_asset_identifier,
+                    "client_id": selected_page_identifier,
                 }
                 assert (
                     target_browser_client_id,
@@ -324,6 +334,7 @@ def test_add_asset_node_resolves_selection_before_dispatch(tmp_path):
                 rejected_tool_result = await invoke_public_operation(
                     "add_asset_node",
                     canvas_id=selected_canvas_identifier,
+                    expected_version=1,
                     asset_id=sequence_asset_identifier,
                     file_id=image_file_identifier,
                 )
@@ -332,6 +343,7 @@ def test_add_asset_node_resolves_selection_before_dispatch(tmp_path):
                     await invoke_public_operation(
                         "add_asset_node",
                         canvas_id=selected_canvas_identifier + 1,
+                        expected_version=1,
                         asset_id=sequence_asset_identifier,
                     )
                 )["error"] == "CANVAS_NOT_FOUND"
@@ -341,6 +353,7 @@ def test_add_asset_node_resolves_selection_before_dispatch(tmp_path):
                 unconfirmed_node_result = await invoke_public_operation(
                     "add_asset_node",
                     canvas_id=selected_canvas_identifier,
+                    expected_version=1,
                     asset_id=image_asset_identifier,
                 )
                 assert unconfirmed_node_result["error"] == "RESULT_UNCONFIRMED"

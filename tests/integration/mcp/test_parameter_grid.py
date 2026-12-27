@@ -325,8 +325,11 @@ def test_stale_or_unsupported_grid(parameter_grid_fixture):
         comparison_tool_arguments,
     )["ok"]
     assert not image_backend_call_records
-    application_runtime_stub.is_image_demo_enabled = False
-    assert "compare_parameters" not in {
+
+
+def test_frame_comparison_is_discoverable_without_demo():
+    application_runtime_stub = StubRecordObject(is_image_demo_enabled=False, workflow_router_service=object())
+    assert "compare_parameters" in {
         declared_operation_definition.public_operation_name
         for declared_operation_definition in build_domain_operations(application_runtime_stub)
     }

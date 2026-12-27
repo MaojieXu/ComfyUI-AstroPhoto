@@ -86,7 +86,7 @@ ComfyUI → 节点入口 ────────────┘           └�
 | [host/](../../src/astrophoto/host/) | V3 接入、事件投递 | 业务决策 |
 | [host/nodes/](../../src/astrophoto/host/nodes/) | 按环境注册节点、投影 V3 控件、帮助与回执、内部试算目标及 ComfyUI 翻译资源；区分宿主执行节点 ID（UI 回执保留）与缓存 ID，目录或序列的首成员为 `.ser` 时不可预览 | 图像算法、FITS 编解码与素材写入 |
 | [nodes/](../../src/astrophoto/nodes/) | 公开声明契约、参数工厂、组件绑定、批量派生、执行上下文与只读双语资源加载 | 具体算法、宿主加载、业务运行时、FITS 编解码与磁盘写出 |
-| [资源声明](../../src/astrophoto_software/basic_nodes/nodes/resources/) | 资源端口、文案和动作标识 | 素材读写、软件开关、宿主注册 |
+| [资源声明](../../src/astrophoto_software/core_nodes/) | 资源端口、文案和动作标识 | 素材读写、宿主注册 |
 | [软件适配](../../src/astrophoto_software/siril/adapter/) | 程序、命令、会话、工作目录与像素交换 | 框架端口、数据库与用户素材所有权 |
 | [services/nodes/](../../src/astrophoto/services/nodes/) | 执行编排、资源操作、缓存发布和预览 | [软件节点](../modules/software.md)的算法实现 |
 | [services/nodes/working_fits.py](../../src/astrophoto/services/nodes/working_fits.py) | 执行与预览共用的 FITS HDU 选择、工作样本换算与显示方向到存储行的转换 | 节点声明、宿主 Schema 与具体算法 |
@@ -110,7 +110,7 @@ ComfyUI → 节点入口 ────────────┘           └�
 - ARCH010～012 限制公开节点 SDK 依赖运行时、宿主、软件、图像库或操作系统模块；Software 生产代码只能依赖公开 SDK 与自身实现。
 - TEST001～004 约束测试互导、公共测试耦合软件、单元测试依赖集成层及真实负载进入默认收集。详见[测试所有权](../testing.md#测试所有权)。
 
-[翻译检查](../development.md#文案归属)与架构检查在 CI 中独立运行。I18N001 检查资源镜像缺失、格式、重复键和空值，I18N002 检查两种语言的键、值类型和占位符，I18N003 提示新增的源码文案。存量按[相对路径和内容指纹](../../scripts/i18n_baseline.json)逐次匹配，迁移后移除对应项。不得整文件放行或为新增文案扩充存量。前端通过行规则识别中文及常见英文属性和提示，不能覆盖所有表达式。
+[翻译检查](../development.md#文案归属)与架构检查在 CI 中独立运行。I18N001 检查资源镜像缺失、格式、重复键和空值，I18N002 检查两种语言的键、值类型和占位符。节点文件中的双语声明检查非空及占位符，I18N003 提示其他新增源码文案或不完整的双语声明。存量按[相对路径和内容指纹](../../scripts/i18n_baseline.json)逐次匹配，不为新增文案扩充存量。前端通过行规则识别中文及常见英文属性和提示，不能覆盖所有表达式。
 
 静态检查只覆盖源码能解析的引用和收集条件。插件加载、配置开关、错误时序与真实交付仍需装配测试、pytest 实际收集和[包验证](../testing/integration.md#发行验证)。
 

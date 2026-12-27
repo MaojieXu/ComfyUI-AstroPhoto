@@ -21,6 +21,7 @@ RGB_CHANNEL_COUNT = 3
 SINGLE_IMAGE_BATCH_COUNT = 1
 DEFAULT_IMAGE_EXCHANGE_TIMEOUT_SECONDS = 60
 WORKER_POLL_INTERVAL_SECONDS = 0.025
+WORKER_IDLE_SHUTDOWN_SECONDS = 10.0
 WORKER_RESPONSE_METADATA_MAX_BYTES = 4096
 WORKER_PIPE_NONCE_BYTES = 16
 WORKER_AUTH_KEY_BYTES = 32
@@ -73,6 +74,7 @@ class SirilImageExchangeAdapter:
         self.worker_exchange_pipe = None
         self.execution_trace_events = {}
         self.cached_input_generation_key = None
+        self.worker_idle_timer: threading.Timer | None = None
 
     def _prepare_fits_image_input(
         self, input_fits_path: Path, input_image_pixels: numpy.ndarray, input_generation_key: object | None
@@ -108,7 +110,24 @@ class SirilImageExchangeAdapter:
     def close_image_exchange_worker(self) -> None:
         """Close the worker after any in-flight request leaves the lock."""
         with self.worker_request_lock:
+            if self.worker_idle_timer is not None:
+                self.worker_idle_timer.cancel()
+                self.worker_idle_timer = None
             self._close_worker_resources()
+
+    def _schedule_idle_worker_close(self) -> None:
+        """Close this worker after an idle interval without interrupting later work."""
+        def close_scheduled_idle_worker() -> None:
+            """Ignore an obsolete timer after another request has replaced it."""
+            with self.worker_request_lock:
+                if self.worker_idle_timer is idle_shutdown_timer:
+                    self.worker_idle_timer = None
+                    self._close_worker_resources()
+
+        idle_shutdown_timer = threading.Timer(WORKER_IDLE_SHUTDOWN_SECONDS, close_scheduled_idle_worker)
+        idle_shutdown_timer.daemon = True
+        self.worker_idle_timer = idle_shutdown_timer
+        idle_shutdown_timer.start()
 
     def _receive_worker_response(self, remaining_time_callback: Callable[[], float]):
         """Wait for a worker response while honoring cancellation.
@@ -259,6 +278,9 @@ class SirilImageExchangeAdapter:
         operation_start_time_ns = perf_counter_ns()
         session.acquire_operation_lock(self.worker_request_lock, WORKER_POLL_INTERVAL_SECONDS, remaining_time_callback)
         try:
+            if self.worker_idle_timer is not None:
+                self.worker_idle_timer.cancel()
+                self.worker_idle_timer = None
             self.execution_trace_events = {
                 "start": operation_start_time_ns,
                 "lock": perf_counter_ns(),
@@ -340,7 +362,14 @@ class SirilImageExchangeAdapter:
             raise
         finally:
             self.execution_trace_events["end"] = perf_counter_ns()
-            self.worker_request_lock.release()
+            try:
+                if self.siril_pipe_session is not None:
+                    try:
+                        self._schedule_idle_worker_close()
+                    except RuntimeError:
+                        self._close_worker_resources()
+            finally:
+                self.worker_request_lock.release()
 
 
 siril_image_exchange_adapter = SirilImageExchangeAdapter()

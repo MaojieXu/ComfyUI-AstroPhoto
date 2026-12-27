@@ -2,18 +2,19 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { observeCanvases, type Snapshot } from './canvasCache'
 import { deferred } from '../../tests/support/runtimeFixtures'
 import type { Host } from './types'
+import { sourcePreparationByNode } from './sourcePreparation'
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 const owned = 'RegisteredNode'
 const ordinary = 'LoadImage'
 const createNode = (id: number, nodeType = owned, title = 'Input') => ({ title, id, type: nodeType, isSubgraphNode: () => false })
-type Tab = { path: string; activeState?: object }
+type Tab = { path: string; instanceId: string; activeState?: object }
 
 function setup() {
   vi.useFakeTimers()
-  const activeWorkflow: Tab = { path: 'workflows/Unsaved Workflow.json' }
-  const other: Tab = { path: 'workflows/night/M31.json' }
+  const activeWorkflow: Tab = { path: 'workflows/Unsaved Workflow.json', instanceId: 'first' }
+  const other: Tab = { path: 'workflows/night/M31.json', instanceId: 'second' }
   let notifyActionCompleted: () => void = () => {}
   const workflow = {
     activeWorkflow, openWorkflows: [activeWorkflow, other], isBusy: false,
@@ -35,6 +36,36 @@ function setup() {
   }
   return { cache, nodes, workflow, publish, api, notifyActionCompleted, change, other }
 }
+
+it('reports the preparation and disk failure for the selected source node', async () => {
+  const { nodes, api, publish } = setup()
+  const sourceNode = Object.assign(createNode(1, 'AstroPhotoFileSource'), { widgets: [{ name: 'source', value: 'asset:test:3' }] })
+  const sourcePreparation = deferred<unknown>()
+  publish.mockReturnValueOnce(sourcePreparation.promise)
+  nodes.push(sourceNode)
+  api.dispatchEvent(new Event('graphChanged'))
+  await vi.advanceTimersByTimeAsync(80)
+  expect(sourcePreparationByNode.get(sourceNode as never)).toBe('preparing')
+  sourcePreparation.resolve({ canvas_id: 7, source_failures: { '1': 'disk_full' } })
+  await vi.runAllTimersAsync()
+  expect(sourcePreparationByNode.get(sourceNode as never)).toBe('disk_full')
+})
+
+it('keeps identical workflow paths separate across pages when one closes', async () => {
+  const originalCanvasHost = setup()
+  const duplicateCanvasHost = setup()
+  duplicateCanvasHost.workflow.activeWorkflow.instanceId = 'another-page'
+  originalCanvasHost.nodes.push(createNode(1))
+  duplicateCanvasHost.nodes.push(createNode(1))
+  await originalCanvasHost.change()
+  const firstLabel = originalCanvasHost.publish.mock.calls[0][0].canvas
+  const secondLabel = duplicateCanvasHost.publish.mock.calls[0][0].canvas
+  expect(firstLabel).not.toBe(secondLabel)
+  originalCanvasHost.workflow.openWorkflows.shift()
+  await originalCanvasHost.change()
+  expect(originalCanvasHost.publish).toHaveBeenLastCalledWith({ canvas: firstLabel })
+  expect(duplicateCanvasHost.publish).toHaveBeenCalledOnce()
+})
 
 it('sends a new library snapshot when the source selection changes', async () => {
   const { nodes, cache, publish, change } = setup()
@@ -108,7 +139,7 @@ it('mirrors every mixed node, then closes only after the last owned instance dis
     api.dispatchEvent(new Event('graphChanged'))
   }
   await vi.runAllTimersAsync()
-  expect(publish).toHaveBeenCalledExactlyOnceWith({ canvas: 'Unsaved Workflow', nodes: [
+  expect(publish).toHaveBeenCalledExactlyOnceWith({ canvas: 'first Unsaved Workflow', nodes: [
     { name: 'Input', id: '1', type: ordinary }, { name: 'Input', id: '4', type: owned }, { name: 'Input', id: '9', type: owned },
   ] })
   await change()
@@ -118,7 +149,7 @@ it('mirrors every mixed node, then closes only after the last owned instance dis
   expect(publish.mock.calls[1][0]).toHaveProperty('nodes.length', 2)
   nodes.pop()
   await change()
-  expect(publish).toHaveBeenLastCalledWith({ canvas: 'Unsaved Workflow' })
+  expect(publish).toHaveBeenLastCalledWith({ canvas: 'first Unsaved Workflow' })
   nodes.push(createNode(4))
   await change()
   canvasCache.disconnect()
@@ -140,7 +171,7 @@ it('preserves titles and tracks rename, switching and closure', async () => {
   notifyActionCompleted()
   await vi.runAllTimersAsync()
   expect(publish).toHaveBeenLastCalledWith({
-    previous: 'Unsaved Workflow', canvas: 'M31', nodes: [{ name: 'Custom', id: '7', type: owned }],
+    previous: 'first Unsaved Workflow', canvas: 'first M31', nodes: [{ name: 'Custom', id: '7', type: owned }],
   })
   workflow.activeWorkflow = other
   nodes.pop()
@@ -149,7 +180,7 @@ it('preserves titles and tracks rename, switching and closure', async () => {
   workflow.openWorkflows.shift()
   notifyActionCompleted()
   await vi.runAllTimersAsync()
-  expect(publish).toHaveBeenLastCalledWith({ canvas: 'M31' })
+  expect(publish).toHaveBeenLastCalledWith({ canvas: 'first M31' })
 })
 
 it('finds registered nodes inside live and restored subgraphs', async () => {
@@ -175,7 +206,7 @@ it('closes a restored unloaded tab without deleting its cache during restoration
   expect(publish).toHaveBeenCalledOnce()
   workflow.openWorkflows.pop()
   await change()
-  expect(publish.mock.calls.slice(1)).toEqual([[{ canvas: 'night/M31' }]])
+  expect(publish.mock.calls.slice(1)).toEqual([[{ canvas: 'second night/M31' }]])
   await change()
   expect(publish).toHaveBeenCalledTimes(2)
 })
@@ -188,7 +219,7 @@ it('continues updating other canvases while one close fails and retries on the n
   workflow.openWorkflows.pop()
   let failures = 2
   publish.mockImplementation(async body => {
-    if (body.canvas === 'night/M31' && failures-- > 0) throw new Error('locked')
+    if (body.canvas === 'second night/M31' && failures-- > 0) throw new Error('locked')
     return { canvas_id: 7 }
   })
   for (const id of [1, 2]) {
@@ -198,7 +229,7 @@ it('continues updating other canvases while one close fails and retries on the n
   }
   await change()
   expect(warning).toHaveBeenCalledTimes(2)
-  expect(publish).toHaveBeenLastCalledWith({ canvas: 'night/M31' })
+  expect(publish).toHaveBeenLastCalledWith({ canvas: 'second night/M31' })
   const count = publish.mock.calls.length
   await change()
   expect(publish).toHaveBeenCalledTimes(count)
@@ -215,10 +246,10 @@ it('isolates a failed update and only resends the unconfirmed snapshot', async (
   publish.mockRejectedValueOnce(new Error('locked'))
   await change()
   expect(canvasCache.findOwner(7)).toBe(other)
-  expect(publish.mock.calls.map(([body]) => body.canvas)).toEqual(['Unsaved Workflow'])
+  expect(publish.mock.calls.map(([body]) => body.canvas)).toEqual(['first Unsaved Workflow'])
   publish.mockClear()
   await change()
-  expect(publish.mock.calls.map(([body]) => body.canvas)).toEqual(['Unsaved Workflow'])
+  expect(publish.mock.calls.map(([body]) => body.canvas)).toEqual(['first Unsaved Workflow'])
 })
 
 it('keeps frontend-only node titles on tab switch and respects explicit titles', async () => {
@@ -248,5 +279,5 @@ it('orders removal behind an outstanding write', async () => {
   expect(publish).toHaveBeenCalledOnce()
   release()
   await vi.runAllTimersAsync()
-  expect(publish).toHaveBeenLastCalledWith({ canvas: 'Unsaved Workflow' })
+  expect(publish).toHaveBeenLastCalledWith({ canvas: 'first Unsaved Workflow' })
 })

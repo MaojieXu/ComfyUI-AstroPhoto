@@ -4,7 +4,7 @@ import atexit
 from itertools import count
 from pathlib import Path
 from threading import Lock
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import Field, field_validator
 
@@ -78,6 +78,7 @@ class CanvasResultScope(ProtocolOutputModel):
     """Public canvas cache scope identifier returned by synchronization."""
 
     scope_canvas_identifier: int | None = Field(alias="canvas_id")
+    source_failure_reasons_by_node: dict[str, Literal["disk_full", "unavailable"]] = Field(default_factory=dict, alias="source_failures")
 
 
 class CanvasResultCache:

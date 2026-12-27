@@ -155,7 +155,7 @@ def test_architecture_rules_allow_layering_registration_and_development_tools(tm
     write_fixture_file(tmp_path, "src/astrophoto/core/module.py", "from astrophoto.core.errors import detail\n")
     write_fixture_file(tmp_path, "src/astrophoto/services/clean.py", "from astrophoto.domain import assets\n")
     write_fixture_file(tmp_path, "src/astrophoto_software/registry.py", "from astrophoto.database.session import Database\n")
-    write_fixture_file(tmp_path, "src/astrophoto_software/basic_nodes/nodes/resources/bundle.py", "from astrophoto.host.nodes import views\n")
+    write_fixture_file(tmp_path, "src/astrophoto_software/core_nodes/bundle.py", "from astrophoto.host.nodes import views\n")
     write_fixture_file(
         tmp_path,
         "src/astrophoto_software/siril/tests/performance/probe.py",
@@ -163,8 +163,12 @@ def test_architecture_rules_allow_layering_registration_and_development_tools(tm
     )
     write_fixture_file(tmp_path, "src/astrophoto_software/siril/adapter/clean.py", "import numpy as np\n")
     write_fixture_file(tmp_path, "src/astrophoto/nodes/registration.py", "from astrophoto.core import errors\n")
-    write_fixture_file(tmp_path, "src/astrophoto_software/siril/adapter/clean_nodes.py", "from astrophoto.nodes import HostNodeDefinition\n")
-    write_fixture_file(tmp_path, "src/astrophoto_software/siril/tests/unit/test_adapter.py", "from astrophoto.services.nodes import execution\n")
+    write_fixture_file(
+        tmp_path, "src/astrophoto_software/siril/adapter/clean_nodes.py", "from astrophoto.nodes import HostNodeDefinition\n"
+    )
+    write_fixture_file(
+        tmp_path, "src/astrophoto_software/siril/tests/unit/test_adapter.py", "from astrophoto.services.nodes import execution\n"
+    )
 
     assert check_repository(tmp_path) == []
 
@@ -202,9 +206,9 @@ def test_architecture_rules_allow_layering_registration_and_development_tools(tm
         (
             "TEST002",
             "tests/integration/host/test_core_resource_nodes.py",
-            "from astrophoto_software.basic_nodes.nodes.resources.bundle import CORE_RESOURCE_BUNDLE\n",
+            "from astrophoto_software.core_nodes.bundle import CORE_RESOURCE_BUNDLE\n",
             1,
-            "astrophoto_software.basic_nodes.nodes.resources.bundle",
+            "astrophoto_software.core_nodes.bundle",
         ),
         (
             "TEST002",
@@ -303,7 +307,9 @@ def test_default_collection_rejects_workload_files(
     configured_test_path_list: list[str],
     source_relative_path: str,
 ) -> None:
-    write_fixture_file(tmp_path, "pyproject.toml", f"[tool.pytest.ini_options]\ntestpaths = {configured_test_path_list!r}\n".replace("'", '"'))
+    write_fixture_file(
+        tmp_path, "pyproject.toml", f"[tool.pytest.ini_options]\ntestpaths = {configured_test_path_list!r}\n".replace("'", '"')
+    )
     write_fixture_file(
         tmp_path,
         source_relative_path,
@@ -344,7 +350,9 @@ def test_default_collection_allows_isolated_and_offline_probe_tests(
     fixture_source_content: str,
     configured_test_path_list: list[str],
 ) -> None:
-    write_fixture_file(tmp_path, "pyproject.toml", f"[tool.pytest.ini_options]\ntestpaths = {configured_test_path_list!r}\n".replace("'", '"'))
+    write_fixture_file(
+        tmp_path, "pyproject.toml", f"[tool.pytest.ini_options]\ntestpaths = {configured_test_path_list!r}\n".replace("'", '"')
+    )
     write_fixture_file(
         tmp_path,
         relative_fixture_path,
@@ -355,8 +363,12 @@ def test_default_collection_allows_isolated_and_offline_probe_tests(
 
 
 def test_default_collection_honors_default_marker_filter(tmp_path: Path) -> None:
-    write_fixture_file(tmp_path, "pyproject.toml", '[tool.pytest.ini_options]\ntestpaths = ["tests"]\naddopts = "-m \\"not performance\\""\n')
-    write_fixture_file(tmp_path, "tests/performance/test_batch.py", "pytestmark = pytest.mark.performance\n\ndef test_workload():\n    pass\n")
+    write_fixture_file(
+        tmp_path, "pyproject.toml", '[tool.pytest.ini_options]\ntestpaths = ["tests"]\naddopts = "-m \\"not performance\\""\n'
+    )
+    write_fixture_file(
+        tmp_path, "tests/performance/test_batch.py", "pytestmark = pytest.mark.performance\n\ndef test_workload():\n    pass\n"
+    )
 
     assert check_repository(tmp_path) == []
 

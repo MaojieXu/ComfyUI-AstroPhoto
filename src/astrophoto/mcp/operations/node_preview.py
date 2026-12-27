@@ -205,7 +205,7 @@ def build_domain_operations(
                 public_operation_name,
             ),
             operation_description_text=operation_description_text,
-            is_read_only=public_operation_name != "refresh_preview",
+            is_read_only=public_operation_name not in ("refresh_preview", "compare_parameters"),
             operation_visibility_predicate=workflow_access_predicate,
             operation_allowed_predicate=workflow_access_predicate,
             raw_protocol_fields=frozenset({"after"}) if operation_input_model is ComparisonPreviewRequest else frozenset(),
@@ -236,27 +236,13 @@ def build_domain_operations(
                 RefreshPreviewRequest,
                 "Explicitly request a preview on the active tab. Poll read operations while it runs.",
             ),
+            (
+                "compare_parameters",
+                ParameterComparisonRequest,
+                "Compare 1–10 parameter sets on a supported single-input frame or native IMAGE result. Returns one labelled PNG grid "
+                "with original input, current output and trials. Use variants or Auto Stretch search={} "
+                "then pass ranked leaders and finalists with expected_generation. Does not edit the canvas.",
+            ),
         )
     ]
-    if application_runtime_owner.is_image_demo_enabled:
-        preview_operation_definitions.append(
-            PublicOperationDefinition(
-                public_operation_name="compare_parameters",
-                operation_category_name=OPERATION_CATEGORY_NAME,
-                operation_input_model=ParameterComparisonRequest,
-                operation_output_model=PreviewRenderResult,
-                operation_execution_callback=partial(
-                    dispatch_preview_request,
-                    "compare_parameters",
-                ),
-                operation_description_text=(
-                    "Compare 1–10 parameter sets on a current native IMAGE preview. Returns one labelled PNG grid "
-                    "with original input, current output and trials. Use variants or Auto Stretch search={} "
-                    "then pass ranked leaders and finalists with expected_generation. Does not edit the canvas."
-                ),
-                is_read_only=False,
-                operation_visibility_predicate=workflow_access_predicate,
-                operation_allowed_predicate=workflow_access_predicate,
-            )
-        )
     return preview_operation_definitions

@@ -49,7 +49,7 @@ async def main() -> None:
     from astrophoto.mcp.server import create_mcp_server
     from astrophoto.nodes import register_software_bundles
     from astrophoto_software.basic_nodes.bundle import BASIC_NODES_BUNDLE
-    from astrophoto_software.basic_nodes.nodes.resources.bundle import CORE_RESOURCE_BUNDLE
+    from astrophoto_software.core_nodes.bundle import CORE_RESOURCE_BUNDLE
     from astrophoto_software.siril.adapter import driver, session
     from astrophoto_software.siril.bundle import SIRIL_SOFTWARE_BUNDLE
 
@@ -67,8 +67,7 @@ async def main() -> None:
     assert callable(driver.detect_siril_executable) and callable(driver.validate_siril_executable) and callable(session.run_siril_commands)
     registered = register_software_bundles(CORE_RESOURCE_BUNDLE, BASIC_NODES_BUNDLE, SIRIL_SOFTWARE_BUNDLE)
     assert {"core", "basic_nodes", "siril"} <= {
-        registration.software_bundle_definition.registered_software_identifier
-        for registration in registered
+        registration.software_bundle_definition.registered_software_identifier for registration in registered
     }
     catalog = build_operation_catalog(app)
     assert {"assets", "equipment", "workflow", "node_preview"} == {item["name"] for item in catalog.list_available_categories()}

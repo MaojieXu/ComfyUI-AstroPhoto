@@ -94,7 +94,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.full && '[{"python":"3.13","suite":"basic_nodes"},{"python":"3.13","suite":"siril"},{"python":"3.12","suite":"basic_nodes"},{"python":"3.12","suite":"siril"},{"python":"3.14","suite":"basic_nodes"},{"python":"3.14","suite":"siril"}]' || '[{"python":"3.13","suite":"basic_nodes"},{"python":"3.13","suite":"siril"}]') }}
+        include: ${{ fromJSON(inputs.full && '[{"python":"3.13","suite":"basic_nodes"},{"python":"3.13","suite":"siril"},{"python":"3.13","suite":"core_nodes"},{"python":"3.12","suite":"basic_nodes"},{"python":"3.12","suite":"siril"},{"python":"3.12","suite":"core_nodes"},{"python":"3.14","suite":"basic_nodes"},{"python":"3.14","suite":"siril"},{"python":"3.14","suite":"core_nodes"}]' || '[{"python":"3.13","suite":"basic_nodes"},{"python":"3.13","suite":"siril"},{"python":"3.13","suite":"core_nodes"}]') }}
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.2

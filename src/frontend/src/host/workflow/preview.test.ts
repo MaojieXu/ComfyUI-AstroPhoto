@@ -36,9 +36,11 @@ it('asks the host to refresh even when the frontend still holds a reclaimed rece
   expect(await run('get_preview', target)).toMatchObject({
     data: { sources: [{ generation: 3, port: 'result.2' }] },
   })
-  expect(await run('refresh_preview', target)).toMatchObject({ data: { status: 'running' } })
+  const previewRequest = await run('refresh_preview', target)
+  expect(previewRequest).toMatchObject({ data: { status: 'running', request_id: 1 } })
   expect(await run('refresh_preview', target)).toMatchObject({ data: { status: 'running' } })
   await expect(run('get_preview', target)).rejects.toThrow('PREVIEW_RUNNING')
+  await expect(run('get_preview', { ...target, request_id: 999 })).rejects.toThrow('PREVIEW_STALE')
   expect(fetchApi).toHaveBeenCalledExactlyOnceWith('/prompt', expect.objectContaining({ method: 'POST' }))
   api.dispatchEvent(new CustomEvent('status', { detail: { exec_info: { queue_remaining: 1 } } }))
   await vi.advanceTimersByTimeAsync(0)
@@ -46,6 +48,9 @@ it('asks the host to refresh even when the frontend still holds a reclaimed rece
   expect(display).toHaveBeenCalledWith('1')
   await expect(run('crop_preview', { ...target, expected_generation: 3 })).rejects.toThrow('PREVIEW_STALE')
   expect(await run('crop_preview', { ...target, expected_generation: 4 })).toMatchObject({
+    data: { sources: [{ generation: 4, port: 'result.2' }] },
+  })
+  expect(await run('get_preview', { ...target, request_id: 1 })).toMatchObject({
     data: { sources: [{ generation: 4, port: 'result.2' }] },
   })
   fetchApi.mockRejectedValueOnce(new Error('offline'))

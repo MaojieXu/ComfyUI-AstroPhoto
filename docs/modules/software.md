@@ -9,7 +9,7 @@
 | [bundle.py](../../src/astrophoto_software/basic_nodes/bundle.py) | 声明稳定的可读 ID、双语名称、用途、默认状态和环境提供者 |
 | [registry.py](../../src/astrophoto_software/basic_nodes/registry.py) | 显式列出已迁移节点及顺序，分类由各节点声明 |
 | [environment.py](../../src/astrophoto_software/basic_nodes/environment.py) | 读取公共层准备的工作像素，保存 float32 结果。共享环境不持有某次运行的像素或参数 |
-| `i18n/{en,zh-CN}/` | 按节点源码相对路径维护标题、端口标签、参数摘要、详情、建议与选项标签；受 `load_i18n()` 校验 |
+| `i18n/{en,zh-CN}/` | 既有节点按源码相对路径维护双语文案；新版节点可在声明中直接维护 |
 | [软件清单](../../src/astrophoto_software/registry.py) | 列出已安装的软件，[宿主装配](../../src/astrophoto/host/nodes/registry.py)读取同一清单。资源节点独立装配，关闭 Basic Nodes 不影响资源入口 |
 | [SDK](../../src/astrophoto/nodes/__init__.py) | 展开单帧和 Batch，保留软件归属并检查重复 ID |
 | [V3 工厂](../../src/astrophoto/host/nodes/factory.py) | 将定义投影到宿主，保留宿主参数验证、试算与执行准入 |
@@ -49,7 +49,7 @@ execute 通过 ctx.env 读写 FITS，直接使用工作像素，只有算法承�
 
 ### 参数与控件
 
-1. 用 `load_i18n(__file__)` 读取 Software 自有文案，再把 `node_locale_catalog.parameters.<id>` 传给 Parameter 工厂，声明默认值、范围、步长和选项机器值。上下界齐备的数值使用原生滑条。节点控件复用 [节点视图](../../src/frontend/src/features/nodeEditor/NodeView.vue)。独立 SDK 测试夹具可使用直接 `Text` 声明。
+1. 新版节点在声明中维护英文和中文的标题、描述及参数说明。既有节点可继续用 `load_i18n(__file__)` 读取文案。参数声明默认值、范围、步长和选项机器值，上下界齐备的数值使用原生滑条。节点控件复用 [节点视图](../../src/frontend/src/features/nodeEditor/NodeView.vue)。
 2. 通过 ctx[field] 取值，通过 ctx.output_path(port) 获取本次输出位置。算法只写分配的路径。软件层不重复扫描缓存或计算文件摘要。输出时移除不适用于新像素的校验和及整数缩放字段。
 3. 用 Preview 指定可查看的输入、输出和默认来源。算法节点省略 components 时按端口自动生成预览，传空元组时不生成预览。资源节点显式声明 components，资源编辑器由参数的 resource 字段决定。手动和自动预览都走宿主，根画布试算只提交所需上游。切换输入时直接定位对应上游输出。
 4. 用 Batch 指定需要逐帧展开的图像输入，生成名称带 Batch 后缀的独立类型。序列由 SDK 按顺序交付，执行层负责发布和复用整组结果。
@@ -58,7 +58,11 @@ execute 通过 ctx.env 读写 FITS，直接使用工作像素，只有算法承�
 
 ### 基础节点
 
-[公用节点](../../src/astrophoto_software/basic_nodes/nodes/resources/bundle.py)分为素材、序列和格式转换三组。拖入单图或未排除的序列帧创建「图像来源」，输出 `IMAGE_PATH`。拖入整组创建「序列来源」，输出 `FOLDER_PATH`。仅从当前素材库选择，不接收视频或本机路径。画布同步时把所选 Zarr 独立复制到节点缓存，执行时复用，未缓存时重新取源。快照在当前画布缓存有效期内保留，修改素材不会自动更新快照。
+[公用节点](../../src/astrophoto_software/core_nodes/bundle.py)分为素材、序列和格式转换三组，始终启用，不提供软件开关。节点由各文件维护双语声明，注册清单位于 [registry.py](../../src/astrophoto_software/core_nodes/registry.py)。拖入单图或未排除的序列帧创建「图像来源」，输出 `IMAGE_PATH`。拖入整组创建「序列来源」，输出 `FOLDER_PATH`。仅从当前素材库选择，不接收视频或本机路径。画布同步时把所选 Zarr 独立复制到节点缓存，执行时复用，未缓存时重新取源。快照在当前画布缓存有效期内保留，修改素材不会自动更新快照。
+
+八个公用节点均通过 `create_frame_definition` 声明端口、参数、预览与执行函数。SDK 在注册时将 `Annotated` 中的标识与输入和参数对应，执行时只把声明的值交给 `execute`。两种来源通过 `ImageSourceContext` 取得素材缓存引用，其余节点通过 `ResourceNodeContext` 调用序列操作、像素读写或入库服务。宿主和 MCP 目录共用端口声明，原生 `IMAGE` 的张量封装由宿主处理。
+
+`FramePreviewPolicy` 指定默认显示拉伸。提取和合并预览输出，筛选可切换输入与输出并默认显示输出，保存仅预览输入。合并声明动态端口前缀，帧选择控件绑定序列输入。
 
 「合并序列」按连接的图像和序列合并并去重。「提取图像」按帧名输出单图。「筛选序列」按选中的帧名列表输出序列。三者共享上游缓存，预览和正式运行都不复制像素。
 

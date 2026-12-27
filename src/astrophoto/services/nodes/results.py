@@ -9,7 +9,7 @@ from itertools import count
 from pathlib import Path
 from shutil import disk_usage
 from threading import Condition, Event
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from ...core.config.system import RUNTIME_DEFAULT_PREVIEW_LIMITS, RuntimeCacheSettings, RuntimePreviewLimits
 from ...core.filesystem.paths import resolve_checked_path
@@ -20,6 +20,7 @@ from ...storage.matrices import ZARR_IMAGE_SUFFIX
 from ...storage.media import MediaFileIdentity
 from ...storage.media.reading import read_authorized_source_identity
 from ...storage.nodes.cache import remove_cache_tree
+from ...storage.nodes.matrices import NODE_IMAGE_SUFFIX
 from ...storage.nodes.results import NodeResultStageStore, NodeWorkingFileStore
 from .preview.frames import (
     PreparedWorkingImageRecord,
@@ -27,6 +28,9 @@ from .preview.frames import (
     convert_fits_working_file,
     inspect_preview_input,
 )
+
+if TYPE_CHECKING:
+    from ..software import SoftwareProgramSnapshot
 
 
 def _has_published_output(result_filesystem_path: Path) -> bool:
@@ -43,6 +47,10 @@ def _has_published_output(result_filesystem_path: Path) -> bool:
 type NodePublicationKind = Literal["output", "preview"]
 
 
+class NodeCacheCapacityError(OSError):
+    """Report insufficient capacity for a node cache publication."""
+
+
 @dataclass(frozen=True, slots=True)
 class PublishedNodeReference:
     """Session-scoped reference to one published result port."""
@@ -55,11 +63,12 @@ class PublishedNodeReference:
 
 @dataclass(frozen=True, slots=True)
 class ImageParameterTrialRecord:
-    """Native IMAGE trial recipe attached to one published preview."""
+    """Bind a parameter trial to the exact published source and controls."""
 
     node_entry_registration: NodeRegistrationRecord
     source_node_reference: PublishedNodeReference
     selected_parameter_values: dict[str, float | int | bool]
+    source_program_snapshot: SoftwareProgramSnapshot | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,6 +103,7 @@ class PublishedResultMetadata:
     is_unscaled_source: bool = False
     measured_region_reports: tuple[RegionStatisticsRecord, ...] = ()
     sampling_pixel_dimensions: tuple[int, int] | None = None
+    frame_trial_record: ImageParameterTrialRecord | None = None
 
 
 @dataclass
@@ -488,7 +498,7 @@ class NodeResultStore:
             available_cache_bytes += freed_cache_bytes
             if available_cache_bytes >= required_byte_count:
                 return
-        raise OSError(f"Insufficient cache space: need {required_byte_count} bytes, available {available_cache_bytes} bytes")
+        raise NodeCacheCapacityError(f"Insufficient cache space: need {required_byte_count} bytes, available {available_cache_bytes} bytes")
 
     def calculate_input_fingerprint(
         self,
@@ -706,13 +716,13 @@ class NodeResultStore:
                 self._release_node_user(node_cache_state)
 
     def resolve_image_trial_record(self, node_result_reference: PublishedNodeReference) -> ImageParameterTrialRecord:
-        """Check both generations and return the native trial recipe without acquiring a reader lease.
+        """Check both generations and return the trial recipe without acquiring a reader lease.
 
         Args:
             node_result_reference: Published preview reference carrying a trial recipe.
 
         Returns:
-            Attached native IMAGE parameter trial record.
+            Attached parameter trial record for the selected port.
         """
         with self.state_condition_lock:
             _, cached_version_record, _ = self._resolve_published_record(
@@ -722,9 +732,12 @@ class NodeResultStore:
                 ),
                 node_result_reference,
             )
-            if not isinstance(cached_version_record.cache_input_key, ImageParameterTrialRecord):
+            selected_trial_record = cached_version_record.get_port_metadata(node_result_reference.output_port_identifier).frame_trial_record
+            if selected_trial_record is None and isinstance(cached_version_record.cache_input_key, ImageParameterTrialRecord):
+                selected_trial_record = cached_version_record.cache_input_key
+            if selected_trial_record is None:
                 raise ValueError("PREVIEW_UNSUPPORTED")
-            source_node_reference = cached_version_record.cache_input_key.source_node_reference
+            source_node_reference = selected_trial_record.source_node_reference
             self._resolve_published_record(
                 self._get_node_state(
                     node_result_reference.target_canvas_identifier,
@@ -732,7 +745,7 @@ class NodeResultStore:
                 ),
                 source_node_reference,
             )
-            return cached_version_record.cache_input_key
+            return selected_trial_record
 
     def create_native_image_reference(
         self,
@@ -1239,7 +1252,7 @@ class NodeResultStore:
         """Lease the full reference chain and any decoded file for the same lifetime.
 
         Args:
-            can_read_image_array: Pass through a leased Zarr image without conversion.
+            can_read_image_array: Pass through a leased image array without conversion.
             node_result_reference: Published result reference to prepare and lease.
             is_formal_lease: Whether only a formal output may match.
             execution_interrupt_callback: Optional cancellation callback checked during conversion.
@@ -1256,7 +1269,7 @@ class NodeResultStore:
                 self._mark_working_reference_stale(node_result_reference)
                 raise
             leased_result_metadata = source_lease_record.published_result_metadata
-            if source_lease_record.source_filesystem_path.suffix == ZARR_IMAGE_SUFFIX:
+            if source_lease_record.source_filesystem_path.suffix in (ZARR_IMAGE_SUFFIX, NODE_IMAGE_SUFFIX):
                 if can_read_image_array:
                     yield inspect_preview_input(source_lease_record.source_filesystem_path)[0]
                     return

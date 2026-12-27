@@ -22,6 +22,7 @@ class PreviewTargetSelector(ProtocolInputModel):
     target_output_port_name: str | None = Field(default=None, min_length=1, alias="port")
     target_output_frame_index: PortSlotIndex = Field(default=0, alias="frame")
     expected_result_generation: ResourceIdentifierValue | None = Field(default=None, alias="expected_generation")
+    preview_request_identifier: ResourceIdentifierValue | None = Field(default=None, alias="request_id")
 
 
 class RefreshPreviewRequest(WorkflowCanvasReference, PreviewTargetSelector):
@@ -192,14 +193,11 @@ class NodeResultRenderRequest(ProtocolInputModel):
         """Keep optional baseline references on the source canvas."""
         if self.pyramid_level_index and (not self.viewport_bounds_pixels or len(self.viewport_bounds_pixels) != 4):
             raise ValueError("Pyramid tiles require a rectangle")
-        if self.viewport_bounds_pixels and (
-            len(self.viewport_bounds_pixels) == 3 or min(self.viewport_bounds_pixels[-2:]) <= 0
-        ):
+        if self.viewport_bounds_pixels and (len(self.viewport_bounds_pixels) == 3 or min(self.viewport_bounds_pixels[-2:]) <= 0):
             raise ValueError("Expected positive dimensions, optionally preceded by a pixel origin")
         if (
             self.baseline_result_reference is not None
-            and self.baseline_result_reference.target_canvas_identifier
-            != self.source_result_reference.target_canvas_identifier
+            and self.baseline_result_reference.target_canvas_identifier != self.source_result_reference.target_canvas_identifier
         ):
             raise ValueError("Baseline must belong to the source canvas")
         return self

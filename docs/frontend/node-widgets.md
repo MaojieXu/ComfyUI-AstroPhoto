@@ -13,8 +13,8 @@ Slider、NumberField、Toggle、Select 可声明 `advanced=True`，画布复用�
 | 多框采样 | Parameter.regions + RegionsSelector | [多框编辑器](../../src/frontend/src/features/nodeEditor/components/RegionsEditor.vue)在输入图绘制、移动、缩放。Ctrl + 左键平移。新建尺寸仅用于后续点选，应用全部才改变已有框。载入输入后点刷新可直接查看该帧的拟合报告，改参后旧统计失效。 |
 | 框选区域 | Parameter.rect + RectSelector | [矩形样例](../../tests/support/nodes/geometry.py)将参数、预览和相对输入关联。仅有对应裁切输出时指定 crop_output。 |
 | 选取多个采样点 | Parameter.points + PointsSelector | [多点样例](../../tests/support/nodes/geometry.py)与框选共用 [GeometryEditor](../../src/frontend/src/features/nodeEditor/components/GeometryEditor.vue)。若要选择带额外属性的星点，先确认坐标集合是否足够。 |
-| 选择文件或目录来源 | Parameter 的 resource 与 [NodeResourceControls](../../src/frontend/src/features/nodeEditor/components/NodeResourceControls.vue) | [导入文件](../../src/astrophoto_software/basic_nodes/nodes/resources/file_source.py)经注入的 [NodeSourcePicker](../../src/frontend/src/features/assets/components/NodeSourcePicker.vue) 写回来源引用。 |
-| 选择序列成员 | member 或 members | [筛选文件](../../src/astrophoto_software/basic_nodes/nodes/resources/extract_files.py)通过 relative_to 关联上游，[NodeFileSelection](../../src/frontend/src/features/nodeEditor/components/NodeFileSelection.vue) 写回所选成员，保留顺序。 |
+| 选择文件或目录来源 | Parameter 的 resource 与 [NodeResourceControls](../../src/frontend/src/features/nodeEditor/components/NodeResourceControls.vue) | [图像来源](../../src/astrophoto_software/core_nodes/nodes/assets/image_source.py)经注入的 [NodeSourcePicker](../../src/frontend/src/features/assets/components/NodeSourcePicker.vue) 写回来源引用。 |
+| 选择序列成员 | member 或 members | [筛选序列](../../src/astrophoto_software/core_nodes/nodes/sequence/filter_sequence.py)通过 relative_to 关联上游，[NodeFileSelection](../../src/frontend/src/features/nodeEditor/components/NodeFileSelection.vue) 写回所选成员，保留顺序。 |
 
 如需新交互，先按[公共组件复用顺序](components.md#组件复用顺序)选型。预览旁的直方图、编辑曲线的面板都可以先评估嵌入现有容器。只有需要宿主独立布局或独立值绑定且现有机制无法承载时，才评估单独注册 Widget。以上两例是选型示例，尚未提供对应的 SDK 声明。
 

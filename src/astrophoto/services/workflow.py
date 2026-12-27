@@ -89,6 +89,9 @@ class WorkflowClientRouterService:
         if not workflow_call_result.is_call_successful:
             return workflow_call_result
         workflow_response_payload = workflow_call_result.result_payload_mapping
+        selected_page_identifier = self._page_ids_by_client.get(target_client_id)
+        if selected_page_identifier is not None:
+            workflow_response_payload["client_id"] = selected_page_identifier
         is_canvas_listing = workflow_operation_name == "list_canvas"
         is_canvas_closure = workflow_operation_name == "close_workflow"
         canvas_identifier_field = "closed" if is_canvas_closure else "canvas_id"

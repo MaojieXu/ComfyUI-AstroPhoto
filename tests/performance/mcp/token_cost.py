@@ -29,6 +29,7 @@ def _build_benchmark_workflow_browser() -> WorkflowClientRouterService:
         "saved": False,
         "modified": False,
         "node_count": 0,
+        "version": 1,
     }
 
     def receive_browser_workflow_reply(
@@ -60,6 +61,8 @@ def _build_benchmark_workflow_browser() -> WorkflowClientRouterService:
                 assert workflow_operation_arguments["node_id"] == probe_node_field_map["id"]
                 probe_node_field_map["title"] = workflow_operation_arguments["title"]
             browser_reply_payload_map = {
+                "canvas_id": benchmark_canvas_field_map["canvas_id"],
+                "version": 2,
                 "node_id": probe_node_field_map["id"],
                 "node": probe_node_field_map,
             }
@@ -343,6 +346,7 @@ async def _measure_token_trial(
                 "workflow",
                 "add_node",
                 canvas_id=workflow_canvas_identifier,
+                expected_version=workflow_tab_payload["data"]["version"],
                 type="AstroPhotoProbeSource",
                 position=[100, 200],
             )
@@ -351,6 +355,7 @@ async def _measure_token_trial(
                 "workflow",
                 "update_node",
                 canvas_id=workflow_canvas_identifier,
+                expected_version=added_node_payload["data"]["version"],
                 node_id=added_node_identifier,
                 title="Test",
             )

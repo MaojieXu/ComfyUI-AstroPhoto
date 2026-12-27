@@ -97,7 +97,7 @@ def test_restart_rejects_old_page_and_canvas_before_dispatch(monkeypatch):
     assert (
         current_workflow_bridge.dispatch_workflow_request(
             "close_workflow",
-            CloseWorkflowCommand(canvas_id=previous_canvas_id, discard_changes=True),
+            CloseWorkflowCommand(canvas_id=previous_canvas_id, expected_version=1, discard_changes=True),
         ).failure_message_text
         == "CANVAS_NOT_FOUND"
     )
@@ -158,7 +158,7 @@ def test_canvas_bindings_follow_page_ownership_and_current_tab_list():
     def close_public_canvas(selected_page_id, public_canvas_id):
         """Try closing a public canvas in the selected page."""
         return workflow_client_bridge.dispatch_workflow_request(
-            "close_workflow", CloseWorkflowCommand(client_id=selected_page_id, canvas_id=public_canvas_id)
+            "close_workflow", CloseWorkflowCommand(client_id=selected_page_id, canvas_id=public_canvas_id, expected_version=1)
         )
 
     left_canvas_id, removed_canvas_id = list_public_canvas_ids(left_page_id)
@@ -169,7 +169,7 @@ def test_canvas_bindings_follow_page_ownership_and_current_tab_list():
     native_canvas_ids.remove(8)
     assert list_public_canvas_ids(left_page_id) == [left_canvas_id]
     assert close_public_canvas(left_page_id, removed_canvas_id).failure_message_text == "CANVAS_NOT_FOUND"
-    assert close_public_canvas(left_page_id, left_canvas_id).result_payload_mapping == {"closed": left_canvas_id}
+    assert close_public_canvas(left_page_id, left_canvas_id).result_payload_mapping == {"closed": left_canvas_id, "client_id": left_page_id}
     assert close_public_canvas(left_page_id, left_canvas_id).failure_message_text == "CANVAS_NOT_FOUND"
 
     connected_client_ids.difference_update({"middle", "right"})
@@ -218,7 +218,9 @@ def test_rejected_workflow_requests_create_no_reply_waiters():
         offline_call_result = workflow_client_bridge.dispatch_workflow_request("list_canvas", WorkflowPageSelector())
         assert offline_call_result.failure_message_text == "FRONTEND_OFFLINE"
         workflow_client_bridge.register_workflow_client("a")
-        unknown_canvas_result = workflow_client_bridge.dispatch_workflow_request("close_workflow", CloseWorkflowCommand(canvas_id=1))
+        unknown_canvas_result = workflow_client_bridge.dispatch_workflow_request(
+            "close_workflow", CloseWorkflowCommand(canvas_id=1, expected_version=1)
+        )
         assert unknown_canvas_result.failure_message_text == "CANVAS_NOT_FOUND"
         workflow_client_bridge.register_workflow_client("b")
         page_selection_result = workflow_client_bridge.dispatch_workflow_request("list_canvas", WorkflowPageSelector())

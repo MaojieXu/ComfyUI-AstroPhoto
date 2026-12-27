@@ -13,7 +13,13 @@ description: Discover available AstroPhoto operations and safely inspect their r
 
 Refresh discovery after a permission, capability or connection change.
 
-To add a library source to an open canvas, use `asset_search`, `list_canvas`, then `workflow.add_asset_node` through `call_tool`. For a single image in a sequence, pass a selected `file_id` from `asset_files` or the search match. Omit it for a single image or a whole sequence. Images and included frames return an `IMAGE_PATH` source, whole sequences a `FOLDER_PATH` source. Videos cannot be added. Use the returned `node_id` for edits or previews. Connect `AstroPhotoToComfyImage` to feed a native `IMAGE` input. `AstroPhotoFromComfyImage` accepts a batch of one. `AstroPhotoCollectResult` saves a connected image or sequence on formal execution only.
+For a copy conflict, show the returned destination path. Only after the user approves that exact overwrite, repeat `save_workflow_as` with the same source version and name plus the returned `overwrite_confirmation`. The confirmation is single-use. If absent, choose a different name or ask the user to close the destination after preserving edits. Do not retry an unknown save.
+
+Use `get_node_definition` with either `type` or a nonempty `types` list. The latter returns `data.definitions` in request order. Background `get_node` reads saved named widgets without activating the tab. If no reliable mapping exists, inspect the live node before editing.
+
+To edit a workflow, select a specific page and canvas with `list_canvas`; if ambiguous, ask the user. Pass its `version` as `expected_version` to mutations and saves. For a request targeting the current tab, also pass `require_active: true`. On `CANVAS_CHANGED`, reread the original target; do not overwrite or replay blindly. Protect the original with `save_workflow_as` before editing when requested. `activated: false` means the copy was saved but not opened; locate it before further edits. Check host autosave before changing an original.
+
+To add a library source to an open canvas, use `asset_search`, `list_canvas`, then `add_asset_node` through `call_tool`. For a single image in a sequence, pass a selected `file_id` from `asset_files` or the search match. Omit it for a single image or a whole sequence. Images and included frames return an `IMAGE_PATH` source, whole sequences a `FOLDER_PATH` source. Videos cannot be added. Use the returned `node_id` for edits or previews. Connect `AstroPhotoToComfyImage` to feed a native `IMAGE` input. `AstroPhotoFromComfyImage` accepts a batch of one. `AstroPhotoCollectResult` saves a connected image or sequence on formal execution only.
 
 ## Node image previews
 
@@ -24,7 +30,7 @@ Use `matched` to compare the same field, `native` to inspect pixels at the cache
 For a missing or stale result, explicitly call `refresh_preview` on the active canvas. After a running reply, read again when ready. A preview request does not run the workflow or write assets.
 
 For parameter tuning across preview trials, load `skill://astrophoto-node-tuning/SKILL.md`.
-When available, `compare_parameters` runs several native IMAGE trials and returns a labelled grid without changing the current node.
+`compare_parameters` runs isolated trials on supported single-input frame results and native IMAGE demo results. It returns a labelled grid without changing the current node.
 
 Use returned integer references verbatim. Pass next_cursor as after with the same filters. On SELECT_CLIENT choose a returned client_id and list_canvas again. Refresh canvas IDs after reconnecting. Obtain temporary references through MCP. If a reference expires, refresh the original query or approval. For uncertain writes check the original operation first.
 

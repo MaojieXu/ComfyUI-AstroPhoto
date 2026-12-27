@@ -57,6 +57,12 @@ def _check_resource_coverage(root: Path):
                     continue
                 source_files.append((source_file, source_file.relative_to(nodes_directory).with_suffix(".json")))
         for source_file, relative_resource in source_files:
+            source_tree = ast.parse(source_file.read_text(encoding="utf-8"), filename=str(source_file))
+            if any(
+                isinstance(source_node, ast.Call) and getattr(source_node.func, "id", None) == "LocalizedTextValue"
+                for source_node in ast.walk(source_tree)
+            ) and "load_localized_node_catalog" not in source_file.read_text(encoding="utf-8"):
+                continue
             for locale in ("en", "zh-CN"):
                 resource_path = software_directory / "i18n" / locale / relative_resource
                 if not resource_path.is_file():
@@ -119,25 +125,49 @@ def _check_resources(root: Path):
                 yield f"I18N002 {target.relative_to(root).as_posix()}:1: check key, type and placeholders for {key!r}"
 
 
-def _python_copy(tree: ast.AST):
+def _python_copy(tree: ast.AST, *, is_node_declaration: bool = False):
     """Identify literal bilingual declarations, picker titles and Chinese user text."""
     if isinstance(tree, ast.Raise):
         return
     if isinstance(tree, ast.Expr) and isinstance(tree.value, ast.Constant):
         return
+    if is_node_declaration and isinstance(tree, ast.keyword) and tree.arg == "search_aliases":
+        return
+    if is_node_declaration and isinstance(tree, ast.Dict):
+        inline_languages = {
+            key.value: value.value
+            for key, value in zip(tree.keys, tree.values, strict=True)
+            if isinstance(key, ast.Constant)
+            and isinstance(key.value, str)
+            and isinstance(value, ast.Constant)
+            and isinstance(value.value, str)
+        }
+        if "en" in inline_languages or "zh" in inline_languages:
+            if (
+                set(inline_languages) != {"en", "zh"}
+                or not all(value.strip() for value in inline_languages.values())
+                or set(_PLACEHOLDER.findall(inline_languages["en"])) != set(_PLACEHOLDER.findall(inline_languages["zh"]))
+            ):
+                yield tree.lineno, "Invalid bilingual declaration"
+            return
     if isinstance(tree, ast.Call):
         name = getattr(tree.func, "id", None) or getattr(tree.func, "attr", None)
+        if is_node_declaration and name == "LocalizedTextValue":
+            values = [value.value for value in tree.args if isinstance(value, ast.Constant) and isinstance(value.value, str)]
+            if (
+                len(values) != 2
+                or not all(value.strip() for value in values)
+                or set(_PLACEHOLDER.findall(values[0])) != set(_PLACEHOLDER.findall(values[1]))
+            ):
+                yield tree.lineno, "Invalid bilingual declaration"
+            return
         if name in {"debug", "info", "warning", "error", "exception", "critical", "print"}:
             return
         if name in {"LocalizedTextValue", "Text", "pick_source", "select_host_source_path"}:
             args = tree.args if name in {"LocalizedTextValue", "Text"} else tree.args[1:]
             literals = [
                 *args,
-                *(
-                    kw.value
-                    for kw in tree.keywords
-                    if kw.arg in {"english_text_value", "chinese_text_value", "en", "zh", "title"}
-                ),
+                *(kw.value for kw in tree.keywords if kw.arg in {"english_text_value", "chinese_text_value", "en", "zh", "title"}),
             ]
             values = [arg.value for arg in literals if isinstance(arg, ast.Constant) and isinstance(arg.value, str)]
             if any(value.strip() for value in values):
@@ -147,7 +177,7 @@ def _python_copy(tree: ast.AST):
     if isinstance(tree, ast.Constant) and isinstance(tree.value, str) and _HAN.search(tree.value):
         yield tree.lineno, tree.value
     for child in ast.iter_child_nodes(tree):
-        yield from _python_copy(child)
+        yield from _python_copy(child, is_node_declaration=is_node_declaration)
 
 
 def _frontend_copy(source: str):
@@ -175,7 +205,13 @@ def _check_source(root: Path, baseline: dict[str, str]):
         allowed = Counter(baseline.get(rel, "").split())
         source = path.read_text(encoding="utf-8")
         if path.suffix == ".py":
-            findings = _python_copy(ast.parse(source, filename=rel))
+            source_parts = path.relative_to(root).parts
+            is_node_declaration = (
+                len(source_parts) > 3
+                and source_parts[:2] == ("src", "astrophoto_software")
+                and ("nodes" in source_parts[3:] or path.name == "bundle.py")
+            )
+            findings = _python_copy(ast.parse(source, filename=rel), is_node_declaration=is_node_declaration)
         else:
             findings = _frontend_copy(source)
         for number, value in findings:

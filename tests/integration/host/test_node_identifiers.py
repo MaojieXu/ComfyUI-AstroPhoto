@@ -42,7 +42,8 @@ IMPORT_TEST_DEFINITION = HostNodeDefinition(
     (IMPORT_TEST_OUTPUT,),
     None,
     declared_component_descriptors=(NodePreviewComponent(IMPORT_TEST_OUTPUT),),
-    resource_action_kind="file",
+    resource_action_kind="collect",
+    resource_execution_callback=lambda resource_node_context, supplied_parameter_values: 77,
 )
 
 
@@ -50,6 +51,7 @@ MATRIX_SOURCE_DEFINITION = replace(
     IMPORT_TEST_DEFINITION,
     node_type_identifier="AstroPhotoSdkMatrixSource",
     resource_action_kind="matrix",
+    resource_execution_callback=None,
     declared_output_ports=(SDK_IMAGE_OUTPUT,),
     declared_component_descriptors=(NodePreviewComponent(SDK_IMAGE_OUTPUT),),
 )
@@ -531,6 +533,9 @@ def test_cached_frame_converts_to_comfy_image(tmp_path, provide_fake_comfy_modul
         MATRIX_SOURCE_DEFINITION,
         node_type_identifier="TestToComfyImage",
         resource_action_kind="to_image",
+        resource_execution_callback=lambda resource_node_context, supplied_parameter_values: resource_node_context.convert_to_comfy_image(
+            supplied_parameter_values["image"]
+        ),
         declared_input_ports=(NodeInputPort.create_image_input("image", port_display_label=LocalizedTextValue("Image", "图像")),),
     )
     conversion_node_registration = register_software_bundles(
@@ -545,7 +550,7 @@ def test_cached_frame_converts_to_comfy_image(tmp_path, provide_fake_comfy_modul
         write_image_directory(staged_frame_path, source_pixel_values, None)
         source_result_stage.result_metadata_by_port["image"] = PublishedResultMetadata()
         source_node_reference = source_result_stage.create_node_reference("image")
-    active_library_services = SimpleNamespace(canvas_result_cache=SimpleNamespace(node_result_store=node_result_store))
+    active_library_services = SimpleNamespace(canvas_result_cache=SimpleNamespace(node_result_store=node_result_store), library_media_runtime=None)
     converted_node_output = run_native_image_operation(
         SimpleNamespace(), active_library_services, conversion_node_registration, 1, "2", "2", False,
         {"image": source_node_reference}, {}, lambda: None,
@@ -694,7 +699,6 @@ def test_http_node_result_reference_accepts_cache_node_identifier(
     [("1", "1"), ("12:34", "12.34")],
 )
 def test_import_task_event_uses_frontend_cache_node_identifier(
-    monkeypatch,
     provide_fake_comfy_modules,
     execution_node_identifier,
     expected_cache_node_identifier,
@@ -710,11 +714,6 @@ def test_import_task_event_uses_frontend_cache_node_identifier(
         )
     )[0]
 
-    def return_import_task_id(*resource_operation_arguments):
-        """Return one import task identifier for the mocked resource operation."""
-        return 77
-
-    monkeypatch.setattr(host_factory_module, "run_resource_operation", return_import_task_id)
     service_binding_stub = SimpleNamespace(
         active_library_services=SimpleNamespace(
             canvas_result_cache=SimpleNamespace(node_result_store=object()),

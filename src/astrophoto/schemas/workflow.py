@@ -50,6 +50,19 @@ class WorkflowCanvasReference(WorkflowPageSelector):
     selected_canvas_identifier: ResourceIdentifierValue = Field(alias="canvas_id")
 
 
+class WorkflowCanvasMutationCommand(WorkflowCanvasReference):
+    """Identify an unchanged canvas before applying a mutation."""
+
+    expected_canvas_version: ResourceIdentifierValue = Field(alias="expected_version")
+    should_require_active_canvas: bool = Field(default=False, alias="require_active")
+
+
+class ListWorkflowCanvasesCommand(WorkflowPageSelector):
+    """Select optional node and link summaries for open canvases."""
+
+    should_include_nodes: bool = Field(default=False, alias="include_nodes")
+
+
 class WorkflowGraphNodeRecord(ProtocolInputModel, extra="allow"):
     """Represent one host graph node while preserving unknown fields."""
 
@@ -73,7 +86,7 @@ class CreateWorkflowCommand(WorkflowPageSelector):
     workflow_graph_document: WorkflowGraphDocument | None = Field(default=None, alias="workflow")
 
 
-class UpdateWorkflowCommand(WorkflowCanvasReference):
+class UpdateWorkflowCommand(WorkflowCanvasMutationCommand):
     """Update either a workflow name or its graph."""
 
     workflow_display_name: WorkflowNameValue | None = Field(default=None, alias="name")
@@ -87,10 +100,21 @@ class UpdateWorkflowCommand(WorkflowCanvasReference):
         return self
 
 
-class CloseWorkflowCommand(WorkflowCanvasReference):
+class CloseWorkflowCommand(WorkflowCanvasMutationCommand):
     """Close a canvas and optionally discard unsaved changes."""
 
     should_discard_changes: bool = Field(default=False, alias="discard_changes")
+
+
+class SaveWorkflowCopyCommand(WorkflowCanvasMutationCommand):
+    """Save an unchanged canvas under a new workflow name."""
+
+    workflow_display_name: WorkflowNameValue = Field(alias="name")
+    overwrite_confirmation_identifier: ResourceIdentifierValue | None = Field(
+        default=None,
+        alias="overwrite_confirmation",
+        description="Only after explicit user approval, echo the ID from NAME_IN_USE for this exact copy.",
+    )
 
 
 class SearchNodeTypesCommand(WorkflowPageSelector):
@@ -102,13 +126,27 @@ class SearchNodeTypesCommand(WorkflowPageSelector):
 
 
 class ReadNodeDefinitionCommand(WorkflowPageSelector):
-    """Read one node definition by registered type."""
+    """Read a registered type or an ordered selection of types."""
 
-    registered_node_type: DisplayTextValue = Field(alias="type")
+    registered_node_type: DisplayTextValue | None = Field(default=None, alias="type")
+    requested_node_types: list[DisplayTextValue] | None = Field(default=None, min_length=1, alias="types")
+
+    @model_validator(mode="after")
+    def validate_definition_selection(self) -> "ReadNodeDefinitionCommand":
+        """Require exactly one form of node type selection."""
+        if (self.registered_node_type is None) == (self.requested_node_types is None):
+            raise ValueError("Supply type or types")
+        return self
 
 
 class WorkflowNodeTarget(WorkflowCanvasReference):
     """Address one node on a canvas."""
+
+    workflow_node_identifier: WorkflowNodeId = Field(alias="node_id")
+
+
+class WorkflowNodeMutationCommand(WorkflowCanvasMutationCommand):
+    """Identify a node on an unchanged canvas."""
 
     workflow_node_identifier: WorkflowNodeId = Field(alias="node_id")
 
@@ -125,13 +163,27 @@ class WorkflowNodeFieldPatch(ProtocolInputModel):
     node_parameters_by_name: dict[str, JsonValue] = Field(default_factory=dict, alias="parameters")
 
 
-class AddWorkflowNodeCommand(WorkflowCanvasReference, WorkflowNodeFieldPatch):
+class WorkflowPreviewSettings(ProtocolInputModel):
+    """Select the node output and display settings for a requested preview."""
+
+    target_output_port_name: str | None = Field(default=None, min_length=1, alias="port")
+    target_output_frame_index: PortSlotIndex = Field(default=0, alias="frame")
+    stretch_correction_mode: Literal["none", "normal", "strong"] = Field(default="normal", alias="stretch")
+
+
+class BatchWorkflowPreviewSettings(WorkflowPreviewSettings):
+    """Select a node identifier or batch reference for a preview."""
+
+    target_node_reference: WorkflowNodeId | DisplayTextValue = Field(alias="node")
+
+
+class AddWorkflowNodeCommand(WorkflowCanvasMutationCommand, WorkflowNodeFieldPatch):
     """Add one node of a registered type to a canvas."""
 
     registered_node_type: DisplayTextValue = Field(alias="type")
 
 
-class AddWorkflowAssetCommand(WorkflowCanvasReference):
+class AddWorkflowAssetCommand(WorkflowCanvasMutationCommand):
     """Add one library asset or selected file to a canvas."""
 
     target_asset_identifier: ResourceIdentifierValue = Field(alias="asset_id", description="Asset ID returned by asset_search.")
@@ -147,11 +199,13 @@ class AddWorkflowAssetCommand(WorkflowCanvasReference):
     )
 
 
-class ChangeWorkflowNodeCommand(WorkflowNodeTarget, WorkflowNodeFieldPatch):
+class ChangeWorkflowNodeCommand(WorkflowNodeMutationCommand, WorkflowNodeFieldPatch):
     """Change optional fields on one canvas node."""
 
+    requested_preview_settings: WorkflowPreviewSettings | None = Field(default=None, alias="preview")
 
-class ConnectWorkflowNodesCommand(WorkflowCanvasReference):
+
+class ConnectWorkflowNodesCommand(WorkflowCanvasMutationCommand):
     """Connect one source output slot to a target input slot."""
 
     source_node_identifier: WorkflowNodeId = Field(alias="source_node_id")
@@ -160,7 +214,7 @@ class ConnectWorkflowNodesCommand(WorkflowCanvasReference):
     target_port_slot_index: PortSlotIndex = Field(alias="target_slot")
 
 
-class DisconnectWorkflowNodesCommand(WorkflowCanvasReference):
+class DisconnectWorkflowNodesCommand(WorkflowCanvasMutationCommand):
     """Remove one connection from a canvas."""
 
     workflow_link_identifier: ResourceIdentifierValue = Field(alias="link_id")
@@ -203,7 +257,7 @@ class UnwireWorkflowNodesOperation(ProtocolInputModel):
     workflow_link_identifier: ResourceIdentifierValue = Field(alias="link_id")
 
 
-class BatchWorkflowOperationsCommand(WorkflowCanvasReference):
+class BatchWorkflowOperationsCommand(WorkflowCanvasMutationCommand):
     """Apply an ordered list of node mutations to a canvas."""
 
     workflow_mutation_operations: list[
@@ -216,3 +270,4 @@ class BatchWorkflowOperationsCommand(WorkflowCanvasReference):
             Field(discriminator="batch_operation_name"),
         ]
     ] = Field(min_length=1, alias="operations")
+    requested_preview_settings: BatchWorkflowPreviewSettings | None = Field(default=None, alias="preview")

@@ -9,6 +9,7 @@ import { readReceipt, readImportTask, type ReadImage, type Reference, type Recei
 import { parameterActions, parameterValue } from './parameters'
 import { bindNodeWidgets } from './bindings'
 import { takeContainer } from './registration'
+import { sourcePreparationByNode } from '../sourcePreparation'
 import labels from '../../../../../locales/zh/nodeDefs.json'
 
 type Mount = {
@@ -239,6 +240,7 @@ export function mountNode(NodeView: Component, host: Host, node: LGraphNode, sco
     return h('div', [
       resource && resourceFields.length ? h(resource.controlsComponent, {
         fields: resourceFields, revision: revision.value, task: importTask.value, upstream: upstream.value,
+        sourcePreparation: sourcePreparationByNode.get(node),
         ...resource.controlProps, write: actions.write,
         loadResourceMembers: (inputPort: string, signal: AbortSignal) => inputMembers({ node, host, scope, definitions }, inputPort, resource.listMemberNames, signal),
       }) : undefined,

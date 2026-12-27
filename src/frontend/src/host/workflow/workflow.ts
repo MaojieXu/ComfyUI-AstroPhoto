@@ -16,6 +16,19 @@ function official(value: unknown): value is State {
     && Array.isArray(value.links)
 }
 
+function readStoredParameters(serializedNode: { widgets_values?: unknown; inputs?: readonly unknown[] }) {
+  if ('widgets_values_named' in serializedNode && isRecord(serializedNode.widgets_values_named))
+    return serializedNode.widgets_values_named
+  const widgetValues = serializedNode.widgets_values
+  if (isRecord(widgetValues)) return widgetValues
+  const widgetNames = serializedNode.inputs?.flatMap(inputPort =>
+    isRecord(inputPort) && isRecord(inputPort.widget) && typeof inputPort.widget.name === 'string' &&
+    !inputPort.widget.name.startsWith('astrophoto_') ? [inputPort.widget.name] : []) ?? []
+  if (Array.isArray(widgetValues) && widgetNames.length === widgetValues.length && new Set(widgetNames).size === widgetNames.length)
+    return Object.fromEntries(widgetNames.map((widgetName, widgetIndex) => [widgetName, widgetValues[widgetIndex]]))
+  return undefined
+}
+
 function filename(name: unknown) {
   if (typeof name !== 'string' || !name.trim() || /[\\/:*?"<>|]/.test(name)) throw new Error('INVALID_NAME')
   return name.trim().replace(/\.json$/i, '') + '.json'
@@ -41,20 +54,38 @@ export function controller(app: ComfyApp, preview?: ReturnType<typeof nodePrevie
     app.canvas.setDirty(true, true)
   }
   const ids = new WeakMap<Workflow, number>()
+  const canvasStates = new WeakMap<Workflow, { serialized: string; version: number }>()
   let next = Date.now()
+  let nextVersion = 0
+  const pendingOverwrites = new WeakMap<Workflow, { destination: Workflow; modifiedAt: number; version: number; confirmationId: number }>()
   function id(w: Workflow) {
     const value = ids.get(w) ?? ++next
     ids.set(w, value)
     return value
   }
   function active(w: Workflow) {
-    return store.activeWorkflow?.path === w.path
+    return store.activeWorkflow === w
+  }
+  function readCanvasSnapshot(w: Workflow) {
+    return active(w) ? app.rootGraphOrUndefined?.serialize() : w.activeState
+  }
+  function readCanvasVersion(w: Workflow) {
+    const canvasSnapshot = readCanvasSnapshot(w)
+    if (!canvasSnapshot) return undefined
+    const serialized = JSON.stringify(canvasSnapshot)
+    const previous = canvasStates.get(w)
+    if (previous?.serialized === serialized) return previous.version
+    const version = ++nextVersion
+    canvasStates.set(w, { serialized, version })
+    return version
   }
   function summary(w: Workflow) {
     return {
       canvas_id: id(w), name: w.path.replace(/^workflows\//, '').replace(/\.json$/i, ''),
+      path: w.path,
       active: active(w), saved: !w.isTemporary, modified: w.isModified,
       node_count: active(w) ? app.rootGraphOrUndefined?.nodes.length : w.activeState?.nodes.length ?? null,
+      version: readCanvasVersion(w),
     }
   }
 
@@ -87,11 +118,16 @@ export function controller(app: ComfyApp, preview?: ReturnType<typeof nodePrevie
   return async (op: string, args: Args) => {
     if (op === 'list_node' || op === 'get_node_definition') {
       const language = String(app.extensionManager.setting?.get('Comfy.Locale') || navigator.language).startsWith('zh') ? 'zh' : 'en'
+      if (op === 'get_node_definition' && Array.isArray(args.types))
+        return { ok: true, data: { definitions: args.types.map(nodeType => catalog(op, { type: nodeType }, language)) } }
       return { ok: true, data: catalog(op, args, language) }
     }
     if (!app.isGraphReady || app.configuringGraph) throw new Error('GRAPH_BUSY')
     if (op === 'list_canvas') {
-      const workflows = store.openWorkflows.map(summary)
+      const workflows = store.openWorkflows.map(w => {
+        const canvasSnapshot = args.include_nodes ? readCanvasSnapshot(w) : undefined
+        return canvasSnapshot ? { ...summary(w), nodes: canvasSnapshot.nodes, links: canvasSnapshot.links } : summary(w)
+      })
       return { ok: true, data: { workflows, total: workflows.length } }
     }
     const state = args.workflow
@@ -116,6 +152,74 @@ export function controller(app: ComfyApp, preview?: ReturnType<typeof nodePrevie
     if (preview && ['get_preview', 'crop_preview', 'inspect_preview', 'compare_preview', 'refresh_preview'].includes(op)) {
       if (!active(w) || store.isSubgraphActive) throw new Error('ROOT_GRAPH_REQUIRED')
       return preview(op, args)
+    }
+    const isGuardedMutation = ['update_workflow', 'close_workflow', 'save_workflow', 'save_workflow_as', 'add_node', 'update_node', 'delete_node', 'connect_nodes',
+      'disconnect_nodes', 'edit_workflow', 'undo', 'redo'].includes(op)
+    if (isGuardedMutation) {
+      if (args.require_active === true && !active(w)) throw new Error('CANVAS_CHANGED')
+      if (!w.isLoaded) await w.load()
+      if (args.require_active === true && !active(w)) throw new Error('CANVAS_CHANGED')
+      if (!store.openWorkflows.includes(w) || readCanvasVersion(w) !== args.expected_version) throw new Error('CANVAS_CHANGED')
+    }
+    if (op === 'save_workflow' || op === 'save_workflow_as') {
+      if (active(w)) w.changeTracker?.captureCanvasState()
+      if (readCanvasVersion(w) !== args.expected_version) throw new Error('CANVAS_CHANGED')
+      if (op === 'save_workflow') {
+        await store.saveWorkflow(w)
+        return { ok: true, data: summary(w) }
+      }
+      const path = 'workflows/' + filename(args.name)
+      const pendingOverwrite = pendingOverwrites.get(w)
+      pendingOverwrites.delete(w)
+      if (args.overwrite_confirmation != null) {
+        if (!pendingOverwrite || args.overwrite_confirmation !== pendingOverwrite.confirmationId
+          || pendingOverwrite.version !== args.expected_version || pendingOverwrite.destination.path !== path)
+          throw new Error('OVERWRITE_CONFIRMATION_INVALID')
+        if (!('syncWorkflowsResult' in store) || typeof store.syncWorkflowsResult !== 'function'
+          || !await store.syncWorkflowsResult()) throw new Error('OVERWRITE_CONFIRMATION_INVALID')
+        if (!store.openWorkflows.includes(w) || readCanvasVersion(w) !== args.expected_version
+          || (args.require_active === true && !active(w))) throw new Error('CANVAS_CHANGED')
+      }
+      const destinationWorkflow = store.getWorkflowByPath(path)
+      if (destinationWorkflow && (destinationWorkflow === w || destinationWorkflow.isTemporary
+        || destinationWorkflow.isModified || store.isOpen(destinationWorkflow))) throw new Error('NAME_IN_USE')
+      if (destinationWorkflow && args.overwrite_confirmation == null) {
+        const confirmationId = ++next
+        pendingOverwrites.set(w, { destination: destinationWorkflow, modifiedAt: destinationWorkflow.lastModified,
+          version: Number(args.expected_version), confirmationId })
+        return { ok: false, error: 'NAME_IN_USE', data: { path, overwrite_confirmation: confirmationId } }
+      }
+      if (args.overwrite_confirmation != null && (!destinationWorkflow || destinationWorkflow !== pendingOverwrite?.destination
+        || destinationWorkflow.lastModified !== pendingOverwrite.modifiedAt)) throw new Error('OVERWRITE_CONFIRMATION_INVALID')
+      if ('isPathClaimable' in store && typeof store.isPathClaimable === 'function' && !store.isPathClaimable(w, path))
+        throw new Error('NAME_IN_USE')
+      const copy = store.saveAs(w, path)
+      const savedCopy = store.getWorkflowByPath(path) ?? copy
+      try {
+        await copy.load()
+        if (copy.isModified) throw new Error('NAME_IN_USE')
+        if (!store.isOpen(w) || readCanvasVersion(w) !== args.expected_version || (args.require_active === true && !active(w)))
+          throw new Error('CANVAS_CHANGED')
+        if (destinationWorkflow) {
+          // The installed ComfyWorkflow.save accepts overwrite, absent from the published type.
+          await Reflect.apply(copy.save, copy, [{ overwrite: true }])
+        } else await copy.save()
+      } catch (error) {
+        if (copy.isTemporary && !store.isOpen(copy) && store.getWorkflowByPath(path) === savedCopy) {
+          if (destinationWorkflow) store.attachWorkflow(destinationWorkflow)
+          else await Reflect.apply(store.closeWorkflow, store, [copy, { keepDraft: true }])
+        }
+        throw error
+      }
+      if (!store.isOpen(w) || readCanvasVersion(w) !== args.expected_version || (args.require_active === true && !active(w)))
+        return { ok: true, data: { name: copy.path.replace(/^workflows\//, '').replace(/\.json$/i, ''), path: copy.path, saved: true, activated: false } }
+      try {
+        requireManualEdits()
+        await activate(savedCopy)
+      } catch {
+        return { ok: true, data: { name: copy.path.replace(/^workflows\//, '').replace(/\.json$/i, ''), path: copy.path, saved: true, activated: false } }
+      }
+      return { ok: true, data: { ...summary(savedCopy), activated: true } }
     }
     if (op === 'close_workflow') {
       // Restored background tabs only know their draft state after load().
@@ -152,17 +256,29 @@ export function controller(app: ComfyApp, preview?: ReturnType<typeof nodePrevie
       const json = required(active(w) ? app.rootGraphOrUndefined?.serialize() : w.activeState, 'WORKFLOW_NOT_LOADED')
       if (op === 'get_workflow') return { ok: true, data: { ...summary(w), workflow: json } }
       if (op === 'list_links') return { ok: true, data: { links: json.links } }
-      if (op === 'get_node') return { ok: true, data: { node: required(json.nodes.find(n => n.id === args.node_id), 'NODE_NOT_FOUND') } }
+      if (op === 'get_node') {
+        const node = required(json.nodes.find(n => Number(n.id) === args.node_id), 'NODE_NOT_FOUND')
+        const live = active(w) ? app.rootGraphOrUndefined?.nodes.find(graphNode => Number(graphNode.id) === args.node_id) : undefined
+        const parameters = live ? Object.fromEntries((live.widgets ?? []).filter(widget => widget.serialize !== false)
+          .map(widget => [widget.name, widget.value])) : readStoredParameters(node)
+        const language = String(app.extensionManager.setting?.get('Comfy.Locale') || navigator.language).startsWith('zh') ? 'zh' : 'en'
+        const registry = window.LiteGraph?.registered_node_types
+        const nodeDefinition = typeof node.type === 'string' && registry && Object.hasOwn(registry, node.type) && available(node.type)
+          ? catalog('get_node_definition', { type: node.type }, language) : undefined
+        return { ok: true, data: { ...summary(w), node, parameters, definition: nodeDefinition, links: json.links } }
+      }
       return { ok: true, data: { nodes: json.nodes.map(({ id, type, title, pos }) => ({ id, type, title, pos })) } }
     }
 
     requireManualEdits()
     store.activeWorkflow?.changeTracker.captureCanvasState()
     if (!active(w)) {
+      if (args.require_active === true) throw new Error('CANVAS_CHANGED')
       await activate(w)
       requireManualEdits()
     }
     if (!active(w) || !store.isOpen(w)) throw new Error('CANVAS_CHANGED')
+    if (isGuardedMutation && readCanvasVersion(w) !== args.expected_version) throw new Error('CANVAS_CHANGED')
     if (op === 'activate_workflow') return { ok: true, data: summary(w) }
     if (app.canvas.state.readOnly || store.isSubgraphActive) throw new Error('ROOT_GRAPH_REQUIRED')
     const graph = required(app.rootGraphOrUndefined, 'GRAPH_BUSY')
@@ -177,7 +293,8 @@ export function controller(app: ComfyApp, preview?: ReturnType<typeof nodePrevie
       const wasEmpty = !graph.nodes.length
       tracker.beforeChange()
       try {
-        return applyEdits(graph, op, args)
+        const editResult = applyEdits(graph, op, args)
+        return { ...editResult, data: { ...editResult.data, ...summary(w) } }
       } finally {
         graph.setDirtyCanvas(true, true)
         tracker.afterChange()

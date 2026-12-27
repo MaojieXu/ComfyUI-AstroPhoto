@@ -10,7 +10,7 @@ def main() -> None:
     root = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(root / "src"))
     from astrophoto.host.nodes.localization import export_node_locales
-    from astrophoto_software.basic_nodes.nodes.resources.bundle import CORE_RESOURCE_BUNDLE
+    from astrophoto_software.core_nodes.bundle import CORE_RESOURCE_BUNDLE
     from astrophoto_software.image_demo import load_image_bundles
     from astrophoto_software.registry import collect_installed_bundles
 
@@ -26,11 +26,7 @@ def main() -> None:
         for bundle in (CORE_RESOURCE_BUNDLE, *bundles)
         for label in (
             bundle.software_display_name,
-            *(
-                node.category_label_text
-                for node in bundle.declared_node_definitions
-                if node.category_label_text
-            ),
+            *(node.category_label_text for node in bundle.declared_node_definitions if node.category_label_text),
         )
     }
     if any(messages["nodeCategories"].get(key) != value for key, value in categories.items()):

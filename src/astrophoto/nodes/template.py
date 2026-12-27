@@ -1,4 +1,4 @@
-"""Compile inline single-frame operations into host node definitions."""
+"""Compile inline resource and frame operations into host node definitions."""
 
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -17,10 +17,13 @@ from .declarations.components import (
 )
 from .declarations.definition import BatchExecutionPolicy, HostNodeDefinition
 from .declarations.locales import LocalizedTextValue
-from .declarations.parameters import NodeParameterDescriptor
+from .declarations.parameters import NodeParameterDescriptor, NodeResourceControlKind
 from .declarations.ports import NodeInputPort, NodeOutputPort
 
 IMAGE_PATH_TYPE = "image"
+SEQUENCE_PATH_TYPE = "folder"
+COMFY_IMAGE_TYPE = "native_image"
+IMAGE_OR_SEQUENCE_TYPE = "image_or_sequence"
 
 
 def _resolve_inline_text(inline_text_values: dict[str, str]) -> LocalizedTextValue:
@@ -46,6 +49,7 @@ class FrameInputDefinition(FrameOutputDefinition):
     """Describe a path consumed by a frame operation."""
 
     is_port_required: bool = True
+    dynamic_port_prefix: str | None = None
 
 
 @dataclass(frozen=True)
@@ -53,6 +57,7 @@ class FramePreviewPolicy:
     """Select the initial display transform."""
 
     preview_stretch_mode: str = "none"
+    is_input_preview_enabled: bool = False
 
 
 def _create_parameter_control(parameter_value_type: type, **declared_parameter_options: Any) -> NodeControlComponent:
@@ -118,6 +123,160 @@ class NodeParameterFactory:
     create_boolean_parameter = staticmethod(partial(_create_parameter_control, bool))
     create_choice_parameter = staticmethod(partial(_create_parameter_control, str))
 
+    @staticmethod
+    def create_resource_parameter(
+        *, resource_control_kind: NodeResourceControlKind, **declared_parameter_options: Any,
+    ) -> NodeParameterDescriptor[str]:
+        """Create a serialized field for a workbench resource editor.
+
+        Args:
+            resource_control_kind: Editor for the resource value.
+            declared_parameter_options: Stable identifier, text and initial value.
+        """
+        parameter_display_label = _resolve_inline_text(declared_parameter_options["title"])
+        return NodeParameterDescriptor(
+            declared_parameter_options["id"],
+            parameter_display_label,
+            declared_parameter_options.get("default", ""),
+            resource_control_kind=resource_control_kind,
+            parameter_summary_text=parameter_display_label,
+            parameter_description_text=_resolve_inline_text(declared_parameter_options["description"]),
+        )
+
+    create_image_source_parameter = partial(create_resource_parameter, resource_control_kind="file-source")
+    create_sequence_source_parameter = partial(create_resource_parameter, resource_control_kind="folder-source")
+
+
+def _bind_operation_parameters(
+    frame_operation_callback: Callable[..., Any], declared_field_identifiers: set[str],
+) -> dict[str, str]:
+    """Match serialized field IDs to callback arguments at registration.
+
+    Args:
+        frame_operation_callback: Node function with a leading execution context.
+        declared_field_identifiers: Input and parameter IDs supplied to the callback.
+    """
+    frame_operation_signature = signature(frame_operation_callback, eval_str=True)
+    _, *operation_parameter_fields = frame_operation_signature.parameters.values()
+    callback_names_by_identifier = {
+        (
+            get_args(operation_parameter_field.annotation)[1]
+            if getattr(operation_parameter_field.annotation, "__metadata__", None)
+            else operation_parameter_field.name
+        ): operation_parameter_field.name
+        for operation_parameter_field in operation_parameter_fields
+    }
+    if len(callback_names_by_identifier) != len(operation_parameter_fields) or callback_names_by_identifier.keys() != declared_field_identifiers:
+        raise ValueError(f"Parameter IDs do not match {frame_operation_callback.__name__}")
+    frame_operation_signature.bind(None, **dict.fromkeys(callback_names_by_identifier.values()))
+    return callback_names_by_identifier
+
+
+def _create_resource_definition(**declared_node_options: Any) -> HostNodeDefinition:
+    """Bind resource ports, editors, preview and execution without a frame adapter.
+
+    Args:
+        declared_node_options: Resource declaration supplied by a workbench node.
+    """
+    resource_action_kind = declared_node_options["resource_action"]
+    preview_display_policy = declared_node_options["preview"]
+    if preview_display_policy.preview_stretch_mode not in ("none", "normal"):
+        raise ValueError("Unsupported resource preview mode")
+    resource_ports_by_identifier = {
+        port_identifier_text: NodeInputPort(
+            port_identifier_text,
+            port_definition_record.port_media_type,
+            _resolve_inline_text(port_definition_record.port_title_text)
+            if port_definition_record.port_title_text else LocalizedTextValue(port_identifier_text, port_identifier_text),
+            dynamic_port_prefix=port_definition_record.dynamic_port_prefix,
+            is_port_optional=not port_definition_record.is_port_required,
+            port_description_text=_resolve_inline_text(port_definition_record.port_description_text)
+            if port_definition_record.port_description_text else None,
+        )
+        for port_identifier_text, port_definition_record in declared_node_options["inputs"].items()
+    }
+    resource_output_ports = tuple(
+        NodeOutputPort(
+            port_identifier_text,
+            _resolve_inline_text(port_definition_record.port_title_text)
+            if port_definition_record.port_title_text else LocalizedTextValue(port_identifier_text, port_identifier_text),
+            port_definition_record.port_media_type,
+            port_description_text=_resolve_inline_text(port_definition_record.port_description_text)
+            if port_definition_record.port_description_text else None,
+        )
+        for port_identifier_text, port_definition_record in declared_node_options["outputs"].items()
+    )
+    resource_parameter_descriptors = declared_node_options["parameters"]
+    if any(parameter_descriptor_record.resource_control_kind in ("member", "members") for parameter_descriptor_record in resource_parameter_descriptors):
+        (selection_sequence_port,) = (
+            input_port_record for input_port_record in resource_ports_by_identifier.values()
+            if input_port_record.port_media_kind == SEQUENCE_PATH_TYPE
+        )
+        resource_parameter_descriptors = tuple(
+            replace(resource_parameter_descriptor, relative_input_port=selection_sequence_port)
+            if resource_parameter_descriptor.resource_control_kind in ("member", "members") else resource_parameter_descriptor
+            for resource_parameter_descriptor in resource_parameter_descriptors
+        )
+    if resource_action_kind in ("file", "folder"):
+        expected_port_type = IMAGE_PATH_TYPE if resource_action_kind == "file" else SEQUENCE_PATH_TYPE
+        if resource_ports_by_identifier or len(resource_output_ports) != 1 or resource_output_ports[0].port_media_kind != expected_port_type:
+            raise ValueError("Source output type does not match its resource action")
+        if len(resource_parameter_descriptors) != 1 or resource_parameter_descriptors[0].resource_control_kind != f"{resource_action_kind}-source":
+            raise ValueError("Source requires one matching library selector")
+    resource_operation_callback = declared_node_options["execute"]
+    callback_names_by_identifier = _bind_operation_parameters(
+        resource_operation_callback,
+        set(resource_ports_by_identifier) | {
+            parameter_descriptor_record.declared_parameter_identifier for parameter_descriptor_record in resource_parameter_descriptors
+        },
+    )
+
+    def run_resource_callback(resource_node_context: Any, supplied_parameter_values: dict[str, Any]) -> Any:
+        """Pass only declared ports and parameter values to the node.
+
+        Args:
+            resource_node_context: Service operations for this canvas execution.
+            supplied_parameter_values: Host fields including internal metadata.
+        """
+        argument_values_by_name = {
+            callback_names_by_identifier[input_port_identifier]: (
+                supplied_parameter_values.get(input_port_identifier, {}) if input_port_record.dynamic_port_prefix
+                else supplied_parameter_values[input_port_identifier]
+            )
+            for input_port_identifier, input_port_record in resource_ports_by_identifier.items()
+        }
+        for resource_parameter_descriptor in resource_parameter_descriptors:
+            resource_parameter_identifier = resource_parameter_descriptor.declared_parameter_identifier
+            argument_values_by_name[callback_names_by_identifier[resource_parameter_identifier]] = resource_parameter_descriptor.resolve_frame_value(
+                supplied_parameter_values.get(resource_parameter_identifier, resource_parameter_descriptor.default_parameter_value)
+            )
+        return resource_operation_callback(resource_node_context, **argument_values_by_name)
+
+    preview_input_ports = tuple(resource_ports_by_identifier.values()) if preview_display_policy.is_input_preview_enabled else ()
+    if not preview_input_ports and not resource_output_ports:
+        raise ValueError("A resource without outputs must preview its input")
+    return HostNodeDefinition(
+        declared_node_options["id"],
+        _resolve_inline_text(declared_node_options["title"]),
+        resource_output_ports,
+        None,
+        _resolve_inline_text(declared_node_options["description"]),
+        category_label_text=_resolve_inline_text(declared_node_options["category"]),
+        declared_input_ports=tuple(resource_ports_by_identifier.values()),
+        declared_parameter_descriptors=resource_parameter_descriptors,
+        declared_component_descriptors=(
+            NodePreviewComponent(
+                *preview_input_ports, *resource_output_ports,
+                default_preview_port=resource_output_ports[0] if resource_output_ports else preview_input_ports[0],
+                is_linear_display_enabled=preview_display_policy.preview_stretch_mode == "none",
+            ),
+        ),
+        node_search_aliases=tuple(declared_node_options.get("search_aliases", ())),
+        is_terminal_node=declared_node_options.get("is_terminal_node", False),
+        resource_action_kind=resource_action_kind,
+        resource_execution_callback=run_resource_callback,
+    )
+
 
 def create_frame_definition(
     *,
@@ -130,6 +289,10 @@ def create_frame_definition(
         batch_execution_policy: Optional sequence expansion.
         declared_node_options: Inline node metadata, frame ports, controls and execution callback.
     """
+    if "resource_action" in declared_node_options:
+        if batch_execution_policy is not None:
+            raise ValueError("Resource nodes do not support automatic batch execution")
+        return _create_resource_definition(**declared_node_options)
     source_ports_by_identifier = {}
     for source_port_identifier, source_port_declaration in declared_node_options["inputs"].items():
         if isinstance(source_port_declaration, str):
@@ -170,21 +333,10 @@ def create_frame_definition(
         declared_control_component.bound_parameter_descriptor for declared_control_component in parameter_control_components
     )
     frame_operation_callback: Callable[..., None] = declared_node_options["execute"]
-    frame_operation_signature = signature(frame_operation_callback, eval_str=True)
-    _, *operation_parameter_fields = frame_operation_signature.parameters.values()
-    callback_names_by_identifier = {
-        (
-            get_args(operation_parameter_field.annotation)[1]
-            if getattr(operation_parameter_field.annotation, "__metadata__", None)
-            else operation_parameter_field.name
-        ): operation_parameter_field.name
-        for operation_parameter_field in operation_parameter_fields
-    }
-    if len(callback_names_by_identifier) != len(operation_parameter_fields) or callback_names_by_identifier.keys() != {
-        declared_node_parameter.declared_parameter_identifier for declared_node_parameter in declared_parameter_descriptors
-    }:
-        raise ValueError(f"Parameter IDs do not match {frame_operation_callback.__name__}")
-    frame_operation_signature.bind(None, **dict.fromkeys(callback_names_by_identifier.values()))
+    callback_names_by_identifier = _bind_operation_parameters(
+        frame_operation_callback,
+        {declared_node_parameter.declared_parameter_identifier for declared_node_parameter in declared_parameter_descriptors},
+    )
 
     def run_frame_operation(node_execution_context: NodeExecutionContext) -> None:
         """Inject the adapter and resolved widget values.

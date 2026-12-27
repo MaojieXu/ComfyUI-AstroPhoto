@@ -4,6 +4,8 @@ import shutil
 from dataclasses import replace
 from typing import BinaryIO
 
+import numpy
+
 from ....core.config.system import RuntimeMediaSettings
 from ....storage.media import MediaDirectoryIdentity, StagedMediaFile, reading, staging
 from .. import decoding
@@ -96,7 +98,13 @@ def prepare_import_file(
             if operation_control_state.is_stop_requested:
                 raise _OperationCancelledError
             with reading.open_verified_source(import_entry_snapshot.source_file_path, expected_source_identity) as verified_source_stream:
-                decoded_image_pixels = read_media_pixels(verified_source_stream, media_probe_facts=source_image_facts)
+                if source_image_facts.media_file_format == "npy":
+                    stored_image_pixels = numpy.load(verified_source_stream, allow_pickle=False)
+                    if not isinstance(stored_image_pixels, numpy.ndarray) or stored_image_pixels.ndim != 3:
+                        raise decoding.MediaDecodeError("image_structure_conflict")
+                    decoded_image_pixels = numpy.moveaxis(stored_image_pixels, -1, 0)
+                else:
+                    decoded_image_pixels = read_media_pixels(verified_source_stream, media_probe_facts=source_image_facts)
             if (
                 decoded_image_pixels.dtype.name != source_image_facts.sample_data_type
                 or decoded_image_pixels.shape[-2:] != (source_image_facts.image_height_pixels, source_image_facts.image_width_pixels)

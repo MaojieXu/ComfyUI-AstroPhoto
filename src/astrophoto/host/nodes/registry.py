@@ -48,7 +48,7 @@ def load_host_node_types(
         )
 
     if core_node_bundle is None:
-        from astrophoto_software.basic_nodes.nodes.resources.bundle import CORE_RESOURCE_BUNDLE
+        from astrophoto_software.core_nodes.bundle import CORE_RESOURCE_BUNDLE
 
         core_node_bundle = CORE_RESOURCE_BUNDLE
     if installed_software_bundles is None:

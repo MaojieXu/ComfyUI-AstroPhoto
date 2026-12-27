@@ -2,11 +2,15 @@
 
 from collections.abc import Callable
 from math import ceil, sqrt
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy
 from PIL import Image, ImageDraw, ImageFont
 
+from ....nodes import NodeExecutionContext
 from ....schemas.node_preview import SEARCH_ROUND_CANDIDATE_COUNT, ParameterComparisonRequest
+from ....storage.nodes.matrices import NODE_IMAGE_SUFFIX
 from ...software import SoftwareRegistryService
 from ..results import ImageParameterTrialRecord, NodeResultStore, PublishedNodeReference
 from ..working_fits import FitsSampleScaleProcessor
@@ -17,7 +21,7 @@ from .display import (
     _render_box_overview,
     _resolve_display_sample_scale,
 )
-from .frames import PublishedMatrixFrameRecord
+from .frames import PublishedMatrixFrameRecord, read_working_pixels
 from .observation import compute_fitted_pixel_size, encode_preview_png
 from .search import generate_parameter_candidates
 from .stretch import LINEAR_CHANNEL_STRETCH, ChannelStretchParameters, PixelArrayAlias, calculate_channel_statistics, render_preview_panel
@@ -108,6 +112,64 @@ def _validate_parameter_variants(
     ]
 
 
+def _compute_frame_variant(
+    image_trial_record: ImageParameterTrialRecord,
+    frame_input_path: Path,
+    source_image_pixels: numpy.ndarray,
+    variant_parameter_values: ParameterValueFields,
+    execution_checkpoint_callback: Callable[[], None],
+) -> numpy.ndarray:
+    """Run the registered frame adapter with an unpublished in-memory output.
+
+    Args:
+        image_trial_record: Recipe retained by the selected frame.
+        frame_input_path: Leased source location.
+        source_image_pixels: Original normalized HWC samples.
+        variant_parameter_values: Complete validated control values.
+        execution_checkpoint_callback: Baseline and cancellation check.
+
+    Returns:
+        A single BHWC result for the comparison panel.
+    """
+    registered_node_entry = image_trial_record.node_entry_registration
+    declared_node_definition = registered_node_entry.declared_node_definition
+    external_program_definition = registered_node_entry.software_bundle_definition.external_program_definition
+    configured_external_program = image_trial_record.source_program_snapshot
+    frame_execution_callback = declared_node_definition.execution_backend_callback
+    if not external_program_definition or not configured_external_program or not frame_execution_callback:
+        raise ValueError("PREVIEW_UNSUPPORTED")
+    (source_image_port,) = declared_node_definition.declared_input_ports
+    (target_image_port,) = declared_node_definition.declared_output_ports
+    frame_execution_environment = external_program_definition.program_creation_callback(configured_external_program.executable_file_path)
+    frame_output_arrays: list[numpy.ndarray] = []
+    with TemporaryDirectory() as trial_directory_path:
+        trial_output_path = Path(trial_directory_path) / ("candidate" + NODE_IMAGE_SUFFIX)
+        with frame_execution_environment.open_image_frame(
+            {source_image_port.node_port_identifier: frame_input_path},
+            trial_output_path,
+            execution_checkpoint_callback,
+            (frame_input_path, image_trial_record.source_node_reference),
+            lambda _: source_image_pixels,
+            lambda _, output_image_pixels: frame_output_arrays.append(output_image_pixels),
+        ) as frame_operation_adapter:
+            frame_execution_callback(
+                NodeExecutionContext(
+                    {
+                        source_image_port: frame_input_path,
+                        **{
+                            declared_node_parameter: variant_parameter_values[declared_node_parameter.declared_parameter_identifier]
+                            for declared_node_parameter in declared_node_definition.declared_parameter_descriptors
+                        },
+                    },
+                    {target_image_port: (trial_output_path,)},
+                    frame_operation_adapter,
+                    execution_checkpoint_callback,
+                )
+            )
+    (variant_output_pixels,) = frame_output_arrays
+    return variant_output_pixels[None]
+
+
 def compare_node_parameters(
     node_result_store: NodeResultStore,
     software_control_service: SoftwareRegistryService,
@@ -154,11 +216,13 @@ def compare_node_parameters(
     )
     registered_software_bundle = image_trial_record.node_entry_registration.software_bundle_definition
     image_backend_callback = image_trial_record.node_entry_registration.declared_node_definition.image_backend_callback
-    if image_backend_callback is None or not software_control_service.is_software_enabled(registered_software_bundle):
+    if not software_control_service.is_software_enabled(registered_software_bundle):
         raise ValueError("PREVIEW_UNSUPPORTED")
     configured_external_program = software_control_service.get_software_program(registered_software_bundle)
     if configured_external_program is None:
         raise ValueError("PREVIEW_UNSUPPORTED")
+    if image_trial_record.source_program_snapshot is not None and image_trial_record.source_program_snapshot != configured_external_program:
+        raise RuntimeError("Software changed")
 
     def validate_preview_comparison_state() -> None:
         """Abort when stopping was requested or the trial publication changed."""
@@ -176,6 +240,13 @@ def compare_node_parameters(
         ),
         node_result_store.acquire_published_image(published_image_reference) as (current_matrix_frame, _, current_published_metadata),
     ):
+        frame_input_path = None
+        if image_backend_callback is None:
+            if not isinstance(original_matrix_frame, Path) or not isinstance(current_matrix_frame, Path):
+                raise ValueError("PREVIEW_UNSUPPORTED")
+            frame_input_path = original_matrix_frame
+            original_matrix_frame = PublishedMatrixFrameRecord(read_working_pixels(frame_input_path))
+            current_matrix_frame = PublishedMatrixFrameRecord(read_working_pixels(current_matrix_frame))
         if not isinstance(original_matrix_frame, PublishedMatrixFrameRecord) or not isinstance(
             current_matrix_frame, PublishedMatrixFrameRecord
         ):
@@ -251,12 +322,22 @@ def compare_node_parameters(
                 or software_control_service.get_software_program(registered_software_bundle) != configured_external_program
             ):
                 raise RuntimeError("Software changed")
-            variant_output_pixels = image_backend_callback(
-                configured_external_program.executable_file_path,
-                source_batch_pixels,
-                source_key=image_trial_record.source_node_reference,
-                cancel=validate_preview_comparison_state,
-                **variant_parameter_values,
+            variant_output_pixels = (
+                _compute_frame_variant(
+                    image_trial_record,
+                    frame_input_path,
+                    source_batch_pixels[0],
+                    variant_parameter_values,
+                    validate_preview_comparison_state,
+                )
+                if frame_input_path is not None
+                else image_backend_callback(
+                    configured_external_program.executable_file_path,
+                    source_batch_pixels,
+                    source_key=image_trial_record.source_node_reference,
+                    cancel=validate_preview_comparison_state,
+                    **variant_parameter_values,
+                )
             )
             if (
                 not configured_external_program.is_program_current()

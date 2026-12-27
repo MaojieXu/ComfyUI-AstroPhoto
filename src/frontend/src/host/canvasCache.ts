@@ -1,6 +1,7 @@
-import type { LGraph, Subgraph } from '@comfyorg/comfyui-frontend-types'
+import type { LGraph, LGraphNode, Subgraph } from '@comfyorg/comfyui-frontend-types'
 import { isRecord } from '@/api/errors'
 import type { Host } from './types'
+import { sourcePreparationByNode, type SourcePreparationState } from './sourcePreparation'
 
 type Workflow = Host['extensionManager']['workflow']['openWorkflows'][number]
 type NodeEntry = { name: string; id: string; type: string; asset_locator?: string }
@@ -56,7 +57,7 @@ export function observeCanvases(
   host: Host, publish: (snapshot: Snapshot) => Promise<unknown>, ownedTypes: ReadonlySet<string>,
 ) {
   const store = host.extensionManager.workflow
-  // Workflow objects survive host renames. Only readable names go over the wire.
+  // The host assigns a fresh instanceId per tab, including copies on other pages.
   // A missing key means the host restored a tab but has not yet loaded its graph.
   const tracked = new Map<Workflow, { canvas: string; key?: string; id?: number }>()
   let offline = false
@@ -64,6 +65,28 @@ export function observeCanvases(
   let activePath: string | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   let pending = Promise.resolve()
+  function findSourceNode(sourceNodeIdentifier: string): LGraphNode | undefined {
+    let sourceGraph: LGraph | Subgraph | undefined = host.rootGraphOrUndefined
+    const sourceNodeParts = sourceNodeIdentifier.split('.')
+    for (const [sourceDepth, sourceNodePart] of sourceNodeParts.entries()) {
+      const sourceNode: LGraphNode | undefined = sourceGraph?.nodes.find(candidate => String(candidate.id) === sourceNodePart)
+      if (!sourceNode) return undefined
+      if (sourceDepth === sourceNodeParts.length - 1) return sourceNode
+      sourceGraph = sourceNode.isSubgraphNode() ? sourceNode.subgraph : undefined
+    }
+    return undefined
+  }
+  function updateSourcePreparation(workflow: Workflow, snapshot: Snapshot, preparation: SourcePreparationState,
+    failures: Record<string, unknown> = {}) {
+    if (!('nodes' in snapshot) || store.activeWorkflow !== workflow || !host.rootGraphOrUndefined) return
+    for (const sourceEntry of snapshot.nodes ?? []) {
+      if (!sourceEntry.asset_locator) continue
+      const sourceNode = findSourceNode(sourceEntry.id)
+      if (!sourceNode || sourceNode.widgets?.find(widget => widget.name === 'source')?.value !== sourceEntry.asset_locator) continue
+      const sourceFailure = failures[sourceEntry.id]
+      sourcePreparationByNode.set(sourceNode, sourceFailure === 'disk_full' || sourceFailure === 'unavailable' ? sourceFailure : preparation)
+    }
+  }
   function schedule() {
     clearTimeout(timer)
     timer = setTimeout(() => {
@@ -82,7 +105,7 @@ export function observeCanvases(
       if (isRecord(response) && response.canvas_id === null) return null
       if (!isRecord(response) || typeof response.canvas_id !== 'number' || !Number.isSafeInteger(response.canvas_id))
         throw new Error('Invalid canvas scope')
-      return response.canvas_id
+      return { canvasId: response.canvas_id, sourceFailures: isRecord(response.source_failures) ? response.source_failures : {} }
     } catch (error) {
       console.warn('AstroPhoto: canvas directory sync failed', body.canvas, error)
       return false
@@ -99,7 +122,8 @@ export function observeCanvases(
     const changes: { workflow: Workflow; body: Snapshot; key: string }[] = []
     const removed = new Set<Workflow>()
     for (const workflow of open) {
-      const canvas = workflow.path.replace(/^workflows\//, '').replace(/\.json$/i, '')
+      const workflowTitle = workflow.path.replace(/^workflows\//, '').replace(/\.json$/i, '')
+      const canvas = workflow.instanceId + ' ' + workflowTitle
       const last = tracked.get(workflow)
       const previous = last && last.canvas !== canvas ? last.canvas : undefined
       const graph = nextPath === workflow.path && host.isGraphReady && host.rootGraphOrUndefined
@@ -130,11 +154,16 @@ export function observeCanvases(
     }
     for (const { workflow, body, key } of changes) {
       if (failedCloses.has(body.canvas)) continue
+      updateSourcePreparation(workflow, body, 'preparing')
       const id = await send(body)
       if (started !== generation) return
-      if (typeof id === 'number') tracked.set(workflow, { canvas: body.canvas, key, id })
+      if (typeof id === 'object' && id !== null) {
+        tracked.set(workflow, { canvas: body.canvas, key: Object.keys(id.sourceFailures).length ? '' : key, id: id.canvasId })
+        updateSourcePreparation(workflow, body, 'ready', id.sourceFailures)
+      }
       else if (id === null) tracked.set(workflow, { canvas: body.canvas })
       else {
+        updateSourcePreparation(workflow, body, 'unavailable')
         const last = tracked.get(workflow)
         if (last) tracked.set(workflow, { canvas: last.canvas, key: '' })
       }

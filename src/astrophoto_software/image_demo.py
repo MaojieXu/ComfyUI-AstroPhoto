@@ -17,8 +17,8 @@ from astrophoto.nodes import (
     load_localized_node_catalog,
 )
 
-from .basic_nodes.nodes.resources.bundle import CORE_RESOURCE_BUNDLE
-from .basic_nodes.nodes.resources.image_source import IMAGE_SOURCE_NODE_DEFINITION
+from .core_nodes.bundle import CORE_RESOURCE_BUNDLE
+from .core_nodes.nodes.demo.image_source import IMAGE_SOURCE_NODE_DEFINITION
 
 
 def _create_stretch_image_node() -> HostNodeDefinition:
@@ -28,12 +28,8 @@ def _create_stretch_image_node() -> HostNodeDefinition:
         Node definition configured with localized help and live image backend.
     """
     # Resolve the template's resources without importing its future node API.
-    stretch_node_catalog = load_localized_node_catalog(
-        Path(__file__).parent / "siril/nodes/stretch/auto_stretch.py"
-    )
-    stretch_image_input = NodeInputPort.create_image_input(
-        "image", port_display_label=stretch_node_catalog.inputs.image
-    )
+    stretch_node_catalog = load_localized_node_catalog(Path(__file__).parent / "siril/nodes/stretch/auto_stretch.py")
+    stretch_image_input = NodeInputPort.create_image_input("image", port_display_label=stretch_node_catalog.inputs.image)
     stretch_result_output = NodeOutputPort.create_image_output(
         "result",
         port_display_label=stretch_node_catalog.outputs.result,
@@ -122,16 +118,10 @@ def run_image_demo_autostretch(
     is_linked_channels = parameter_values_by_identifier.pop("linked")
     operation_cancellation_callback = parameter_values_by_identifier.pop("cancel")
     input_source_generation_key = parameter_values_by_identifier.pop("source_key", None)
-    operation_timeout_seconds = parameter_values_by_identifier.pop(
-        "operation_timeout_seconds", DEFAULT_IMAGE_EXCHANGE_TIMEOUT_SECONDS
-    )
+    operation_timeout_seconds = parameter_values_by_identifier.pop("operation_timeout_seconds", DEFAULT_IMAGE_EXCHANGE_TIMEOUT_SECONDS)
     if parameter_values_by_identifier:
-        unexpected_parameter_names = ", ".join(
-            sorted(parameter_values_by_identifier)
-        )
-        raise TypeError(
-            f"Unexpected image demo autostretch parameters: {unexpected_parameter_names}"
-        )
+        unexpected_parameter_names = ", ".join(sorted(parameter_values_by_identifier))
+        raise TypeError(f"Unexpected image demo autostretch parameters: {unexpected_parameter_names}")
     return siril_image_exchange_adapter.run_siril_autostretch_exchange(
         executable_filesystem_path,
         input_image_pixels,

@@ -28,7 +28,9 @@
 
 ## 发现与调用
 
-### 原生 IMAGE Demo 多组调参
+### 节点多组调参
+
+正式单输入逐帧节点（如 Siril 自动拉伸）按发布端口保存输入引用、数值或布尔参数和程序身份。比较时租用原图和基准结果，通过同一适配器生成候选面板，不替换画布结果。批量节点指定目标帧。原生 IMAGE Demo 沿用其后端。缺少可复用输入或不支持的节点返回 `PREVIEW_UNSUPPORTED`。
 
 首轮和手动比较的 Current 显示画布当前输出。后续搜索的 Current 显示最新排名第一的候选，标明原编号并从上游原图重新计算一次。每轮仍有 10 个新候选，`computations` 包含重算，三轮依次为 10、11、11。画布参数保持不变。
 
@@ -36,7 +38,7 @@ Auto Stretch 也可用 `search` 替代 `variants`。第一轮传 `{}`，以固�
 
 `node_preview.compare_parameters` 通过 `call_tool` 一次提交 1～10 组 `variants`，例如 `[{"targetbg":0.15},{"targetbg":0.35,"linked":false}]`。先用 `get_node` 确认目标，传入 `canvas_id`、`node_id`，多页面时带 `client_id`。需要有效预览，缺失时先 `refresh_preview`。可用 `expected_generation` 固定基准。
 
-每组独立覆盖当前结果的参数，整批校验后串行调用节点的 IMAGE 后端。每次都从同一上游全分辨率输入开始。相同参数复用已渲染的面板。默认不加显示拉伸，单格长边默认 512，范围 128～1024。上限控制单次计算量和拼图内存。返回一张 PNG8，依次为上游原图、当前输出、编号候选，`data.panels` 给出位置和参数。候选不发布、不写画布。错误参数返回从 1 开始的组号及字段。结果代次、软件或程序、输出发生变化时放弃整张图并返回 `PREVIEW_STALE`，应重新读取当前节点后再试；缓存或 I/O 不可用返回 `PREVIEW_UNAVAILABLE`。
+每组独立覆盖当前结果的参数，整批校验后串行调用节点对应的执行后端。每次都从同一上游全分辨率输入开始。相同参数复用已渲染的面板。默认不加显示拉伸，单格长边默认 512，范围 128～1024。上限控制单次计算量和拼图内存。返回一张 PNG8，依次为上游原图、当前输出、编号候选，`data.panels` 给出位置和参数。候选不发布、不写画布。错误参数返回从 1 开始的组号及字段。结果代次、软件或程序、输出发生变化时放弃整张图并返回 `PREVIEW_STALE`，应重新读取当前节点后再试；缓存或 I/O 不可用返回 `PREVIEW_UNAVAILABLE`。
 
 ### 复用边界
 
@@ -133,20 +135,26 @@ names 省略或 null 表示摘要。空列表、重复名、空白名或未指�
 
 ## 实时画布
 
-通过 `list_category_tools({"category":"workflow"})` 查看[实时操作](../../src/astrophoto/mcp/operations/workflow.py)。先用 `call_tool({"name":"list_canvas","arguments":{}})` 查询已打开标签。多页面返回 SELECT_CLIENT，使用返回的 client_id 定向请求。canvas_id 是页面会话内的数字，刷新后重新查询。节点类型用 `list_node` 发现，默认每页 10 项，实例用 `list_workflow_nodes` 查询。逐帧模板节点支持按中英文标题和别名检索，`nodes` 给出摘要和端口类型。用 `get_node_definition` 传入 `type` 获取当前宿主语言的端口和参数说明，`add_node`、`update_node` 按参数 ID 设置值。
+通过 `list_category_tools({"category":"workflow"})` 查看[实时操作](../../src/astrophoto/mcp/operations/workflow.py)。先用 `call_tool({"name":"list_canvas","arguments":{}})` 查询已打开标签。多页面返回 SELECT_CLIENT，使用返回的 client_id 定向请求。canvas_id 是页面会话内的数字，刷新后重新查询；已加载画布返回 version，可按需传 include_nodes 读取节点和连接。未加载画布先调用 get_workflow。节点类型用 `list_node` 发现，默认每页 10 项，实例用 `list_workflow_nodes` 查询。逐帧模板节点支持按中英文标题和别名检索，`nodes` 给出摘要和端口类型。用 `get_node_definition` 传入 `type` 获取当前宿主语言的端口和参数说明，`add_node`、`update_node` 按参数 ID 设置值。
 
-前端通过同源 POST /workflow/register 注册官方 WebSocket 客户端，宿主定向发送 astrophoto.workflow，前端编辑原生 Graph 并 POST /workflow/reply 回执。两个路径都使用运行实例身份和 /astrophoto/v1 前缀。服务仅关联在途请求。读取 get_workflow 可取得官方 JSON，未加载的后台标签在列表中节点数为 null。工作流由宿主管理，无需另存或提交执行。
+前端通过同源 POST /workflow/register 注册官方 WebSocket 客户端，宿主定向发送 astrophoto.workflow，前端编辑原生 Graph 并 POST /workflow/reply 回执。两个路径都使用运行实例身份和 /astrophoto/v1 前缀。服务仅关联在途请求。读取 get_workflow 可取得官方 JSON，未加载的后台标签在列表中节点数为 null。工作流由宿主管理。save_workflow 保存原工作流；save_workflow_as 默认创建新副本，覆盖需确认。另存回执 activated=false 表示文件已保存但没有切换，不能把原画布当作副本继续编辑。保存前注意宿主自动保存设置；要求保护原稿时先另存，再编辑。
 
-检查返回的 ok、data、error。FRONTEND_OFFLINE 时打开前端，RESULT_UNCONFIRMED 时先回读，禁止自动重放。写入激活目标标签，节点编辑针对根图，参数按控件名传标量。edit_workflow 按顺序执行，连接端点为 [实例编号或本批 ref, 零起端口]。失败时检查 completed 和零起 failed_index。整图替换使用官方 JSON，改名仅限临时画布。关闭含未保存内容的画布须经用户同意后传 discard_changes，关闭不删除文件。
+检查返回的 ok、data、error。FRONTEND_OFFLINE 时打开前端，RESULT_UNCONFIRMED 时先回读，禁止自动重放。修改、关闭和保存须传读取到的 expected_version；目标是当前标签时传 require_active=true。CANVAS_CHANGED 时重新读取，不自动覆盖。写入激活目标标签，节点编辑针对根图，参数按控件名传标量。get_node 为活动画布返回具名控件和节点定义，后台画布可能只返回序列化值。update_node 和 edit_workflow 可请求 preview；返回 ready 时附图，running 时用 request_id、原画布及节点查询 get_preview，failed 不撤回编辑。edit_workflow 按顺序执行，失败时检查 completed 和零起 failed_index。整图替换使用官方 JSON，改名仅限临时画布。关闭含未保存内容的画布须经用户同意后传 discard_changes，关闭不删除文件。
 
 画布和请求 ID 使用正整数，宿主节点 ID 可为 0。刷新恢复的后台标签在关闭前先加载草稿。整图替换使用宿主的失败恢复路径。开启“变更后自动运行”时，可能触发执行的操作返回 AUTO_QUEUE_ON_CHANGE，仍可查询。经用户决定关闭自动运行后再编辑，Agent 不自动切换宿主设置。
+
+### 工作流参数与覆盖确认
+
+使用 `get_node_definition` 查询定义时，传 `type` 或非空 `types`，后者按请求顺序返回 `data.definitions`。后台 `get_node` 优先读取具名控件值，只有控件名与值能对应时才映射旧数组。工作流缓存目录以宿主实例 ID 区分同名标签。
+
+另存遇到同名且未打开的已保存工作流时，返回 `NAME_IN_USE` 和目标路径。用户确认后，原请求带回一次性的 `overwrite_confirmation`。宿主重新同步文件，检查目标和源版本。原稿、已打开或有草稿的目标不可直接覆盖。
 
 ### 从素材库添加节点
 
 先用 `asset_search` 选素材，再用 `list_canvas` 选目标画布。添加序列中的一张时，从搜索的 `match.file_id` 或按当前版本查询的 `asset_files` 取得子图 ID。整组序列省略 `file_id`。
 
 ```json
-{"name":"add_asset_node","arguments":{"canvas_id":101,"asset_id":12,"file_id":27,"position":[320,180]}}
+{"name":"add_asset_node","arguments":{"canvas_id":101,"expected_version":1,"asset_id":12,"file_id":27,"position":[320,180]}}
 ```
 
 单图或序列子图生成「图像来源」，整组序列生成「序列来源」。视频不可添加。节点标题来自素材名或子图文件名。工具沿用画布编辑回执，成功后用 `data.node_id` 继续查询、连线或预览。无效归属或已排除的子图在发出画布命令前返回 RESOURCE_NOT_FOUND。画布同步时创建独立缓存，转换为原生 IMAGE 需连接「转为 ComfyUI IMAGE」。

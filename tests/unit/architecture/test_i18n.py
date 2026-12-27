@@ -63,9 +63,7 @@ def test_invalid_translation_identifies_catalog_and_rule(
     reported_i18n_issues = check_i18n(isolated_repository_root)
 
     assert any(
-        reported_diagnostic_text.startswith(
-            f"{expected_diagnostic_code} {FRONTEND_LOCALES.as_posix()}/zh.json:"
-        )
+        reported_diagnostic_text.startswith(f"{expected_diagnostic_code} {FRONTEND_LOCALES.as_posix()}/zh.json:")
         for reported_diagnostic_text in reported_i18n_issues
     )
 
@@ -73,23 +71,16 @@ def test_invalid_translation_identifies_catalog_and_rule(
 def test_nested_software_help_requires_pair_with_independent_list_lengths(
     isolated_repository_root,
 ):
-    software_locale_directory = (
-        isolated_repository_root / "src/astrophoto_software/example/i18n"
-    )
-    english_locale_resource_path = (
-        software_locale_directory / "en/stretch/example.json"
-    )
-    chinese_locale_resource_path = (
-        software_locale_directory / "zh-CN/stretch/example.json"
-    )
+    software_locale_directory = isolated_repository_root / "src/astrophoto_software/example/i18n"
+    english_locale_resource_path = software_locale_directory / "en/stretch/example.json"
+    chinese_locale_resource_path = software_locale_directory / "zh-CN/stretch/example.json"
     english_locale_resource_path.parent.mkdir(parents=True)
     english_locale_resource_path.write_text(
         '{"parameters":{"tips":["Check {value}", "Inspect output"]}}',
         encoding="utf-8",
     )
     assert any(
-        "zh-CN/stretch/example.json" in reported_diagnostic_text
-        for reported_diagnostic_text in check_i18n(isolated_repository_root)
+        "zh-CN/stretch/example.json" in reported_diagnostic_text for reported_diagnostic_text in check_i18n(isolated_repository_root)
     )
 
     chinese_locale_resource_path.parent.mkdir(parents=True)
@@ -127,9 +118,7 @@ def test_new_inline_copy_in_product_code_reports_source_line(
 
     (reported_diagnostic_text,) = check_i18n(isolated_repository_root)
 
-    assert reported_diagnostic_text.startswith(
-        f"I18N003 src/{source_relative_path}:2:"
-    )
+    assert reported_diagnostic_text.startswith(f"I18N003 src/{source_relative_path}:2:")
 
 
 def test_same_file_baseline_does_not_allow_extra_or_changed_copy(
@@ -154,9 +143,7 @@ def test_same_file_baseline_does_not_allow_extra_or_changed_copy(
     assert check_i18n(isolated_repository_root) == []
 
     source_file_path.write_text(
-        baseline_source_line
-        + baseline_source_line
-        + baseline_source_line.replace("Value", "Label"),
+        baseline_source_line + baseline_source_line + baseline_source_line.replace("Value", "Label"),
         encoding="utf-8",
     )
 
@@ -210,3 +197,24 @@ def test_resource_coverage_accepts_matching_bilingual_mirror(tmp_path):
         resource_file_path.write_text("{}", encoding="utf-8")
 
     assert list(_check_resource_coverage(tmp_path)) == []
+
+
+def test_node_declarations_accept_inline_bilingual_copy(isolated_repository_root):
+    """Accept inline node titles and still reject missing or mismatched translations."""
+    source_file_path = isolated_repository_root / "src/astrophoto_software/example/nodes/asset.py"
+    source_file_path.parent.mkdir(parents=True)
+    source_file_path.write_text(
+        'NODE = HostNodeDefinition("Example", LocalizedTextValue("Image {name}", "图像 {name}"))\n',
+        encoding="utf-8",
+    )
+    assert check_i18n(isolated_repository_root) == []
+    source_file_path.write_text(
+        'NODE = HostNodeDefinition("Example", LocalizedTextValue("Image {name}", "图像"))\n',
+        encoding="utf-8",
+    )
+    assert any("I18N003" in reported_i18n_issue for reported_i18n_issue in check_i18n(isolated_repository_root))
+    source_file_path.write_text(
+        'NODE = create_frame_definition(title={"en": "Image", "zh": ""})\n',
+        encoding="utf-8",
+    )
+    assert any("I18N003" in reported_i18n_issue for reported_i18n_issue in check_i18n(isolated_repository_root))

@@ -9,11 +9,13 @@ import pytest
 from tests.support.nodes.examples import SDK_SOURCE_DEFINITION
 from tests.support.nodes.resources import build_file_source_node
 
+from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.nodes import (
     ExternalProgramDefinition,
     LocalizedTextValue,
     SoftwareBundleDefinition,
 )
+from astrophoto.schemas.software import SoftwareEnablementChange
 from astrophoto.services.environment.service import EnvironmentSettingsService
 from astrophoto.services.software import SoftwareRegistryService
 
@@ -40,7 +42,7 @@ def test_load_nodes_always_installs_software_and_keeps_core_resources_independen
     monkeypatch,
 ):
     core_software_bundle = SoftwareBundleDefinition(
-        "core_fixture",
+        "core",
         REGISTRY_FIXTURE_LABEL,
         REGISTRY_FIXTURE_DESCRIPTION,
         (build_file_source_node("TestCoreSource"),),
@@ -101,6 +103,11 @@ def test_load_nodes_always_installs_software_and_keeps_core_resources_independen
         registered_host_nodes_by_name["TestAlgorithm"].execute()
     assert str(disabled_execution_error.value) == disabled_software_message
     assert registered_host_nodes_by_name["TestAlgorithm"].validate_inputs() == disabled_software_message
+    assert registered_host_nodes_by_name["TestCoreSource"].validate_inputs() is True
+    with pytest.raises(AstroPhotoError) as rejected_core_toggle:
+        software_registry_service.set_software_enabled("core", SoftwareEnablementChange(enabled=False, expected_revision=1))
+    assert rejected_core_toggle.value.application_error_code == "RESOURCE_NOT_FOUND"
+    monkeypatch.setattr(software_registry_service, "is_software_enabled", lambda _registered_software_bundle: False)
     assert registered_host_nodes_by_name["TestCoreSource"].validate_inputs() is True
 
 

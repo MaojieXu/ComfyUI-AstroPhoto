@@ -75,7 +75,7 @@ def _build_input_port(declared_node_input: NodeInputPort[Any], is_legacy_port_en
     Returns:
         Native ComfyUI input descriptor accepting both host interface variants.
     """
-    is_image_input_port = declared_node_input.port_media_kind == "image"
+    is_image_input_port = declared_node_input.port_media_kind in ("image", "image_or_sequence")
     legacy_input_port_type = io.Custom("IMAGE_PATH" if is_image_input_port else "FOLDER_PATH")
     modern_input_port_type = io.Custom("ASTROPHOTO_IMAGE" if is_image_input_port else "ASTROPHOTO_SEQUENCE")
     port_type_options = (
@@ -126,12 +126,16 @@ def build_host_node_adapter(
     component_layout_schema = build_view_schema(node_registration_entry)
     is_resource_node = declared_node_definition.resource_action_kind is not None
     is_native_image_node = (
-        declared_node_definition.resource_action_kind in ("matrix", "to_image") or declared_node_definition.image_backend_callback is not None
+        declared_node_definition.resource_action_kind == "matrix"
+        or any(output_port_record.port_media_kind == "native_image" for output_port_record in registered_output_ports)
+        or declared_node_definition.image_backend_callback is not None
     )
 
     def get_software_block_reason() -> str | None:
         """Recheck mutable software settings and executable identity on every call."""
         registered_software_bundle = node_registration_entry.software_bundle_definition
+        if registered_software_bundle.registered_software_identifier == "core":
+            return None
         if bound_application_instance.software_registry_service.is_software_enabled(registered_software_bundle):
             return None
         return f"Software disabled or unavailable: {registered_software_bundle.registered_software_identifier}. Check Settings > Software."
@@ -152,10 +156,12 @@ def build_host_node_adapter(
                     declared_node_input.node_port_identifier,
                     display_name=declared_node_input.port_display_label.english_text_value,
                 )
-                if declared_node_definition.image_backend_callback is not None or declared_node_definition.resource_action_kind == "from_image"
+                if declared_node_definition.image_backend_callback is not None
+                or declared_node_input.port_media_kind == "native_image"
                 else _build_input_port(
-                    declared_node_input, is_resource_node or declared_node_definition.is_frame_adapter_enabled,
-                    declared_node_definition.resource_action_kind == "collect",
+                    declared_node_input,
+                    is_resource_node or declared_node_definition.is_frame_adapter_enabled,
+                    declared_node_input.port_media_kind == "image_or_sequence",
                 )
                 for declared_node_input in node_registration_entry.registered_input_ports
             ]
@@ -201,7 +207,10 @@ def build_host_node_adapter(
                 description=declared_node_definition.display_description_text.english_text_value,
                 inputs=schema_input_descriptors,
                 hidden=[io.Hidden.unique_id, io.Hidden.prompt] if is_native_image_node else [io.Hidden.unique_id],
-                search_aliases=[declared_node_definition.display_title_text.chinese_text_value, *declared_node_definition.node_search_aliases],
+                search_aliases=[
+                    declared_node_definition.display_title_text.chinese_text_value,
+                    *declared_node_definition.node_search_aliases,
+                ],
                 outputs=[
                     io.Image.Output(
                         id=declared_output_port.node_port_identifier,

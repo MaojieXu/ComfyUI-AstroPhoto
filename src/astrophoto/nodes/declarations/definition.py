@@ -56,6 +56,7 @@ class HostNodeDefinition:
 
     is_frame_adapter_enabled: bool = False
     node_search_aliases: tuple[str, ...] = ()
+    resource_execution_callback: Callable[..., Any] | None = None
 
     def __post_init__(self) -> None:
         """Reject inconsistent declarations before host registration."""
@@ -68,6 +69,8 @@ class HostNodeDefinition:
         }
         if (
             not self.node_type_identifier.isidentifier()
+            or (self.resource_execution_callback is not None and self.resource_action_kind in (None, "matrix"))
+            or (self.resource_action_kind not in (None, "matrix") and not callable(self.resource_execution_callback))
             or (
                 self.resource_action_kind is None
                 and (

@@ -12,6 +12,7 @@ import NodeFileSelection from './NodeFileSelection.vue'
 
 const props = defineProps<{
   fields: Field[]; revision: number; task?: number; upstream?: string
+  sourcePreparation?: 'preparing' | 'ready' | 'disk_full' | 'unavailable'
   owner: ReturnType<typeof useRuntimeStatus>; sync: ReturnType<typeof useRuntimeSync>
   sourcePicker: Component; importSettings: Component; taskDetail: Component
   loadResourceMembers(inputPort: string, signal: AbortSignal): Promise<string[]>
@@ -68,6 +69,9 @@ onScopeDispose(task.dispose)
           :is-folder-import="resourceField.kind === 'folder-catalog'" @save="(savedSettings: string) => write(resourceField.id, savedSettings)" @close="isImportSettingsOpen = false" />
       </template>
     </template>
+    <small v-if="sourcePreparation === 'preparing'">{{ t('taskPreparing') }}</small>
+    <small v-else-if="sourcePreparation === 'disk_full'" role="alert">{{ t('diskFull') }}</small>
+    <small v-else-if="sourcePreparation === 'unavailable'" role="alert">{{ t('nodeSourceUnavailable') }}</small>
     <Button v-if="props.task" size="sm" variant="secondary" :disabled="!receipt" @click="isTaskDetailOpen = true">
       {{ t('operation_import') }} #{{ props.task }} · {{ receipt ? t('operationStatus_' + receipt.status) : t('loadingTasks') }}
     </Button>

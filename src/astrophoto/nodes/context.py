@@ -3,7 +3,9 @@
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, TypedDict, cast
+from typing import Any, Protocol, TypedDict, cast
+
+import numpy
 
 from .declarations.parameters import NodeParameterDescriptor
 from .declarations.ports import NodeInputPort, NodeOutputPort
@@ -20,6 +22,53 @@ class RegionStatisticsRecord(TypedDict):
     residual_sigma_values: list[float | None]
     accepted_region_flags: list[bool]
     rejection_reason_text: str
+
+
+@dataclass(frozen=True)
+class ImageSourceContext:
+    """Provide the current canvas with access to a selected library image."""
+
+    resolve_image_callback: Callable[[str], Any]
+
+    def resolve_image_source(self, source_locator_value: str) -> Any:
+        """Return the cached image reference for a library selection.
+
+        Args:
+            source_locator_value: Library image or frame selector.
+        """
+        return self.resolve_image_callback(source_locator_value)
+
+    def resolve_sequence_source(self, source_locator_value: str) -> Any:
+        """Return cached sequence references for a library selection.
+
+        Args:
+            source_locator_value: Library sequence selector.
+        """
+        return self.resolve_image_callback(source_locator_value)
+
+
+class ResourceNodeContext(Protocol):
+    """Operations available to a resource node in the current canvas."""
+
+    def merge_sequence_members(self, image_input_group: dict[str, object], sequence_input_group: dict[str, object]) -> object:
+        """Publish a sequence of unique references."""
+        ...
+
+    def select_sequence_members(self, sequence_reference_values: object, selected_frame_names: str, *, is_multi_selection: bool) -> object:
+        """Publish the selected frame or sequence."""
+        ...
+
+    def save_library_asset(self, source_reference_values: object, catalog_settings_text: str) -> int:
+        """Submit formal inputs and return the import task ID."""
+        ...
+
+    def convert_to_comfy_image(self, source_image_reference: object) -> numpy.ndarray:
+        """Return float32 RGB pixels for the native image writer."""
+        ...
+
+    def cache_image_tensor(self, input_image_tensor: object) -> object:
+        """Publish one native tensor as a managed canvas frame."""
+        ...
 
 
 @dataclass

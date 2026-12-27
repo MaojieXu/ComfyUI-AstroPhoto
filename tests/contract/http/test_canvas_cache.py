@@ -129,7 +129,7 @@ def test_canvas_cache_sync_rename_and_close(tmp_path):
                 200,
                 json=rename_snapshot_payload,
             )
-            assert rename_response_payload == {"canvas_id": cache_scope_identifier}
+            assert rename_response_payload == {"canvas_id": cache_scope_identifier, "source_failures": {}}
             assert not canvas_cache_directory.exists()
             renamed_canvas_directory = canvas_cache_directory.parent / "M31"
             assert (renamed_canvas_directory / "Stretch #2" / "keep").is_file()
