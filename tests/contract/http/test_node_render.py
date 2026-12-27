@@ -144,7 +144,10 @@ def test_node_render_exact_preview_and_formal_baseline(tmp_path: Path) -> None:
                     assert preview_http_response.status == 200, await preview_http_response.text()
                     assert preview_http_response.headers["Content-Type"] == "application/octet-stream"
                     assert preview_http_response.headers["Cache-Control"] == "no-store"
-                    assert preview_http_response.headers[RUNTIME_IDENTIFIER_HEADER] == bound_application_instance.application_runtime_context.application_runtime_identifier
+                    assert (
+                        preview_http_response.headers[RUNTIME_IDENTIFIER_HEADER]
+                        == bound_application_instance.application_runtime_context.application_runtime_identifier
+                    )
                     assert preview_http_response.headers["X-AstroPhoto-Width"] == "1200"
                     assert preview_http_response.headers["X-AstroPhoto-Height"] == "600"
                     assert preview_http_response.headers["X-AstroPhoto-Channels"] == "1"
@@ -154,9 +157,9 @@ def test_node_render_exact_preview_and_formal_baseline(tmp_path: Path) -> None:
                     assert preview_http_response.headers["X-AstroPhoto-Independent"] == "1"
                     assert "X-AstroPhoto-Frame-Count" not in preview_http_response.headers
                     preview_response_bytes = await preview_http_response.read()
-                    assert preview_http_response.headers["X-AstroPhoto-Pixel-Format"] == "uint16le"
-                    assert len(preview_response_bytes) == 1200 * 600 * 2
-                    decoded_pixel_array = numpy.frombuffer(preview_response_bytes, dtype="<u2").reshape(600, 1200)
+                    assert preview_http_response.headers["X-AstroPhoto-Pixel-Format"] == "uint8"
+                    assert len(preview_response_bytes) == 1200 * 600
+                    decoded_pixel_array = numpy.frombuffer(preview_response_bytes, dtype=numpy.uint8).reshape(600, 1200)
                     assert decoded_pixel_array[0, 0] > decoded_pixel_array[-1, 0]
 
                 monochrome_render_payload = {
@@ -179,12 +182,12 @@ def test_node_render_exact_preview_and_formal_baseline(tmp_path: Path) -> None:
                     assert monochrome_http_response.headers["X-AstroPhoto-Placement"] == "3,5,1200,600"
                     assert monochrome_http_response.headers["X-AstroPhoto-Independent"] == "0"
                     monochrome_response_bytes = await monochrome_http_response.read()
-                    assert monochrome_http_response.headers["X-AstroPhoto-Pixel-Format"] == "uint16le"
-                    assert len(monochrome_response_bytes) == 1200 * 600 * 2
-                    monochrome_pixel_array = numpy.frombuffer(monochrome_response_bytes, dtype="<u2").reshape(600, 1200)
-                    numpy.testing.assert_array_equal(monochrome_pixel_array[0], 65535)
+                    assert monochrome_http_response.headers["X-AstroPhoto-Pixel-Format"] == "uint8"
+                    assert len(monochrome_response_bytes) == 1200 * 600
+                    monochrome_pixel_array = numpy.frombuffer(monochrome_response_bytes, dtype=numpy.uint8).reshape(600, 1200)
+                    numpy.testing.assert_array_equal(monochrome_pixel_array[0], 255)
                     assert monochrome_pixel_array[-1, 0] == 0
-                    numpy.testing.assert_array_equal(monochrome_pixel_array[-1, 1:], 65535)
+                    numpy.testing.assert_array_equal(monochrome_pixel_array[-1, 1:], 255)
 
                 formal_render_payload = {
                     "source": baseline_reference_payload,
@@ -206,17 +209,17 @@ def test_node_render_exact_preview_and_formal_baseline(tmp_path: Path) -> None:
                     assert formal_http_response.headers["X-AstroPhoto-Original-Height"] == "600"
                     assert "X-AstroPhoto-Placement" not in formal_http_response.headers
                     formal_response_bytes = await formal_http_response.read()
-                    assert formal_http_response.headers["X-AstroPhoto-Pixel-Format"] == "uint16le"
-                    assert len(formal_response_bytes) == 1200 * 600 * 2 * 3
-                    formal_pixel_array = numpy.frombuffer(formal_response_bytes, dtype="<u2").reshape(600, 1200, 3)
+                    assert formal_http_response.headers["X-AstroPhoto-Pixel-Format"] == "uint8"
+                    assert len(formal_response_bytes) == 1200 * 600 * 3
+                    formal_pixel_array = numpy.frombuffer(formal_response_bytes, dtype=numpy.uint8).reshape(600, 1200, 3)
                     numpy.testing.assert_array_equal(
                         formal_pixel_array[0, 0],
-                        [65535, 65535, 65535],
+                        [255, 255, 255],
                     )
                     numpy.testing.assert_array_equal(formal_pixel_array[-1, 0], [0, 0, 0])
                     numpy.testing.assert_array_equal(
                         formal_pixel_array[-1, 1],
-                        [65535, 65535, 65535],
+                        [255, 255, 255],
                     )
                     numpy.testing.assert_array_equal(
                         formal_pixel_array[:, :, 0],

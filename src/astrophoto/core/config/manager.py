@@ -285,6 +285,7 @@ class RuntimeSettingsManager:
         self.http_listener_port = http_listener_port
         self.default_preference_values = RuntimePreferenceSettings.model_validate({"data_home": str(self.preference_document_path.parent)})
         self.software_bundle_preferences_by_identifier: dict[str, RuntimeSoftwarePreferences] = {}
+        self.software_descriptions_by_identifier: dict[str, dict[str, str]] = {}
         saved_preference_values = runtime_app_settings.runtime_preference_document.saved_preference_values
         external_port_text = os.getenv("ASTROPHOTO_MCP_PORT")
         self.mcp_startup_configuration = McpStartupConfiguration.load_startup_configuration(
@@ -332,6 +333,7 @@ class RuntimeSettingsManager:
                 self._current_settings_state.runtime_system_settings,
                 self.current_saved_environment,
                 self.software_bundle_preferences_by_identifier,
+                self.software_descriptions_by_identifier,
             )
             self._current_settings_state = self._current_settings_state.model_copy(
                 update={"runtime_preference_document": validated_preference_document}
@@ -456,33 +458,55 @@ class RuntimeSettingsManager:
         software_bundle_identifier: str,
         software_executable_path: str | None,
         expected_saved_revision: int,
+        *,
+        program_setting_values: dict[str, bool | int] | None = None,
     ) -> RuntimePreferenceFile:
-        """Persist a validated executable path or clear the override with None.
+        """Commit the executable and its declared runtime options in a single revision.
 
         Args:
             software_bundle_identifier: Installed software bundle key.
             software_executable_path: Absolute executable path, or None to clear it.
             expected_saved_revision: Preference revision required for the commit.
+            program_setting_values: Validated changes to this bundle's operating preferences.
         """
         with self._preference_state_lock:
             self._validate_preference_revision(expected_saved_revision)
             software_bundle_preferences = self.current_saved_environment.software_preferences_by_identifier.get(software_bundle_identifier)
             current_executable_path = software_bundle_preferences.executable_file_path if software_bundle_preferences else None
-            if (current_executable_path or None) != software_executable_path:
-                self._update_software_preferences(software_bundle_identifier, executable_file_path=software_executable_path or "")
+            saved_program_options = (software_bundle_preferences.model_extra or {}) if software_bundle_preferences else {}
+            changed_options_by_id = {
+                program_setting_id: program_setting_value
+                for program_setting_id, program_setting_value in (program_setting_values or {}).items()
+                if saved_program_options.get(program_setting_id) != program_setting_value
+            }
+            if (current_executable_path or None) != software_executable_path or changed_options_by_id:
+                self._update_software_preferences(
+                    software_bundle_identifier,
+                    executable_file_path=software_executable_path or "",
+                    program_setting_values=changed_options_by_id,
+                )
             return self.current_saved_environment
 
-    def _update_software_preferences(self, software_bundle_identifier: str, **software_field_changes: object) -> None:
-        """Replace one entry without losing unloaded bundles or the other software field.
+    def _update_software_preferences(
+        self,
+        software_bundle_identifier: str,
+        *,
+        program_setting_values: dict[str, bool | int] | None = None,
+        **software_field_changes: object,
+    ) -> None:
+        """Replace one entry without losing unloaded bundles or unrelated preferences.
 
         Args:
             software_bundle_identifier: Software registration to edit.
+            program_setting_values: Optional validated scalar overrides.
             software_field_changes: New switch or executable path for that bundle.
         """
         current_preference_document = self.current_saved_environment
         updated_software_preferences = dict(current_preference_document.software_preferences_by_identifier)
         saved_software_preferences = updated_software_preferences.get(software_bundle_identifier, RuntimeSoftwarePreferences())
         updated_software_values = saved_software_preferences.model_dump(by_alias=True)
+        if program_setting_values:
+            updated_software_values.update(program_setting_values)
         if "is_software_enabled" in software_field_changes:
             updated_software_values["enabled"] = software_field_changes["is_software_enabled"]
         if "executable_file_path" in software_field_changes:
@@ -511,6 +535,7 @@ class RuntimeSettingsManager:
                 self.preference_document_path,
                 previous_preference_document,
                 next_preference_document,
+                self.software_descriptions_by_identifier,
             )
         except (ValueError, OSError) as preference_write_error:
             raise StartupConfigurationError(

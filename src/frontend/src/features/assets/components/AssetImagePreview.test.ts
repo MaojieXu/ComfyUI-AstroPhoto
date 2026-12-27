@@ -16,12 +16,12 @@ const PixelCanvasStub = defineComponent({
     alt: { type: String, required: true },
   },
   emits: ['error'],
-  setup(props, { emit }) {
+  setup(canvasProps, { emit }) {
     return () => h('canvas', {
-      width: props.frame.width,
-      height: props.frame.height,
-      'data-pixels': Array.from(props.frame.data).join(','),
-      'aria-label': props.alt,
+      width: canvasProps.frame.width,
+      height: canvasProps.frame.height,
+      'data-pixels': Array.from(canvasProps.frame.pixelBytes).join(','),
+      'aria-label': canvasProps.alt,
       onError: () => emit('error'),
     })
   },
@@ -41,10 +41,10 @@ function pixels(width: number, height: number, channels: 1 | 3, data: number[]) 
   }
 }
 
-function render(binary: ReturnType<typeof vi.fn>, hover = false) {
+function render(binary: ReturnType<typeof vi.fn>, isHoverPreview = false) {
   const owner = { state: { value: { snapshot: { preview: { hover_enabled: true, max_edge: 512, hover_delay_ms: 120 } } } }, availableStorageTarget: () => target, client: { binary } } as unknown as Owner
   return mount(AssetImagePreview, {
-    props: { asset, owner, hover },
+    props: { asset, owner, hover: isHoverPreview },
     global: {
       plugins: [createFrontendI18n('en')],
       stubs: { PixelCanvas: PixelCanvasStub },

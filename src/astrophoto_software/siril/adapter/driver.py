@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ctypes
 import os
 import re
 import shutil
@@ -12,10 +11,12 @@ import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
 import numpy
 from astropy.io import fits
+
+from astrophoto_software.windows_version import read_windows_product_info
 
 from . import session
 from .arguments import ensure_boolean_value, validate_finite_number
@@ -93,14 +94,9 @@ def _inspect_trusted_executable(
     except OSError:
         return "invalid", None
     has_reparse_attribute = bool(
-        getattr(executable_stat_result, "st_file_attributes", 0)
-        & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+        getattr(executable_stat_result, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
     )
-    if (
-        stat.S_ISLNK(executable_stat_result.st_mode)
-        or has_reparse_attribute
-        or not stat.S_ISREG(executable_stat_result.st_mode)
-    ):
+    if stat.S_ISLNK(executable_stat_result.st_mode) or has_reparse_attribute or not stat.S_ISREG(executable_stat_result.st_mode):
         return "invalid", None
     try:
         resolved_executable_path = candidate_executable_path.resolve(strict=True)
@@ -113,116 +109,17 @@ def _inspect_trusted_executable(
     return "ready", resolved_executable_path
 
 
-def _read_version_resource_string(
-    windows_version_library: Any,
-    version_resource_block: ctypes.c_void_p,
-    resource_query_path: str,
-) -> str:
-    """Read one string value from an executable version resource.
-
-    Args:
-        windows_version_library: Loaded Windows version metadata library.
-        version_resource_block: Pointer to the loaded version resource block.
-        resource_query_path: Version resource path identifying the requested string value.
-
-    Returns:
-        The requested resource string, or an empty string when it is unavailable.
-    """
-    version_value_pointer = ctypes.c_void_p()
-    version_string_character_count = ctypes.c_uint32()
-    version_value_query = windows_version_library.VerQueryValueW
-    if (
-        not version_value_query(
-            version_resource_block,
-            resource_query_path,
-            ctypes.byref(version_value_pointer),
-            ctypes.byref(version_string_character_count),
-        )
-        or not version_value_pointer.value
-        or not version_string_character_count.value
-    ):
-        return ""
-    return ctypes.wstring_at(version_value_pointer.value, version_string_character_count.value).split("\0", 1)[0]
-
-
 def _read_windows_product_name(candidate_executable_path: Path) -> str | None:
-    """Read an executable's Windows product name without launching it.
+    """Identify Siril without relying on its Windows version number.
 
     Args:
-        candidate_executable_path: Local executable whose version resource is inspected.
+        candidate_executable_path: Candidate CLI installation.
 
     Returns:
-        The first non-empty product name from the version translations, or None when absent.
+        Product name, when available. The CLI reports the release version.
     """
-    if os.name != "nt":
-        return None
-    try:
-        windows_version_library = ctypes.WinDLL("version", use_last_error=True)
-        windows_version_library.GetFileVersionInfoSizeW.argtypes = [
-            ctypes.c_wchar_p,
-            ctypes.POINTER(ctypes.c_uint32),
-        ]
-        windows_version_library.GetFileVersionInfoSizeW.restype = ctypes.c_uint32
-        windows_version_library.GetFileVersionInfoW.argtypes = [
-            ctypes.c_wchar_p,
-            ctypes.c_uint32,
-            ctypes.c_uint32,
-            ctypes.c_void_p,
-        ]
-        windows_version_library.GetFileVersionInfoW.restype = ctypes.c_int
-        windows_version_library.VerQueryValueW.argtypes = [
-            ctypes.c_void_p,
-            ctypes.c_wchar_p,
-            ctypes.POINTER(ctypes.c_void_p),
-            ctypes.POINTER(ctypes.c_uint32),
-        ]
-        windows_version_library.VerQueryValueW.restype = ctypes.c_int
-        version_info_handle = ctypes.c_uint32()
-        version_info_size_bytes = int(
-            windows_version_library.GetFileVersionInfoSizeW(
-                str(candidate_executable_path), ctypes.byref(version_info_handle)
-            )
-        )
-        if version_info_size_bytes <= 0:
-            return None
-        version_info_buffer = ctypes.create_string_buffer(version_info_size_bytes)
-        version_resource_block = ctypes.cast(version_info_buffer, ctypes.c_void_p)
-        if not windows_version_library.GetFileVersionInfoW(
-            str(candidate_executable_path), 0, version_info_size_bytes, version_resource_block
-        ):
-            return None
-        translation_data_pointer = ctypes.c_void_p()
-        translation_table_bytes = ctypes.c_uint32()
-        if (
-            not windows_version_library.VerQueryValueW(
-                version_resource_block,
-                r"\VarFileInfo\Translation",
-                ctypes.byref(translation_data_pointer),
-                ctypes.byref(translation_table_bytes),
-            )
-            or not translation_data_pointer.value
-        ):
-            return None
-        translation_pair_count = translation_table_bytes.value // (2 * ctypes.sizeof(ctypes.c_uint16))
-        translation_word_pairs = ctypes.cast(
-            translation_data_pointer, ctypes.POINTER(ctypes.c_uint16)
-        )
-        for translation_pair_index in range(translation_pair_count):
-            translation_language_identifier = int(translation_word_pairs[translation_pair_index * 2])
-            translation_codepage_identifier = int(translation_word_pairs[translation_pair_index * 2 + 1])
-            language_resource_prefix = (
-                rf"\StringFileInfo\{translation_language_identifier:04x}{translation_codepage_identifier:04x}"
-            )
-            product_display_name = _read_version_resource_string(
-                windows_version_library,
-                version_resource_block,
-                rf"{language_resource_prefix}\ProductName",
-            ).strip()
-            if product_display_name:
-                return product_display_name
-    except (AttributeError, OSError):
-        return None
-    return None
+    windows_product_info = read_windows_product_info(candidate_executable_path)
+    return windows_product_info[0] if windows_product_info else None
 
 
 def _is_siril_product_name(product_display_name: str) -> bool:
@@ -248,9 +145,7 @@ def validate_siril_executable(
     Returns:
         Validation status paired with the reported CLI version when execution is supported.
     """
-    resolved_executable_status, resolved_executable_path = _inspect_trusted_executable(
-        candidate_executable_path
-    )
+    resolved_executable_status, resolved_executable_path = _inspect_trusted_executable(candidate_executable_path)
     if resolved_executable_status != "ready" or resolved_executable_path is None:
         return resolved_executable_status, None
     product_display_name = _read_windows_product_name(resolved_executable_path)
@@ -277,9 +172,7 @@ def validate_siril_executable(
             return "invalid", None
     if version_process_result.returncode != 0:
         return "invalid", None
-    version_pattern_match = SIRIL_VERSION_LINE_PATTERN.search(
-        f"{version_process_result.stdout}\n{version_process_result.stderr}"
-    )
+    version_pattern_match = SIRIL_VERSION_LINE_PATTERN.search(f"{version_process_result.stdout}\n{version_process_result.stderr}")
     if version_pattern_match is None:
         return "invalid", None
     reported_version_numbers = tuple(map(int, version_pattern_match.groups()))
@@ -295,9 +188,7 @@ def _generate_detection_candidates() -> Iterator[Path]:
     Yields:
         Candidate executable paths from search-path entries and standard Windows locations.
     """
-    for path_environment_entry in os.environ.get(
-        EXECUTABLE_SEARCH_PATH_ENVIRONMENT_KEY, ""
-    ).split(os.pathsep):
+    for path_environment_entry in os.environ.get(EXECUTABLE_SEARCH_PATH_ENVIRONMENT_KEY, "").split(os.pathsep):
         path_directory_entry = path_environment_entry.strip().strip('"')
         if not path_directory_entry:
             continue
@@ -327,9 +218,7 @@ def detect_siril_executable() -> Path | None:
         if candidate_lookup_key in inspected_candidate_keys:
             continue
         inspected_candidate_keys.add(candidate_lookup_key)
-        resolved_executable_status, resolved_executable_path = _inspect_trusted_executable(
-            executable_candidate_path
-        )
+        resolved_executable_status, resolved_executable_path = _inspect_trusted_executable(executable_candidate_path)
         if resolved_executable_status != "ready" or resolved_executable_path is None:
             continue
         if os.name == "nt":
@@ -364,9 +253,7 @@ def _resolve_local_input_path(candidate_source_path: Path) -> Path:
     return resolved_source_path
 
 
-def _resolve_local_destination_path(
-    candidate_target_path: Path, resolved_source_path: Path
-) -> Path:
+def _resolve_local_destination_path(candidate_target_path: Path, resolved_source_path: Path) -> Path:
     """Check the destination and prevent overwriting the source.
 
     Args:
@@ -440,10 +327,7 @@ def _encode_script_path(local_filesystem_path: Path) -> str:
         ValueError: The encoded path contains a control character or double quote.
     """
     encoded_posix_path = local_filesystem_path.as_posix()
-    if any(
-        candidate_path_character in encoded_posix_path
-        for candidate_path_character in '\x00\r\n"'
-    ):
+    if any(candidate_path_character in encoded_posix_path for candidate_path_character in '\x00\r\n"'):
         raise ValueError("Unsupported character in Siril path")
     return encoded_posix_path
 
@@ -460,13 +344,10 @@ def _render_operation_command(siril_operation_tokens: tuple[str, ...]) -> str:
     Raises:
         ValueError: The operation name or any argument token violates Siril command syntax.
     """
-    if not siril_operation_tokens or not SIRIL_OPERATION_NAME_PATTERN.fullmatch(
-        siril_operation_tokens[0]
-    ):
+    if not siril_operation_tokens or not SIRIL_OPERATION_NAME_PATTERN.fullmatch(siril_operation_tokens[0]):
         raise ValueError("Invalid Siril operation")
     if any(
-        not isinstance(operation_argument_token, str)
-        or not SIRIL_OPERATION_ARGUMENT_PATTERN.fullmatch(operation_argument_token)
+        not isinstance(operation_argument_token, str) or not SIRIL_OPERATION_ARGUMENT_PATTERN.fullmatch(operation_argument_token)
         for operation_argument_token in siril_operation_tokens[1:]
     ):
         raise ValueError("Invalid Siril operation argument")
@@ -511,10 +392,7 @@ def _locate_siril_output_path(workspace_directory_path: Path) -> Path:
     matching_output_paths = [
         candidate_output_path
         for output_filename_extension in (".fit", ".fits", ".fts")
-        if (
-            candidate_output_path := workspace_directory_path
-            / f"result{output_filename_extension}"
-        ).is_file()
+        if (candidate_output_path := workspace_directory_path / f"result{output_filename_extension}").is_file()
     ]
     if len(matching_output_paths) != 1:
         raise RuntimeError("Siril did not create result.fit")
@@ -533,9 +411,7 @@ def _validate_fits_output_path(output_filesystem_path: Path) -> None:
     if not output_filesystem_path.is_file():
         raise RuntimeError("Siril did not create an output file")
     try:
-        with fits.open(
-            output_filesystem_path, mode="readonly", memmap=True, do_not_scale_image_data=True
-        ) as opened_fits_hdus:
+        with fits.open(output_filesystem_path, mode="readonly", memmap=True, do_not_scale_image_data=True) as opened_fits_hdus:
             if not opened_fits_hdus:
                 raise ValueError("FITS file has no HDU")
             primary_hdu_header = opened_fits_hdus[0].header
@@ -624,9 +500,7 @@ def _publish_no_overwrite(
             ) == (opened_target_stat.st_dev, opened_target_stat.st_ino):
                 published_target_filesystem_path.unlink()
         except OSError as cleanup_filesystem_error:
-            original_publication_failure.add_note(
-                f"Target cleanup failed: {type(cleanup_filesystem_error).__name__}"
-            )
+            original_publication_failure.add_note(f"Target cleanup failed: {type(cleanup_filesystem_error).__name__}")
         raise
 
 
@@ -646,7 +520,10 @@ class SirilFrameAdapter:
             input_port_identifiers: Input ports in command order.
         """
         self.file_input_identifiers = input_port_identifiers
-        self.run_frame_command(operation_command_name, *(f"channel{channel_position_index}.fit" for channel_position_index in range(len(input_port_identifiers))))
+        self.run_frame_command(
+            operation_command_name,
+            *(f"channel{channel_position_index}.fit" for channel_position_index in range(len(input_port_identifiers))),
+        )
 
     def run_frame_command(self, operation_command_name: str, *operation_argument_values: str | float | None) -> None:
         """Append a validated operation, retaining numeric zero.
@@ -655,7 +532,14 @@ class SirilFrameAdapter:
             operation_command_name: Fixed command supplied by node code.
             operation_argument_values: Ordered options and numeric parameters.
         """
-        operation_command_tokens = (operation_command_name, *(str(operation_argument_value) for operation_argument_value in operation_argument_values if operation_argument_value is not None))
+        operation_command_tokens = (
+            operation_command_name,
+            *(
+                str(operation_argument_value)
+                for operation_argument_value in operation_argument_values
+                if operation_argument_value is not None
+            ),
+        )
         _render_operation_command(operation_command_tokens)
         self.frame_operation_commands.append(operation_command_tokens)
 
@@ -707,9 +591,12 @@ class SirilCommandDriver:
                 yield frame_reader_callback(frame_paths_by_port[channel_port_identifier])
 
         decoded_result_pixels = siril_image_exchange_adapter.run_frame_exchange(
-            self.executable_filesystem_path, read_input_batch,
+            self.executable_filesystem_path,
+            read_input_batch,
             tuple(frame_command_adapter.frame_operation_commands),
-            operation_cancellation_callback, input_generation_key, IMAGE_OPERATION_TIMEOUT_SECONDS,
+            operation_cancellation_callback,
+            input_generation_key,
+            IMAGE_OPERATION_TIMEOUT_SECONDS,
             channel_reader_callback=read_channel_planes if frame_command_adapter.file_input_identifiers else None,
         )
         operation_cancellation_callback()
@@ -756,9 +643,7 @@ class SirilCommandDriver:
             raise TypeError("cancel must be callable")
         validated_operation_command = _render_operation_command(siril_operation_tokens)
         resolved_source_filesystem_path = _resolve_local_input_path(source_filesystem_path)
-        resolved_target_filesystem_path = _resolve_local_destination_path(
-            target_filesystem_path, resolved_source_filesystem_path
-        )
+        resolved_target_filesystem_path = _resolve_local_destination_path(target_filesystem_path, resolved_source_filesystem_path)
         original_source_identity = _read_file_identity(resolved_source_filesystem_path)
         operation_cancellation_callback()
 
@@ -808,12 +693,8 @@ class SirilCommandDriver:
             TypeError: The link flag or cancellation callback has the wrong type.
             ValueError: A numeric argument is non-finite or the target background is out of range.
         """
-        shadows_clip_sigma = validate_finite_number(
-            "shadowsclip", shadows_clipping_value, expected_type_description="a finite number"
-        )
-        target_background_level = validate_finite_number(
-            "targetbg", target_background_value, expected_type_description="a finite number"
-        )
+        shadows_clip_sigma = validate_finite_number("shadowsclip", shadows_clipping_value, expected_type_description="a finite number")
+        target_background_level = validate_finite_number("targetbg", target_background_value, expected_type_description="a finite number")
         if not 0.0 <= target_background_level <= 1.0:
             raise ValueError("targetbg must be between 0 and 1")
         siril_operation_tokens: tuple[str, ...] = ("autostretch",)

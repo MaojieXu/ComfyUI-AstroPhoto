@@ -1,4 +1,4 @@
-"""Render FITS pixels with the node preview's display-only curve."""
+"""Render globally aligned byte overviews and tiles of a leased result."""
 
 from concurrent.futures import ThreadPoolExecutor
 from math import isfinite
@@ -7,13 +7,12 @@ from pathlib import Path
 import numpy
 from PIL import Image
 
-from ....core.config.system import RUNTIME_DEFAULT_PREVIEW_LIMITS
 from ...media.pixels import PixelFrameBuffer
-from ..working_fits import FitsHeaderAlias, FitsSampleScaleProcessor, build_fits_sample_scale, has_top_down_rows
+from ..working_fits import FitsHeaderAlias, FitsSampleScaleProcessor, build_fits_sample_scale
 from .frames import (
     OpenedPreviewImageAlias,
     PublishedMatrixFrameRecord,
-    open_fits_image,
+    open_display_frame,
     resolve_default_display_bounds,
 )
 from .stretch import (
@@ -140,6 +139,7 @@ def _resolve_channel_curves(
         return opened_preview_image.display_pixel_cache.get_or_compute_curve(
             (
                 opened_preview_image.result_publication_generation,
+                opened_preview_image.output_port_identifier,
                 display_sample_scale,
                 is_channel_linked,
                 target_midtone_level,
@@ -168,20 +168,16 @@ def _resolve_baseline_stretches(
     Returns:
         Optional baseline curves and whether the baseline channels differ.
     """
-    with open_fits_image(baseline_frame_or_path) as opened_baseline_image:
+    with open_display_frame(baseline_frame_or_path) as opened_baseline_image:
         if _resolve_image_channel_count(_read_image_shape(opened_baseline_image)) != image_channel_count:
             return None, True
         if target_midtone_level is None:
             return (LINEAR_CHANNEL_STRETCH,), False
         baseline_sample_scale = _resolve_display_sample_scale(_read_fits_header(opened_baseline_image), display_value_bounds)
-        try:
-            return (
-                _resolve_channel_curves(opened_baseline_image, baseline_sample_scale, is_channel_linked, target_midtone_level),
-                False,
-            )
-        finally:
-            if not isinstance(opened_baseline_image, PublishedMatrixFrameRecord):
-                del opened_baseline_image.data
+        return (
+            _resolve_channel_curves(opened_baseline_image, baseline_sample_scale, is_channel_linked, target_midtone_level),
+            False,
+        )
 
 
 def _render_box_overview(
@@ -227,82 +223,141 @@ def _render_box_overview(
     return numpy.asarray(Image.fromarray(reduced_pixel_values).resize((target_width_pixels, target_height_pixels), Image.Resampling.BOX))
 
 
-def _render_matrix_display_view(
-    published_matrix_frame: PublishedMatrixFrameRecord,
+def _calculate_box_intervals(
+    source_axis_pixels: int, level_axis_pixels: int, start_pixel_index: int, output_pixel_count: int
+) -> numpy.ndarray:
+    """Compute half-open sample intervals in whole-image coordinates.
+
+    Args:
+        source_axis_pixels: Source length in pixels.
+        level_axis_pixels: Total pixels at this level.
+        start_pixel_index: First output coordinate.
+        output_pixel_count: Number of output coordinates.
+
+    Returns:
+        Start and end indices matching Pillow's BOX kernel, including half-pixel ties.
+    """
+    source_scale_ratio = source_axis_pixels / level_axis_pixels
+    kernel_radius_pixels = source_scale_ratio / 2
+    level_pixel_centers = (numpy.arange(start_pixel_index, start_pixel_index + output_pixel_count) + 0.5) * source_scale_ratio
+    first_sample_indices = (level_pixel_centers - kernel_radius_pixels + 0.5).astype(numpy.intp)
+    last_sample_indices = (level_pixel_centers + kernel_radius_pixels + 0.5).astype(numpy.intp)
+    # Evaluate both ends independently: odd sizes can land exactly on a kernel boundary.
+    inverse_scale_ratio = 1 / source_scale_ratio
+    first_sample_indices += (first_sample_indices - level_pixel_centers + 0.5) * inverse_scale_ratio <= -0.5
+    last_sample_indices -= (last_sample_indices - 1 - level_pixel_centers + 0.5) * inverse_scale_ratio > 0.5
+    return numpy.column_stack((first_sample_indices, last_sample_indices))
+
+
+def _apply_box_filter(
+    source_pixel_values: PixelArrayAlias, sample_interval_indices: numpy.ndarray, reduction_axis_index: int
+) -> PixelArrayAlias:
+    """Average byte samples with horizontal and vertical rounding matching Pillow BOX.
+
+    Args:
+        source_pixel_values: Encoded source band bounded by the outer intervals.
+        sample_interval_indices: Global indices for one output region.
+        reduction_axis_index: Horizontal or vertical reduction axis.
+
+    Returns:
+        The band resampled along one axis.
+    """
+    sample_start_indices, sample_stop_indices = sample_interval_indices.T
+    box_sample_counts = sample_stop_indices - sample_start_indices
+    if numpy.array_equal(sample_start_indices[1:], sample_stop_indices[:-1]):
+        if numpy.all(box_sample_counts == box_sample_counts[0]):
+            if box_sample_counts[0] == 1:
+                return source_pixel_values
+            # For regular spans the local grid matches the global grid exactly.
+            target_pixel_dimensions = list(source_pixel_values.shape[:2])
+            target_pixel_dimensions[reduction_axis_index] = len(sample_start_indices)
+            return numpy.asarray(
+                Image.fromarray(source_pixel_values).resize(tuple(reversed(target_pixel_dimensions)), Image.Resampling.BOX)
+            )
+        box_sum_indices = sample_start_indices
+        result_axis_step = 1
+    else:
+        box_sum_indices = sample_interval_indices.ravel()[:-1]
+        result_axis_step = 2
+    box_sample_totals = numpy.add.reduceat(
+        source_pixel_values, box_sum_indices - sample_start_indices[0], axis=reduction_axis_index, dtype=numpy.int64
+    )
+    if result_axis_step == 2:
+        box_sample_totals = box_sample_totals[::2] if reduction_axis_index == 0 else box_sample_totals[:, ::2]
+    # Pillow's eight-bit separable resampler uses 22 fractional bits per coefficient.
+    box_coefficient_scale = 1 << 22
+    axis_coefficient_shape = [1] * source_pixel_values.ndim
+    axis_coefficient_shape[reduction_axis_index] = -1
+    box_sample_weights = ((box_coefficient_scale + box_sample_counts // 2) // box_sample_counts).reshape(axis_coefficient_shape)
+    box_sample_totals *= box_sample_weights
+    box_sample_totals += box_coefficient_scale // 2
+    box_sample_totals //= box_coefficient_scale
+    return numpy.minimum(box_sample_totals, 255, out=box_sample_totals).astype(numpy.uint8)
+
+
+def _render_display_region(
     source_pixel_planes: PixelArrayAlias,
     display_channel_stretches: tuple[ChannelStretchParameters, ...],
     display_sample_scale: FitsSampleScaleProcessor,
-    viewport_pixel_bounds: list[int] | None,
-    pyramid_level_index: int,
-    resize_worker_count: int,
+    level_pixel_dimensions: tuple[int, int],
+    viewport_pixel_bounds: tuple[int, int, int, int],
 ) -> PixelArrayAlias:
-    """Expose a display view over the selected image matrix.
+    """Encode only the source footprint of a viewport, reducing bounded bands after stretching.
 
     Args:
-        published_matrix_frame: Borrowed published matrix frame.
-        source_pixel_planes: Channel-first matrix pixel planes.
-        display_channel_stretches: Display curves for the matrix channels.
-        display_sample_scale: Conversion from stored samples to display values.
-        viewport_pixel_bounds: Optional crop rectangle or overview dimensions.
-        pyramid_level_index: Pyramid downsampling level.
-        resize_worker_count: Maximum parallel workers for a large overview.
+        source_pixel_planes: Borrowed top-down channel planes.
+        display_channel_stretches: Full-image curves shared across tiles.
+        display_sample_scale: Conversion from stored samples to display units.
+        level_pixel_dimensions: Whole level width and height.
+        viewport_pixel_bounds: Left, top, width and height in level pixels.
 
     Returns:
-        Encoded pixel panel for the requested view.
+        Contiguous grayscale or interleaved RGB display bytes.
     """
-    image_height_pixels, image_width_pixels = source_pixel_planes.shape[-2:]
-    display_pixel_cache = published_matrix_frame.display_pixel_cache
-    cache_prefix_key = (
-        published_matrix_frame.result_publication_generation,
-        display_channel_stretches,
-        display_sample_scale,
-    )
-    crop_pixel_slices = None
-    if viewport_pixel_bounds is not None and len(viewport_pixel_bounds) == 4:
-        viewport_left_pixels, viewport_top_pixels, viewport_width_pixels, viewport_height_pixels = viewport_pixel_bounds
-        crop_pixel_slices = (
-            slice(viewport_top_pixels, viewport_top_pixels + viewport_height_pixels),
-            slice(viewport_left_pixels, viewport_left_pixels + viewport_width_pixels),
+    image_channel_count, source_height_pixels, source_width_pixels = source_pixel_planes.shape
+    level_width_pixels, level_height_pixels = level_pixel_dimensions
+    viewport_left_pixels, viewport_top_pixels, viewport_width_pixels, viewport_height_pixels = viewport_pixel_bounds
+
+    def encode_display_band(pixel_band_values: PixelArrayAlias) -> PixelArrayAlias:
+        """Apply the full-image curve before resampling this block.
+
+        Args:
+            pixel_band_values: Channel-first portion of the source.
+
+        Returns:
+            Display-encoded band in top-down order.
+        """
+        return render_preview_panel(
+            pixel_band_values,
+            display_channel_stretches,
+            True,
+            display_sample_scale,
+            (pixel_band_values.shape[2], pixel_band_values.shape[1]),
+            is_byte_output=True,
         )
-    pyramid_cache_key = (*cache_prefix_key, pyramid_level_index)
-    rendered_pixel_values = display_pixel_cache.read_cached_pixels(pyramid_cache_key) if display_pixel_cache else None
-    if rendered_pixel_values is None:
-        full_resolution_cache_key = (*cache_prefix_key, 0) if pyramid_level_index else pyramid_cache_key
-        if display_pixel_cache and pyramid_level_index:
-            rendered_pixel_values = display_pixel_cache.read_cached_pixels(full_resolution_cache_key)
-        if rendered_pixel_values is None:
-            if crop_pixel_slices and not pyramid_level_index:
-                return render_preview_panel(
-                    source_pixel_planes[:, *crop_pixel_slices],
-                    display_channel_stretches,
-                    True,
-                    display_sample_scale,
-                    (viewport_width_pixels, viewport_height_pixels),
-                    is_byte_output=True,
-                )
-            rendered_pixel_values = render_preview_panel(
-                source_pixel_planes,
-                display_channel_stretches,
-                True,
-                display_sample_scale,
-                (image_width_pixels, image_height_pixels),
-                is_byte_output=True,
-            )
-            if display_pixel_cache:
-                display_pixel_cache.store_cached_pixels(full_resolution_cache_key, rendered_pixel_values)
-        if pyramid_level_index:
-            pyramid_step_pixels = 1 << pyramid_level_index
-            rendered_pixel_values = _render_box_overview(
-                rendered_pixel_values,
-                (image_width_pixels + pyramid_step_pixels - 1) // pyramid_step_pixels,
-                (image_height_pixels + pyramid_step_pixels - 1) // pyramid_step_pixels,
-                resize_worker_count=resize_worker_count,
-            )
-            if display_pixel_cache:
-                display_pixel_cache.store_cached_pixels(pyramid_cache_key, rendered_pixel_values)
-    if crop_pixel_slices:
-        return numpy.ascontiguousarray(rendered_pixel_values[crop_pixel_slices])
-    return rendered_pixel_values
+
+    if level_pixel_dimensions == (source_width_pixels, source_height_pixels):
+        return encode_display_band(
+            source_pixel_planes[
+                :,
+                viewport_top_pixels : viewport_top_pixels + viewport_height_pixels,
+                viewport_left_pixels : viewport_left_pixels + viewport_width_pixels,
+            ]
+        )
+    column_intervals_pixels = _calculate_box_intervals(source_width_pixels, level_width_pixels, viewport_left_pixels, viewport_width_pixels)
+    row_intervals_pixels = _calculate_box_intervals(source_height_pixels, level_height_pixels, viewport_top_pixels, viewport_height_pixels)
+    source_column_slice = slice(column_intervals_pixels[0, 0], column_intervals_pixels[-1, 1])
+    output_pixel_shape = (viewport_height_pixels, viewport_width_pixels) + (() if image_channel_count == 1 else (image_channel_count,))
+    output_pixel_values = numpy.empty(output_pixel_shape, dtype=numpy.uint8)
+    output_band_rows = max(1, _OVERVIEW_BAND_ROWS * level_height_pixels // source_height_pixels)
+    for first_output_row in range(0, viewport_height_pixels, output_band_rows):
+        last_output_row = min(first_output_row + output_band_rows, viewport_height_pixels)
+        band_row_intervals = row_intervals_pixels[first_output_row:last_output_row]
+        source_row_slice = slice(band_row_intervals[0, 0], band_row_intervals[-1, 1])
+        encoded_band_pixels = encode_display_band(source_pixel_planes[:, source_row_slice, source_column_slice])
+        horizontal_band_pixels = _apply_box_filter(encoded_band_pixels, column_intervals_pixels, 1)
+        output_pixel_values[first_output_row:last_output_row] = _apply_box_filter(horizontal_band_pixels, band_row_intervals, 0)
+    return output_pixel_values
 
 
 def render_preview_pixels(
@@ -315,95 +370,128 @@ def render_preview_pixels(
     baseline_value_bounds: tuple[float, float] | None = None,
     viewport_pixel_bounds: list[int] | None = None,
     pyramid_level_index: int = 0,
-    resize_worker_count: int = RUNTIME_DEFAULT_PREVIEW_LIMITS.resize_worker_count,
 ) -> tuple[PixelFrameBuffer, bool]:
-    """Return display pixels and whether baseline channels differ.
+    """Render a byte overview or a rectangle of a published image.
 
     Args:
-        image_frame_or_path: Borrowed matrix frame or resolved source FITS path.
-        requested_stretch_mode: Requested stretch name, including none or diagnostic modes.
-        is_channel_linked: Whether all channels share one curve.
-        baseline_frame_or_path: Optional borrowed matrix or baseline FITS path for comparison.
-        display_value_bounds: Optional explicit black and white display values.
-        baseline_value_bounds: Optional explicit baseline display bounds.
-        viewport_pixel_bounds: Optional crop rectangle or overview dimensions.
-        pyramid_level_index: Pyramid downsampling level.
-        resize_worker_count: Maximum parallel workers for a large overview.
+        image_frame_or_path: Leased source result.
+        requested_stretch_mode: Linear, normal or strong display.
+        is_channel_linked: Whether RGB uses a single curve.
+        baseline_frame_or_path: Optional source of shared comparison curves.
+        display_value_bounds: Explicit black and white display values.
+        baseline_value_bounds: Display range for the reference.
+        viewport_pixel_bounds: Overview bounds or a rectangle in level coordinates.
+        pyramid_level_index: Power-of-two reduction for a rectangle.
 
     Returns:
-        Display frame and whether the baseline channels differ.
+        Owned display bytes and whether a channel mismatch prevented a shared curve.
     """
     target_midtone_level = PREVIEW_STRETCH_TARGETS.get(requested_stretch_mode)
     if target_midtone_level is None and requested_stretch_mode != "none":
         raise ValueError("Unknown preview stretch mode")
-    resolved_channel_curves = None
-    is_baseline_independent = False
-    with open_fits_image(image_frame_or_path) as opened_preview_image:
-        source_pixel_shape = _read_image_shape(opened_preview_image)
-        image_height_pixels, image_width_pixels = source_pixel_shape[-2:]
+    with open_display_frame(image_frame_or_path) as display_matrix_frame:
+        source_pixel_planes = _read_pixel_planes(display_matrix_frame)
+        source_channel_count = source_pixel_planes.shape[0]
+        display_sample_scale = _resolve_display_sample_scale(display_matrix_frame.fits_header_values, display_value_bounds)
+        resolved_channel_curves = None
+        is_baseline_independent = False
+        baseline_cache_key = None
         if baseline_frame_or_path is not None:
             resolved_channel_curves, is_baseline_independent = _resolve_baseline_stretches(
                 baseline_frame_or_path,
-                _resolve_image_channel_count(source_pixel_shape),
+                source_channel_count,
                 baseline_value_bounds,
                 is_channel_linked,
                 target_midtone_level,
             )
-        fits_header_values = _read_fits_header(opened_preview_image)
-        display_sample_scale = _resolve_display_sample_scale(fits_header_values, display_value_bounds)
-        is_matrix_frame = isinstance(opened_preview_image, PublishedMatrixFrameRecord)
-        is_top_down = is_matrix_frame or has_top_down_rows(fits_header_values)
-        source_pixel_planes = _read_pixel_planes(opened_preview_image)
-        try:
-            if resolved_channel_curves is None:
-                resolved_channel_curves = _resolve_channel_curves(
-                    opened_preview_image,
-                    display_sample_scale,
-                    is_channel_linked,
-                    target_midtone_level,
-                    source_pixel_planes=source_pixel_planes,
-                )
-            if is_matrix_frame:
-                rendered_pixel_values = _render_matrix_display_view(
-                    opened_preview_image,
-                    source_pixel_planes,
-                    resolved_channel_curves,
-                    display_sample_scale,
-                    viewport_pixel_bounds,
-                    pyramid_level_index,
-                    resize_worker_count,
-                )
-                image_height_pixels, image_width_pixels = rendered_pixel_values.shape[:2]
-            else:
-                rendered_pixel_values = render_preview_panel(
-                    source_pixel_planes,
-                    resolved_channel_curves,
-                    is_top_down,
-                    display_sample_scale,
-                    (image_width_pixels, image_height_pixels),
-                )
-        finally:
-            del source_pixel_planes
-            if not is_matrix_frame:
-                del opened_preview_image.data
-    if is_matrix_frame and viewport_pixel_bounds and len(viewport_pixel_bounds) == 2:
-        viewport_display_ratio = min(
-            viewport_pixel_bounds[0] / image_width_pixels,
-            viewport_pixel_bounds[1] / image_height_pixels,
-        )
-        if viewport_display_ratio < 1:
-            image_width_pixels = max(1, round(image_width_pixels * viewport_display_ratio))
-            image_height_pixels = max(1, round(image_height_pixels * viewport_display_ratio))
-            rendered_pixel_values = _render_box_overview(
-                rendered_pixel_values, image_width_pixels, image_height_pixels, resize_worker_count=resize_worker_count
+            if isinstance(baseline_frame_or_path, PublishedMatrixFrameRecord):
+                baseline_cache_key = (baseline_frame_or_path.result_publication_generation, baseline_frame_or_path.output_port_identifier)
+        if resolved_channel_curves is None:
+            resolved_channel_curves = _resolve_channel_curves(
+                display_matrix_frame,
+                display_sample_scale,
+                is_channel_linked,
+                target_midtone_level,
+                source_pixel_planes=source_pixel_planes,
             )
-    rendered_display_frame = PixelFrameBuffer(
-        image_width_pixels,
-        image_height_pixels,
-        3 if rendered_pixel_values.ndim == 3 else 1,
-        # The output owns its storage independently of the source lease.
-        memoryview(rendered_pixel_values).cast("B").toreadonly()
-        if is_matrix_frame
-        else rendered_pixel_values.astype("<u2", copy=False).tobytes(),
+
+        rendered_pixel_values = _render_matrix_display_view(
+            display_matrix_frame,
+            source_pixel_planes,
+            resolved_channel_curves,
+            display_sample_scale,
+            viewport_pixel_bounds,
+            pyramid_level_index,
+            baseline_cache_key,
+            (requested_stretch_mode, is_channel_linked),
+        )
+        return PixelFrameBuffer(
+            rendered_pixel_values.shape[1],
+            rendered_pixel_values.shape[0],
+            source_channel_count,
+            memoryview(rendered_pixel_values).cast("B").toreadonly(),
+        ), is_baseline_independent
+
+
+def _render_matrix_display_view(
+    display_matrix_frame: PublishedMatrixFrameRecord,
+    source_pixel_planes: PixelArrayAlias,
+    resolved_channel_curves: tuple[ChannelStretchParameters, ...],
+    display_sample_scale: FitsSampleScaleProcessor,
+    viewport_pixel_bounds: list[int] | None,
+    pyramid_level_index: int,
+    baseline_cache_key: tuple[int, str] | None = None,
+    display_settings_key: tuple[str, bool] | None = None,
+) -> PixelArrayAlias:
+    """Cache exactly the visible rectangle or fitted overview for this publication.
+
+    Args:
+        display_matrix_frame: Leased frame and display cache.
+        source_pixel_planes: Channel-first source samples.
+        resolved_channel_curves: Resolved full-image display stretch.
+        display_sample_scale: Physical sample mapping.
+        viewport_pixel_bounds: Requested output size or level rectangle.
+        pyramid_level_index: Reduction level of a rectangle request.
+        baseline_cache_key: Reference publication and port when comparison is shared.
+        display_settings_key: Requested display mode and channel linking.
+
+    Returns:
+        An owned byte image whose lifetime is independent of the input mapping.
+    """
+    source_height_pixels, source_width_pixels = source_pixel_planes.shape[-2:]
+    if viewport_pixel_bounds and len(viewport_pixel_bounds) == 4:
+        pyramid_step_pixels = 1 << pyramid_level_index
+        level_width_pixels = (source_width_pixels + pyramid_step_pixels - 1) // pyramid_step_pixels
+        level_height_pixels = (source_height_pixels + pyramid_step_pixels - 1) // pyramid_step_pixels
+        viewport_left_pixels, viewport_top_pixels, viewport_width_pixels, viewport_height_pixels = viewport_pixel_bounds
+    else:
+        overview_scale_ratio = (
+            min(1.0, viewport_pixel_bounds[0] / source_width_pixels, viewport_pixel_bounds[1] / source_height_pixels)
+            if viewport_pixel_bounds
+            else 1.0
+        )
+        level_width_pixels = viewport_width_pixels = max(1, round(source_width_pixels * overview_scale_ratio))
+        level_height_pixels = viewport_height_pixels = max(1, round(source_height_pixels * overview_scale_ratio))
+        viewport_left_pixels = viewport_top_pixels = 0
+
+    level_pixel_dimensions = (level_width_pixels, level_height_pixels)
+    requested_pixel_bounds = (viewport_left_pixels, viewport_top_pixels, viewport_width_pixels, viewport_height_pixels)
+    display_pixel_cache = display_matrix_frame.display_pixel_cache if viewport_width_pixels * viewport_height_pixels > 1 else None
+    pixel_cache_key = (
+        display_matrix_frame.result_publication_generation,
+        display_matrix_frame.output_port_identifier,
+        baseline_cache_key,
+        display_settings_key,
+        display_sample_scale,
+        resolved_channel_curves,
+        level_pixel_dimensions,
+        requested_pixel_bounds,
     )
-    return rendered_display_frame, is_baseline_independent
+    rendered_pixel_values = display_pixel_cache.read_cached_pixels(pixel_cache_key) if display_pixel_cache else None
+    if rendered_pixel_values is None:
+        rendered_pixel_values = _render_display_region(
+            source_pixel_planes, resolved_channel_curves, display_sample_scale, level_pixel_dimensions, requested_pixel_bounds
+        )
+        if display_pixel_cache:
+            display_pixel_cache.store_cached_pixels(pixel_cache_key, rendered_pixel_values)
+    return rendered_pixel_values

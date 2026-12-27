@@ -1,4 +1,4 @@
-"""Stream packed eight-bit previews or sixteen-bit little-endian file pixels."""
+"""Stream packed eight-bit browser previews."""
 
 from aiohttp import web
 

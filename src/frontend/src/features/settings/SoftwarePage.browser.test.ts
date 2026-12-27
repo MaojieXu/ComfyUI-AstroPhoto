@@ -2,14 +2,14 @@ import { createApp, h, nextTick } from 'vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import { page } from 'vitest/browser'
 import { createApiClient } from '@/api/client'
-import { loadSoftware, software } from '@/api/software'
+import { loadSoftware, software, type SoftwarePickerOwner } from '@/api/software'
 import type { Transport } from '@/api/types'
 import { createFrontendI18n } from '@/i18n'
 import { TooltipProvider } from '@/shared/ui'
 import '@/styles/index.css'
 import SoftwarePage from './SoftwarePage.vue'
 
-const label = (en: string, zh = en) => ({ en, zh })
+const createLabel = (en: string, zh = en) => ({ en, zh })
 const initialPath = 'C:\\Program Files\\Siril\\bin\\siril-cli.exe'
 const downloadUrl = 'https://siril.org/download/'
 const runtime = { scope: 'runtime' as const, runtimeId: 'runtime-1' }
@@ -27,42 +27,47 @@ function catalog(revision = 0, sirilExternal = external()) {
     revision,
     items: [
       {
-        id: 'builtin', enabled: true, available: true, name: label('Built-in Tools'), description: label('Native processing'),
+        id: 'builtin', enabled: true, available: true, name: createLabel('Built-in Tools'), description: createLabel('Native processing'),
         external: null, node_ids: ['BuiltinTool'], groups: [
-          { name: label('Tools'), count: 1, titles: [label('Built-in Tool')] },
+          { name: createLabel('Tools'), count: 1, titles: [createLabel('Built-in Tool')] },
         ],
       },
       {
         id: 'siril', enabled: true, available: sirilExternal.status === 'ready',
-        name: label('Siril'), description: label('Astronomy processing'),
+        name: createLabel('Siril'), description: createLabel('Astronomy processing'),
         external: sirilExternal, node_ids: ['SirilAutoStretch', 'SirilAutoStretchBatch'], groups: [
-          { name: label('Stretch'), count: 1, titles: [label('Auto Stretch'), label('Batch Auto Stretch')] },
+          { name: createLabel('Stretch'), count: 1, titles: [createLabel('Auto Stretch'), createLabel('Batch Auto Stretch')] },
         ],
       },
     ],
   }
 }
 
-type Request = { route: string; method: string; body?: Record<string, unknown>; headers: Headers }
+type Request = {
+  route: string
+  method: string
+  body?: { path?: string | null; expected_revision?: number; [field: string]: unknown }
+  headers: Headers
+}
 
 function makeOwner(handler: (request: Request) => Response | Promise<Response>) {
   const requests: Request[] = []
-  const transport: Transport = async (route, init) => {
-    const request: Request = {
+  const sendSoftwareRequest: Transport = async (route, init) => {
+    const softwareRequest: Request = {
       route,
       method: init.method ?? 'GET',
-      body: typeof init.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : undefined,
+      body: typeof init.body === 'string' ? JSON.parse(init.body) as Request['body'] : undefined,
       headers: new Headers(init.headers),
     }
-    requests.push(request)
-    return handler(request)
+    requests.push(softwareRequest)
+    return handler(softwareRequest)
   }
   return {
     requests,
     owner: {
-      client: createApiClient(transport, { check: () => undefined, rejected: () => undefined }),
-      runtimeTarget: () => runtime,
-      availableStorageTarget: () => storage,
+      softwareClient: createApiClient(sendSoftwareRequest, { check: () => undefined, rejected: () => undefined }),
+      getRuntimeTarget: () => runtime,
+      getStorageTarget: () => storage,
     },
   }
 }
@@ -74,13 +79,7 @@ afterEach(() => {
   software.value = undefined
 })
 
-type TestOwner = {
-  client: ReturnType<typeof createApiClient>
-  runtimeTarget: () => typeof runtime
-  availableStorageTarget: () => typeof storage
-}
-
-function render(owner: TestOwner) {
+function render(owner: SoftwarePickerOwner) {
   const root = document.createElement('div')
   root.className = 'astrophoto-ui'
   root.style.cssText = 'display:flex;flex-direction:column;width:420px;height:560px'
@@ -102,6 +101,61 @@ function pathInput(root: HTMLElement) {
 function saveButton(root: HTMLElement) {
   return root.querySelector<HTMLButtonElement>('footer button[data-variant="primary"]')!
 }
+
+it('edits declared controls and keeps unrelated revisions when saving the runtime draft', async () => {
+  let revision = 0
+  let currentPath = initialPath
+  const runtimeOptions = { hidden: true, idle: 60, timeout: 90 }
+  const { owner, requests } = makeOwner(({ method, body }) => {
+    if (method === 'PUT') {
+      if (body?.expected_revision !== revision)
+        return Response.json({ error: { code: 'REVISION_CONFLICT' } }, { status: 409 })
+      Object.assign(runtimeOptions, body.settings)
+      revision++
+    }
+    const softwareCatalog = catalog(revision, external({ path: currentPath }))
+    const commonFields = { min: null, max: null, choices: [], unit: 'seconds', advanced: false, description: createLabel('Hint') }
+    Object.assign(softwareCatalog.items[1], {
+      name: createLabel('Fixture'), settings: [
+        { ...commonFields, id: 'hidden', title: createLabel('Background'), control: 'toggle',
+          unit: null, default: true, value: runtimeOptions.hidden },
+        { ...commonFields, id: 'idle', title: createLabel('Idle'), control: 'select',
+          choices: [30, 60], default: 60, value: runtimeOptions.idle },
+        { ...commonFields, id: 'timeout', title: createLabel('Timeout'), control: 'integer',
+          min: 1, advanced: true, default: 90, value: runtimeOptions.timeout },
+      ],
+    })
+    return Response.json(softwareCatalog)
+  })
+  const root = render(owner)
+  await page.getByRole('button', { name: /Fixture/ }).click()
+  const timeoutField = page.getByRole('spinbutton', { name: 'Timeout' })
+  await timeoutField.fill('0')
+  await vi.waitFor(() => expect(root.textContent).toContain('at least 1'))
+  expect(saveButton(root).disabled).toBe(true)
+  await timeoutField.fill('100')
+  await page.getByRole('switch', { name: 'Background' }).click()
+  await page.getByRole('combobox', { name: 'Idle' }).click()
+  await page.getByRole('option', { name: '30 s' }).click()
+  await page.getByRole('button', { name: 'Reset to defaults' }).click()
+  await vi.waitFor(() => expect(saveButton(root).disabled).toBe(true))
+  expect(pathInput(root).value).toBe(initialPath)
+  expect(requests).toHaveLength(1)
+  await timeoutField.fill('120')
+  currentPath = 'D:\\Other\\tool.exe'
+  runtimeOptions.idle = 30
+  revision++
+  saveButton(root).click()
+  await vi.waitFor(() => expect(pathInput(root).value).toBe(currentPath))
+  expect(root.textContent).toContain('30 s')
+  saveButton(root).click()
+  await vi.waitFor(() => expect(root.textContent).toContain('Program saved.'))
+  expect(requests.at(-1)?.body).toEqual({ expected_revision: 1, settings: { timeout: 120 } })
+  await page.getByRole('button', { name: 'Reset to defaults' }).click()
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  expect(root.querySelector<HTMLInputElement>('#software-setting-timeout')?.value).toBe('120')
+  expect(saveButton(root).disabled).toBe(true)
+})
 
 it('shows software states and edits a validated external program without writing on cancel', async () => {
   let revision = 0

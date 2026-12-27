@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, useId } from 'vue'
-import { useI18n } from 'vue-i18n'
 import FormItem from '@/shared/components/FormItem.vue'
 import InputSlider from '@/shared/components/InputSlider.vue'
 import { numberFormatForStep } from '@/shared/numberFormatForStep'
@@ -14,7 +13,6 @@ const props = defineProps<{
   field: Field; zh: boolean; write: ViewerActions['write']; disabled?: boolean
   beginSlider?: () => void; endSlider?: () => void
 }>()
-const { t } = useI18n()
 let sliding = false
 function start(event: PointerEvent) {
   if (!event.isPrimary || event.button !== 0 || locked.value) return
@@ -40,9 +38,22 @@ const options = computed(() => props.field.options?.map(value => ({
 })) ?? [])
 const size = computed<'compact' | 'number' | 'slider'>(() =>
   props.field.kind === 'slider' ? 'slider' : props.field.kind === 'number' ? 'number' : 'compact')
-const helpSummary = computed(() => props.field.help?.summary?.[props.zh ? 'zh' : 'en'])
-const helpDescription = computed(() => props.field.help?.description?.[props.zh ? 'zh' : 'en'])
-const helpTips = computed(() => props.field.help?.tips?.map(tip => tip[props.zh ? 'zh' : 'en']).filter(Boolean) ?? [])
+const parameterTooltip = computed(() => {
+  const help = props.field.help
+  if (!help) return
+  const language = props.zh ? 'zh' : 'en'
+  const summary = help.summary?.[language].trim()
+  const description = help.description?.[language].trim()
+  // The SDK can derive the summary from the first sentence of the description.
+  const lines = new Set<string>()
+  if (summary && !description?.startsWith(summary)) lines.add(summary)
+  if (description) lines.add(description)
+  for (const tip of help.tips ?? []) {
+    const advice = tip[language].trim()
+    if (advice) lines.add(advice)
+  }
+  return [...lines].join('\n') || undefined
+})
 
 function update(value: unknown) {
   if (!locked.value && value !== undefined && value !== props.field.value) props.write(props.field.id, value)
@@ -56,37 +67,30 @@ function updateNumber(value: number | undefined) {
 <template>
   <div class="parameter-control">
     <FormItem v-if="field.kind !== 'rect' && field.kind !== 'points' && field.kind !== 'regions'" :id :label="field.label" :size="size" dense
-      :tooltip="helpSummary" @reset="update(field.default)">
-      <template #default="{ control }">
-        <Switch v-if="field.kind === 'toggle'" v-bind="control" :aria-label="field.label" :disabled="locked"
+      :tooltip="parameterTooltip" @reset="update(field.default)">
+      <template #default="{ control: fieldAttributes }">
+        <Switch v-if="field.kind === 'toggle'" v-bind="fieldAttributes" :aria-label="field.label" :disabled="locked"
           :model-value="field.value === true" @update:model-value="update" />
         <ToggleGroup v-else-if="field.kind === 'select' && field.segmented" :id type="single" :allow-empty="false"
           :disabled="locked" :aria-label="field.label" class="segments" :model-value="String(field.value)"
           @update:model-value="update">
-          <ToggleGroupItem v-for="item in options" :key="item.value" :value="item.value">{{ item.name }}</ToggleGroupItem>
+          <ToggleGroupItem v-for="choice in options" :key="choice.value" :value="choice.value">{{ choice.name }}</ToggleGroupItem>
         </ToggleGroup>
-        <SingleSelect v-else-if="field.kind === 'select'" v-bind="control" :accessible-label="field.label"
+        <SingleSelect v-else-if="field.kind === 'select'" v-bind="fieldAttributes" :accessible-label="field.label"
           :model-value="typeof field.value === 'string' ? field.value : undefined" :options :disabled="locked"
           @update:model-value="update" />
         <InputSlider v-else-if="field.kind === 'slider' && field.min !== undefined && field.max !== undefined
             && numberValue !== undefined"
-          v-bind="control" dense @start="start" @finish="finish" :label="field.label" :min="field.min" :max="field.max" :step :disabled="locked"
+          v-bind="fieldAttributes" dense @start="start" @finish="finish" :label="field.label" :min="field.min" :max="field.max" :step :disabled="locked"
           :model-value="numberValue" @update:model-value="updateNumber" />
         <NumberField v-else :min="field.min" :max="field.max" :step :model-value="numberValue"
           :disabled="locked" :format-options="format" @update:model-value="updateNumber">
           <NumberFieldDecrement v-if="field.kind === 'number'" :aria-label="zh ? '减小 ' + field.label : 'Decrease ' + field.label" />
-          <NumberFieldInput v-bind="control" />
+          <NumberFieldInput v-bind="fieldAttributes" />
           <NumberFieldIncrement v-if="field.kind === 'number'" :aria-label="zh ? '增大 ' + field.label : 'Increase ' + field.label" />
         </NumberField>
       </template>
     </FormItem>
-    <details v-if="helpDescription || helpTips.length" class="parameter-help">
-      <summary>{{ t('nodeParameterDetails') }}</summary>
-      <p v-if="helpDescription">{{ helpDescription }}</p>
-      <ul v-if="helpTips.length">
-        <li v-for="translatedTipKey in helpTips" :key="translatedTipKey">{{ translatedTipKey }}</li>
-      </ul>
-    </details>
   </div>
 </template>
 
@@ -94,8 +98,4 @@ function updateNumber(value: number | undefined) {
 .parameter-control { min-width: 0; }
 .segments { display: flex; flex-wrap: wrap; gap: 3px; justify-content: end; }
 .segments :deep(button) { white-space: normal; overflow-wrap: anywhere; font-size: inherit; padding-inline: 6px; min-height: 28px; }
-.parameter-help { margin: 0 0 4px 0.5rem; font-size: 0.75rem; color: var(--muted-foreground); }
-.parameter-help summary { cursor: pointer; }
-.parameter-help p { margin: 4px 0; line-height: 1.4; }
-.parameter-help ul { margin: 4px 0 0; padding-left: 1rem; }
 </style>

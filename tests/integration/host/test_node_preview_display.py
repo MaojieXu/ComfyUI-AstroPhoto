@@ -118,16 +118,16 @@ def test_physical_unit_compensation_prevents_unsigned_normalization(
 
 def decode_pixel_frame(
     packed_pixel_frame: PixelFrameBuffer,
-) -> NDArray[numpy.uint16]:
+) -> NDArray[numpy.uint8]:
     """Decode one mono or RGB pixel frame into its row-major sample grid.
 
     Args:
-        packed_pixel_frame: Packed uint16 samples and their image dimensions.
+        packed_pixel_frame: Packed display bytes and their image dimensions.
 
     Returns:
         Row-major pixel array matching the frame's channel layout.
     """
-    frame_pixel_buffer = numpy.frombuffer(packed_pixel_frame.packed_pixel_bytes, dtype=numpy.uint16)
+    frame_pixel_buffer = numpy.frombuffer(packed_pixel_frame.packed_pixel_bytes, dtype=numpy.uint8)
     assert frame_pixel_buffer.size == (
         packed_pixel_frame.image_width_pixels * packed_pixel_frame.image_height_pixels * packed_pixel_frame.image_channel_count
     )
@@ -165,7 +165,7 @@ def test_linear_pixels_respect_scale_blank_and_row_order(tmp_path: Path, is_top_
         rendered_pixel_frame.image_channel_count,
         has_independent_channels,
     ) == (3, 2, 1, False)
-    expected_display_pixels = numpy.array([[0, 32768, 0], [49151, 65535, 16384]], dtype=numpy.uint16)
+    expected_display_pixels = numpy.array([[0, 128, 0], [191, 255, 64]], dtype=numpy.uint8)
     displayed_pixel_array = expected_display_pixels if is_top_down else expected_display_pixels[::-1]
     numpy.testing.assert_array_equal(decode_pixel_frame(rendered_pixel_frame), displayed_pixel_array)
     assert rendered_pixel_frame.packed_pixel_bytes == displayed_pixel_array.tobytes()
@@ -174,8 +174,8 @@ def test_linear_pixels_respect_scale_blank_and_row_order(tmp_path: Path, is_top_
 @pytest.mark.parametrize(
     ("requested_stretch_mode", "expected_background_code"),
     [
-        ("normal", round(0.25 * 65535)),
-        ("strong", round(0.45 * 65535)),
+        ("normal", round(0.25 * 255)),
+        ("strong", round(0.45 * 255)),
     ],
 )
 def test_shared_baseline_and_channel_mismatch(
@@ -240,7 +240,7 @@ def test_shared_baseline_and_channel_mismatch(
         separated_display_frame.image_height_pixels,
         separated_display_frame.image_channel_count,
     ) == (3, 1, 3)
-    assert len(separated_display_frame.packed_pixel_bytes) == 18
+    assert len(separated_display_frame.packed_pixel_bytes) == 9
     numpy.testing.assert_array_equal(
         decode_pixel_frame(separated_display_frame)[0, 1],
         [expected_background_code] * 3,
@@ -347,7 +347,7 @@ def test_float_rgb_conversion_preserves_grid_with_nonfinite_neighbors(
     ) == (2, 2, 3)
     numpy.testing.assert_array_equal(
         decode_pixel_frame(rendered_display_frame)[1, 0],
-        [16384, 32768, 0],
+        [64, 128, 0],
     )
     numpy.testing.assert_array_equal(
         decode_pixel_frame(rendered_display_frame)[0, 0],
@@ -425,7 +425,7 @@ def test_unsigned_display_preserves_wcs_after_conversion(
     ) == (5, 7, 1)
     numpy.testing.assert_array_equal(
         decode_pixel_frame(rendered_display_frame)[0],
-        [0, 16384, 32768, 49152, 65535],
+        [0, 64, 128, 191, 255],
     )
 
     convert_fits_working_file(unsigned_source_path, converted_working_path)

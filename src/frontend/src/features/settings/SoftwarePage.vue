@@ -28,7 +28,7 @@ const externalStatusKeys: Record<SoftwareExternalStatus, string> = {
 }
 const settings = useTemplateRef<InstanceType<typeof ExternalProgramSettings>>('settings')
 const selected = ref('')
-const detail = computed(() => software.value?.items.find(item => item.id === selected.value))
+const detail = computed(() => software.value?.packages.find(item => item.id === selected.value))
 const externalDetail = computed<ExternalSoftwareItem | undefined>(() => {
   const item = detail.value
   return item?.external ? { ...item, external: item.external } : undefined
@@ -45,11 +45,11 @@ const detailFields = computed(() => {
 const catalogBusy = ref(false)
 const catalogFailed = ref(false)
 const programState = ref<ProgramState>({ busy: false, saving: false, canSave: false })
-let catalogRequest: AbortController | undefined
+let catalogRequestController: AbortController | undefined
 let catalogToken = 0
 
 function displayStatus(item: SoftwareItem) {
-  return t(item.external ? externalStatusKeys[item.external.status] : item.enabled ? 'softwareOn' : 'softwareOff')
+  return t(item.external ? externalStatusKeys[item.external.programStatus] : item.enabled ? 'softwareOn' : 'softwareOff')
 }
 
 function statusMeta(item: SoftwareItem) {
@@ -63,8 +63,8 @@ function statusMeta(item: SoftwareItem) {
 }
 
 function statusTone(item: SoftwareItem) {
-  if (item.external?.status === 'invalid' || item.external?.status === 'unsupported') return 'error'
-  if (item.external?.status === 'not_found') return 'warning'
+  if (item.external?.programStatus === 'invalid' || item.external?.programStatus === 'unsupported') return 'error'
+  if (item.external?.programStatus === 'not_found') return 'warning'
   return item.available ? 'ready' : 'idle'
 }
 
@@ -97,7 +97,7 @@ function cancelEdit() {
 
 async function refresh(change?: { id: string; enabled: boolean }) {
   if (catalogBusy.value) return
-  const controller = catalogRequest = new AbortController()
+  const controller = catalogRequestController = new AbortController()
   const token = ++catalogToken
   catalogBusy.value = true
   catalogFailed.value = false
@@ -110,7 +110,7 @@ async function refresh(change?: { id: string; enabled: boolean }) {
   } finally {
     if (token === catalogToken) {
       catalogBusy.value = false
-      catalogRequest = undefined
+      catalogRequestController = undefined
     }
   }
 }
@@ -118,7 +118,7 @@ async function refresh(change?: { id: string; enabled: boolean }) {
 onMounted(() => void refresh())
 onBeforeUnmount(() => {
   catalogToken++
-  catalogRequest?.abort()
+  catalogRequestController?.abort()
 })
 </script>
 
@@ -132,14 +132,14 @@ onBeforeUnmount(() => {
         <Button variant="muted-textonly" @click="refresh()">{{ t('retry') }}</Button>
       </div>
       <p v-if="!software && !catalogFailed" role="status">{{ t('loading') }}</p>
-      <p v-else-if="software && !software.items.length">{{ t('softwareEmpty') }}</p>
+      <p v-else-if="software && !software.packages.length">{{ t('softwareEmpty') }}</p>
       <template v-if="detail">
         <div class="detail-copy">
           <p class="description">{{ detail.description[language] }}</p>
           <FormLayout>
             <ExternalProgramSettings v-if="externalDetail" :key="externalDetail.id" ref="settings"
               :owner :item="externalDetail" :revision="software?.revision ?? 0" :language :disabled="catalogBusy"
-              @state="updateProgramState" />
+              @program-state-changed="updateProgramState" />
             <SettingGroup v-else :title="detail.name[language]">
               <ResourceDetailFields :items="detailFields" />
             </SettingGroup>
@@ -163,18 +163,18 @@ onBeforeUnmount(() => {
       </template>
       <template v-else-if="software">
         <div class="software-list">
-          <article v-for="item in software.items" :key="item.id">
-            <button type="button" class="software-open" @click="openDetail(item.id)">
-              <strong>{{ item.name[language] }}</strong>
-              <small>{{ item.description[language] }}</small>
+          <article v-for="bundle in software.packages" :key="bundle.id">
+            <button type="button" class="software-open" @click="openDetail(bundle.id)">
+              <strong>{{ bundle.name[language] }}</strong>
+              <small>{{ bundle.description[language] }}</small>
               <small class="status-line" role="status">
-                <i class="status-dot" :class="statusTone(item)" aria-hidden="true" />
-                <span>{{ displayStatus(item) }}{{ statusMeta(item) }}</span>
+                <i class="status-dot" :class="statusTone(bundle)" aria-hidden="true" />
+                <span>{{ displayStatus(bundle) }}{{ statusMeta(bundle) }}</span>
                 <span class="chevron" aria-hidden="true">›</span>
               </small>
             </button>
-            <Switch :aria-label="item.name[language]" :model-value="item.enabled" :disabled="catalogBusy || catalogFailed"
-              @update:model-value="enabled => refresh({ id: item.id, enabled })" />
+            <Switch :aria-label="bundle.name[language]" :model-value="bundle.enabled" :disabled="catalogBusy || catalogFailed"
+              @update:model-value="enabled => refresh({ id: bundle.id, enabled })" />
           </article>
         </div>
       </template>

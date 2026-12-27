@@ -2,7 +2,7 @@
 src/frontend/
 tests/
 conftest.py
-scripts/
+/scripts/
 docs/
 reference/
 

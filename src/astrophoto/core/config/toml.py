@@ -84,6 +84,8 @@ def _complete_runtime_document_fields(
     runtime_document_table,
     declared_field_values: dict,
     settings_model_type: type[RuntimeSettingsBase] | None,
+    software_descriptions_by_identifier: dict[str, dict[str, str]] | None = None,
+    software_bundle_identifier: str | None = None,
 ) -> None:
     """Retain user formatting and comments while completing every declared field.
 
@@ -91,6 +93,8 @@ def _complete_runtime_document_fields(
         runtime_document_table: Editable TOML document or nested table.
         declared_field_values: Complete validated values keyed by their declared TOML names.
         settings_model_type: Model declaring field descriptions, or None for software tables.
+        software_descriptions_by_identifier: Declared descriptions for installed software.
+        software_bundle_identifier: Bundle owning the current software table.
     """
     model_fields_by_document_name = {}
     if settings_model_type is not None:
@@ -112,6 +116,8 @@ def _complete_runtime_document_fields(
                 runtime_document_table[document_field_name],
                 document_field_value,
                 None if document_field_name == "software" and settings_model_type is RuntimePreferenceFile else nested_model_type,
+                software_descriptions_by_identifier,
+                document_field_name if settings_model_type is None else None,
             )
             continue
         if runtime_document_table.get(document_field_name) != document_field_value:
@@ -122,6 +128,13 @@ def _complete_runtime_document_fields(
         previous_field_comment = document_field_item.trivia.comment
         model_field_definition = model_fields_by_document_name.get(document_field_name)
         field_description_text = model_field_definition.description if model_field_definition is not None else None
+        if software_bundle_identifier and not field_description_text:
+            field_description_text = (
+                (software_descriptions_by_identifier or {}).get(software_bundle_identifier, {}).get(document_field_name)
+            )
+            if not field_description_text:
+                # Leave configuration from an uninstalled bundle untouched.
+                continue
         if settings_model_type is None or not field_description_text:
             raise ValueError(f"Missing setting description: {document_field_name}")
         if field_description_text not in previous_field_comment:
@@ -135,6 +148,7 @@ def _publish_runtime_document(
     original_document_bytes: bytes | None,
     declared_field_values: dict,
     settings_model_type: type[RuntimeSettingsBase],
+    software_descriptions_by_identifier: dict[str, dict[str, str]] | None = None,
 ) -> None:
     """Skip unchanged files and reject edits made while preparing the replacement.
 
@@ -143,9 +157,12 @@ def _publish_runtime_document(
         original_document_bytes: Bytes observed before editing, or None when absent.
         declared_field_values: Complete validated values to publish.
         settings_model_type: Model used to preserve field descriptions and comments.
+        software_descriptions_by_identifier: English hints supplied by registered bundles.
     """
     editable_document_table = parse((original_document_bytes or b"").decode("utf-8-sig"))
-    _complete_runtime_document_fields(editable_document_table, declared_field_values, settings_model_type)
+    _complete_runtime_document_fields(
+        editable_document_table, declared_field_values, settings_model_type, software_descriptions_by_identifier
+    )
     serialized_document_bytes = dumps(editable_document_table).encode("utf-8")
     if serialized_document_bytes == original_document_bytes:
         return
@@ -200,6 +217,7 @@ def complete_runtime_document_files(
     validated_system_settings: RuntimeSystemSettings,
     previous_preference_document: RuntimePreferenceFile,
     software_bundle_preferences_by_identifier: dict[str, RuntimeSoftwarePreferences],
+    software_descriptions_by_identifier: dict[str, dict[str, str]] | None = None,
 ) -> RuntimePreferenceFile:
     """Complete both validated startup files without advancing the user revision.
 
@@ -208,6 +226,7 @@ def complete_runtime_document_files(
         validated_system_settings: Validated system settings expected on disk.
         previous_preference_document: Saved preferences expected on disk.
         software_bundle_preferences_by_identifier: Installed defaults keyed by bundle identifier.
+        software_descriptions_by_identifier: Descriptions keyed by software and setting.
     """
     try:
         with _create_preference_lock(configuration_root_directory):
@@ -231,6 +250,7 @@ def complete_runtime_document_files(
                 original_preference_document_bytes,
                 validated_preference_document.model_dump(by_alias=True, exclude_none=True),
                 RuntimePreferenceFile,
+                software_descriptions_by_identifier,
             )
             return validated_preference_document
     except (ValueError, OSError, RecursionError, TOMLKitError) as runtime_document_error:
@@ -243,6 +263,7 @@ def save_preference_document(
     preference_document_path: Path,
     previous_preference_document: RuntimePreferenceFile,
     updated_preference_document: RuntimePreferenceFile,
+    software_descriptions_by_identifier: dict[str, dict[str, str]] | None = None,
 ) -> None:
     """Publish the latest preferences without changing the system document.
 
@@ -250,6 +271,7 @@ def save_preference_document(
         preference_document_path: Destination preference document path.
         previous_preference_document: Snapshot expected before this operation.
         updated_preference_document: Validated preference document to publish.
+        software_descriptions_by_identifier: Installed bundle descriptions for new fields.
     """
     try:
         with _create_preference_lock(preference_document_path.parent):
@@ -259,6 +281,7 @@ def save_preference_document(
                 original_document_bytes,
                 updated_preference_document.model_dump(by_alias=True, exclude_none=True),
                 RuntimePreferenceFile,
+                software_descriptions_by_identifier,
             )
     except (RecursionError, TOMLKitError) as document_serialization_error:
         raise ValueError("Invalid preference document") from document_serialization_error

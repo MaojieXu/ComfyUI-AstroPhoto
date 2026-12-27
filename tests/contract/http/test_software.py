@@ -20,9 +20,10 @@ from astrophoto.nodes import (
     NodeOutputPort,
     NodeRegistrationRecord,
     SoftwareBundleDefinition,
+    SoftwareSettingDefinition,
     register_software_bundles,
 )
-from astrophoto.schemas.software import SoftwareEnablementChange, SoftwareProgramPathSaveInput
+from astrophoto.schemas.software import SoftwareEnablementChange, SoftwareProgramSaveInput
 from astrophoto.services.environment.service import EnvironmentSettingsService
 
 IMAGE_SOURCE_PORT = NodeInputPort.create_image_input("image", port_display_label=LocalizedTextValue("Image", "图像"))
@@ -511,7 +512,7 @@ def test_delayed_shutdown_preserves_second_program_path(tmp_path, bound_applicat
                 first_commit_future = worker_thread_pool.submit(
                     software_registry_service.save_software_program,
                     fixture_software_bundle.registered_software_identifier,
-                    SoftwareProgramPathSaveInput(
+                    SoftwareProgramSaveInput(
                         path=str(first_program_path),
                         expected_revision=0,
                     ),
@@ -523,7 +524,7 @@ def test_delayed_shutdown_preserves_second_program_path(tmp_path, bound_applicat
                     assert pending_shutdown_item.external_program_info.executable_file_path == str(first_program_path)
                     second_software_catalog = software_registry_service.save_software_program(
                         fixture_software_bundle.registered_software_identifier,
-                        SoftwareProgramPathSaveInput(
+                        SoftwareProgramSaveInput(
                             path=str(second_program_path),
                             expected_revision=1,
                         ),
@@ -545,3 +546,91 @@ def test_delayed_shutdown_preserves_second_program_path(tmp_path, bound_applicat
                     shutdown_release_event.set()
 
     asyncio.run(verify_second_program_path())
+
+
+@pytest.mark.usefixtures("runtime_without_database")
+def test_bundle_settings_commit_with_path_and_survive_reload(tmp_path, bound_application_instance):
+    """Keep path and settings atomic, including stale and invalid partial updates."""
+    manual_program_path = tmp_path / "selected.exe"
+    manual_program_path.touch()
+    applied_setting_snapshots = []
+    external_program_adapter = ExternalProgramDefinition(
+        "https://example.org/",
+        lambda: None,
+        _validate_fixture_program,
+        str,
+        runtime_setting_definitions=(
+            SoftwareSettingDefinition(
+                program_setting_id="hidden",
+                setting_title_text=LocalizedTextValue("Hide", "隐藏"),
+                setting_description_text=LocalizedTextValue("Hide window", "隐藏窗口"),
+                default_setting_value=True,
+            ),
+            SoftwareSettingDefinition(
+                program_setting_id="timeout",
+                setting_title_text=LocalizedTextValue("Timeout", "超时"),
+                setting_description_text=LocalizedTextValue("Seconds to wait", "等待秒数"),
+                default_setting_value=30,
+                choice_option_values=(30, 60),
+                setting_unit_name="seconds",
+            ),
+        ),
+        apply_settings_callback=applied_setting_snapshots.append,
+    )
+    fixture_software_bundle, _ = _register_fixture_software(bound_application_instance, external_program_adapter)
+    software_bundle_id = fixture_software_bundle.registered_software_identifier
+
+    async def verify_program_preferences():
+        """Save partial changes after a path edit and reject invalid or stale payloads."""
+        async with run_test_application(bound_application_instance):
+            async with open_settings_http_client(bound_application_instance) as (http_test_client, authorized_request_headers):
+                program_save_route = f"/software/{software_bundle_id}/program"
+                saved_catalog_payload = await send_http_test_request(
+                    http_test_client,
+                    authorized_request_headers,
+                    "PUT",
+                    program_save_route,
+                    json={"path": str(manual_program_path), "settings": {"hidden": False}, "expected_revision": 0},
+                )
+                assert saved_catalog_payload["revision"] == 1
+                returned_program_settings = saved_catalog_payload["items"][0]["settings"]
+                assert returned_program_settings[0]["value"] is False and returned_program_settings[0]["default"] is True
+                assert returned_program_settings[1]["choices"] == [30, 60]
+                assert returned_program_settings[1]["title"] == {"en": "Timeout", "zh": "超时"}
+                for rejected_setting_changes in ({"timeout": 2}, {"hidden": 1}, {"path": True}, {"unknown": 7}, {}):
+                    await send_http_test_request(
+                        http_test_client,
+                        authorized_request_headers,
+                        "PUT",
+                        program_save_route,
+                        422,
+                        json={"settings": rejected_setting_changes, "expected_revision": 1},
+                    )
+                await send_http_test_request(
+                    http_test_client,
+                    authorized_request_headers,
+                    "PUT",
+                    program_save_route,
+                    409,
+                    json={"settings": {"hidden": True}, "expected_revision": 0},
+                )
+                updated_catalog_payload = await send_http_test_request(
+                    http_test_client,
+                    authorized_request_headers,
+                    "PUT",
+                    program_save_route,
+                    json={"settings": {"timeout": 60}, "expected_revision": 1},
+                )
+                assert updated_catalog_payload["revision"] == 2
+                assert updated_catalog_payload["items"][0]["external"]["path"] == str(manual_program_path)
+
+    asyncio.run(verify_program_preferences())
+    assert applied_setting_snapshots == [
+        {"hidden": True, "timeout": 30},
+        {"hidden": False, "timeout": 30},
+        {"hidden": False, "timeout": 60},
+    ]
+    reloaded_preference_document = EnvironmentSettingsService(8188).runtime_settings_manager.current_saved_environment
+    reloaded_program_preferences = reloaded_preference_document.software_preferences_by_identifier[software_bundle_id]
+    assert reloaded_program_preferences.model_extra == applied_setting_snapshots[-1]
+    assert reloaded_program_preferences.executable_file_path == str(manual_program_path)

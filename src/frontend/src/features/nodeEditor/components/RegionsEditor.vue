@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { Button, Switch } from '@/shared/ui'
 import ParameterGroup from './ParameterGroup.vue'
 import ParameterControl from './ParameterControl.vue'
@@ -37,7 +38,7 @@ const emit = defineEmits<{
   hide: []
   select: [index: number]
   lock: [value: boolean]
-  defaultSize: [value: Size]
+  defaultSizeChanged: [regionSize: Size]
 }>()
 
 type RegionDrag = {
@@ -90,11 +91,11 @@ function applyFilter(restore: boolean) {
   props.write(props.field.id, next)
 }
 
-const reportAt = (index: number) => props.reports?.[index]
-const selectedReport = computed(() => selectedIndex.value >= 0 ? reportAt(selectedIndex.value) : undefined)
+const getRegionReport = (regionIndex: number) => props.reports?.[regionIndex]
+const selectedReport = computed(() => selectedIndex.value >= 0 ? getRegionReport(selectedIndex.value) : undefined)
 const selectedRect = computed<Rect>(() => selectedRegion.value ? rectOf(selectedRegion.value) : [0, 0, 0, 0])
-const selectedOverride = computed<RegionOverride>(() => selectedRegion.value?.override ?? {})
-const hasOverride = computed(() => Object.keys(selectedOverride.value).length > 0)
+const selectedOverrides = computed<RegionOverride>(() => selectedRegion.value?.override ?? {})
+const hasOverride = computed(() => Object.keys(selectedOverrides.value).length > 0)
 
 const localRatioLocked = ref(false)
 const ratioLocked = computed(() => props.ratioLocked ?? localRatioLocked.value)
@@ -123,7 +124,7 @@ function changeDefaultSize(event: Event, column: 0 | 1) {
   next[column] = value
   if (ratioLocked.value) next[1 - column] = Math.max(1, Math.round(next[1 - column] * value / previous))
   localDefaultSize.value = next
-  emit('defaultSize', next)
+  emit('defaultSizeChanged', next)
 }
 
 const drag = shallowRef<Drag>()
@@ -135,7 +136,7 @@ const overlayRegions = computed(() => {
   return replaceRegion(regions.value, draft.value.index, draft.value.region)
 })
 const drawableRegions = computed(() => overlayRegions.value
-  .map((region, index) => ({ region, index }))
+  .map((region, regionIndex) => ({ region, index: regionIndex }))
   .filter(({ region }) => fits(rectOf(region), size.value)))
 const activeIndex = computed(() => drag.value?.kind === 'region' ? drag.value.index : selectedIndex.value)
 const activeRegion = computed(() => activeIndex.value >= 0 ? overlayRegions.value[activeIndex.value] : undefined)
@@ -143,7 +144,7 @@ const activeRegion = computed(() => activeIndex.value >= 0 ? overlayRegions.valu
 function statusAt(index: number, region?: Region): RegionReportState | 'suggested' {
   if (region?.enabled === false) return 'disabled'
   if (suggestions.value.has(index)) return 'suggested'
-  const report = reportAt(index)
+  const report = getRegionReport(index)
   if (filter.value && !filter.value.value && !reviewing.value) return 'pending'
   if (report) return regionReportState(report)
   return 'pending'
@@ -458,7 +459,7 @@ function setEnabled(enabled: boolean) {
 
 const overrides = computed(() => Object.entries(props.field.regions?.overrides ?? {}).flatMap(([key, id]) => {
   const field = props.fields.find(item => item.id === id)
-  return field ? [{ key, field: { ...field, value: selectedOverride.value[key] ?? field.value } }] : []
+  return field ? [{ key, field: { ...field, value: selectedOverrides.value[key] ?? field.value } }] : []
 }))
 
 function updateOverride(key: string, value: unknown) {
@@ -475,7 +476,7 @@ watch([
   () => props.field.id,
   () => props.field.value,
   () => props.field.disabled,
-  () => props.picture.data,
+  () => props.picture.pixelBytes,
   () => props.picture.generation,
   () => size.value[0],
   () => size.value[1],
@@ -493,8 +494,9 @@ onBeforeUnmount(cancel)
 const labels = computed(() => props.zh
   ? ['X', 'Y', '宽度', '高度']
   : ['X', 'Y', 'Width', 'Height'])
-const regionLabel = (index: number) => props.zh ? `区域 ${index + 1}` : `Region ${index + 1}`
-const summary = (region: Region) => `${region.x}, ${region.y} · ${region.width} x ${region.height}`
+const { t } = useI18n()
+const formatRegionLabel = (regionIndex: number) => t('nodePreviewRegion', { number: regionIndex + 1 })
+const formatRegionBounds = (region: Region) => `${region.x}, ${region.y} · ${region.width} x ${region.height}`
 
 const reasonLabels: Record<string, [string, string]> = {
   accepted: ['已采纳', 'Accepted'],
@@ -511,7 +513,7 @@ function reasonLabel(reason: string): string {
 }
 
 function reportSummaryAt(index: number): string {
-  const report = reportAt(index)
+  const report = getRegionReport(index)
   if (!report) return ''
   const valid = report.valid.map(count => `${count}/${report.total}`).join(' / ')
   return `${reasonLabel(report.reason)} · ${props.zh ? '有效' : 'Valid'} ${valid}`
@@ -540,8 +542,8 @@ function formatResidual(value: number | null | undefined): string {
 const modeEntries = computed(() => {
   return (props.field.regions?.indicators ?? []).flatMap(id => {
     const field = props.fields.find(item => item.id === id)
-    const value = channelModeFromFields(props.fields, id)
-    return field && value ? [{ id, label: field.label, value }] : []
+    const channelMode = channelModeFromFields(props.fields, id)
+    return field && channelMode ? [{ id, label: field.label, channelMode }] : []
   })
 })
 function channelModeLabel(value: ChannelMode): string {
@@ -573,10 +575,10 @@ const invalidMessage = computed(() => invalid.value === 'apply'
       @keydown.delete.exact.prevent="!drag && deleteRegion(selectedIndex)">
       <g v-for="{ region, index } in drawableRegions" :key="index" :data-region-index="index"
         :data-status="statusAt(index, region)"
-        :data-reason="reportAt(index)?.reason"
+        :data-reason="getRegionReport(index)?.reason"
         :class="{ selected: index === activeIndex, disabled: region.enabled === false }"
         @dblclick.stop="focusAt(index)">
-        <title>{{ regionLabel(index) }} · {{ summary(region) }} {{ reportAt(index) ? reportSummaryAt(index) : '' }}</title>
+        <title>{{ formatRegionLabel(index) }} · {{ formatRegionBounds(region) }} {{ getRegionReport(index) ? reportSummaryAt(index) : '' }}</title>
         <rect :data-region="index" :data-region-index="index" data-handle="move" class="region-box"
           :x="region.x" :y="region.y" :width="region.width" :height="region.height" />
         <rect v-if="index === activeIndex" class="region-selection"
@@ -643,7 +645,7 @@ const invalidMessage = computed(() => invalid.value === 'apply'
       </ParameterGroup>
       <div v-if="selectedRegion && !hidden" class="region-details" :data-region-index="selectedIndex">
         <div class="detail-heading">
-          <strong>{{ regionLabel(selectedIndex) }}</strong>
+          <strong>{{ formatRegionLabel(selectedIndex) }}</strong>
           <div class="detail-actions">
             <label class="enable-control">
               <Switch :model-value="selectedRegion.enabled !== false" :disabled="field.disabled" @update:model-value="setEnabled" />
@@ -675,7 +677,7 @@ const invalidMessage = computed(() => invalid.value === 'apply'
           <label v-for="(name, column) in labels" :key="name">
             <span>{{ name }}</span>
             <input type="number" :min="column < 2 ? 0 : 1" step="1" :value="selectedRect[column]"
-              :disabled="field.disabled" :aria-label="`${regionLabel(selectedIndex)} ${name}`"
+              :disabled="field.disabled" :aria-label="`${formatRegionLabel(selectedIndex)} ${name}`"
               @change="changeGeometry($event, column)" @keydown="numberKey($event, selectedRect[column])">
           </label>
         </div>
@@ -706,8 +708,8 @@ const invalidMessage = computed(() => invalid.value === 'apply'
         <details v-if="overrides.length || modeEntries.length">
           <summary>{{ zh ? '独立排异设置' : 'Overrides' }}</summary>
         <div v-if="modeEntries.length" class="channel-modes">
-          <small v-for="entry in modeEntries" :key="entry.id">
-            {{ entry.label }}: {{ channelModeLabel(entry.value) }}
+          <small v-for="modeEntry in modeEntries" :key="modeEntry.id">
+            {{ modeEntry.label }}: {{ channelModeLabel(modeEntry.channelMode) }}
           </small>
         </div>
 
@@ -719,11 +721,11 @@ const invalidMessage = computed(() => invalid.value === 'apply'
               {{ zh ? '恢复继承' : 'Restore inheritance' }}
             </Button>
           </div>
-          <div v-for="item in overrides" :key="item.key">
-            <ParameterControl :field="item.field" :zh :disabled="field.disabled"
-              :write="(_, value) => updateOverride(item.key, value)" />
-            <Button size="sm" variant="textonly" :disabled="selectedOverride[item.key] === undefined"
-              @click="updateOverride(item.key, undefined)">{{ zh ? '继承全局' : 'Inherit global' }}</Button>
+          <div v-for="overrideField in overrides" :key="overrideField.key">
+            <ParameterControl :field="overrideField.field" :zh :disabled="field.disabled"
+              :write="(_, value) => updateOverride(overrideField.key, value)" />
+            <Button size="sm" variant="textonly" :disabled="selectedOverrides[overrideField.key] === undefined"
+              @click="updateOverride(overrideField.key, undefined)">{{ t('nodePreviewInherit') }}</Button>
           </div>
         </div>
         </details>

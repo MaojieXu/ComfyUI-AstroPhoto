@@ -2,9 +2,9 @@
 
 from typing import Literal
 
-from pydantic import Field, field_serializer
+from pydantic import Field, field_serializer, model_validator
 
-from ..nodes import LocalizedTextValue
+from ..nodes import LocalizedTextValue, SoftwareSettingValue
 from .schema_models import ProtocolInputModel, ProtocolOutputModel
 
 
@@ -27,11 +27,19 @@ class SoftwareProgramValidationInput(ProtocolInputModel):
     candidate_executable_path: str = Field(min_length=1, alias="path")
 
 
-class SoftwareProgramPathSaveInput(ProtocolInputModel):
-    """Persist an executable path with revision protection."""
+class SoftwareProgramSaveInput(ProtocolInputModel):
+    """Save path and runtime edits together without resetting omitted fields."""
 
-    executable_file_path: str | None = Field(min_length=1, alias="path")
+    executable_file_path: str | None = Field(default=None, min_length=1, alias="path")
+    setting_changes_by_id: dict[str, SoftwareSettingValue] = Field(default_factory=dict, alias="settings")
     expected_preference_revision: int = Field(ge=0, alias="expected_revision")
+
+    @model_validator(mode="after")
+    def validate_program_changes(self) -> "SoftwareProgramSaveInput":
+        """Require an explicit path selection or at least one setting."""
+        if "executable_file_path" not in self.model_fields_set and not self.setting_changes_by_id:
+            raise ValueError("Missing software changes")
+        return self
 
 
 class ExternalProgramInfo(ProtocolOutputModel):
@@ -52,21 +60,35 @@ class SoftwareNodeGroupRecord(ProtocolOutputModel):
     node_title_texts: list[LocalizedTextValue] = Field(alias="titles")
 
     @field_serializer("group_display_name")
-    def serialize_group_display_name(
-        self, localized_group_title_value: LocalizedTextValue
-    ) -> dict[str, str]:
+    def serialize_group_display_name(self, localized_group_title_value: LocalizedTextValue) -> dict[str, str]:
         """Serialize localized group titles to the public en and zh keys."""
         return _serialize_localized_text_value(localized_group_title_value)
 
     @field_serializer("node_title_texts")
-    def serialize_node_title_texts(
-        self, localized_node_title_values: list[LocalizedTextValue]
-    ) -> list[dict[str, str]]:
+    def serialize_node_title_texts(self, localized_node_title_values: list[LocalizedTextValue]) -> list[dict[str, str]]:
         """Serialize localized node titles to the public en and zh keys."""
-        return [
-            _serialize_localized_text_value(localized_node_title_value)
-            for localized_node_title_value in localized_node_title_values
-        ]
+        return [_serialize_localized_text_value(localized_node_title_value) for localized_node_title_value in localized_node_title_values]
+
+
+class SoftwareSettingRecord(ProtocolOutputModel):
+    """Project one declared control and its effective preference."""
+
+    program_setting_id: str = Field(alias="id")
+    setting_control_kind: Literal["toggle", "select", "integer"] = Field(alias="control")
+    setting_title_text: LocalizedTextValue = Field(alias="title")
+    setting_description_text: LocalizedTextValue = Field(alias="description")
+    default_setting_value: SoftwareSettingValue = Field(alias="default")
+    current_setting_value: SoftwareSettingValue = Field(alias="value")
+    choice_option_values: list[int] = Field(alias="choices")
+    minimum_allowed_value: int | None = Field(alias="min")
+    maximum_allowed_value: int | None = Field(alias="max")
+    setting_unit_name: Literal["seconds"] | None = Field(alias="unit")
+    is_advanced_setting: bool = Field(alias="advanced")
+
+    @field_serializer("setting_title_text", "setting_description_text")
+    def serialize_setting_text(self, localized_setting_text: LocalizedTextValue) -> dict[str, str]:
+        """Return both supported languages for the software settings form."""
+        return _serialize_localized_text_value(localized_setting_text)
 
 
 class SoftwarePackageRecord(ProtocolOutputModel):
@@ -78,13 +100,12 @@ class SoftwarePackageRecord(ProtocolOutputModel):
     is_software_enabled: bool = Field(alias="enabled")
     is_program_available: bool = Field(alias="available")
     external_program_info: ExternalProgramInfo | None = Field(alias="external")
+    program_setting_records: list[SoftwareSettingRecord] = Field(default_factory=list, alias="settings")
     registered_node_identifiers: list[str] = Field(alias="node_ids")
     node_group_records: list[SoftwareNodeGroupRecord] = Field(alias="groups")
 
     @field_serializer("software_display_name", "software_description_text")
-    def serialize_localized_software_text(
-        self, localized_software_text_value: LocalizedTextValue
-    ) -> dict[str, str]:
+    def serialize_localized_software_text(self, localized_software_text_value: LocalizedTextValue) -> dict[str, str]:
         """Serialize localized software names and descriptions to public keys."""
         return _serialize_localized_text_value(localized_software_text_value)
 

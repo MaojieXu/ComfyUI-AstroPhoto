@@ -310,8 +310,7 @@ class NodeResultStore:
         )
         for node_cache_state in retired_node_states:
             for cached_version_record in node_cache_state.current_versions_by_kind.values():
-                if cached_version_record.published_native_tensor is not None:
-                    self.preview_display_cache.remove_generation_pixels(cached_version_record.result_publication_generation)
+                self.preview_display_cache.remove_generation_pixels(cached_version_record.result_publication_generation)
             self.used_cache_bytes -= sum(
                 cached_version_record.stored_output_bytes + cached_version_record.converted_working_bytes
                 for cached_version_record in node_cache_state.current_versions_by_kind.values()
@@ -366,8 +365,7 @@ class NodeResultStore:
             write_fallback_message(f"stage=retire_result exception={type(retirement_operation_error).__name__}")
         else:
             self.used_cache_bytes -= cached_version_record.stored_output_bytes
-        if cached_version_record.published_native_tensor is not None:
-            self.preview_display_cache.remove_generation_pixels(cached_version_record.result_publication_generation)
+        self.preview_display_cache.remove_generation_pixels(cached_version_record.result_publication_generation)
         if node_cache_state.current_versions_by_kind.get(result_publication_kind) is cached_version_record:
             del node_cache_state.current_versions_by_kind[result_publication_kind]
             node_cache_state.input_fingerprints_by_kind.pop(result_publication_kind, None)
@@ -990,6 +988,7 @@ class NodeResultStore:
                     cached_version_record.published_native_tensor,
                     self.preview_display_cache,
                     cached_version_record.result_publication_generation,
+                    node_result_reference.output_port_identifier,
                 ),
                 result_publication_kind,
                 cached_version_record.result_metadata_by_port[node_result_reference.output_port_identifier],

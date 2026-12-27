@@ -1,6 +1,6 @@
 # Software 开发指南
 
-一个 Software 是一组共用算法环境和开关的节点。扩展随包交付 [Basic Nodes](../../src/astrophoto_software/basic_nodes/)，提供 27 个算法节点。逐帧类型由 SDK 派生，当前顺序见[清单](../../src/astrophoto_software/basic_nodes/registry.py)。`AstroPhotoResult` 依赖文本和整数输出，当前 SDK 尚无该端口协议，暂不注册。正式清单还包含 2 个 Siril 节点及自动拉伸的批量版。具体软件分开运行 CI。
+一个 Software 是一组共用算法环境和开关的节点。扩展随包交付 [Basic Nodes](../../src/astrophoto_software/basic_nodes/)，提供 27 个算法节点。逐帧类型由 SDK 派生，当前顺序见[清单](../../src/astrophoto_software/basic_nodes/registry.py)。`AstroPhotoResult` 依赖文本和整数输出，当前 SDK 尚无该端口协议，暂不注册。正式清单还包含 2 个 Siril 节点、自动拉伸的批量版和 PixInsight LRGB 合成。具体软件分开运行 CI。
 
 ## Software 结构
 
@@ -58,7 +58,7 @@ execute 通过 ctx.env 读写 FITS，直接使用工作像素，只有算法承�
 
 ### 基础节点
 
-[公用节点](../../src/astrophoto_software/core_nodes/bundle.py)分为素材、序列和格式转换三组，始终启用，不提供软件开关。节点由各文件维护双语声明，注册清单位于 [registry.py](../../src/astrophoto_software/core_nodes/registry.py)。拖入单图或未排除的序列帧创建「图像来源」，输出 `IMAGE_PATH`。拖入整组创建「序列来源」，输出 `FOLDER_PATH`。仅从当前素材库选择，不接收视频或本机路径。画布同步时把所选 Zarr 独立复制到节点缓存，执行时复用，未缓存时重新取源。快照在当前画布缓存有效期内保留，修改素材不会自动更新快照。
+[公用节点](../../src/astrophoto_software/core_nodes/bundle.py)分为素材、序列和格式转换三组，始终启用，不提供软件开关。节点由各文件维护双语声明，注册清单位于 [registry.py](../../src/astrophoto_software/core_nodes/registry.py)。拖入单图或未排除的序列帧创建「图像来源」，输出 `IMAGE_PATH`。拖入整组创建「序列来源」，输出 `FOLDER_PATH`。仅从当前素材库选择，不接收视频或本机路径。画布同步时把选中的 Zarr 图像逐张解压到独立的 NPY 节点缓存，执行时复用，未缓存时重新取源。快照在当前画布缓存有效期内保留，修改素材不会自动更新快照。
 
 八个公用节点均通过 `create_frame_definition` 声明端口、参数、预览与执行函数。SDK 在注册时将 `Annotated` 中的标识与输入和参数对应，执行时只把声明的值交给 `execute`。两种来源通过 `ImageSourceContext` 取得素材缓存引用，其余节点通过 `ResourceNodeContext` 调用序列操作、像素读写或入库服务。宿主和 MCP 目录共用端口声明，原生 `IMAGE` 的张量封装由宿主处理。
 
@@ -66,7 +66,7 @@ execute 通过 ctx.env 读写 FITS，直接使用工作像素，只有算法承�
 
 「合并序列」按连接的图像和序列合并并去重。「提取图像」按帧名输出单图。「筛选序列」按选中的帧名列表输出序列。三者共享上游缓存，预览和正式运行都不复制像素。
 
-「转为 ComfyUI IMAGE」将一帧转为 float32 RGB 张量，灰度扩展为三通道，不自动拉伸。「转为 AstroPhoto 图像」接收批大小为 1 的灰度或 RGB 浮点张量，写入 Zarr 画布缓存。两种转换均使用 `image` 作为输入和输出名。
+「转为 ComfyUI IMAGE」将一帧转为 float32 RGB 张量，灰度扩展为三通道，不自动拉伸。「转为 AstroPhoto 图像」接收批大小为 1 的灰度或 RGB 浮点张量，写入 NPY 画布缓存。两种转换均使用 `image` 作为输入和输出名。
 
 「保存至素材库」可接单图或序列，单帧序列也按序列保存。预览不写库，正式运行时直接复制压缩数组，保留独立副本。正式入库复用素材导入计划和任务回执。任务接管节点结果的读取保护，画布关闭后已提交任务仍可完成。若来源是画布临时文件，失败后可重新执行入库节点，或在任务栏重选来源。工作流内的素材引用绑定所属素材库，换库后需要重选。没有库身份的早期引用也需要重选。
 
@@ -84,7 +84,7 @@ components = (viewer, RectSelector(viewer, area, crop_output=result))
 
 - [组件投影](../../src/astrophoto/host/nodes/views.py) 将来源方向、字段 ID、端口槽位和控件关联放在 V3 的 astrophoto_components。画布保留宿主数值控件，Inspector 通过同一 widget 写值。Slider、NumberField、Toggle 和 Select 可按字段覆盖。控件类型与参数不匹配时在注册阶段报告。
 - 新增交互前查[节点组件选择表](../frontend/node-widgets.md#组件选择)。前端按[声明与绑定](../frontend/node-widgets.md#声明与绑定)接入已有视图。
-- 展开后按需取图，缺少输入显示端口提示。选择输出时可以在 Inspector 查看输入和结果，比较共用原图坐标。缩放、平移、分割位置由前端处理。切换显示曲线只请求 PNG。显示状态不属于算法参数。
+- 展开后按需取图，缺少输入显示端口提示。Inspector 的输入和结果共用原图坐标，后端按显示曲线和可见范围返回 Uint8 概览或瓦片。缩放、平移、分割位置由前端处理，显示状态不属于算法参数。见[节点预览与检查器](../frontend/node-widgets.md#节点预览与检查器)。
 - Batch 试算按 astrophoto_frame 指定单个成员。匹配正式结果可复用完整发布，未命中时保留原成员后缀。正式运行不读取试算选帧。整组输入节点直接声明序列，不能套用逐帧策略。
 - [校准](../../src/astrophoto_software/basic_nodes/nodes/calibration/image_calibration.py)批量只遍历主输入。Flat 减 Bias 或 Dark Flat 后叠加。Light 扣暗场时避免重复扣 Bias，再除以统一中位数归一的主平场。无效分母输出 NaN。由用户匹配曝光、增益、温度和 CFA 排列。
 - 彩色原始帧依次经过校准、[Debayer](../../src/astrophoto_software/basic_nodes/nodes/calibration/debayer.py)、配准、叠加和裁剪。Malvar 2004 按矩阵首像素的 BAYERPAT 或手选排列重建 RGB。缺少有效排列头时必须全尺寸手选，普通缩略图已混合相位。参考帧也要去马赛克。制作主校准帧直接叠加同相位矩阵。
@@ -100,15 +100,36 @@ components = (viewer, RectSelector(viewer, area, crop_output=result))
 
 [Siril 注册表](../../src/astrophoto_software/siril/registry.py) 只发布自动拉伸、批量自动拉伸和合并 RGB。其余 11 个旧版节点保留源码，暂不注册，也不生成批量版。
 
-[自动拉伸](../../src/astrophoto_software/siril/nodes/stretch/auto_stretch.py) 是首个[逐帧模板](../../src/astrophoto/nodes/template.py)节点。单图和批量分别连接 `IMAGE_PATH` 和 `FOLDER_PATH`。默认暗部截断 -2.8、目标背景 0.25、通道联动，预览输出默认不再拉伸。节点内声明双语文案、控件范围和固定命令。SDK 按 `Annotated` 标明的 ID 绑定参数，生成画布控件与 MCP 搜索和详情。相同上游引用复用常驻工作进程的临时 Float32 FITS，重新加载原图执行命令，读取临时 FITS 结果后逐帧写回 Zarr。试算和正式运行共用执行路径。测试见 [Siril 专项](../../src/astrophoto_software/siril/tests/)。 驱动冷热对照、宿主分段和浏览器绘制见 [Siril 性能实验](../../src/astrophoto_software/siril/tests/performance/README.md)。
+[自动拉伸](../../src/astrophoto_software/siril/nodes/stretch/auto_stretch.py) 是首个[逐帧模板](../../src/astrophoto/nodes/template.py)节点。单图和批量分别连接 `IMAGE_PATH` 和 `FOLDER_PATH`。默认暗部截断 -2.8、目标背景 0.25、通道联动，预览输出默认不再拉伸。节点内声明双语文案、控件范围和固定命令。SDK 按 `Annotated` 标明的 ID 绑定参数，生成画布控件与 MCP 搜索和详情。相同上游引用复用常驻工作进程的临时 Float32 FITS，重新加载原图执行命令，读取临时 FITS 结果后逐帧写回 NPY。试算和正式运行共用执行路径。测试见 [Siril 专项](../../src/astrophoto_software/siril/tests/)。 驱动冷热对照、宿主分段和浏览器绘制见 [Siril 性能实验](../../src/astrophoto_software/siril/tests/performance/README.md)。
 
-[Siril 合并 RGB](../../src/astrophoto_software/siril/nodes/color/rgb_composition.py) 位于「Siril → 色彩」。把三张已配准、尺寸一致的单色图分别接入红、绿、蓝端口。适配器逐通道准备临时 FITS，由官方 `rgbcomp` 直接写出指定的临时 FITS，读取后删除结果文件，节点发布一张 Zarr 图像。预览拉伸不改变输出像素。输入只在工作进程临时目录中复用，关闭会话时清理。
+[Siril 合并 RGB](../../src/astrophoto_software/siril/nodes/color/rgb_composition.py) 位于「Siril → 色彩」。把三张已配准、尺寸一致的单色图分别接入红、绿、蓝端口。适配器逐通道准备临时 FITS，由官方 `rgbcomp` 直接写出指定的临时 FITS，读取后删除结果文件，节点发布一张 NPY 图像。预览拉伸不改变输出像素。输入只在工作进程临时目录中复用，关闭会话时清理。
 
 设置 → 软件管理展示 [公共页面](../../src/frontend/src/features/settings/SoftwarePage.vue)。点击名称查看基础、派生数量和分组。开关保存到宿主环境，切换素材库不重置，默认值来自软件声明。具体软件无需单独维护开关页面。 其他页面更新程序配置时，未编辑的详情跟随刷新，已编辑的草稿保留原版本以防覆盖新配置。
 
 [软件服务](../../src/astrophoto/services/software.py) 从注册项生成目录，保存通过现有环境版本及原子写入处理。协议见 [HTTP 接口](../api/README.md#查询接口)。切换后客户端刷新软件状态，宿主注册表保持不变。禁用会隐藏 AstroPhoto 树和收藏中的相关节点，拒绝 MCP 发现、添加与包含该类型的 JSON 写入。查看现有画布、节点和连线仍然可用。ComfyUI 全局目录可能仍列出已注册类型。
 
 提交时验证，排队后实际进入计算时再检查当前开关。已开始的节点允许完成。关闭软件不清空画布、缓存或收藏，重新启用可复用有效结果。
+
+### 软件运行配置
+
+打开「设置 → 软件管理」，选择软件。详情页按声明生成运行配置和高级配置。程序路径与修改过的字段共用底部「保存」。取消会放弃草稿。「恢复默认」只重置本软件两组运行选项，保存后生效，保留程序路径和软件开关。其他页面已保存新版本时，核对提示后再保存。
+
+开发者参照 [PixInsight Bundle](../../src/astrophoto_software/pixinsight/bundle.py)，在 `ExternalProgramDefinition` 声明以下两项。
+
+- `runtime_setting_definitions` 按顺序放置 `SoftwareSettingDefinition`。每项使用独立的 `program_setting_id`、双语标题和说明。布尔默认值生成开关，整数配 `choice_option_values` 生成下拉菜单，其他整数生成数字框，可设置上下限。秒数指定 `setting_unit_name="seconds"`。高级项指定 `is_advanced_setting=True`。
+- `apply_settings_callback` 在注册和运行选项提交成功后接收完整有效值。适配器只更新配置快照，下一次任务取用。无需启动程序、操作配置文件或为该软件添加前端分支。无运行选项时省略两项。
+
+字段名同时用于 [HTTP 请求](../api/README.md#查询接口)和 [preferences.toml](../backend/config.md#preferencestoml) 的软件分组。选项应只影响运行环境。会改变图像结果的参数仍归节点声明。
+
+### PixInsight LRGB 合成
+
+在 Windows 的「设置 → 软件管理」中检测或选择 `PixInsight.exe`。程序身份、版本和同目录的 `ColorSpaces-pxm.dll` 通过检查后，在「节点 → PixInsight → 色彩」添加 [PixInsight LRGB 合成](../../src/astrophoto_software/pixinsight/nodes/color/lrgb_combination.py)。已用 1.8.9-1 验证原生合成。仅使用其他软件时无需安装 PixInsight。
+
+连接已配准、宽高相同的单色图，未连接的通道停用。只接红、绿、蓝可合成 RGB，另接 L 可合成 LRGB。权重默认 1，亮度和饱和度的中间调参数默认 0.5。开启色度降噪后，保护层数应小于平滑层数。纯像素缓存不含天文定位信息，因此不启用定位继承。画布和 MCP 共用类型 `AstroPhotoPixInsightLRGBCombination`、参数及输出 `image`。
+
+[会话管理器](../../src/astrophoto_software/pixinsight/adapter/session.py)首次计算时启动独立的 PixInsight 实例。默认后台运行，仅给子进程设置 `QT_QPA_PLATFORM=offscreen`。关闭后台运行可查看该实例的窗口。ComfyUI 和用户手动打开的 PixInsight 不受影响。后续请求串行复用实例，成功后重新计时。空闲自动退出默认 60 秒，可选 15、30、60、120、300 秒。高级配置中启动超时默认 90 秒，单次任务超时默认 300 秒，均为正整数秒。修改设置不会打断当前任务，下一次请求按新配置替换旧实例。
+
+[适配器](../../src/astrophoto_software/pixinsight/adapter/driver.py)直接分块读取连续存储的 Float32 单色 NPY，其他格式由 SDK 逐个转换为工作像素。按 R、G、B、L 的原生顺序传入视图 ID 和权重，调用 `LRGBCombination.executeGlobal()`。只接受本次新建的唯一 RGB 结果，按 HWC 写入 Float32 NPY。请求结束关闭工作视图。程序退出、任务中断或输出不完整时不发布结果。要正式入库请使用「保存至素材库」。
 
 ## 接入流程
 
@@ -219,4 +240,4 @@ exposure = Parameter.float(
 }
 ```
 
-宿主把 `summary` 作为原生控件和节点检查器的短提示，把详情与建议投影到现有组件元数据；检查器在参数下方按需展开详情和建议。MCP 读取同一宿主节点定义，不增加专用协议。接入时核对中英文键集与节点声明一致、参数约束来自 Python、切换语言不改变工作流值。通用加载与展示由 SDK 和宿主测试验证一次。
+宿主把 `summary` 作为原生控件的短提示，向[检查器参数](../frontend/node-widgets.md#检查器参数)提供摘要、详情与建议，由参数名旁的信息按钮统一展示。MCP 读取同一宿主节点定义，不增加专用协议。接入时核对中英文键集与节点声明一致、参数约束来自 Python、切换语言不改变工作流值。通用加载与展示由 SDK 和宿主测试验证一次。

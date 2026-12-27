@@ -10,7 +10,7 @@ from ...schemas.software import (
     SoftwareCatalogResponse,
     SoftwareEnablementChange,
     SoftwareIdentifierInput,
-    SoftwareProgramPathSaveInput,
+    SoftwareProgramSaveInput,
     SoftwareProgramValidationInput,
 )
 from ...services.software import SoftwareRegistryService
@@ -77,12 +77,12 @@ def build_software_routes(
         http_request_context: HttpRequestContext,
         validated_http_input: ValidatedHttpInput,
     ) -> SoftwareCatalogResponse:
-        """Persist one user-selected software program path."""
+        """Persist the selected executable and runtime settings together."""
         return await run_blocking_work(
             partial(
                 software_registry_service.save_software_program,
                 cast(SoftwareIdentifierInput, validated_http_input.validated_path_input).registered_software_identifier,
-                cast(SoftwareProgramPathSaveInput, validated_http_input.validated_body_input),
+                cast(SoftwareProgramSaveInput, validated_http_input.validated_body_input),
             ),
             worker_event_source="http",
         )
@@ -113,7 +113,7 @@ def build_software_routes(
             http_method_name="PUT",
             route_path_template="/software/{id}/program",
             route_action_callback=save_software_program,
-            body_input_model=SoftwareProgramPathSaveInput,
+            body_input_model=SoftwareProgramSaveInput,
             response_output_model=SoftwareCatalogResponse,
         ),
         JsonHttpRouteDefinition(

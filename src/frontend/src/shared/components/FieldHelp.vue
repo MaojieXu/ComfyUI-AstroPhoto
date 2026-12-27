@@ -8,6 +8,10 @@ const { t } = useI18n()
 const helpOpen = ref(false)
 const trigger = useTemplateRef('trigger')
 
+function preventDragTooltip(event: PointerEvent) {
+  if (event.buttons) event.stopImmediatePropagation()
+}
+
 // Hover leaves focus on the previous input. Dismiss before the import wizard handles Escape.
 watch(helpOpen, (open, _, onCleanup) => {
   if (!open || !trigger.value) return
@@ -26,11 +30,12 @@ watch(helpOpen, (open, _, onCleanup) => {
 <template>
   <Tooltip v-model:open="helpOpen" open-on-click>
     <TooltipTrigger as-child>
-      <button ref="trigger" type="button" class="help" :aria-label="t('fieldHelp', { label })">
+      <button ref="trigger" type="button" class="help" :aria-label="t('fieldHelp', { label })"
+        @pointermove.capture="preventDragTooltip">
         <i class="pi pi-info-circle" aria-hidden="true" />
       </button>
     </TooltipTrigger>
-    <TooltipContent>{{ text }}</TooltipContent>
+    <TooltipContent class="astrophoto-field-tip">{{ text }}</TooltipContent>
   </Tooltip>
 </template>
 
@@ -50,4 +55,12 @@ watch(helpOpen, (open, _, onCleanup) => {
 }
 .help i { font-size: .875rem; }
 .help:hover, .help:focus-visible { color: var(--foreground); }
+/* The official portal sits outside the inspector's stacking context. */
+:global(.astrophoto-field-tip) {
+  z-index: var(--z-index-overlay, 1700);
+  max-width: min(24rem, 100vw - 1rem);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  pointer-events: none;
+}
 </style>

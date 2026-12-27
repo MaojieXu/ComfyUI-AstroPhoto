@@ -144,13 +144,8 @@ def test_native_display_sample_bounds_and_lease(canvas_result_cache):
 
     display_pixel_frame, preview_response_headers = render_preview_request(0, [4, 2, 1, 1])
     assert bytes(display_pixel_frame.packed_pixel_bytes) == bytes([0, 128, 255])
-    numpy.testing.assert_array_equal(
-        numpy.array(
-            preview_response_headers["X-AstroPhoto-Sample"].split(","),
-            numpy.float32,
-        ),
-        native_pixel_values[0, -1, -1],
-    )
+    assert preview_response_headers["X-AstroPhoto-Pixel-Format"] == "uint8"
+    assert "X-AstroPhoto-Sample" not in preview_response_headers
     reduced_pixel_frame, reduced_response_headers = render_preview_request(1, [2, 1, 1, 1])
     assert "X-AstroPhoto-Sample" not in reduced_response_headers
     assert reduced_pixel_frame.image_width_pixels == reduced_pixel_frame.image_height_pixels == 1

@@ -8,6 +8,11 @@ export function normalizeLocale(value: unknown) {
 
 const messages = { en, zh }
 
+/** The host preview session also runs before the Vue viewer is mounted. */
+export function getInterfaceMessages(isChinese: boolean) {
+  return messages[isChinese ? 'zh' : 'en']
+}
+
 export function sidebarLabel(locale: unknown) {
   return messages[normalizeLocale(locale)].tab
 }

@@ -1,18 +1,22 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, useId, watch, type CSSProperties } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, useId, watch, type CSSProperties } from 'vue'
+import { useI18n } from 'vue-i18n'
 import type { Picture, Rect, ViewProps } from '@/contracts/nodeEditor'
 import { Button } from '@/shared/ui'
 import InspectorCanvas from './InspectorCanvas.vue'
+import PreviewStatus from './PreviewStatus.vue'
+import { InspectorTiles } from './viewport'
 import {
   anchoredPan, clampPan, fitZoom, panBounds, sharedPanBounds, stepZoom, zoomLabel, zoomScale,
   type ZoomDirection, type ZoomLevel, type ZoomPoint,
 } from './zoom'
 
 defineOptions({ inheritAttrs: false })
-const props = defineProps<ViewProps>()
+const props = defineProps<ViewProps & { fallbackStatus?: string }>()
+const { t } = useI18n()
 defineSlots<{
   parameters(): unknown
-  toolbar(): unknown
+  previewToolbar(): unknown
   editor(props: { zoom: number; focusRegion(box: Rect): void }): unknown
 }>()
 
@@ -29,7 +33,7 @@ const labels = {
   unaligned: ['图像未对齐，可并排比较。', 'Images are unaligned. Side-by-side comparison is available.'],
   parameters: ['参数', 'Parameters'],
 }
-const label = (key: keyof typeof labels) => labels[key][props.zh ? 0 : 1]
+const getLabel = (key: keyof typeof labels) => labels[key][props.zh ? 0 : 1]
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
 const FOCUS_FILL = 0.9
 const titleId = useId()
@@ -63,6 +67,28 @@ const after = computed(() => props.state.image)
 const before = computed(() => input.value ? undefined : props.state.before)
 const failed = ref(false)
 const canvasAttempt = ref(0)
+const inspectorTiles = new InspectorTiles()
+const missingPanes = reactive(new Set<symbol>())
+const tileRetry = ref(0)
+const zoomFocus = ref<ZoomPoint>()
+
+function setMissing(owner: symbol, missing: boolean) {
+  if (missing) missingPanes.add(owner)
+  else missingPanes.delete(owner)
+}
+
+function confirmVisiblePreview(side: Side) {
+  if (failed.value || !after.value || (side === 'before' && activeMode.value !== 'single')) return
+  props.actions.confirmPreviewPaint?.(after.value)
+}
+
+function clearTiles() {
+  inspectorTiles.clear()
+  missingPanes.clear()
+}
+
+onBeforeUnmount(clearTiles)
+watch(() => props.state.inspector, open => { if (!open) clearTiles() })
 const paired = computed(() => !!(before.value && after.value))
 const aligned = computed(() => {
   const first = before.value
@@ -128,6 +154,7 @@ const bounds = computed(() => sharedPanBounds(
 ))
 
 function fit() {
+  zoomFocus.value = undefined
   resetWheel()
   fitMode.value = true
   pan.value = { x: 0, y: 0 }
@@ -139,6 +166,7 @@ function retry() {
 }
 
 function applyZoom(level: ZoomLevel, offset: ZoomPoint = { x: 0, y: 0 }, origin = pan.value) {
+  zoomFocus.value = offset
   resetWheel()
   const previous = effectiveScale.value
   const next = zoomScale(level)
@@ -193,14 +221,14 @@ function originalSize() {
 }
 
 function sideLabel(side: Side) {
-  if (side === 'after') return selected.value?.label ?? label(side)
+  if (side === 'after') return selected.value?.label ?? getLabel(side)
   const source = props.state.sources[props.state.comparison]
   if (source) return source.label
   return props.state.mode === 'none' ? (props.zh ? '标准拉伸' : 'Normal stretch') : (props.zh ? '无拉伸' : 'Linear')
 }
 
 function imageAlt(side: Side) {
-  return input.value ? selected.value?.label ?? label(side) : sideLabel(side)
+  return input.value ? selected.value?.label ?? getLabel(side) : sideLabel(side)
 }
 
 function planeLayout(image: Picture) {
@@ -226,11 +254,11 @@ function planeStyle(image: Picture): CSSProperties {
 
 const grid = ref(false)
 const sample = ref('')
-let probe: AbortController | undefined
+let sampleController: AbortController | undefined
 let timer: ReturnType<typeof setTimeout> | undefined
 function clearSample() {
   clearTimeout(timer)
-  probe?.abort()
+  sampleController?.abort()
   sample.value = ''
 }
 onBeforeUnmount(clearSample)
@@ -244,7 +272,12 @@ function inspect(event: PointerEvent, image: Picture) {
   const y = Math.floor((event.clientY - box.top) / effectiveScale.value) - dy
   if (x < 0 || y < 0 || x >= image.original[0] || y >= image.original[1]) return
   const read = image.readPixel
-  const controller = probe = new AbortController()
+  const cached = inspectorTiles.readPixel(image, x, y)
+  if (cached) {
+    sample.value = '(' + x + ', ' + y + ')  ' + cached
+    return
+  }
+  const controller = sampleController = new AbortController()
   timer = setTimeout(async () => {
     try {
       const values = await read(x, y, controller.signal)
@@ -253,6 +286,16 @@ function inspect(event: PointerEvent, image: Picture) {
       if (!controller.signal.aborted) sample.value = props.zh ? '像素读取失败' : 'Pixel unavailable'
     }
   }, 120)
+}
+
+function resolveTileFocus(image: Picture): [number, number] | undefined {
+  if (!zoomFocus.value) return
+  const { left, top, availableWidth, availableHeight, factor } = planeBox(image)
+  const [dx, dy] = image.placement && activeMode.value !== 'single' ? image.placement : [0, 0]
+  return [
+    (availableWidth / 2 + zoomFocus.value.x - left) / factor - dx,
+    (availableHeight / 2 + zoomFocus.value.y - top) / factor - dy,
+  ]
 }
 
 function visibleArea(image: Picture): Rect | undefined {
@@ -266,6 +309,7 @@ function visibleArea(image: Picture): Rect | undefined {
   const right = Math.min(w, Math.ceil((availableWidth - left) / factor) - dx)
   const bottom = Math.min(h, Math.ceil((availableHeight - top) / factor) - dy)
   if (right > x && bottom > y) return [x, y, right - x, bottom - y]
+  return [0, 0, 0, 0]
 }
 
 function focusRegion(box: Rect) {
@@ -333,6 +377,7 @@ function startPan(event: PointerEvent) {
   const editorPan = event.button === 1 || (event.button === 0 && (space.value || event.ctrlKey))
   if (inEditor && !editorPan) return
   let { clientX, clientY } = event
+  zoomFocus.value = undefined
   startDrag(event, next => {
     if (!after.value) return
     pan.value = clampPan(
@@ -360,11 +405,11 @@ function resizeSplit(event: PointerEvent) {
   if (!bounds) return
   const handle = event.currentTarget as HTMLElement
   handle.focus()
-  const vertical = narrow.value
+  const isVertical = narrow.value
   const value = split.value
   startDrag(event, next => {
-    const delta = vertical ? next.clientY - event.clientY : next.clientX - event.clientX
-    split.value = clamp(value + delta / (vertical ? bounds.height : bounds.width) * 100, 25, 80)
+    const delta = isVertical ? next.clientY - event.clientY : next.clientX - event.clientX
+    split.value = clamp(value + delta / (isVertical ? bounds.height : bounds.width) * 100, 25, 80)
   })
 }
 
@@ -425,11 +470,11 @@ watch(dialog, (element, _, cleanup) => {
   const previous = document.activeElement
   const media = window.matchMedia('(max-width: 600px)')
   const updateNarrow = () => { narrow.value = media.matches }
-  const keyup = (event: KeyboardEvent) => { if (event.code === 'Space') space.value = false }
+  const releasePanKey = (event: KeyboardEvent) => { if (event.code === 'Space') space.value = false }
   const blur = () => { space.value = false; stopDrag() }
   updateNarrow()
   media.addEventListener('change', updateNarrow)
-  window.addEventListener('keyup', keyup)
+  window.addEventListener('keyup', releasePanKey)
   window.addEventListener('blur', blur)
   element.show()
   if (stage.value) {
@@ -438,7 +483,7 @@ watch(dialog, (element, _, cleanup) => {
   cleanup(() => {
     blur()
     media.removeEventListener('change', updateNarrow)
-    window.removeEventListener('keyup', keyup)
+    window.removeEventListener('keyup', releasePanKey)
     window.removeEventListener('blur', blur)
     element.close()
     if (previous instanceof HTMLElement && previous.isConnected && !element.contains(previous)) previous.focus()
@@ -475,7 +520,9 @@ watch(
     >
       <header class="inspector-header">
         <strong :id="titleId">{{ title }}</strong>
-        <Button type="button" variant="secondary" size="icon-sm" autofocus :aria-label="label('close')" @click="close">
+        <PreviewStatus v-if="!failed" :activity="state.previewActivity" :has-previous-image="!!state.image"
+          :fallback-text="fallbackStatus || state.status" @retry="actions.refresh()" />
+        <Button type="button" variant="secondary" size="icon-sm" autofocus :aria-label="getLabel('close')" @click="close">
           <i class="icon-[lucide--x]" aria-hidden="true" />
         </Button>
       </header>
@@ -484,15 +531,15 @@ watch(
           <div class="toolbar">
             <template v-if="paired">
               <Button
-                v-for="item in modes" :key="item" type="button" size="sm"
-                :variant="activeMode === item ? 'primary' : 'secondary'" :aria-pressed="activeMode === item"
-                :disabled="item === 'wipe' && !aligned" @click="mode = item"
-              >{{ label(item) }}</Button>
+                v-for="modeId in modes" :key="modeId" type="button" size="sm"
+                :variant="activeMode === modeId ? 'primary' : 'secondary'" :aria-pressed="activeMode === modeId"
+                :disabled="modeId === 'wipe' && !aligned" @click="mode = modeId"
+              >{{ getLabel(modeId) }}</Button>
               <Button v-if="activeMode === 'single'" type="button" size="sm" variant="secondary"
                 @click="single = single === 'before' ? 'after' : 'before'"
-              >{{ label(single === 'before' ? 'after' : 'before') }}</Button>
+              >{{ getLabel(single === 'before' ? 'after' : 'before') }}</Button>
             </template>
-            <slot name="toolbar" />
+            <slot name="previewToolbar" />
           </div>
           <div
             :id="stageId" ref="stage" class="stage" :class="{ side: activeMode === 'side' }"
@@ -510,15 +557,18 @@ watch(
                 >
                   <div v-if="grid && effectiveScale >= 8" class="pixel-grid" :style="{ backgroundSize: effectiveScale + 'px ' + effectiveScale + 'px' }" />
                   <InspectorCanvas v-if="background" :key="'before-' + canvasAttempt" :frame="background" alt=""
+                    :tiles="inspectorTiles" :focus="resolveTileFocus(background)" :retry="tileRetry" @tile-status-changed="setMissing"
                     :area="visibleArea(background)"
                     :scale="stageSize.width ? effectiveScale : 0"
                     @error="failed = true"
                   />
                   <InspectorCanvas
+                    :tiles="inspectorTiles" :focus="resolveTileFocus(image)" :retry="tileRetry" @tile-status-changed="setMissing"
                     :area="visibleArea(image)"
                     :scale="stageSize.width ? effectiveScale : 0"
                     :key="'after-' + canvasAttempt" :frame="image" :alt="imageAlt(side)"
                     :style="side === 'after' ? placement : undefined"
+                    @canvas-updated="confirmVisiblePreview(side)"
                     @error="failed = true"
                   />
                   <div v-if="side === 'after' && input && $slots.editor && !failed" class="editor">
@@ -527,52 +577,54 @@ watch(
                 </div>
                 <span v-if="paired" class="image-label" :class="{ end: activeMode === 'wipe' && side === 'after' }">{{ sideLabel(side) }}</span>
               </template>
-              <span v-else class="empty">{{ state.busy ? label('loading') : label('empty') }}</span>
+              <span v-else class="empty">{{ state.busy ? getLabel('loading') : getLabel('empty') }}</span>
             </div>
             <div v-if="failed" class="canvas-error" role="alert">
               <span>{{ zh ? '预览图像显示失败。' : 'Preview image could not be displayed.' }}</span>
               <Button type="button" size="sm" variant="secondary" @click="retry">{{ zh ? '重试' : 'Retry' }}</Button>
             </div>
             <div v-if="activeMode === 'wipe' && !failed" class="wipe-handle" :style="{ left: divider + '%' }"
-              role="slider" tabindex="0" :aria-label="label('wipe')" :aria-valuenow="Math.round(divider)"
+              role="slider" tabindex="0" :aria-label="getLabel('wipe')" :aria-valuenow="Math.round(divider)"
               :aria-valuemin="0" :aria-valuemax="100" :aria-controls="stageId"
               @dblclick.stop="divider = 50" @pointerdown="startWipe" @keydown="divider = sliderKey($event, divider, 2, 0, 100) ?? divider"
             />
           </div>
           <div class="view-footer">
-            <small v-if="paired && !aligned">{{ label('unaligned') }}</small>
+            <Button v-if="missingPanes.size" size="sm" variant="secondary" @click="tileRetry++">
+              {{ t('nodePreviewRetryTiles') }}
+            </Button>
+            <small v-if="paired && !aligned">{{ getLabel('unaligned') }}</small>
             <div v-if="sample" class="sample">{{ sample }}</div>
             <Button v-if="effectiveScale >= 8" size="sm" type="button" :variant="grid ? 'primary' : 'secondary'"
               :aria-pressed="grid" @click="grid = !grid"
             >{{ zh ? '像素网格' : 'Pixel grid' }}</Button>
             <div class="zoom">
-              <Button type="button" size="sm" variant="secondary" :aria-label="label('zoomOut')"
-                :title="label('zoomOut')" :disabled="!canZoomOut" @click="step(-1)"
+              <Button type="button" size="sm" variant="secondary" :aria-label="getLabel('zoomOut')"
+                :title="getLabel('zoomOut')" :disabled="!canZoomOut" @click="step(-1)"
               >−</Button>
               <Button type="button" size="sm" :variant="isOriginalSize ? 'primary' : 'secondary'"
                 :aria-label="ratioTitle" :title="ratioTitle" :aria-pressed="isOriginalSize" :disabled="!after"
                 @click="originalSize"
               >{{ zoomText }}</Button>
-              <Button type="button" size="sm" variant="secondary" :aria-label="label('zoomIn')"
-                :title="label('zoomIn')" :disabled="!canZoomIn" @click="step(1)"
+              <Button type="button" size="sm" variant="secondary" :aria-label="getLabel('zoomIn')"
+                :title="getLabel('zoomIn')" :disabled="!canZoomIn" @click="step(1)"
               >+</Button>
               <Button type="button" size="sm" :variant="fitMode ? 'primary' : 'secondary'"
-                :aria-pressed="fitMode" :title="label('fit')" @click="fit"
-              >{{ label('fit') }}</Button>
+                :aria-pressed="fitMode" :title="getLabel('fit')" @click="fit"
+              >{{ getLabel('fit') }}</Button>
             </div>
           </div>
         </section>
-        <div class="split" role="separator" tabindex="0" :aria-label="label('split')"
+        <div class="split" role="separator" tabindex="0" :aria-label="getLabel('split')"
           :aria-orientation="narrow ? 'horizontal' : 'vertical'" :aria-controls="stageId"
           :aria-valuemin="25" :aria-valuemax="80" :aria-valuenow="Math.round(split)"
           @pointerdown="resizeSplit" @keydown="split = sliderKey($event, split, 3, 25, 80, narrow) ?? split"
         />
-        <section class="parameters" :aria-label="label('parameters')">
+        <section class="parameters" :aria-label="getLabel('parameters')">
           <slot name="parameters" />
-          <small v-if="state.status" role="status">{{ state.status }}</small>
         </section>
       </div>
-      <button v-if="!narrow" type="button" class="window-resize" tabindex="-1" :aria-label="label('resize')"
+      <button v-if="!narrow" type="button" class="window-resize" tabindex="-1" :aria-label="getLabel('resize')"
         @pointerdown="resizeWindow" @dblclick="windowSize = undefined"
       />
     </dialog>
@@ -607,12 +659,22 @@ watch(
   gap: 6px;
 }
 .inspector-header {
+  position: relative;
+  flex: none;
   min-height: 44px;
   box-sizing: border-box;
-  justify-content: space-between;
+  gap: 1rem;
   padding: 5px 12px;
   border-bottom: 1px solid var(--border, #555);
 }
+.inspector-header strong {
+  min-width: 0;
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.inspector-header > button { margin-inline-start: auto; flex: none; }
 .layout {
   display: grid;
   grid-template-columns: minmax(0, var(--preview-share)) 10px minmax(0, 1fr);

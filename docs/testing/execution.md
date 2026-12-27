@@ -52,11 +52,11 @@
 - C1 用 `quick`，C2 用 `targeted`。均可重复传入 `--include` 指定测试文件或 pytest ID，如 `文件.py::类名::方法名[参数ID]`。参数含特殊字符时用单引号包住整个 ID。允许的公共路径在 `tests/unit/`、`tests/packaging/`、`tests/integration/`、`tests/contract/` 下。独立软件可指定 `src/astrophoto_software/<软件名>/tests/` 下的目标。
 - 两者都可重复传入 `--frontend` 指定相对 `src/frontend/` 的 `src/` 或 `tests/integration/` 下的 `*.test.ts` 文件。公共 Python、各独立软件与前端分别执行。
 - 只有 C2 可用 `--include` 选上述 Python 根目录下的子目录，或直接给出模块名。根目录本身不能作为 `--include` 目标。重复选择只保留一次，目录、文件、类和函数已覆盖的子项不再重复执行。
-- 模块名见 `--help`，实际路径以脚本的 `SCOPES` 和 `--plan` 为准。例如 `assets` 选择素材相关单元、集成和契约，`host` 和 `runtime` 分开选择，`targeted core` 与 CI 的 Core 分组不同。`basic_nodes`、`siril` 各选一个独立软件的常规测试。若模块范围过大，改选具体路径，按实际影响补充直接消费者。
+- 模块名见 `--help`，实际路径以脚本的 `SCOPES` 和 `--plan` 为准。例如 `assets` 选择素材相关单元、集成和契约，`host` 和 `runtime` 分开选择，`targeted core` 与 CI 的 Core 分组不同。`basic_nodes`、`siril`、`core_nodes`、`pixinsight` 各选一个独立软件的常规测试。若模块范围过大，改选具体路径，按实际影响补充直接消费者。
 
 调度器选择逻辑变化时，可用隔离样例核对最终执行的 ID、未选项与空目标拒绝。例如让未选文件被收集时失败。分组变化另查漏项、重叠和失败传播。验证调度逻辑无需启动实际全量回归。
 
-**C3 全面范围。** `full` 先执行公共双进程回归，再各执行一次 Basic Nodes、Siril、锁文件、Ruff、架构、翻译、命名、策略、发行元数据、前端两套类型检查、ESLint、Node、组件、无头 Chromium 与隔离构建。构建产物与 `js/` 逐文件核对，不覆盖开发产物。独立检查失败后继续汇总其余结果。多版本、干净安装和 Registry 实包校验仍归 CI。C4 从[专项入口](../testing.md#测试与性能评估)另行选择。
+**C3 全面范围。** `full` 先执行公共双进程回归，再各执行一次 Basic Nodes、Siril、Core Nodes、PixInsight、锁文件、Ruff、架构、翻译、命名、策略、发行元数据、前端两套类型检查、ESLint、Node、组件、无头 Chromium 与隔离构建。构建产物与 `js/` 逐文件核对，不覆盖开发产物。独立检查失败后继续汇总其余结果。多版本、干净安装和 Registry 实包校验仍归 CI。C4 从[专项入口](../testing.md#测试与性能评估)另行选择。
 
 ### 公共回归并行与核对
 
@@ -125,13 +125,13 @@
 | 范围 | 触发与执行 |
 | --- | --- |
 | L1 开发 | 按影响运行专项，前端保持一个 watch。仅在获准时执行本地全量 |
-| L2 Standard | main、PR 或手动默认。Quality 含架构检查，Python 3.13 分 Core、Business、Basic Nodes、Siril，各自运行，另有 Frontend。前端在同一作业内安装锁定依赖，执行两套类型检查、ESLint、Node、Component、无头 Chromium 和构建，检查 Git 中的 js 产物 |
+| L2 Standard | main、PR 或手动默认。Quality 含架构检查，Python 3.13 分 Core、Business 和各独立软件套件，分别运行，另有 Frontend。前端在同一作业内安装锁定依赖，执行两套类型检查、ESLint、Node、Component、无头 Chromium 和构建，检查 Git 中的 js 产物 |
 | L3 Full | 手动选择 full 或由标签调用。增加 Python 3.12、3.14 全量，各版本先在独立运行环境验证依赖。复用前端产物，校验 Registry ZIP、解压入口及正式 MCP 目录。手动运行不发布 |
 | L4 实机 | 独立选择宿主、真实相机、性能和压力测试，不由云端自动运行。Software CI 排除各自的 tests/performance，实机依赖缺失的用例按实际跳过原因报告 |
 
-[后端分组](../../scripts/ci_tests.py)中 Business 运行 integration 下的 services、host、mcp、runtime，Core 运行 tests 的补集。新增公共目录默认归 Core。两个软件作业分别选择 `basic_nodes` 和 `siril`，不会随公共 `all` 重跑。更改分组时比较 `all`、`core`、`business` 的 `--collect-only` 用例 ID，要求两组无交集且并集等于 all。无头 Chromium 不连接本机 ComfyUI。恢复实机测试仍使用独立入口。
+[后端分组](../../scripts/ci_tests.py)中 Business 运行 integration 下的 services、host、mcp、runtime，Core 运行 tests 的补集。新增公共目录默认归 Core。软件作业分别选择 `basic_nodes`、`siril`、`core_nodes` 和 `pixinsight`，不会随公共 `all` 重跑。更改分组时比较 `all`、`core`、`business` 的 `--collect-only` 用例 ID，要求两组无交集且并集等于 all。无头 Chromium 不连接本机 ComfyUI。恢复实机测试仍使用独立入口。
 
-以下命令只在 CI 独立检出中执行。获准在本机复测同一组时，从扩展根使用 `..\..\.venv\Scripts\python.exe scripts/ci_tests.py all`。可把 `all` 换为 `core`、`business`、`basic_nodes` 或 `siril`。本地不临时安装并行插件。
+以下命令只在 CI 独立检出中执行。获准在本机复测同一组时，从扩展根使用 `..\..\.venv\Scripts\python.exe scripts/ci_tests.py all`。可把 `all` 换为 `core`、`business`、`basic_nodes`、`siril`、`core_nodes` 或 `pixinsight`。本地不临时安装并行插件。
 
 ```powershell
 uv run --frozen python scripts/ci_tests.py all

@@ -7,7 +7,7 @@ import PreviewToolbar from './PreviewToolbar.vue'
 
 function actions(): ViewerActions {
   return {
-    expand() {}, inspect() {}, select() {}, compare() {}, frame() {},
+    expand() {}, inspect() {}, select() {}, compare() {}, frame: vi.fn(),
     display() {}, refresh() {}, reset() {}, write() {},
   }
 }
@@ -24,7 +24,7 @@ function render(width: number, fields?: Field[], edit?: ViewerActions, imageSize
       { direction: 'output', port: 'result', slot: 0, sequence: false, label: '处理结果' },
     ],
     selected: edit ? 0 : 1, comparison: -1, frame: 0, count: 1, mode: 'normal', linked: true,
-    image: edit ? { channels: 1, data: new Uint8Array(imageSize[0] * imageSize[1]),
+    image: edit ? { channels: 1, pixelBytes: new Uint8Array(imageSize[0] * imageSize[1]),
       width: imageSize[0], height: imageSize[1], original: [imageSize[0] * 10, imageSize[1] * 10],
       formal: false, generation: 1, independent: false } : undefined,
     busy: false, status: '', stale: false,

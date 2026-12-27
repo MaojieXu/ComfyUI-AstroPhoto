@@ -2,7 +2,11 @@
 
 ## 查询接口
 
-软件目录中 enabled 表示用户选择，available 决定节点可用性，groups[].titles 包含实际派生标题。内置包 external 为 null。外部包提供 status、path、source、version 和 download_url。同源运行时 POST /software/{id}/detect 提交空对象，POST /software/{id}/validate 提交 path，均只返回探测结果。PUT /software/{id}/program 必填 expected_revision 和 path，null 恢复自动模式。保存重验程序，成功返回完整目录，冲突后重读。
+`GET /software` 返回 `revision` 和软件列表 `items`。`enabled` 表示用户选择，`available` 决定节点可用性，`groups[].titles` 包含实际派生标题。内置包 `external` 为 null，外部包提供 status、path、source、version 和 download_url。同源运行时 `POST /software/{id}/detect` 提交空对象，`POST /software/{id}/validate` 提交 path，均只返回探测结果。
+
+每个软件的 `settings` 按 Bundle 声明顺序返回控件，未声明时为空数组。每项包含 id、control、双语 title 和 description、default、value、choices、min、max、unit 和 advanced。控件类型为 `toggle`、`select` 或 `integer`。
+
+`PUT /software/{id}/program` 必填 `expected_revision`，另提交 `path`、非空 `settings` 或两者。提交路径时重新验证程序，null 恢复自动检测。省略路径会保留当前选择。例子 `{"expected_revision":3,"settings":{"idle_timeout_seconds":120}}` 仅修改空闲时长。未声明的选项、错误类型和越界值返回 422。整次修改一起保存，成功返回完整目录。版本冲突返回 409，重读后保留本页修改供用户复核。
 
 `astrophoto.software` 通知携带 `runtime_id` 和 `program_changed`。当前运行时的客户端重读目录，有效程序改变时同时使节点预览失效。同路径替换可执行文件后重新验证并保存，也可能在配置版本不变时触发失效。
 
@@ -32,8 +36,8 @@
 ```
 
 1. `source` 为回执指定的精确引用，序列端口的成员后缀从 0 起。可选 `baseline` 同形且必须同画布。检查器默认各用自身曲线，选择统一拉伸时才传入基准，通道兼容时共用基准曲线。MCP 的 `compare_preview` 默认 `stretch_scope="independent"`，用 `"shared"` 显式选择前图曲线。引用过期或不存在返回 404，前端提示刷新。
-2. `mode` 取 none、normal 或 strong，分别为线性、常规和可能裁切高光的背景诊断拉伸。`linked` 控制通道联动。试算和正式运行使用上游完整像素。可选 `viewport` 仅控制 IMAGE 矩阵的展示。省略返回完整图像，`[宽, 高]` 按比例缩至指定边界内，不放大。先按全图曲线映射，再用 BOX 重采样。`[x, y, 宽, 高]` 从左上角零起点按所在层像素取矩形，宽高为正且不得越界。矩形可传 `level` 0～6，默认 0 为原图，各边除以 2 的 level 次方后向上取整。第 0 层单像素请求另返回 `X-AstroPhoto-Sample`，逗号分隔的原始 Float32 值。FITS 文件仍返回全尺寸，不支持矩形请求。
-3. 响应为 `application/octet-stream`，从左上角逐行紧密排列灰度或交错 RGB。`X-AstroPhoto-` 前缀下的 `Width`、`Height` 是本次返回尺寸，`Original-Width`、`Original-Height` 始终为原图尺寸。`Channels` 为 1 或 3。`Pixel-Format` 为矩阵 `uint8` 或文件 `uint16le`。`Independent` 为 1 表示独立拉伸，`Placement` 为相对输入原图的放置区域，和请求的视口分开。素材预览与 MCP 观察接口保持原参数。
+2. `mode` 取 none、normal 或 strong，分别为线性、常规和可能裁切高光的背景诊断拉伸。`linked` 控制通道联动。`viewport` 可用于 NPY、原生矩阵和 FITS 的显示。省略时返回整图，`[宽, 高]` 表示等比缩小到指定边界，不放大。`[x, y, 宽, 高]` 表示从左上角零起点按所在层像素取矩形，宽高为正且不得越界。矩形可传 `level` 0～6，默认 0 为原图，各边除以 2 的 level 次方后向上取整。后端沿用全图显示曲线，按原图坐标分块映射和 BOX 重采样。第 0 层单像素请求也只返回显示字节。
+3. 响应为 `application/octet-stream`，从左上角逐行紧密排列灰度或交错 RGB。`X-AstroPhoto-` 前缀下的 `Width`、`Height` 是本次返回尺寸，`Original-Width`、`Original-Height` 是原图尺寸。`Channels` 为 1 或 3，`Pixel-Format` 固定为 `uint8`。`Independent` 为 1 表示通道不匹配而独立拉伸，`Placement` 为相对输入原图的放置区域，与请求视口分开。
 4. `astrophoto_result` 由 V3 节点交付，包含当前画布、节点、类型、代次、种类、试算标记、端口、参数与直接上游引用。[宿主节点回执](../../src/astrophoto/host/nodes/views.py)中的 `node_id` 保留 ComfyUI 执行节点 ID（子图路径可含冒号）；节点结果存储与 HTTP 缓存引用使用点号分隔的 ID。每个序列端口记录成员总数，单帧试算另记原始帧号；目录或序列的首成员为 `.ser` 时，对应端口不可预览。临时预览目标仅回传代次，取图不依赖 History 内嵌图片。
 
 ## 画布缓存目录
@@ -99,4 +103,4 @@ Agent 连接[内置 MCP](../modules/mcp.md)，先调用 `usage_guide` 和 `list_
 
 ## 图像素材与原生 IMAGE
 
-外部图像预检使用 `action=to_zarr`、`internal_format=zarr`，素材概要可返回 `source_node_type=AstroPhotoFileSource`。节点 `POST /nodes/render` 的 `X-AstroPhoto-Pixel-Format` 对矩阵和 Zarr 为 `uint8`，对 FITS 为 `uint16le`。按宽、高、通道与样本字节数核对响应。MCP 的 node_preview 操作沿用原参数，矩阵返回 PNG8。
+外部图像预检使用 `action=to_zarr`、`internal_format=zarr`，素材概要可返回 `source_node_type=AstroPhotoFileSource`。节点预览按上文的字节协议读取，MCP 的 node_preview 操作沿用原参数，矩阵返回 PNG8。

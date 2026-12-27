@@ -18,7 +18,9 @@ onMounted(() => heading.value?.focus({ preventScroll: true }))
 
 <template>
   <EnvironmentPage v-if="page === 'environment'" ref="environment" :owner @back="$emit('back')" @cancel="$emit('cancel')" />
-  <SoftwarePage v-else-if="page === 'software'" :owner @back="$emit('back')" />
+  <SoftwarePage v-else-if="page === 'software'" :owner="{
+    softwareClient: owner.client, getRuntimeTarget: owner.runtimeTarget, getStorageTarget: owner.availableStorageTarget,
+  }" @back="$emit('back')" />
   <section v-else class="ap-panel">
     <header ref="heading" class="ap-toolbar" tabindex="-1">
       <div class="ap-tools">

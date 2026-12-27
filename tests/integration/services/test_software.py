@@ -5,7 +5,7 @@ from astrophoto.nodes import (
     LocalizedTextValue,
     SoftwareBundleDefinition,
 )
-from astrophoto.schemas.software import SoftwareEnablementChange, SoftwareProgramPathSaveInput
+from astrophoto.schemas.software import SoftwareEnablementChange, SoftwareProgramSaveInput
 from astrophoto.services.environment.service import EnvironmentSettingsService
 from astrophoto.services.software import SoftwareRegistryService
 
@@ -53,7 +53,7 @@ def test_software_notification_failure_preserves_commit_and_shutdown(tmp_path):
 
     program_save_catalog = software_registry_service.save_software_program(
         installed_software_bundle.registered_software_identifier,
-        SoftwareProgramPathSaveInput(path=str(updated_program_path), expected_revision=0),
+        SoftwareProgramSaveInput(path=str(updated_program_path), expected_revision=0),
     )
     software_toggle_catalog = software_registry_service.set_software_enabled(
         installed_software_bundle.registered_software_identifier,

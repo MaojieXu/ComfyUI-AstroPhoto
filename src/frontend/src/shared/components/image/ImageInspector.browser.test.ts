@@ -9,7 +9,7 @@ import ImageInspector from './ImageInspector.vue'
 
 function actions(): ViewerActions {
   return {
-    expand() {}, inspect() {}, select() {}, compare() {}, frame() {},
+    expand() {}, inspect() {}, select() {}, compare() {}, frame: vi.fn(),
     display() {}, refresh() {}, reset() {}, write() {},
   }
 }
@@ -60,12 +60,12 @@ function picture(
   height = 1,
   overrides: Partial<Picture> = {},
 ): Picture {
-  const data = new Uint16Array(width * height * 3)
+  const pixelBytes = new Uint8Array(width * height * 3)
   for (let index = 0; index < width * height; index++) {
-    data.set(colors[Math.min(index, colors.length - 1)]!.map(value => value * 257), index * 3)
+    pixelBytes.set(colors[Math.min(index, colors.length - 1)]!, index * 3)
   }
   return {
-    width, height, channels: 3, data,
+    width, height, channels: 3, pixelBytes,
     original: [width, height], generation: 1, formal: false, independent: false,
     ...overrides,
   }
@@ -140,16 +140,16 @@ function modeButton(dialog: HTMLElement, text: string) {
 async function panFromEditor(box: HTMLElement, stage: HTMLElement, downKeys: string, upKeys: string) {
   const dialog = stage.closest('dialog')!
   const events: { down?: PointerEvent; move?: PointerEvent } = {}
-  const recordDown = (event: Event) => {
+  const onPointerDown = (event: Event) => {
     if (event instanceof PointerEvent && event.target instanceof Element && event.target.closest('.sample-box')) {
       events.down = event
     }
   }
-  const recordMove = (event: Event) => {
+  const onPointerMove = (event: Event) => {
     if (events.down && event instanceof PointerEvent && event.buttons) events.move = event
   }
-  dialog.addEventListener('pointerdown', recordDown, true)
-  stage.addEventListener('pointermove', recordMove, true)
+  dialog.addEventListener('pointerdown', onPointerDown, true)
+  stage.addEventListener('pointermove', onPointerMove, true)
   const plane = box.closest<HTMLElement>('.plane')!
   const before = plane.getBoundingClientRect()
   const stageRect = stage.getBoundingClientRect()
@@ -165,8 +165,8 @@ async function panFromEditor(box: HTMLElement, stage: HTMLElement, downKeys: str
       },
     ])
   } finally {
-    dialog.removeEventListener('pointerdown', recordDown, true)
-    stage.removeEventListener('pointermove', recordMove, true)
+    dialog.removeEventListener('pointerdown', onPointerDown, true)
+    stage.removeEventListener('pointermove', onPointerMove, true)
   }
   await nextTick()
   return { events, before, after: plane.getBoundingClientRect() }
@@ -431,12 +431,12 @@ it('reaches both edges of a larger comparison and recenters the smaller single i
   drag.end()
   await userEvent.click(modeButton(dialog, 'Single'))
   await userEvent.click(modeButton(dialog, 'Before'))
-  const current = () => dialog.querySelector<HTMLElement>('.pane')!
-  expect(Math.abs(offset(current()).x)).toBeLessThan(1)
-  expect(Math.abs(offset(current()).y)).toBeLessThan(1)
+  const getCurrentPane = () => dialog.querySelector<HTMLElement>('.pane')!
+  expect(Math.abs(offset(getCurrentPane()).x)).toBeLessThan(1)
+  expect(Math.abs(offset(getCurrentPane()).y)).toBeLessThan(1)
   expect(ratio.textContent?.trim()).toBe('10:1')
   await userEvent.click(modeButton(dialog, 'After'))
-  expect(Math.abs(offset(current()).x)).toBeLessThan(1)
+  expect(Math.abs(offset(getCurrentPane()).x)).toBeLessThan(1)
 })
 
 it.each([false, true])('preserves the result center across full-size frame changes at 22:1 (paired=%s)', async paired => {
@@ -486,11 +486,11 @@ it('keeps the wheel anchor during a drag and applies only the next pointer delta
   const rect = pane.getBoundingClientRect()
   const x = Math.round(rect.left + rect.width / 2 - 55)
   const plane = pane.querySelector('.plane')!
-  const coordinate = () => (x - plane.getBoundingClientRect().left) / plane.getBoundingClientRect().width
-  const start = coordinate()
+  const calculateAnchor = () => (x - plane.getBoundingClientRect().left) / plane.getBoundingClientRect().width
+  const start = calculateAnchor()
   pane.dispatchEvent(new WheelEvent('wheel', { bubbles: true, clientX: x, clientY: rect.top + rect.height / 2, deltaY: -100 }))
   await nextTick()
-  expect(Math.abs(coordinate() - start) * plane.getBoundingClientRect().width).toBeLessThan(1.5)
+  expect(Math.abs(calculateAnchor() - start) * plane.getBoundingClientRect().width).toBeLessThan(1.5)
   const zoomed = offset(pane)
   drag.move(26, 10)
   drag.end()

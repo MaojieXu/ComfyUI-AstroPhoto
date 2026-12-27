@@ -1,45 +1,95 @@
-import { expect, it } from 'vitest'
-import type { Rect, Size } from '@/contracts/nodeEditor'
-import { moveViewport, tileWindow, TileWindows } from './viewport'
+import { expect, it, vi } from 'vitest'
+import type { Picture, Rect } from '@/contracts/nodeEditor'
+import type { PixelFrame } from '@/contracts/pixelFrame'
+import { InspectorTiles, selectVisibleTiles } from './viewport'
 
-it.each([1, 3] as const)('reuses exactly the intersection for %i channels', async channels => {
-  const previous: Rect = [3, 2, 8, 6]
-  const frame = ([x, y, width, height]: Rect) => ({
-    width, height, channels,
-    data: Uint8Array.from({ length: width * height * channels }, (_, index) =>
-      (y + Math.floor(index / (width * channels))) * 31 + x * channels + index % (width * channels)),
-  })
-  let bytes = 0
-  const load = async (rect: Size | Rect) => {
-    if (rect.length !== 4) throw new Error('Unexpected overview')
-    const part = frame(rect)
-    bytes += part.data.length
-    return part
-  }
-  const targets: Rect[] = [[1, 0, 8, 6], [5, 4, 9, 8], [0, 0, 14, 13], [4, 3, 4, 2], [11, 1, 5, 3]]
-  for (const area of targets) {
-    bytes = 0
-    const actual = await moveViewport(load, new AbortController().signal, area, previous, frame(previous))
-    expect(actual).toEqual(frame(area))
-    const [x, y, w, h] = area
-    const overlap = Math.max(0, Math.min(11, x + w) - Math.max(3, x)) * Math.max(0, Math.min(8, y + h) - Math.max(2, y))
-    expect(bytes).toBe((w * h - overlap) * channels)
-  }
+function createGrayFrame(width: number, height: number, sample = 30): PixelFrame {
+  return { width, height, channels: 1, pixelBytes: new Uint8Array(width * height).fill(sample) }
+}
+
+function createPicture(loadView: NonNullable<Picture['loadView']>): Picture {
+  return { ...createGrayFrame(2, 1), original: [6653, 5009], generation: 1, formal: false, independent: false, loadView }
+}
+
+it('aligns the outer edge to the full-image grid and prioritizes the cursor at native scale', () => {
+  const image = createPicture(vi.fn())
+  const area: Rect = [6000, 4100, 653, 909]
+  const reduced = selectVisibleTiles(image, 0.25, area, 1)
+  expect(reduced[0].level).toBe(2)
+  expect(Math.max(...reduced.map(({ rect }) => rect[0] + rect[2]))).toBe(1664)
+  expect(Math.max(...reduced.map(({ rect }) => rect[1] + rect[3]))).toBe(1253)
+  expect(selectVisibleTiles(image, 0.25, area, 2)[0].level).toBe(1)
+  const focused = selectVisibleTiles(image, 2, area, 1, [6652, 5008])
+  expect(focused[0].level).toBe(0)
+  expect(focused[0].rect).toEqual([6400, 4864, 253, 145])
 })
 
-it('aligns odd edges at the correct device scale and reuses a previously visited tile window', async () => {
-  const frame = { original: [6653, 5009] as Size, width: 1, height: 1, data: new Uint8Array(1),
-    channels: 1 as const, generation: 1, formal: false, independent: false }
-  const area: Rect = [6000, 4100, 653, 909]
-  const reduced = tileWindow(frame, 0.25, area, 1)
-  expect(reduced.level).toBe(2)
-  expect(reduced.rect[0] + reduced.rect[2]).toBe(1664)
-  expect(reduced.rect[1] + reduced.rect[3]).toBe(1253)
-  expect(tileWindow(frame, 0.25, area, 2).level).toBe(1)
-  expect(tileWindow(frame, 64, area, 1).level).toBe(0)
-  const tiles = new TileWindows()
-  let requests = 0
-  const fetch = async () => { requests++; return frame }
-  for (const x of [0, 256, 0]) await tiles.get(fetch, new AbortController().signal, 0, [x, 0, 1, 1])
-  expect(requests).toBe(2)
+it('splits a merged RGB strip at the correct byte offset including its partial bottom tile', async () => {
+  const inspectorTiles = new InspectorTiles()
+  const pixelBytes = new Uint8Array(16 * 270 * 3)
+  pixelBytes.set([18, 54, 92], 16 * 256 * 3)
+  const load = vi.fn().mockResolvedValue({ pixelBytes, width: 16, height: 270, channels: 3 })
+  const frame: Picture = { ...createPicture(load), original: [16, 270], channels: 3 }
+  const area: Rect = [0, 0, 16, 270]
+  inspectorTiles.update(Symbol(), frame, area, selectVisibleTiles(frame, 1, area, 1, [1, 264]), vi.fn(), vi.fn())
+  await vi.waitFor(() => expect(inspectorTiles.readPixel(frame, 0, 256)).toBe('Uint8 18 / 54 / 92'))
+  expect(load).toHaveBeenCalledExactlyOnceWith(area, expect.any(AbortSignal), 0)
+  expect(inspectorTiles.readPixel(frame, 0, 255)).toBe('Uint8 0 / 0 / 0')
+  inspectorTiles.clear()
+})
+
+it('shares two in-flight slots, retains overlap and ignores an obsolete response in either pane', async () => {
+  const inspectorTiles = new InspectorTiles()
+  const calls: { signal: AbortSignal; resolve: (value: PixelFrame) => void }[] = []
+  const load: Picture['loadView'] = (_, signal) => new Promise(resolve => calls.push({ signal, resolve }))
+  const first = createPicture(load)
+  const second = createPicture(load)
+  const left = Symbol()
+  const right = Symbol()
+  const painted = vi.fn()
+  function show(owner: symbol, frame: Picture, area: Rect) {
+    inspectorTiles.update(owner, frame, area, selectVisibleTiles(frame, 1, area, 1, [1, 1]), painted, vi.fn())
+  }
+  show(left, first, [0, 0, 500, 200])
+  show(right, second, [0, 0, 500, 200])
+  await Promise.resolve()
+  expect(calls).toHaveLength(2)
+  show(left, first, [15, 0, 500, 200])
+  inspectorTiles.remove(right)
+  await Promise.resolve()
+  expect(calls[0].signal.aborted).toBe(false)
+  expect(calls[1].signal.aborted).toBe(true)
+  calls[0].resolve(createGrayFrame(256, 256, 19))
+  calls[1].resolve(createGrayFrame(256, 256, 29))
+  await vi.waitFor(() => expect(calls).toHaveLength(4))
+  expect(painted).toHaveBeenCalledTimes(1)
+  expect(inspectorTiles.readPixel(first, 24, 10)).toBe('Uint8 19')
+  expect(inspectorTiles.readPixel(second, 24, 10)).toBeUndefined()
+  inspectorTiles.clear()
+  expect(calls[2].signal.aborted && calls[3].signal.aborted).toBe(true)
+  expect(inspectorTiles.readPixel(first, 24, 10)).toBeUndefined()
+})
+
+it('evicts old pixels under one byte budget for both panes and only retries missing tiles', async () => {
+  const inspectorTiles = new InspectorTiles(256 * 256 * 2)
+  const load = vi.fn().mockResolvedValue(createGrayFrame(256, 256))
+    .mockRejectedValueOnce(new Error('tile failed'))
+  const first = createPicture(load)
+  const second = createPicture(load)
+  const owner = Symbol()
+  const area: Rect = [0, 0, 512, 200]
+  const missing = vi.fn()
+  function retry() {
+    inspectorTiles.update(owner, first, area, selectVisibleTiles(first, 1, area, 1), vi.fn(), missing)
+  }
+  retry()
+  await vi.waitFor(() => expect(missing).toHaveBeenCalledOnce())
+  retry()
+  await vi.waitFor(() => expect(inspectorTiles.readPixel(first, 0, 0)).toBeDefined())
+  expect(load).toHaveBeenCalledTimes(3)
+  inspectorTiles.remove(owner)
+  inspectorTiles.update(Symbol(), second, area, selectVisibleTiles(second, 1, area, 1), vi.fn(), missing)
+  await vi.waitFor(() => expect(inspectorTiles.readPixel(second, 257, 0)).toBeDefined())
+  expect(inspectorTiles.readPixel(first, 0, 0)).toBeUndefined()
+  inspectorTiles.clear()
 })

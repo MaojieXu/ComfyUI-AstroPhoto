@@ -97,6 +97,11 @@ export type Picture = PixelFrame & {
   placement?: Rect
   independent: boolean
 }
+export type PreviewActivity = {
+  phase: 'waiting' | 'queued' | 'computing' | 'loading' | 'painting' | 'updated' | 'failed' | 'manual'
+  startedAtMs: number
+  elapsedMs?: number
+}
 export type ViewState = {
   expanded: boolean
   inspector: boolean
@@ -111,6 +116,7 @@ export type ViewState = {
   busy: boolean
   status: string
   stale: boolean
+  previewActivity?: PreviewActivity
   image?: Picture
   before?: Picture
 }
@@ -122,6 +128,7 @@ export type ViewerActions = {
   frame(index: number): void
   display(mode: DisplayMode, linked: boolean, sharedStretch?: boolean): void
   refresh(): void
+  confirmPreviewPaint?(picture: Picture): void
   detectRegions?(): void
   beginSlider?(): void
   endSlider?(): void

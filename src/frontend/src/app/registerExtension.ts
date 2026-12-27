@@ -123,7 +123,8 @@ export function registerExtension(host: Host, apiClient: ApiClient) {
           cache?.reconnect()
         }
       }, { flush: 'sync' })
-      const refreshSoftware = () => loadSoftware(runtime).then(() => undefined)
+      const softwareOwner = { softwareClient: runtime.client, getRuntimeTarget: runtime.runtimeTarget }
+      const refreshSoftware = () => loadSoftware(softwareOwner).then(() => undefined)
         .catch(error => console.warn('AstroPhoto software', error))
       host.api.addCustomEventListener('astrophoto.software', ({ detail }: CustomEvent<unknown>) => {
         let change: SoftwareChanged

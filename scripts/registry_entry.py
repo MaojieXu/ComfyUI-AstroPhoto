@@ -50,6 +50,7 @@ async def main() -> None:
     from astrophoto.nodes import register_software_bundles
     from astrophoto_software.basic_nodes.bundle import BASIC_NODES_BUNDLE
     from astrophoto_software.core_nodes.bundle import CORE_RESOURCE_BUNDLE
+    from astrophoto_software.pixinsight.bundle import PIXINSIGHT_SOFTWARE_BUNDLE
     from astrophoto_software.siril.adapter import driver, session
     from astrophoto_software.siril.bundle import SIRIL_SOFTWARE_BUNDLE
 
@@ -57,16 +58,16 @@ async def main() -> None:
     for key in ("errors.INVALID_REQUEST", "dialogs.select_source"):
         english, chinese = translate_public_message(key), translate_public_message(key, "zh-CN")
         assert english and chinese and english != chinese and key not in (english, chinese)
-    assert {"AstroPhotoCollectResult", "AstroPhotoCollectFolder"} <= app.node_types
-    assert len(await extension.get_node_list()) == len(app.node_types) + 1  # Internal preview target.
+    assert {"AstroPhotoCollectResult", "AstroPhotoPixInsightLRGBCombination"} <= app.registered_node_types
+    assert len(await extension.get_node_list()) == len(app.registered_node_types) + 1  # Internal preview target.
     assert (
         BASIC_NODES_BUNDLE.registered_software_identifier,
         CORE_RESOURCE_BUNDLE.registered_software_identifier,
         SIRIL_SOFTWARE_BUNDLE.registered_software_identifier,
     ) == ("basic_nodes", "core", "siril")
     assert callable(driver.detect_siril_executable) and callable(driver.validate_siril_executable) and callable(session.run_siril_commands)
-    registered = register_software_bundles(CORE_RESOURCE_BUNDLE, BASIC_NODES_BUNDLE, SIRIL_SOFTWARE_BUNDLE)
-    assert {"core", "basic_nodes", "siril"} <= {
+    registered = register_software_bundles(CORE_RESOURCE_BUNDLE, BASIC_NODES_BUNDLE, SIRIL_SOFTWARE_BUNDLE, PIXINSIGHT_SOFTWARE_BUNDLE)
+    assert {"core", "basic_nodes", "siril", "pixinsight"} <= {
         registration.software_bundle_definition.registered_software_identifier for registration in registered
     }
     catalog = build_operation_catalog(app)

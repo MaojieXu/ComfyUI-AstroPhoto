@@ -6,7 +6,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import ClassVar, Self
 
-from pydantic import Field, SerializerFunctionWrapHandler, ValidationInfo, field_serializer, field_validator
+from pydantic import Field, SerializerFunctionWrapHandler, ValidationInfo, field_serializer, field_validator, model_validator
 
 from ..constants import DEFAULT_MCP_PORT, MAX_MCP_PORT_NUMBER
 from .system import RuntimeMediaSettings, RuntimeSettingsBase, RuntimeSystemSettings
@@ -183,13 +183,20 @@ class RuntimeMcpPreferences(RuntimeSettingsBase):
     )
 
 
-class RuntimeSoftwarePreferences(RuntimeSettingsBase):
-    """Optional overrides per installed software identifier."""
+class RuntimeSoftwarePreferences(RuntimeSettingsBase, extra="allow"):
+    """Keep typed bundle values alongside path and enabled, including uninstalled bundles."""
 
     is_software_enabled: bool | None = Field(default=None, alias="enabled", description="Enable this software bundle.")
     executable_file_path: str | None = Field(
         default=None, alias="path", description="Absolute executable path. Leave empty for automatic detection."
     )
+
+    @model_validator(mode="after")
+    def validate_program_options(self) -> Self:
+        """Limit dynamic TOML values to the scalar types supported by bundle controls."""
+        if any(type(program_setting_value) not in (bool, int) for program_setting_value in (self.model_extra or {}).values()):
+            raise ValueError("Expected boolean or integer program settings")
+        return self
 
 
 class RuntimePreferenceSettings(RuntimePreviewPreferences, RuntimeMediaPreferences, RuntimeApplicationPreferences):
@@ -284,7 +291,10 @@ class RuntimePreferenceFile(RuntimeSettingsBase):
         ) in software_bundle_preferences_by_identifier.items():
             saved_software_preferences = self.software_preferences_by_identifier.get(software_bundle_identifier)
             completed_software_preferences[software_bundle_identifier] = (
-                default_software_preferences.model_copy(update=saved_software_preferences.model_dump(exclude_none=True))
+                RuntimeSoftwarePreferences.model_validate(
+                    default_software_preferences.model_dump(by_alias=True, exclude_none=True)
+                    | saved_software_preferences.model_dump(by_alias=True, exclude_none=True)
+                )
                 if saved_software_preferences
                 else default_software_preferences
             )

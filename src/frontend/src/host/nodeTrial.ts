@@ -85,7 +85,10 @@ export function trialPrompt(graph: Record<string, Operation>, target: string, po
   return { prompt, partial_execution_targets: [sink] }
 }
 
-export async function runTrial(api: Host['api'], body: ReturnType<typeof trialPrompt>, signal: AbortSignal) {
+export async function runTrial(
+  api: Host['api'], body: ReturnType<typeof trialPrompt>, signal: AbortSignal,
+  reportTrialPhase?: (phase: 'queued' | 'computing') => void,
+) {
   async function json(path: string, options?: RequestInit) {
     const response = await api.fetchApi(path, { signal, ...options })
     if (!response.ok) throw new Error('HTTP ' + response.status)
@@ -121,6 +124,7 @@ export async function runTrial(api: Host['api'], body: ReturnType<typeof trialPr
         cancel()
         signal.throwIfAborted()
       }
+      reportTrialPhase?.('queued')
       let lastJobCheck = Date.now()
       for (;;) {
         signal.throwIfAborted()
@@ -145,6 +149,14 @@ export async function runTrial(api: Host['api'], body: ReturnType<typeof trialPr
             signal.throwIfAborted()
             if (jobStatus.status === 404) throw new Error('PREVIEW_REMOVED')
             if (!jobStatus.ok) throw new Error('HTTP ' + jobStatus.status)
+            if (reportTrialPhase) {
+              const jobDetails: unknown = await jobStatus.json()
+              signal.throwIfAborted()
+              if (isRecord(jobDetails) && jobDetails.id === id) {
+                if (jobDetails.status === 'in_progress') reportTrialPhase('computing')
+                if (jobDetails.status === 'pending') reportTrialPhase('queued')
+              }
+            }
           }
           continue
         }

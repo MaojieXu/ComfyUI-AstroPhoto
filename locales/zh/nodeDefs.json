@@ -1734,5 +1734,72 @@
         "name": "图像路径"
       }
     }
+  },
+  "AstroPhotoPixInsightLRGBCombination": {
+    "display_name": "PixInsight LRGB 合成",
+    "description": "用 PixInsight 将已配准的等尺寸单色图合成为彩色图。至少连接一个通道，仅连接红、绿、蓝即可合成 RGB。",
+    "inputs": {
+      "luminance": {
+        "name": "L 亮度",
+        "tooltip": "可选的亮度单色图像路径。"
+      },
+      "red": {
+        "name": "R 红色",
+        "tooltip": "红通道单色图像路径。"
+      },
+      "green": {
+        "name": "G 绿色",
+        "tooltip": "绿通道单色图像路径。"
+      },
+      "blue": {
+        "name": "B 蓝色",
+        "tooltip": "蓝通道单色图像路径。"
+      },
+      "luminance_weight": {
+        "name": "L 权重",
+        "tooltip": "调整此通道对合成图像的贡献。"
+      },
+      "red_weight": {
+        "name": "R 权重",
+        "tooltip": "调整此通道对合成图像的贡献。"
+      },
+      "green_weight": {
+        "name": "G 权重",
+        "tooltip": "调整此通道对合成图像的贡献。"
+      },
+      "blue_weight": {
+        "name": "B 权重",
+        "tooltip": "调整此通道对合成图像的贡献。"
+      },
+      "uniform_ranges": {
+        "name": "统一 RGB 动态范围",
+        "tooltip": "让合成后的红、绿、蓝通道使用统一的动态范围。"
+      },
+      "lightness": {
+        "name": "亮度",
+        "tooltip": "控制亮度的中间调平衡。"
+      },
+      "saturation": {
+        "name": "饱和度",
+        "tooltip": "控制饱和度的中间调平衡。"
+      },
+      "noise_reduction": {
+        "name": "启用色度降噪",
+        "tooltip": "通道合成后使用 PixInsight 的小波色度降噪。"
+      },
+      "smoothed_layers": {
+        "name": "平滑小波层数",
+        "tooltip": "设置平滑色度噪声的小波层数。"
+      },
+      "protected_layers": {
+        "name": "保护小波层数",
+        "tooltip": "保护细节，层数须小于平滑小波层数。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "RGB 图像"
+      }
+    }
   }
 }

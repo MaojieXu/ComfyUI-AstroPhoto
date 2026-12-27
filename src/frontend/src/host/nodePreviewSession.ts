@@ -1,11 +1,13 @@
 import { reactive, type Ref } from 'vue'
+import { getInterfaceMessages } from '@/i18n'
 import type { LGraphNode } from '@comfyorg/comfyui-frontend-types'
 import type { Definition, Picture, Size, Viewer, ViewState, ViewerActions } from '@/contracts/nodeEditor'
 import type { Host } from './types'
-import { picture, reference, type ReadImage, type Reference, type Results, type Receipt } from './nodeRender'
+import { limitPreviewReads, picture, reference, type ReadImage, type Reference, type Results, type Receipt } from './nodeRender'
 import { runTrial, trialPrompt, type Operation } from './nodeTrial'
 
 export const NODE_PREVIEW_DEBOUNCE_MS = 50
+const PREVIEW_CONFIRMATION_MS = 2200
 
 type Link = [string, number]
 type Graph = Record<string, Operation>
@@ -90,16 +92,16 @@ export function readGraph(host: Pick<Host, 'rootGraphOrUndefined'>, definitions:
 
 export function previewSession(ctx: Context, viewer: Viewer) {
   const { node, host, zh, automatic, definitions } = ctx
+  const readPreview = limitPreviewReads(ctx.read)
   const state = reactive<ViewState>({
     expanded: false, inspector: false, sources: [], selected: viewer.default, sharedStretch: false,
     comparison: viewer.compareInputs === false ? -1 : viewer.sources.findIndex(source => source.direction === 'input'),
     frame: 0, count: 1, mode: viewer.linearDisplay ? 'none' : 'normal', linked: true, busy: false, status: '', stale: false,
   })
-  const text = (cn: string, en: string) => zh.value ? cn : en
-  const visible = () => (state.expanded || state.inspector) && !ctx.disabled()
+  const isPreviewVisible = () => (state.expanded || state.inspector) && !ctx.disabled()
   let waitingForInput = false
   let revision = 0
-  let request: AbortController | undefined
+  let previewController: AbortController | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   let pendingTrial = Promise.resolve()
   let displayedRequest: string | undefined
@@ -112,8 +114,9 @@ export function previewSession(ctx: Context, viewer: Viewer) {
 
   function stop() {
     clearTimeout(timer)
-    request?.abort()
+    previewController?.abort()
     state.busy = false
+    state.previewActivity = undefined
   }
 
   function close() {
@@ -135,12 +138,14 @@ export function previewSession(ctx: Context, viewer: Viewer) {
     stop()
     const app = window.app
     const owner = host.extensionManager.workflow.activeWorkflow
-    if (!visible() || !app || !node.graph || node.graph !== host.rootGraphOrUndefined) return
-    const { signal } = request = new AbortController()
+    if (!isPreviewVisible() || !app || !node.graph || node.graph !== host.rootGraphOrUndefined) return
+    const { signal } = previewController = new AbortController()
     const previousTrial = pendingTrial
-    const active = () => !signal.aborted && visible() && owner === host.extensionManager.workflow.activeWorkflow
+    const isRequestCurrent = () => !signal.aborted && isPreviewVisible() && owner === host.extensionManager.workflow.activeWorkflow
       && !!node.graph && node.graph === host.rootGraphOrUndefined && node.graph.getNodeById(node.id) === node
     state.busy = true
+    const startedAtMs = performance.now()
+    state.previewActivity = { phase: 'waiting', startedAtMs }
     state.status = ''
     waitingForInput = false
     let producer: LGraphNode | null | undefined
@@ -152,10 +157,10 @@ export function previewSession(ctx: Context, viewer: Viewer) {
     const measure = refresh && regions && state.sources[state.selected]?.direction === 'input' && !!state.image
     try {
       await previousTrial
-      if (!active()) return
+      if (!isRequestCurrent()) return
       const canvas = await ctx.scope()
       const { output: graph } = await app.graphToPrompt()
-      if (!active()) return
+      if (!isRequestCurrent()) return
       const selected = state.sources[state.selected]
       const id = String(node.id)
       const op = graph[id]
@@ -172,10 +177,12 @@ export function previewSession(ctx: Context, viewer: Viewer) {
           !!definitions.get(node.type)?.dynamicInputs)
         // Apply the detection policy to this copied prompt only, never the workflow.
         if (measure && filter) body.prompt[id].inputs[filter] = true
-        const trialRequest = runTrial(host.api, body, signal)
+        const trialRequest = runTrial(host.api, body, signal, phase => {
+          if (isRequestCurrent() && state.previewActivity) state.previewActivity.phase = phase
+        })
         pendingTrial = trialRequest.then(() => undefined, () => undefined)
         const trial = await trialRequest
-        if (!active()) return
+        if (!isRequestCurrent()) return
         results = trial.results
         entry = results.get(key)
         if (!entry || results.get(measure ? id : key)?.generation !== trial.generation) throw new Error('PREVIEW_FAILED')
@@ -188,15 +195,18 @@ export function previewSession(ctx: Context, viewer: Viewer) {
       const source = entry && reference(entry, slot, frame)
       if (!entry || !source) {
         state.stale = true
-        state.status = text('参数或输入已变化，请刷新预览。', 'Parameters or inputs changed. Refresh the preview.')
+        state.status = getInterfaceMessages(zh.value).nodePreviewStale
+        state.previewActivity = undefined
         return
       }
-      if (entry.ports[slot].previewable === false) {
+      if (entry.ports[slot].canPreview === false) {
         clear()
         state.stale = false
-        state.status = text('该来源是 SER 视频，图像预览不可用。', 'Image preview is unavailable for this SER video.')
+        state.status = getInterfaceMessages(zh.value).nodePreviewSer
+        state.previewActivity = undefined
         return
       }
+      state.previewActivity.phase = 'loading'
       state.count = entry.ports[slot].count
       const comparison = state.sources[state.comparison]
       const edge = state.inspector && selected.direction === 'output' && comparison && link(op, comparison.port)
@@ -207,16 +217,19 @@ export function previewSession(ctx: Context, viewer: Viewer) {
       const renderRequest = JSON.stringify([source, curveSource, state.mode, state.linked])
       const existing = openingInspector && !state.stale && displayedRequest === renderRequest ? state.image : undefined
       const dpr = window.devicePixelRatio || 1
-      const size: Size | undefined = node.size?.[0] ? [Math.ceil(node.size[0] * dpr), Math.ceil(320 * dpr)] : undefined
-      let before: Picture | undefined
+      const size: Size = [Math.ceil((node.size?.[0] || 320) * dpr), Math.ceil(320 * dpr)]
+      let comparisonPicture: Promise<Picture> | undefined
       if (baseline && base) {
-        before = await picture(ctx.read, baseline, undefined, state.mode, state.linked, signal, base.kind === 'output', size)
+        comparisonPicture = picture(readPreview, baseline, undefined, state.mode, state.linked, signal, base.kind === 'output', size)
       } else if (state.inspector && !comparison && selected.direction === 'output') {
         const mode = state.mode === 'none' ? 'normal' : 'none'
-        before = await picture(ctx.read, source, undefined, mode, state.linked, signal, entry.kind === 'output', size)
+        comparisonPicture = picture(readPreview, source, undefined, mode, state.linked, signal, entry.kind === 'output', size)
       }
-      const next = existing ?? await picture(ctx.read, source, curveSource, state.mode, state.linked, signal, entry.kind === 'output', size)
-      if (!active()) return
+      const [next, before] = await Promise.all([
+        existing ?? picture(readPreview, source, curveSource, state.mode, state.linked, signal, entry.kind === 'output', size),
+        comparisonPicture,
+      ])
+      if (!isRequestCurrent()) return
       if (regions && snapshot === revision) {
         const own = filter ? results.get(id) : selected.direction === 'output' ? entry
           : readGraph(host, definitions, graph, canvas, [id, 0]).get(id)
@@ -229,41 +242,63 @@ export function previewSession(ctx: Context, viewer: Viewer) {
       displayedRequest = renderRequest
       state.image = next
       state.before = before
-      const prefix = next.formal ? text('正式 · ', 'Full · ') : ''
-      state.status = prefix + next.original.join('×')
-      if (next.independent) state.status += text(' · 通道不同，独立拉伸', ' · Different channels, independent stretch')
+      const messages = getInterfaceMessages(zh.value)
+      const originalSize = next.original.join('×')
+      state.status = next.formal ? messages.nodePreviewFormal.replace('{size}', originalSize) : originalSize
+      if (next.independent) state.status = messages.nodePreviewIndependent.replace('{size}', state.status)
       state.stale = false
+      if (existing) state.previewActivity = undefined
+      else state.previewActivity.phase = 'painting'
     } catch (error) {
-      if (!active()) return
-      if (!measure) clear()
+      if (!isRequestCurrent()) return
+      state.previewActivity = { phase: 'failed', startedAtMs }
       const reason = error instanceof Error ? error.message : String(error)
+      if (!measure && (reason === 'RESOURCE_NOT_FOUND' || reason.startsWith('MISSING_INPUT '))) clear()
+      else if (state.image) state.stale = true
       if (reason.startsWith('MISSING_INPUT ')) {
+        state.previewActivity = undefined
         waitingForInput = true
         const port = reason.slice('MISSING_INPUT '.length)
         const label = state.sources.find(s => s.direction === 'input' && s.port === port)?.label ?? port
-        state.status = text('请连接输入 · ', 'Connect input · ') + label
+        state.status = getInterfaceMessages(zh.value).nodePreviewMissingInput.replace('{port}', () => label)
       } else if (reason === 'PREVIEW_REMOVED') {
-        state.status = text('预览任务已移除，可重新预览。', 'Preview job removed. Try again.')
+        state.status = getInterfaceMessages(zh.value).nodePreviewRemoved
       } else {
         if (reason === 'RESOURCE_NOT_FOUND' && producer) published.delete(producer)
-        state.status = text('预览失败，请刷新 · ', 'Preview failed. Refresh · ') + reason
+        state.status = getInterfaceMessages(zh.value).nodePreviewFailed.replace('{reason}', () => reason)
       }
     } finally {
-      if (!signal.aborted) state.busy = false
+      if (!signal.aborted) {
+        state.busy = false
+        if (!isRequestCurrent()) state.previewActivity = undefined
+      }
     }
   }
 
   const actions: ViewerActions = {
     ...ctx.actions,
+    confirmPreviewPaint(picture) {
+      const activity = state.previewActivity
+      if (activity?.phase !== 'painting' || state.image !== picture || !isPreviewVisible()) return
+      activity.elapsedMs = performance.now() - activity.startedAtMs
+      activity.phase = 'updated'
+      timer = setTimeout(() => {
+        if (state.previewActivity === activity) state.previewActivity = undefined
+      }, PREVIEW_CONFIRMATION_MS)
+    },
     expand(value) {
       state.expanded = value
-      if (!visible()) close()
+      if (!isPreviewVisible()) close()
       else if (value && !state.image) void load(true)
     },
     inspect(value) {
       state.inspector = value
-      if (!visible()) close()
-      else if (value) void load(!state.image, false, false, true)
+      if (!isPreviewVisible()) close()
+      else if (state.busy || state.previewActivity?.phase === 'waiting'
+        || state.previewActivity?.phase === 'failed' || state.previewActivity?.phase === 'manual') {
+        // Opening or closing the inspector must not cancel the canvas preview job.
+        if (!value) state.before = undefined
+      } else if (value) void load(!state.image, false, false, true)
       else {
         stop()
         state.before = undefined
@@ -309,7 +344,7 @@ export function previewSession(ctx: Context, viewer: Viewer) {
       if (state.image && control) {
         stop()
         const filter = control.regions?.autoFilter
-        if (filter && automatic.value && visible() && !host.configuringGraph
+        if (filter && automatic.value && isPreviewVisible() && !host.configuringGraph
           && node.widgets?.some(widget => widget.name === filter && widget.value === true)) {
           if (delay === 0) void load(true, true)
           else timer = setTimeout(() => { if (automatic.value) void load(true, true) }, delay)
@@ -321,11 +356,14 @@ export function previewSession(ctx: Context, viewer: Viewer) {
     if (upstream) { clear(); state.frame = 0; state.count = 1 }
     state.stale = true
     state.status = ''
-    if (visible() && (waitingForInput || automatic.value) && !host.configuringGraph) {
+    state.previewActivity = { phase: 'manual', startedAtMs: performance.now() }
+    if (isPreviewVisible() && (waitingForInput || automatic.value) && !host.configuringGraph) {
       if (delay === 0) void load(true)
       else {
+        state.previewActivity.phase = 'waiting'
         timer = setTimeout(() => {
           if (waitingForInput || automatic.value) void load(true)
+          else if (state.previewActivity) state.previewActivity.phase = 'manual'
         }, delay)
       }
     }
@@ -337,7 +375,7 @@ export function previewSession(ctx: Context, viewer: Viewer) {
     clear()
     state.status = ''
     state.stale = true
-    if (visible() && automatic.value && !host.configuringGraph) void load(true)
+    if (isPreviewVisible() && automatic.value && !host.configuringGraph) void load(true)
   }
 
   return { state, actions, changed, invalidate, close, display: () => load(false) }

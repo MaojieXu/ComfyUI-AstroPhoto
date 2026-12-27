@@ -36,7 +36,7 @@ export function nodePreviewBridge(host: Host, definitions: ReadonlyMap<string, D
       const frame = Number(previewTargetFields.frame ?? 0)
       if (!port.sequence && frame !== 0) throw new Error('INVALID_FRAME')
       const saved = readGraph(host, definitions, output, canvas, [id, port.slot]).get(id)
-      if (saved?.ports[port.slot]?.previewable === false) throw new Error('PREVIEW_UNSUPPORTED')
+      if (saved?.ports[port.slot]?.canPreview === false) throw new Error('PREVIEW_UNSUPPORTED')
       if (saved && frame >= saved.ports[port.slot].count) throw new Error('INVALID_FRAME')
       const ref = saved && reference(saved, port.slot, frame)
       if (previewTargetFields.expected_generation != null && ref?.generation !== previewTargetFields.expected_generation) throw new Error('PREVIEW_STALE')

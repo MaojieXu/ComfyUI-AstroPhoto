@@ -8,16 +8,23 @@ from threading import RLock
 
 from ..core.config.preferences import RuntimePreferenceFile, RuntimeSoftwarePreferences
 from ..core.errors.catalog import ApplicationErrorCode
-from ..core.errors.exceptions import AstroPhotoError
+from ..core.errors.exceptions import AstroPhotoError, OperationFailureEvidence, StartupConfigurationError
 from ..core.logging import get_module_logger
-from ..nodes import ExternalProgramDefinition, LocalizedTextValue, NodeRegistrationRecord, SoftwareBundleDefinition
+from ..nodes import (
+    ExternalProgramDefinition,
+    LocalizedTextValue,
+    NodeRegistrationRecord,
+    SoftwareBundleDefinition,
+    SoftwareSettingDefinition,
+)
 from ..schemas.software import (
     ExternalProgramInfo,
     SoftwareCatalogResponse,
     SoftwareEnablementChange,
     SoftwareNodeGroupRecord,
     SoftwarePackageRecord,
-    SoftwareProgramPathSaveInput,
+    SoftwareProgramSaveInput,
+    SoftwareSettingRecord,
 )
 from .environment.service import EnvironmentSettingsService
 
@@ -41,6 +48,70 @@ def _read_program_identity(executable_file_path: Path) -> tuple[int, int, int, i
 def _is_program_available(is_bundle_enabled: bool, external_program_info: ExternalProgramInfo | None) -> bool:
     """Require a ready executable only for enabled bundles that use an external program."""
     return is_bundle_enabled and (external_program_info is None or external_program_info.program_availability_status == "ready")
+
+
+def _resolve_program_settings(
+    declared_program_settings: tuple[SoftwareSettingDefinition, ...],
+    saved_software_preferences: RuntimeSoftwarePreferences | None,
+    requested_setting_changes: dict[str, bool | int] | None = None,
+) -> dict[str, bool | int]:
+    """Combine declarations and preference edits before publishing any of them.
+
+    Args:
+        declared_program_settings: Bundle-owned controls and value constraints.
+        saved_software_preferences: Last committed settings before this operation.
+        requested_setting_changes: Optional partial update from the detail form.
+
+    Returns:
+        All effective runtime settings for the adapter.
+
+    Raises:
+        ValueError: An unknown setting or invalid value was supplied.
+    """
+    setting_values_by_id = {
+        program_setting_spec.program_setting_id: program_setting_spec.default_setting_value
+        for program_setting_spec in declared_program_settings
+    }
+    supplied_setting_values = dict(saved_software_preferences.model_extra or {}) if saved_software_preferences else {}
+    supplied_setting_values.update(requested_setting_changes or {})
+    if supplied_setting_values.keys() - setting_values_by_id.keys():
+        raise ValueError("Unknown program setting")
+    for program_setting_spec in declared_program_settings:
+        program_setting_id = program_setting_spec.program_setting_id
+        if program_setting_id in supplied_setting_values:
+            program_setting_spec.validate_setting_value(supplied_setting_values[program_setting_id])
+    return setting_values_by_id | supplied_setting_values
+
+
+def _build_program_controls(
+    external_program_spec: ExternalProgramDefinition, saved_software_preferences: RuntimeSoftwarePreferences | None
+) -> list[SoftwareSettingRecord]:
+    """Build the form from a single saved revision and the bundle control order.
+
+    Args:
+        external_program_spec: Source of the supported controls.
+        saved_software_preferences: Saved overrides for this software identifier.
+
+    Returns:
+        Ordered controls with defaults and values for the current revision.
+    """
+    saved_setting_values = (saved_software_preferences.model_extra or {}) if saved_software_preferences else {}
+    return [
+        SoftwareSettingRecord(
+            id=program_setting_spec.program_setting_id,
+            control=program_setting_spec.setting_control_kind,
+            title=program_setting_spec.setting_title_text,
+            description=program_setting_spec.setting_description_text,
+            default=program_setting_spec.default_setting_value,
+            value=saved_setting_values.get(program_setting_spec.program_setting_id, program_setting_spec.default_setting_value),
+            choices=list(program_setting_spec.choice_option_values),
+            min=program_setting_spec.minimum_allowed_value,
+            max=program_setting_spec.maximum_allowed_value,
+            unit=program_setting_spec.setting_unit_name,
+            advanced=program_setting_spec.is_advanced_setting,
+        )
+        for program_setting_spec in external_program_spec.runtime_setting_definitions
+    ]
 
 
 @dataclass(frozen=True)
@@ -91,11 +162,31 @@ class SoftwareRegistryService:
         for software_feature_bundle in installed_software_bundles:
             software_bundle_id = software_feature_bundle.registered_software_identifier
             external_program_spec = software_feature_bundle.external_program_definition
+            declared_program_settings = external_program_spec.runtime_setting_definitions if external_program_spec else ()
+            software_bundle_preferences = (
+                runtime_settings_manager.current_saved_environment.software_preferences_by_identifier.get(software_bundle_id)
+                if runtime_settings_manager
+                else None
+            )
+            try:
+                effective_program_settings = _resolve_program_settings(declared_program_settings, software_bundle_preferences)
+            except ValueError as invalid_program_setting:
+                raise StartupConfigurationError(
+                    failure_diagnostic_evidence=OperationFailureEvidence("load_config", "invalid_preferences")
+                ) from invalid_program_setting
             if runtime_settings_manager:
                 runtime_settings_manager.software_bundle_preferences_by_identifier[software_bundle_id] = RuntimeSoftwarePreferences(
                     enabled=software_feature_bundle.is_enabled_by_default,
                     path="" if external_program_spec else None,
+                    **{
+                        program_setting_spec.program_setting_id: program_setting_spec.default_setting_value
+                        for program_setting_spec in declared_program_settings
+                    },
                 )
+                runtime_settings_manager.software_descriptions_by_identifier[software_bundle_id] = {
+                    program_setting_spec.program_setting_id: program_setting_spec.setting_description_text.english_text_value
+                    for program_setting_spec in declared_program_settings
+                }
             # Counts describe declarations. IDs and titles also include generated batch variants.
             declared_counts_by_category = Counter(
                 declared_software_node.category_label_text or software_feature_bundle.software_display_name
@@ -111,12 +202,9 @@ class SoftwareRegistryService:
             external_program_info = None
             if external_program_spec:
                 self._external_programs_by_id[software_bundle_id] = external_program_spec
-                software_bundle_preferences = (
-                    runtime_settings_manager.current_saved_environment.software_preferences_by_identifier.get(software_bundle_id)
-                    if runtime_settings_manager
-                    else None
-                )
                 configured_program_path = software_bundle_preferences.executable_file_path if software_bundle_preferences else None
+                if external_program_spec.apply_settings_callback:
+                    external_program_spec.apply_settings_callback(effective_program_settings)
                 external_program_info, validated_software_program = self._probe_software_program(
                     software_bundle_id, configured_program_path or None
                 )
@@ -193,33 +281,58 @@ class SoftwareRegistryService:
     def save_software_program(
         self,
         software_bundle_id: str,
-        software_preference_change: SoftwareProgramPathSaveInput,
+        software_preference_change: SoftwareProgramSaveInput,
     ) -> SoftwareCatalogResponse:
-        """Validate and persist an executable before retiring the previous program.
+        """Commit a program and its runtime settings before updating the adapter.
 
         Args:
             software_bundle_id: Registered software bundle identifier.
-            software_preference_change: Requested path and expected preference revision.
+            software_preference_change: Requested program edits and expected preference revision.
         """
-        if not self.environment_settings_service:
+        external_program_spec = self._external_programs_by_id.get(software_bundle_id)
+        if not self.environment_settings_service or external_program_spec is None:
             raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-        external_program_info, validated_software_program = self._probe_software_program(
-            software_bundle_id, software_preference_change.executable_file_path
-        )
-        if not validated_software_program:
-            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
+        runtime_settings_manager = self.environment_settings_service.runtime_settings_manager
+        has_executable_change = "executable_file_path" in software_preference_change.model_fields_set
+        if has_executable_change:
+            external_program_info, validated_software_program = self._probe_software_program(
+                software_bundle_id, software_preference_change.executable_file_path
+            )
+            if not validated_software_program:
+                raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
         with self._program_state_lock:
-            saved_preference_file = self.environment_settings_service.runtime_settings_manager.set_software_executable_path(
+            saved_software_preferences = runtime_settings_manager.current_saved_environment.software_preferences_by_identifier.get(
+                software_bundle_id
+            )
+            try:
+                effective_program_settings = _resolve_program_settings(
+                    external_program_spec.runtime_setting_definitions,
+                    saved_software_preferences,
+                    software_preference_change.setting_changes_by_id,
+                )
+            except ValueError as invalid_program_setting:
+                raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST) from invalid_program_setting
+            saved_program_path = saved_software_preferences.executable_file_path if saved_software_preferences else None
+            saved_preference_file = runtime_settings_manager.set_software_executable_path(
                 software_bundle_id,
-                software_preference_change.executable_file_path,
+                software_preference_change.executable_file_path if has_executable_change else saved_program_path or None,
                 software_preference_change.expected_preference_revision,
+                program_setting_values=software_preference_change.setting_changes_by_id,
             )
             previous_program_snapshot = self._validated_programs_by_id.get(software_bundle_id)
-            is_program_changed = previous_program_snapshot != validated_software_program
-            self._validated_programs_by_id[software_bundle_id] = validated_software_program
-            self.software_items_by_id[software_bundle_id].external_program_info = external_program_info
+            is_program_changed = False
+            if has_executable_change:
+                is_program_changed = previous_program_snapshot != validated_software_program
+                self._validated_programs_by_id[software_bundle_id] = validated_software_program
+                self.software_items_by_id[software_bundle_id].external_program_info = external_program_info
+            if (
+                external_program_spec.apply_settings_callback
+                and software_preference_change.setting_changes_by_id
+                and saved_preference_file.preference_document_revision != software_preference_change.expected_preference_revision
+            ):
+                external_program_spec.apply_settings_callback(effective_program_settings)
             committed_software_catalog = self.build_software_snapshot(saved_preference_file)
-        program_shutdown_callback = self._external_programs_by_id[software_bundle_id].program_shutdown_callback
+        program_shutdown_callback = external_program_spec.program_shutdown_callback
         if (
             is_program_changed
             or saved_preference_file.preference_document_revision != software_preference_change.expected_preference_revision
@@ -306,6 +419,7 @@ class SoftwareRegistryService:
                     software_bundle_id, registered_software_item.is_software_enabled
                 )
                 external_program_info = registered_software_item.external_program_info
+                external_program_spec = self._external_programs_by_id.get(software_bundle_id)
                 if (
                     external_program_info
                     and external_program_info.program_availability_status == "ready"
@@ -320,6 +434,11 @@ class SoftwareRegistryService:
                             "is_software_enabled": is_bundle_enabled,
                             "is_program_available": _is_program_available(is_bundle_enabled, external_program_info),
                             "external_program_info": external_program_info,
+                            "program_setting_records": _build_program_controls(
+                                external_program_spec, saved_preference_file.software_preferences_by_identifier.get(software_bundle_id)
+                            )
+                            if external_program_spec
+                            else [],
                         }
                     )
                 )

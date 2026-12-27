@@ -99,6 +99,14 @@ port = 8765
 [software.siril]
 enabled = true
 path = 'C:\Siril\bin\siril-cli.exe'
+
+[software.pixinsight]
+enabled = true
+path = ""
+background_enabled = true
+idle_timeout_seconds = 60
+startup_timeout_seconds = 90
+operation_timeout_seconds = 300
 ```
 
 `[application].data_home` 默认指向启动根，表示下次启动打开的素材库。路径中的用户主目录符号 `~` 在加载或保存时展开，补齐文档时写入绝对路径。禁止 `..` 路径分量。配置根和素材库根可以相同或彼此独立，不能互为上下级。手工编辑与界面保存遵守同一规则。恢复默认会写回当前默认值。来源标记按外部覆盖、与默认值不同、等于默认值区分。进程端口覆盖不写回文件。软件分组来自宿主实际注册的清单，记录启用状态，外部程序路径为空表示自动检测。未安装的软件条目保留。
@@ -112,7 +120,7 @@ path = 'C:\Siril\bin\siril-cli.exe'
 |---|---|
 | [manager.py](../../src/astrophoto/core/config/manager.py) | 每个宿主独立拥有 RuntimeSettingsManager，加载、校验、提交、声明界面约束并通知媒体服务 |
 | [system.py](../../src/astrophoto/core/config/system.py) | 定义 RuntimeSettingsBase，校验图像和协议契约，管理 PostgreSQL、日志、缓存及后台媒体限额 |
-| [preferences.py](../../src/astrophoto/core/config/preferences.py) | 偏好分表、补齐软件默认值、HTTP 字段映射、软件启用及路径 |
+| [preferences.py](../../src/astrophoto/core/config/preferences.py) | 偏好分表、补齐软件默认值、HTTP 字段映射、软件启用、路径及运行配置 |
 | [constants.py](../../src/astrophoto/core/constants.py) | 协议端点、HTTP 预算、设备和文件保护规则 |
 | [toml.py](../../src/astrophoto/core/config/toml.py) | 受限读取、全量生成、缺项和英文注释补齐、写入互斥、版本及外部变更校验、原子发布 |
 | [Environment](../../src/astrophoto/services/environment/service.py) | 校验目标库，汇总环境诊断，向 HTTP 返回已保存值、当前生效值和外部覆盖 |
@@ -121,10 +129,11 @@ path = 'C:\Siril\bin\siril-cli.exe'
 
 - 每个宿主由 `Environment.manager` 持有一个 RuntimeSettingsManager。`get_runtime_settings()` 和 `app.settings` 共享只读快照。`current_saved_environment` 直接返回该快照中的 RuntimePreferenceFile，软件开关与路径按软件标识存放在同一项。环境页按需展开字段，预览和软件直接读取各自的分组。
 - `load_runtime_manager()` 单独保留进程覆盖及启动时生效的数据根和端口。修改这两项后，环境页显示待重启值。外部覆盖不会写回文件。
-- 环境页通过 `PATCH /settings/environment` 将要重置的字段设为 `null`。全部重置只提交可编辑的环境字段，保留软件开关和路径。提交外部覆盖字段会被拒绝。
+- 环境页通过 `PATCH /settings/environment` 将要重置的字段设为 `null`。全部重置只提交可编辑的环境字段，保留各软件的开关、路径和运行配置。提交外部覆盖字段会被拒绝。
 - `validate_preference_changes()` 只构造候选文档，复用未变分组。`update_preference_changes()` 检查共享版本号，在文件锁内比较磁盘文档，原子写入成功后才替换快照。手工修改即使没有增加版本号，也会触发冲突。
 - `build_preferences_schema()` 从偏好模型生成字段类型、说明、范围、可选值、默认值、只读和重启标记。环境详情 GET 通过 `preference_schema` 返回，端口输入框使用其中的上下限。系统配置不向写接口开放。
-- `set_software_enabled_state()` 与 `set_software_executable_path()` 共用偏好写锁和版本检查。相同值跳过写入，清空程序路径恢复自动探测。媒体预算由 `resolve_media_settings()` 合并系统上限与用户偏好，服务装配时媒体运行时和任务执行器共享同一份生效预算。
+- `set_software_enabled_state()` 与 `set_software_executable_path()` 共用偏好写锁和版本检查。程序路径与本次修改的运行选项一次写入，其他字段原样保留。相同值跳过写入，清空程序路径恢复自动探测。软件注册时按[软件运行配置](../modules/software.md#软件运行配置)校验对应分组并应用已保存值，启动成功后补齐缺省项。未安装的 Bundle 保留其设置。
+- 媒体预算由 `resolve_media_settings()` 合并系统上限与用户偏好，服务装配时媒体运行时和任务执行器共享同一份生效预算。
 - `register_media_listener()` 用于宿主生命周期内的同步媒体预算更新。回调在提交后按顺序执行，只更新内存，不能再次提交配置。回调异常记录为通知失败，已写入的版本继续有效。预览在下一次读取时应用当前设置并调整缓存。
 
 ### 媒体导入
@@ -147,7 +156,7 @@ conversion_memory_bytes 默认 2 GiB，按任务数和 conversion_buffer_factor�
 ## 新增和修改
 
 1. 先查同领域的配置及实际调用方。按语义命名并写明单位。数值恰好相同的两种超时保留独立字段。
-2. 部署设置使用 Pydantic Settings，内部可注入参数使用冻结模型，固定运行策略使用模块常量。TOML 字段统一在 Pydantic Field 声明默认值、约束和英文 description，写入器从模型生成注释。RuntimeSettingsBase 拒绝未知字段、隐式转换、非法默认值和非有限浮点值。只在确认外部需求后开放环境变量。
+2. 部署设置使用 Pydantic Settings，内部可注入参数使用冻结模型，固定运行策略使用模块常量。固定 TOML 字段在 Pydantic Field 声明默认值、约束和英文 description。软件自定义字段由 Bundle 声明，写入器使用声明中的英文说明生成注释。仅软件分组接收动态布尔值和整数，已安装软件拒绝未声明的字段。只在确认外部需求后开放环境变量。
 3. 错误码、协议字段、数据库约束、目录布局与系统错误语义留在各自领域。监听仅限数字环回地址，不能通过环境变量关闭来源校验、改写宿主日志或改变数据库一致性策略。
 4. 通过构造函数或明确的参数传递设置。测试在配置加载边界隔离环境，其余测试直接注入，检查真实消费者和失败隔离。不要修改生产模块的私有常量来模拟配置。
 

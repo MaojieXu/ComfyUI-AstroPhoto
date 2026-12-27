@@ -19,13 +19,13 @@ function deferred<T>() {
 }
 
 function frameBytes(marker = 0, independent = false) {
-  const buffer = new ArrayBuffer(8 * 8 * 2)
-  new Uint16Array(buffer).fill(marker)
+  const buffer = new ArrayBuffer(8 * 8)
+  new Uint8Array(buffer).fill(marker)
   return {
     buffer,
     headers: new Headers({
       'Content-Type': 'application/octet-stream',
-      'X-AstroPhoto-Pixel-Format': 'uint16le',
+      'X-AstroPhoto-Pixel-Format': 'uint8',
       'X-AstroPhoto-Width': '8',
       'X-AstroPhoto-Height': '8',
       'X-AstroPhoto-Channels': '1',
@@ -45,7 +45,7 @@ function fixture(previewable = true, linearDisplay = false, automatic = false) {
   for (const id of ['1', '2', '3']) nodes.set(id, { id, type: id === '3' ? 'Collect' : 'File', graph } as unknown as LGraphNode)
   const parents: Receipt['parents'] = { 'files.file1': ['1', 1, 'file'] }
   const receipt: Receipt = { canvas_id: 1, node_id: '3', generation: 2, type: 'Collect', kind: 'preview', trial: true,
-    ports: [{ id: 'folder', count: 2, sequence: true, previewable }], parameters: {},
+    ports: [{ id: 'folder', count: 2, sequence: true, canPreview: previewable }], parameters: {},
     parents: { ...parents, 'files.file2': ['2', 1, 'file'] } }
   remember(nodes.get('3')!, { ...receipt, generation: 1, parents })
   for (const id of ['1', '2']) remember(nodes.get(id)!, { ...receipt, generation: 1, node_id: id, type: 'File',
@@ -55,7 +55,10 @@ function fixture(previewable = true, linearDisplay = false, automatic = false) {
     '3': { class_type: 'Collect', inputs: { 'files.file1': ['1', 0], 'files.file2': ['2', 0] } },
   } }) })
   const fetchApi = vi.fn<(path: string, options?: RequestInit) => Promise<Response>>(async path => Response.json(path === '/prompt' ? { prompt_id: 'job' } : {
-    job: { outputs: { '3': { astrophoto_result: [receipt] }, astrophoto_preview_target: { generation: [2] } } },
+    job: { outputs: {
+      '3': { astrophoto_result: [{ ...receipt, ports: [{ id: 'folder', count: 2, sequence: true, previewable }] }] },
+      astrophoto_preview_target: { generation: [2] },
+    } },
   }))
   const api = Object.assign(new EventTarget(), { fetchApi })
   const host = { rootGraphOrUndefined: graph, extensionManager: { workflow: {} }, api } as unknown as Host
@@ -69,6 +72,78 @@ function fixture(previewable = true, linearDisplay = false, automatic = false) {
 
 }
 
+it('tracks one preview job until the current image is painted and discards stale acknowledgements', async () => {
+  vi.useFakeTimers()
+  const previewNode = { id: '7', type: 'Single' } as unknown as LGraphNode
+  const previewGraph = { getNodeById: () => previewNode }
+  previewNode.graph = previewGraph as unknown as LGraphNode['graph']
+  vi.stubGlobal('app', { graphToPrompt: async () => ({ output: { '7': { class_type: 'Single', inputs: {} } } }) })
+  const receipt: Receipt = { canvas_id: 1, node_id: '7', generation: 2, type: 'Single', kind: 'preview', trial: true,
+    ports: [{ id: 'image', count: 1, sequence: false }], parameters: {}, parents: {} }
+  let isCompleted = false
+  const fetchJob = vi.fn(async (route: string) => {
+    if (route === '/prompt') return Response.json({ prompt_id: 'preview' })
+    if (route === '/jobs/preview') return Response.json({ id: 'preview', status: 'in_progress' })
+    if (route === '/history/preview') return Response.json(isCompleted ? { preview: { outputs: {
+      '7': { astrophoto_result: [receipt] }, astrophoto_preview_target: { generation: [2] },
+    } } } : {})
+    throw new Error('Unexpected preview request')
+  })
+  const api = Object.assign(new EventTarget(), { fetchApi: fetchJob })
+  const host = { rootGraphOrUndefined: previewGraph, extensionManager: { workflow: {} }, api } as unknown as Host
+  const nextPixels = deferred<ReturnType<typeof frameBytes>>()
+  const readPreviewPixels = vi.fn<ReadImage>().mockReturnValue(nextPixels.promise)
+  const previewSource = { direction: 'output' as const, port: 'image', slot: 0, sequence: false, label: 'Image' }
+  const activePreview = previewSession({
+    host, node: previewNode, scope: async () => 1, definitions: new Map([['Single', { inputs: [], controls: [], viewers: [] }]]),
+    read: readPreviewPixels, zh: ref(false), automatic: ref(false), disabled: () => false,
+    actions: { write: vi.fn(), reset: vi.fn() },
+  }, { id: 'result', sources: [previewSource], default: 0, compareInputs: false })
+  activePreview.state.sources = [previewSource]
+  activePreview.state.expanded = true
+  activePreview.state.image = { channels: 1, pixelBytes: new Uint8Array(64), width: 8, height: 8, original: [8, 8],
+    generation: 1, formal: false, independent: false }
+  const previousPicture = activePreview.state.image
+  activePreview.changed(false)
+  expect(activePreview.state.previewActivity?.phase).toBe('manual')
+  activePreview.actions.refresh()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(activePreview.state.previewActivity?.phase).toBe('queued')
+  activePreview.actions.inspect(true)
+  await vi.advanceTimersByTimeAsync(PREVIEW_FALLBACK_MS)
+  expect(activePreview.state.previewActivity?.phase).toBe('computing')
+  isCompleted = true
+  api.dispatchEvent(new CustomEvent('status', { detail: {} }))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(activePreview.state.previewActivity?.phase).toBe('loading')
+  expect(activePreview.state.image).toBe(previousPicture)
+  nextPixels.resolve(frameBytes(2))
+  await vi.advanceTimersByTimeAsync(0)
+  activePreview.actions.confirmPreviewPaint?.(previousPicture)
+  expect(activePreview.state.previewActivity?.phase).toBe('painting')
+  activePreview.actions.confirmPreviewPaint?.(activePreview.state.image!)
+  expect(activePreview.state.previewActivity?.phase).toBe('updated')
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(activePreview.state.previewActivity).toBeUndefined()
+  activePreview.actions.inspect(false)
+  const obsoletePixels = deferred<ReturnType<typeof frameBytes>>()
+  readPreviewPixels.mockReturnValue(obsoletePixels.promise)
+  activePreview.actions.refresh()
+  await vi.advanceTimersByTimeAsync(PREVIEW_FALLBACK_MS)
+  expect(activePreview.state.previewActivity?.phase).toBe('loading')
+  activePreview.changed(false)
+  readPreviewPixels.mockResolvedValue(frameBytes(4))
+  activePreview.actions.refresh()
+  await vi.advanceTimersByTimeAsync(PREVIEW_FALLBACK_MS)
+  activePreview.actions.confirmPreviewPaint?.(activePreview.state.image!)
+  obsoletePixels.resolve(frameBytes(3))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(activePreview.state.image?.pixelBytes[0]).toBe(4)
+  expect(activePreview.state.previewActivity?.phase).toBe('updated')
+  activePreview.close()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
 it('honors the declared display mode without changing other viewers', () => {
   expect(fixture(true, true).session.state.mode).toBe('none')
   expect(fixture().session.state.mode).toBe('normal')
@@ -76,17 +151,17 @@ it('honors the declared display mode without changing other viewers', () => {
 
 it('keeps manual refresh available when automatic calculation is off', async () => {
   const { session, fetchApi } = fixture()
-  const prompts = () => fetchApi.mock.calls.filter(([path]) => path === '/prompt')
+  const getPreviewPrompts = () => fetchApi.mock.calls.filter(([path]) => path === '/prompt')
   session.actions.expand(true)
   await vi.advanceTimersByTimeAsync(PREVIEW_FALLBACK_MS)
-  const count = prompts().length
+  const count = getPreviewPrompts().length
   session.changed(false)
   await vi.advanceTimersByTimeAsync(NODE_PREVIEW_DEBOUNCE_MS)
-  expect(prompts()).toHaveLength(count)
+  expect(getPreviewPrompts()).toHaveLength(count)
   expect(session.state.stale).toBe(true)
   session.actions.refresh()
   await vi.advanceTimersByTimeAsync(PREVIEW_FALLBACK_MS)
-  expect(prompts()).toHaveLength(count + 1)
+  expect(getPreviewPrompts()).toHaveLength(count + 1)
   expect(session.state.image?.generation).toBe(2)
   session.close()
 })
@@ -215,8 +290,8 @@ it('ignores a late status event after closing and canceling a preview', async ()
   const { session, api, fetchApi, read, receipt } = fixture()
   let completed = false
   const calls: Array<{ path: string; options?: RequestInit }> = []
-  fetchApi.mockImplementation(async (path: string, options?: RequestInit) => {
-    calls.push({ path, options })
+  fetchApi.mockImplementation(async (path: string, requestOptions?: RequestInit) => {
+    calls.push({ path, options: requestOptions })
     if (path === '/prompt') return Response.json({ prompt_id: 'preview-job' })
     if (path === '/jobs/preview-job/cancel') return Response.json({ cancelled: true })
     if (path === '/history/preview-job') {
@@ -266,11 +341,11 @@ it('cancels an in-flight frame read and ignores the late frame', async () => {
   await vi.advanceTimersByTimeAsync(0)
   expect(firstSignal?.aborted).toBe(true)
   expect(read.mock.calls[1][0].port).toBe('folder.1')
-  expect(session.state.image?.data[0]).toBe(2)
+  expect(session.state.image?.pixelBytes[0]).toBe(2)
 
   finish(frameBytes(1))
   await vi.advanceTimersByTimeAsync(0)
-  expect(session.state.image?.data[0]).toBe(2)
+  expect(session.state.image?.pixelBytes[0]).toBe(2)
   expect(session.state.busy).toBe(false)
   session.close()
 })
@@ -283,7 +358,7 @@ it('reads a new frame when stretch changes without changing the result generatio
   await vi.advanceTimersByTimeAsync(PREVIEW_FALLBACK_MS)
   const first = session.state.image
   expect(first?.generation).toBe(2)
-  expect(first?.data[0]).toBe(1)
+  expect(first?.pixelBytes[0]).toBe(1)
   expect(session.state.status).toBe('8×8')
   const prompts = fetchApi.mock.calls.filter(([path]) => path === '/prompt').length
 
@@ -295,7 +370,7 @@ it('reads a new frame when stretch changes without changing the result generatio
   expect(read.mock.calls[1].slice(2, 4)).toEqual(['strong', false])
   expect(session.state.image).not.toBe(first)
   expect(session.state.image?.generation).toBe(2)
-  expect(session.state.image?.data[0]).toBe(2)
+  expect(session.state.image?.pixelBytes[0]).toBe(2)
   expect(session.state.status).toBe('8×8')
   expect(fetchApi.mock.calls.filter(([path]) => path === '/prompt')).toHaveLength(prompts)
   session.close()
@@ -332,7 +407,7 @@ it('refreshes after an added dynamic connection and does not compare reordered o
   await vi.advanceTimersByTimeAsync(PREVIEW_FALLBACK_MS)
   expect(read).toHaveBeenCalledTimes(2)
   expect(session.state.image).toBe(current)
-  expect(session.state.before?.data).not.toBe(current?.data)
+  expect(session.state.before?.pixelBytes).not.toBe(current?.pixelBytes)
   expect(read.mock.calls.every(([, baseline]) => baseline === undefined)).toBe(true)
   expect(session.state.comparison).toBe(-1)
   session.actions.inspect(false)

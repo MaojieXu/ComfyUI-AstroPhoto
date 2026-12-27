@@ -35,6 +35,8 @@ from .registration import (
     ExternalProgramDefinition,
     NodeRegistrationRecord,
     SoftwareBundleDefinition,
+    SoftwareSettingDefinition,
+    SoftwareSettingValue,
     register_software_bundles,
 )
 from .template import (
@@ -87,6 +89,8 @@ __all__ = [
     "SamplingRegionValues",
     "SliderControlComponent",
     "SoftwareBundleDefinition",
+    "SoftwareSettingDefinition",
+    "SoftwareSettingValue",
     "ToggleControlComponent",
     "load_localized_node_catalog",
     "register_software_bundles",

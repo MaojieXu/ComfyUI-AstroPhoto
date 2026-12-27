@@ -1,13 +1,43 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import type { PixelFrame } from '@/contracts/pixelFrame'
 import type { Picture } from '@/contracts/nodeEditor'
 import PixelCanvas from '@/shared/components/image/PixelCanvas.vue'
 import { Button } from '@/shared/ui'
 
 const props = defineProps<{ image: Picture; alt: string; busy: boolean; status: string; zh?: boolean }>()
+const emit = defineEmits<{ previewUpdated: [picture: Picture] }>()
 const pictureMaxWidth = computed(() => (320 * props.image.original[0] / props.image.original[1]) + 'px')
 const failed = ref(false)
 const attempt = ref(0)
+const pictureElement = useTemplateRef('pictureElement')
+const cardPixels = shallowRef<PixelFrame>()
+const cardWidth = ref(0)
+
+watch(pictureElement, (pictureContainer, _, cleanup) => {
+  if (!pictureContainer) return
+  const observer = new ResizeObserver(([measurement]) => {
+    cardWidth.value = Math.ceil(measurement.contentRect.width * (window.devicePixelRatio || 1))
+  })
+  observer.observe(pictureContainer)
+  cleanup(() => observer.disconnect())
+}, { flush: 'post' })
+
+watch([() => props.image, cardWidth, attempt], ([image, width], previous, cleanup) => {
+  if (image !== previous[0]) cardPixels.value = undefined
+  const load = image.loadView
+  if (!load || width <= (cardPixels.value ?? image).width + 1) return
+  const resizeController = new AbortController()
+  const timer = setTimeout(async () => {
+    try {
+      const pixels = await load([width, Math.ceil(width * image.original[1] / image.original[0])], resizeController.signal)
+      if (!resizeController.signal.aborted) cardPixels.value = pixels
+    } catch {
+      if (!resizeController.signal.aborted) failed.value = true
+    }
+  }, 100)
+  cleanup(() => { clearTimeout(timer); resizeController.abort() })
+})
 
 watch(() => props.image, () => {
   failed.value = false
@@ -21,8 +51,8 @@ function retry() {
 
 <template>
   <div class="viewport" :class="{ failed }" :aria-busy="busy">
-    <div class="picture">
-      <PixelCanvas :key="attempt" :frame="image" :alt @error="failed = true" />
+    <div ref="pictureElement" class="picture">
+      <PixelCanvas :key="attempt" :frame="cardPixels ?? image" :alt @canvas-updated="emit('previewUpdated', image)" @error="failed = true" />
       <div v-if="!failed && $slots.editor" class="geometry-layer"><slot name="editor" /></div>
     </div>
     <div v-if="failed" class="failure" role="alert">

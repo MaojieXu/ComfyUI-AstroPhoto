@@ -2,7 +2,8 @@
 import { computed, ref, useId } from 'vue'
 import ImagePreview from './components/ImagePreview.vue'
 import NodeInspector from './components/NodeInspector.vue'
-import { Button, SingleSelect } from '@/shared/ui'
+import { Button, SingleSelect, TooltipProvider } from '@/shared/ui'
+import PreviewStatus from '@/shared/components/image/PreviewStatus.vue'
 import RegionsEditor from './components/RegionsEditor.vue'
 import type { Field, NodeViewProps, Rect, Size } from '@/contracts/nodeEditor'
 import { isFieldVisible, isResettable } from '@/contracts/nodeEditor'
@@ -57,7 +58,7 @@ function regionBindings(field: Field, focusRegion?: (box: Rect) => void) {
     onHide: () => { hidden.value = !hidden.value; selectedRegion.value = -1 },
     onSelect: (index: number) => { selectedRegion.value = index },
     onLock: (value: boolean) => { regionRatioLocked.value = value },
-    onDefaultSize: (value: Size) => { regionDefaultSize.value = value },
+    onDefaultSizeChanged: (regionSize: Size) => { regionDefaultSize.value = regionSize },
   }
 }
 const placeholder = computed(() => {
@@ -106,7 +107,9 @@ function toggleAdvancedVisibility() {
         <i class="chevron icon-[lucide--chevron-right]" :class="{ open: advancedOpen === true }" aria-hidden="true" />
         {{ zh ? '高级参数' : 'Advanced' }}
       </Button>
-      <small v-if="!state.expanded && compactStatus" role="status">{{ compactStatus }}</small>
+      <PreviewStatus v-if="state.expanded && !unavailable" compact :activity="state.previewActivity"
+        :fallback-text="state.status" />
+      <small v-else-if="!state.expanded && compactStatus" role="status">{{ compactStatus }}</small>
       <Button v-if="resetFields.length" class="reset-parameters" type="button" size="unset" variant="textonly"
         icon="icon-[lucide--rotate-ccw]" :aria-label="resetLabel" :title="resetLabel"
         :disabled="!canReset" @click="actions.reset()" />
@@ -117,7 +120,8 @@ function toggleAdvancedVisibility() {
         :accessible-label="zh ? '图像选区' : 'Geometry field'" :model-value="activeField?.id"
         @update:model-value="selectGeometry" />
       <ImagePreview v-if="state.image && !unavailable" :image="state.image" :alt="source?.label || title"
-        :busy="state.busy" :status="overlayStatus" :zh>
+        :busy="state.busy" :status="state.previewActivity ? '' : overlayStatus" :zh
+        @preview-updated="picture => !state.inspector && actions.confirmPreviewPaint?.(picture)">
         <template v-if="activeField && editablePicture" #editor>
           <component :is="activeField.kind === 'regions' ? RegionsEditor : GeometryEditor"
             v-bind="regionBindings(activeField)" :key="activeField.id" :field="activeField" :picture="editablePicture" :zoom="1" :zh
@@ -125,29 +129,29 @@ function toggleAdvancedVisibility() {
         </template>
       </ImagePreview>
       <div v-else class="placeholder" role="status">{{ placeholder }}</div>
-      <small v-if="state.image && !unavailable && state.status" role="status">{{ state.status }}</small>
+      <small v-if="state.image && !unavailable && state.previewActivity?.phase === 'failed'" role="alert">{{ state.status }}</small>
       <div v-if="editablePicture && activeField?.kind === 'regions'" class="region-summary">
         <span>{{ activeField.label }} · {{ regionCount }}</span>
         <Button size="sm" variant="secondary" @click="actions.inspect(true)">{{ zh ? '编辑区域' : 'Edit regions' }}</Button>
       </div>
-      <template v-else-if="editablePicture">
-        <component v-for="field in geometry" :is="field.kind === 'regions' ? RegionsEditor : GeometryEditor"
-          v-bind="regionBindings(field)" :key="field.id" :field :picture="editablePicture" :zoom="1" :zh
+      <TooltipProvider v-else-if="editablePicture && geometry.length">
+        <component v-for="geometryField in geometry" :is="geometryField.kind === 'regions' ? RegionsEditor : GeometryEditor"
+          v-bind="regionBindings(geometryField)" :key="geometryField.id" :field="geometryField" :picture="editablePicture" :zoom="1" :zh
           :write="actions.write" fields-only />
-      </template>
+      </TooltipProvider>
     </div>
   </section>
 
   <NodeInspector v-if="state.inspector" :view="props" :can-reset="canReset"
     :reset-label="resetFields.length ? resetLabel : undefined"
-    :status="state.status ? '' : unavailable || !state.image ? placeholder : overlayStatus">
+    :status="state.status || (unavailable || !state.image ? placeholder : overlayStatus)">
     <template v-if="editablePicture" #geometry>
 
       <SingleSelect v-if="geometryOptions.length > 1" :options="geometryOptions"
         :accessible-label="zh ? '图像选区' : 'Geometry field'" :model-value="activeField?.id"
         @update:model-value="selectGeometry" />
-      <component v-for="field in geometry" :is="field.kind === 'regions' ? RegionsEditor : GeometryEditor"
-          v-bind="regionBindings(field)" :key="field.id" :field :picture="editablePicture" :zoom="1" :zh
+      <component v-for="geometryField in geometry" :is="geometryField.kind === 'regions' ? RegionsEditor : GeometryEditor"
+        v-bind="regionBindings(geometryField)" :key="geometryField.id" :field="geometryField" :picture="editablePicture" :zoom="1" :zh
         :write="actions.write" fields-only />
     </template>
     <template v-if="activeField && editablePicture" #editor="{ zoom, focusRegion }">

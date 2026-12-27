@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { Button } from '@/shared/ui'
 import ParameterGroup from './ParameterGroup.vue'
 import type { Field, Picture, Rect, ViewerActions } from '@/contracts/nodeEditor'
@@ -143,7 +144,7 @@ function finish(event: PointerEvent) {
 
 watch([
   () => props.field.id, () => props.field.kind, () => props.field.value, () => props.field.disabled,
-  () => props.picture.data, () => props.picture.generation, () => size.value[0], () => size.value[1],
+  () => props.picture.pixelBytes, () => props.picture.generation, () => size.value[0], () => size.value[1],
   () => props.fieldsOnly,
 ], () => {
   cancel()
@@ -209,7 +210,8 @@ function clear() {
 }
 
 const labels = computed(() => props.zh ? ['X', 'Y', '宽度', '高度'] : ['X', 'Y', 'Width', 'Height'])
-const pointLabel = (index: number) => props.zh ? `点 ${index + 1}` : `Point ${index + 1}`
+const { t } = useI18n()
+const formatPointLabel = (pointIndex: number) => t('nodePreviewPoint', { number: pointIndex + 1 })
 const boxValues = computed(() => box.value ?? fullBox.value)
 const boxRadius = computed<Point>(() => {
   const [, , width, height] = visibleBox.value ?? fullBox.value
@@ -232,15 +234,15 @@ const boxRadius = computed<Point>(() => {
     </div>
     <template v-else>
       <div v-for="(point, row) in points" :key="row" class="geometry-row" role="group"
-        :aria-label="pointLabel(row)">
-        <span>{{ pointLabel(row) }}</span>
+        :aria-label="formatPointLabel(row)">
+        <span>{{ formatPointLabel(row) }}</span>
         <label v-for="(name, index) in labels.slice(0, 2)" :key="name">
           {{ name }}
           <input type="number" min="0" step="1" :value="point[index]"
-            :aria-label="`${field.label} ${pointLabel(row)} ${name}`"
+            :aria-label="`${field.label} ${formatPointLabel(row)} ${name}`"
             @change="changeNumber($event, index, row)" @keydown="numberKey($event, point[index])">
         </label>
-        <Button size="sm" variant="secondary" type="button" :aria-label="`${zh ? '删除' : 'Remove'} ${pointLabel(row)}`"
+        <Button size="sm" variant="secondary" type="button" :aria-label="t('nodePreviewRemovePoint', { number: row + 1 })"
           @click="removePoint(row)">{{ zh ? '删除' : 'Remove' }}</Button>
       </div>
     </template>

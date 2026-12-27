@@ -224,7 +224,7 @@ Composable 用 `use` 加业务职责命名。沿 `ref`、`shallowRef`、`reactiv
 
 | 事实 | 命名和验证依据 |
 |---|---|
-| 像素表示 | 对照[像素解码](../../src/frontend/src/api/pixelFrame.ts)与[节点显示](../../src/frontend/src/host/nodeRender.ts)，区分原始采样、预览缓冲区和显示值。`node16` 控制是否要求 16 位小端像素，可用 `expectUint16LePixels`。`Uint16Array` 只能证明元素表示，不能证明原始曝光位深 |
+| 像素表示 | 对照[像素解码](../../src/frontend/src/api/pixelFrame.ts)和[节点显示](../../src/frontend/src/host/nodeRender.ts)，区分原始采样、预览缓冲区和显示值。`pixelBytes` 表示以 `Uint8Array` 保存的显示像素，不能据此推断原始曝光位深 |
 | 尺寸和坐标 | 区分 `sourceImageWidthPixels`、`previewWidthPixels`、`viewportWidthCssPixels`，分别核对图像、预览与 CSS 坐标。区分 `sequenceFrameIndex`、界面帧序号、通道数、采样元素数及 `byteLength`。用裁剪、缩放、单通道与 RGB 样例验证 |
 | 单位和时间 | 区分 `exposureSeconds`、`previewDelayMs` 与到期时刻 `expiresAtMs`。保留传输键 `exposure_s`、`temperature_c`。静态检查仅依据可确认的字段、计时 API、转换表达式和单位，不能凭 `number` 推断量纲或借改名换算 |
 

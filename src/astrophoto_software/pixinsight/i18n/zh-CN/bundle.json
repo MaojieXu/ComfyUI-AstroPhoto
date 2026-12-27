@@ -1,0 +1,4 @@
+{
+  "name": "PixInsight",
+  "description": "调用本机 PixInsight 原生进程合成天文图像。"
+}

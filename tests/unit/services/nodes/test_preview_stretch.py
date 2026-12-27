@@ -18,6 +18,7 @@ from astrophoto.services.nodes.preview.display import (
 from astrophoto.services.nodes.preview.frames import (
     PreviewDisplayCache,
     PublishedMatrixFrameRecord,
+    open_display_frame,
 )
 from astrophoto.services.nodes.preview.observation import encode_preview_png
 from astrophoto.services.nodes.preview.stretch import (
@@ -302,6 +303,61 @@ def test_matrix_pyramid_matches_global_box_at_seams_and_odd_edges(
         numpy.testing.assert_array_equal(numpy.concatenate(rendered_region_tiles, axis=1), expected_pyramid_pixels)
     preview_display_cache.remove_generation_pixels(3)
     assert not preview_display_cache.used_display_bytes and not preview_display_cache.channel_stretch_curves_by_key
+
+
+def test_mapped_overview_tiles_share_curves_but_not_frame_pixels(tmp_path):
+    """Render only the selected footprint on a miss, keeping sequence members distinct."""
+    preview_display_cache = PreviewDisplayCache()
+    source_pixel_values = numpy.random.default_rng(17).random((651, 1031, 3), dtype=numpy.float32)
+    for frame_position_index in range(2):
+        source_matrix_path = tmp_path / f"frame-{frame_position_index}.npy"
+        numpy.save(source_matrix_path, source_pixel_values)
+        with open_display_frame(source_matrix_path, preview_display_cache, 1, f"image.{frame_position_index}") as source_matrix_frame:
+            with patch.object(display, "render_preview_panel", wraps=render_preview_panel) as render_panel_spy:
+                for _ in range(2):
+                    rendered_display_frame, _ = render_preview_pixels(
+                        source_matrix_frame,
+                        requested_stretch_mode="normal",
+                        is_channel_linked=False,
+                        viewport_pixel_bounds=[256, 42, 2, 11],
+                        pyramid_level_index=2,
+                    )
+                assert render_panel_spy.call_count == 1
+                assert render_panel_spy.call_args.args[0].shape == (3, 44, 8)
+                assert len(rendered_display_frame.packed_pixel_bytes) == 2 * 11 * 3
+            with patch.object(display, "render_preview_panel", wraps=render_preview_panel) as render_band_spy:
+                overview_display_frame, _ = render_preview_pixels(
+                    source_matrix_frame,
+                    requested_stretch_mode="normal",
+                    is_channel_linked=False,
+                    viewport_pixel_bounds=[258, 163],
+                )
+                assert all(render_band_call.args[0].shape[1] <= 256 for render_band_call in render_band_spy.call_args_list)
+            overview_pixel_values = numpy.frombuffer(overview_display_frame.packed_pixel_bytes, numpy.uint8).reshape(163, 258, 3)
+            assert rendered_display_frame.packed_pixel_bytes == overview_pixel_values[42:53, 256:].tobytes()
+        source_pixel_values = 1 - source_pixel_values
+    assert len(preview_display_cache.channel_stretch_curves_by_key) == 2
+    preview_display_cache.remove_generation_pixels(1)
+    assert preview_display_cache.used_display_bytes == 0
+
+
+def test_comparison_cache_releases_only_views_sharing_retired_reference():
+    """Retiring a comparison baseline should not evict unrelated views of the same result."""
+    shared_display_cache = PreviewDisplayCache()
+    source_image_pixels = numpy.arange(64, dtype=numpy.float32).reshape(8, 8, 1) / 64
+    source_display_frame = PublishedMatrixFrameRecord(source_image_pixels, shared_display_cache, 1, "image")
+    baseline_display_frame = PublishedMatrixFrameRecord(source_image_pixels, shared_display_cache, 2, "image")
+    for selected_baseline_frame in (baseline_display_frame, None):
+        render_preview_pixels(
+            source_display_frame,
+            requested_stretch_mode="normal",
+            is_channel_linked=True,
+            baseline_frame_or_path=selected_baseline_frame,
+            viewport_pixel_bounds=[4, 4],
+        )
+    assert shared_display_cache.used_display_bytes == 32
+    shared_display_cache.remove_generation_pixels(2)
+    assert shared_display_cache.used_display_bytes == 16
 
 
 def test_strong_stretch_increases_background_contrast_and_clips_highlights():

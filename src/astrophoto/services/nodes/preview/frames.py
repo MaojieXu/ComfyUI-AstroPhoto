@@ -19,6 +19,7 @@ from ..working_fits import (
     FitsHeaderAlias,
     FitsImageHduAlias,
     build_fits_sample_scale,
+    has_top_down_rows,
     resolve_working_sample_divisor,
     select_supported_image_hdu,
 )
@@ -118,18 +119,22 @@ class PreviewDisplayCache:
                 if generation_cache_key[0] == result_publication_generation:
                     del self.channel_stretch_curves_by_key[generation_cache_key]
             for generation_cache_key in list(self.encoded_pixel_entries_by_key):
-                if generation_cache_key[0] == result_publication_generation:
+                baseline_cache_key = generation_cache_key[2] if len(generation_cache_key) > 2 else None
+                if generation_cache_key[0] == result_publication_generation or (
+                    baseline_cache_key is not None and baseline_cache_key[0] == result_publication_generation
+                ):
                     self.used_display_bytes -= self.encoded_pixel_entries_by_key.pop(generation_cache_key).nbytes
 
 
 class PublishedMatrixFrameRecord:
-    """A borrowed top-down view of the published CPU tensor."""
+    """Borrow top-down planes for one published port or sequence member."""
 
     def __init__(
         self,
         published_tensor_values: Any,
         display_pixel_cache: PreviewDisplayCache | None = None,
         result_publication_generation: int = 0,
+        output_port_identifier: str = "",
     ) -> None:
         """Create a borrowed matrix frame over a published tensor.
 
@@ -137,9 +142,11 @@ class PublishedMatrixFrameRecord:
             published_tensor_values: Batch-first CPU image tensor to borrow.
             display_pixel_cache: Optional display cache shared with the publication.
             result_publication_generation: Result generation used for cache invalidation.
+            output_port_identifier: Output or frame within the same generation.
         """
         self.display_pixel_cache = display_pixel_cache
         self.result_publication_generation = result_publication_generation
+        self.output_port_identifier = output_port_identifier
         image_pixel_matrix = (
             published_tensor_values if isinstance(published_tensor_values, numpy.ndarray) else published_tensor_values.detach().numpy()[0]
         )
@@ -147,7 +154,55 @@ class PublishedMatrixFrameRecord:
         if self.published_matrix_pixels.shape[0] == 1:
             self.published_matrix_pixels = self.published_matrix_pixels[0]
         self.matrix_pixel_shape = self.published_matrix_pixels.shape
-        self.fits_header_values = {"BITPIX": -32}
+        self.fits_header_values: FitsHeaderAlias = {"BITPIX": -32}
+
+
+@contextmanager
+def open_display_frame(
+    image_frame_or_path: Path | PublishedMatrixFrameRecord,
+    display_pixel_cache: PreviewDisplayCache | None = None,
+    result_publication_generation: int = 0,
+    output_port_identifier: str = "",
+) -> Iterator[PublishedMatrixFrameRecord]:
+    """Expose one display source without normalizing a full camera frame in memory.
+
+    Args:
+        image_frame_or_path: Leased tensor or result path.
+        display_pixel_cache: Shared cache of encoded views and curves.
+        result_publication_generation: Publication identity within the result store.
+        output_port_identifier: Port including the selected sequence index.
+
+    Yields:
+        A top-down frame whose backing storage stays open during rendering.
+    """
+    if isinstance(image_frame_or_path, PublishedMatrixFrameRecord):
+        yield image_frame_or_path
+        return
+    if image_frame_or_path.suffix.lower() == NODE_IMAGE_SUFFIX:
+        with open_node_image_matrix(image_frame_or_path) as mapped_image_pixels:
+            display_matrix_frame = PublishedMatrixFrameRecord(
+                mapped_image_pixels, display_pixel_cache, result_publication_generation, output_port_identifier
+            )
+            if mapped_image_pixels.dtype in (numpy.uint8, numpy.uint16):
+                display_matrix_frame.fits_header_values = {"BITPIX": -32, "BSCALE": 1 / numpy.iinfo(mapped_image_pixels.dtype).max}
+            yield display_matrix_frame
+        return
+    with open_fits_image(image_frame_or_path) as opened_preview_image:
+        if isinstance(opened_preview_image, PublishedMatrixFrameRecord):
+            yield opened_preview_image
+            return
+        stored_pixel_values = opened_preview_image.data
+        source_image_pixels = (
+            stored_pixel_values[..., None] if stored_pixel_values.ndim == 2 else numpy.moveaxis(stored_pixel_values, 0, -1)
+        )
+        display_matrix_frame = PublishedMatrixFrameRecord(
+            source_image_pixels if has_top_down_rows(opened_preview_image.header) else source_image_pixels[::-1],
+            display_pixel_cache,
+            result_publication_generation,
+            output_port_identifier,
+        )
+        display_matrix_frame.fits_header_values = opened_preview_image.header
+        yield display_matrix_frame
 
 
 @contextmanager
@@ -284,7 +339,9 @@ def inspect_preview_input(
             integer_sample_limits = numpy.iinfo(source_image_array.dtype)
             display_value_bounds = (float(integer_sample_limits.min), float(integer_sample_limits.max))
         return (
-            PreparedWorkingImageRecord(input_filesystem_path, (image_width_pixels, image_height_pixels), display_value_bounds, image_file_identity.media_size_bytes),
+            PreparedWorkingImageRecord(
+                input_filesystem_path, (image_width_pixels, image_height_pixels), display_value_bounds, image_file_identity.media_size_bytes
+            ),
             estimate_fits_output_bytes(image_height_pixels * image_width_pixels * image_channel_count * _FLOAT32_SAMPLE_BYTES),
         )
     with open_fits_image(input_filesystem_path) as opened_fits_hdu:

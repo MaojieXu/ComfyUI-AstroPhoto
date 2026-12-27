@@ -6,7 +6,7 @@ import {
 import { createApiClient } from './client'
 import type { Transport } from './types'
 
-const label = (en: string, zh = en) => ({ en, zh })
+const createLabel = (en: string, zh = en) => ({ en, zh })
 const runtime = { scope: 'runtime' as const, runtimeId: 'runtime-1' }
 const storage = { scope: 'storage' as const, runtimeId: 'runtime-1', instanceId: 'storage-1' }
 const path = 'C:\\Program Files\\Siril\\bin\\siril-cli.exe'
@@ -20,22 +20,22 @@ function external(overrides: Record<string, unknown> = {}) {
 
 function item(overrides: Record<string, unknown> = {}) {
   return {
-    id: 'siril', enabled: true, available: true, name: label('Siril'), description: label('Astronomy processing'),
+    id: 'siril', enabled: true, available: true, name: createLabel('Siril'), description: createLabel('Astronomy processing'),
     external: external(), node_ids: ['SirilAutoStretch', 'SirilAutoStretchBatch'],
-    groups: [{ name: label('Stretch'), count: 1, titles: [label('Auto Stretch'), label('Batch Auto Stretch')] }],
+    groups: [{ name: createLabel('Stretch'), count: 1, titles: [createLabel('Auto Stretch'), createLabel('Batch Auto Stretch')] }],
     ...overrides,
   }
 }
 
-function catalog(revision = 0, itemValue = item()) {
-  return { revision, items: [itemValue] }
+function catalog(revision = 0, bundle = item()) {
+  return { revision, items: [bundle] }
 }
 
 function owner(transport: Transport) {
   return {
-    client: createApiClient(transport, { check: () => undefined, rejected: () => undefined }),
-    runtimeTarget: () => runtime,
-    availableStorageTarget: () => storage,
+    softwareClient: createApiClient(transport, { check: () => undefined, rejected: () => undefined }),
+    getRuntimeTarget: () => runtime,
+    getStorageTarget: () => storage,
   }
 }
 
@@ -51,22 +51,22 @@ describe('software contract', () => {
       item(),
       item({
         id: 'builtin', enabled: false, available: false, external: null,
-        node_ids: ['Builtin'], groups: [{ name: label('Tools'), count: 1, titles: [label('Builtin')] }],
+        node_ids: ['Builtin'], groups: [{ name: createLabel('Tools'), count: 1, titles: [createLabel('Builtin')] }],
       }),
     ] })
-    expect(parsed.items[0]).toMatchObject({
+    expect(parsed.packages[0]).toMatchObject({
       id: 'siril', enabled: true, available: true,
-      external: { status: 'ready', version: '1.4.2', path, source: 'manual', downloadUrl: 'https://siril.org/download/' },
+      external: { programStatus: 'ready', version: '1.4.2', path, pathSource: 'manual', downloadUrl: 'https://siril.org/download/' },
       count: 1,
     })
-    expect(parsed.items[0].groups[0].titles).toEqual([label('Auto Stretch'), label('Batch Auto Stretch')])
-    expect(parsed.items[1]).toMatchObject({ external: null, available: false, count: 1 })
+    expect(parsed.packages[0].groups[0].titles).toEqual([createLabel('Auto Stretch'), createLabel('Batch Auto Stretch')])
+    expect(parsed.packages[1]).toMatchObject({ external: null, available: false, count: 1 })
   })
 
   it.each([
     ['missing availability', item({ available: undefined })],
     ['invalid external status', item({ external: external({ status: 'unknown' }) })],
-    ['missing group titles', item({ groups: [{ name: label('Tools'), count: 1 }] })],
+    ['missing group titles', item({ groups: [{ name: createLabel('Tools'), count: 1 }] })],
     ['invalid path type', item({ external: external({ path: 7 }) })],
   ])('rejects %s', (_, rawItem) => {
     expect(() => parseSoftware(catalog(0, rawItem))).toThrow()
@@ -94,9 +94,27 @@ describe('software contract', () => {
 })
 
 describe('software requests', () => {
+  it('requires the exact runtime edits on readback after a lost program receipt', async () => {
+    const idleSetting = {
+      id: 'idle_seconds', title: createLabel('Idle'), description: createLabel('Wait time'), control: 'select',
+      choices: [30, 60], unit: 'seconds', min: null, max: null, default: 60, value: 60, advanced: false,
+    }
+    software.value = parseSoftware(catalog(0, item({ settings: [idleSetting] })))
+    const current = owner(async route => {
+      if (route.endsWith('/program')) throw new Error('connection lost')
+      return Response.json(catalog(1, item({ settings: [idleSetting] })))
+    })
+    const requestedSettings = { idle_seconds: 30 }
+    await expect(saveSoftwareProgram(current, 'siril', undefined, 0, undefined, requestedSettings))
+      .rejects.toMatchObject({ code: 'WRITE_UNCONFIRMED' })
+    idleSetting.value = 30
+    await expect(saveSoftwareProgram(current, 'siril', undefined, 0, undefined, requestedSettings))
+      .resolves.toMatchObject({ revision: 1 })
+  })
+
   it('loads, detects, validates, saves, and picks through the agreed targets', async () => {
     const calls: { route: string; method: string; body?: unknown; headers: Headers }[] = []
-    const transport: Transport = async (route, init) => {
+    const sendSoftwareRequest: Transport = async (route, init) => {
       const body = typeof init.body === 'string' ? JSON.parse(init.body) as unknown : undefined
       const headers = new Headers(init.headers)
       calls.push({ route, method: init.method ?? 'GET', body, headers })
@@ -110,11 +128,11 @@ describe('software requests', () => {
         return Response.json({ status: 'selected', path: 'D:\\Astro\\siril-cli.exe' })
       return new Response(null, { status: 404 })
     }
-    const current = owner(transport)
+    const current = owner(sendSoftwareRequest)
 
     await loadSoftware(current)
     expect(software.value?.revision).toBe(0)
-    expect((await detectSoftware(current, 'siril')).source).toBe('automatic')
+    expect((await detectSoftware(current, 'siril')).pathSource).toBe('automatic')
     expect((await validateSoftware(current, 'siril', path)).path).toBe(path)
     expect((await saveSoftwareProgram(current, 'siril', path, 0)).revision).toBe(1)
     expect(await pickSoftwareProgram(current, 'zh')).toBe('D:\\Astro\\siril-cli.exe')
@@ -149,7 +167,7 @@ describe('software requests', () => {
     vi.useFakeTimers()
     const newPath = 'D:\\Astro\\siril-cli.exe'
     let loads = 0
-    const transport: Transport = (route, init) => {
+    const sendDelayedRequest: Transport = (route, init) => {
       if (route.endsWith('/program')) return new Promise<Response>((_, reject) => {
         const abort = () => reject(new DOMException('Aborted', 'AbortError'))
         if (init.signal?.aborted) abort()
@@ -163,7 +181,7 @@ describe('software requests', () => {
       }
       return Promise.resolve(new Response(null, { status: 404 }))
     }
-    const current = owner(transport)
+    const current = owner(sendDelayedRequest)
     await loadSoftware(current)
     const saving = saveSoftwareProgram(current, 'siril', newPath, 0)
     let settled = false
@@ -173,13 +191,13 @@ describe('software requests', () => {
     await vi.advanceTimersByTimeAsync(120_000)
     await expect(saving).resolves.toMatchObject({ revision: 1 })
     expect(software.value?.revision).toBe(1)
-    expect(software.value?.items[0].external?.path).toBe(newPath)
+    expect(software.value?.packages[0].external?.path).toBe(newPath)
     expect(loads).toBe(2)
   })
 
   it('reports an unconfirmed write when readback fails', async () => {
     let loads = 0
-    const transport: Transport = async route => {
+    const sendOfflineRequest: Transport = async route => {
       if (route.endsWith('/program')) throw new Error('connection lost')
       if (route === '/astrophoto/v1/software') {
         loads++
@@ -188,7 +206,7 @@ describe('software requests', () => {
       }
       return new Response(null, { status: 404 })
     }
-    const current = owner(transport)
+    const current = owner(sendOfflineRequest)
     await loadSoftware(current)
     await expect(saveSoftwareProgram(current, 'siril', path, 0))
       .rejects.toMatchObject({ kind: 'network', code: 'WRITE_UNCONFIRMED' })
@@ -197,7 +215,7 @@ describe('software requests', () => {
 
   it('does not treat a repeated matching catalog as proof of a save', async () => {
     let loads = 0
-    const transport: Transport = async route => {
+    const sendRepeatedCatalog: Transport = async route => {
       if (route.endsWith('/program')) throw new Error('connection lost')
       if (route === '/astrophoto/v1/software') {
         loads++
@@ -205,7 +223,7 @@ describe('software requests', () => {
       }
       return new Response(null, { status: 404 })
     }
-    const current = owner(transport)
+    const current = owner(sendRepeatedCatalog)
     await loadSoftware(current)
     await expect(saveSoftwareProgram(current, 'siril', path, 0))
       .rejects.toMatchObject({ code: 'WRITE_UNCONFIRMED' })
@@ -216,23 +234,23 @@ describe('software requests', () => {
     const current = owner(async () => Response.json(catalog(1)))
     software.value = parseSoftware(catalog(1, item({ external: external({ status: 'invalid', version: null }) })))
     const result = await saveSoftwareProgram(current, 'siril', path, 1)
-    expect(result.items[0].external?.status).toBe('ready')
+    expect(result.packages[0].external?.programStatus).toBe('ready')
     expect(software.value).toBe(result)
   })
 
   it('rejects a save response superseded by a same-revision catalog refresh', async () => {
     const refreshed = catalog(1, item({ external: external({ version: '1.5.0' }) }))
-    const transport: Transport = async (route) => {
+    const sendSupersededResponse: Transport = async (route) => {
       if (route.endsWith('/program')) {
         software.value = parseSoftware(refreshed)
         return Response.json(catalog(1, item({ external: external({ version: '1.4.2' }) })))
       }
       return new Response(null, { status: 404 })
     }
-    const current = owner(transport)
+    const current = owner(sendSupersededResponse)
     software.value = parseSoftware(catalog())
     await expect(saveSoftwareProgram(current, 'siril', path, 0))
       .rejects.toMatchObject({ kind: 'http', status: 409, code: 'REVISION_CONFLICT' })
-    expect(software.value?.items[0].external?.version).toBe('1.5.0')
+    expect(software.value?.packages[0].external?.version).toBe('1.5.0')
   })
 })

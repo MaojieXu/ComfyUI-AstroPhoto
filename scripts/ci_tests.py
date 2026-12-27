@@ -15,6 +15,7 @@ SOFTWARE = {
         "--ignore=src/astrophoto_software/siril/tests/performance",
     ),
     "core_nodes": ("src/astrophoto_software/core_nodes/tests",),
+    "pixinsight": ("src/astrophoto_software/pixinsight/tests",),
 }
 
 

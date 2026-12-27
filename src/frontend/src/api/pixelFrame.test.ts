@@ -11,7 +11,7 @@ const metadata = {
 it('reads packed RGB without copying the response body', () => {
   const buffer = new ArrayBuffer(9)
   const frame = readPixelFrame({ buffer, headers: new Headers(metadata) })
-  expect(frame.data.buffer).toBe(buffer)
+  expect(frame.pixelBytes.buffer).toBe(buffer)
   expect([frame.width, frame.height, frame.channels]).toEqual([3, 1, 3])
 })
 
@@ -28,14 +28,10 @@ it.each([
   expect(() => readPixelFrame({ headers, buffer: new ArrayBuffer(length) })).toThrow(TypeError)
 })
 
-it('requires a labeled 16-bit node response with two bytes per channel', () => {
+it('rejects high-precision frames even if their dimensions appear valid', () => {
   const headers = new Headers(metadata)
-  const buffer = new ArrayBuffer(18)
-  expect(() => readPixelFrame({ headers, buffer }, true)).toThrow(TypeError)
-  headers.set('X-AstroPhoto-Pixel-Format', 'uint16le')
-  expect(() => readPixelFrame({ headers, buffer: new ArrayBuffer(9) }, true)).toThrow(TypeError)
-  new DataView(buffer).setUint16(0, 0x1234, true)
-  const frame = readPixelFrame({ headers, buffer }, true)
-  expect(frame.data[0]).toBe(0x1234)
-  expect(frame.data.buffer).toBe(buffer)
+  for (const format of ['uint16le', 'float32']) {
+    headers.set('X-AstroPhoto-Pixel-Format', format)
+    expect(() => readPixelFrame({ headers, buffer: new ArrayBuffer(9) })).toThrow(TypeError)
+  }
 })

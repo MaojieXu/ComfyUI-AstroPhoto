@@ -67,12 +67,12 @@ function report(overrides: Partial<RegionReport> = {}): RegionReport {
 
 function picture(size: Size = [100, 100]): Picture {
   return {
-    channels: 1, data: new Uint16Array(size[0] * size[1]),
+    channels: 1, pixelBytes: new Uint8Array(size[0] * size[1]),
     width: size[0], height: size[1], original: size, generation: 1, formal: false, independent: false,
   }
 }
 
-function setup(options: {
+function setup(editorOptions: {
   value: unknown
   selected?: number
   size?: Size
@@ -85,23 +85,23 @@ function setup(options: {
 }) {
   const write = vi.fn()
   const focusRegion = vi.fn()
-  const regionField = field(options.value)
+  const regionField = field(editorOptions.value)
   const wrapper = mount(RegionsEditor, {
     attachTo: document.body,
     global: { plugins: [createFrontendI18n('en')] },
     props: {
       field: regionField,
-      picture: picture(options.size),
+      picture: picture(editorOptions.size),
       zoom: 1,
-      zh: options.zh ?? false,
+      zh: editorOptions.zh ?? false,
       write,
-      fieldsOnly: options.fieldsOnly,
-      fields: options.fields ?? controls(),
-      selected: options.selected ?? -1,
+      fieldsOnly: editorOptions.fieldsOnly,
+      fields: editorOptions.fields ?? controls(),
+      selected: editorOptions.selected ?? -1,
       focusRegion,
-      reports: options.reports,
-      ratioLocked: options.ratioLocked,
-      defaultSize: options.defaultSize,
+      reports: editorOptions.reports,
+      ratioLocked: editorOptions.ratioLocked,
+      defaultSize: editorOptions.defaultSize,
     },
   })
   mounted.push(wrapper)
@@ -146,7 +146,7 @@ function pointer(
 
 function actions(write = vi.fn()): ViewerActions {
   return {
-    expand() {}, inspect() {}, select() {}, compare() {}, frame() {},
+    expand() {}, inspect() {}, select() {}, compare() {}, frame: vi.fn(),
     display() {}, refresh() {}, reset() {}, write,
   }
 }
@@ -279,7 +279,7 @@ describe('RegionsEditor', () => {
     expect(custom.write).toHaveBeenCalledExactlyOnceWith('regions', [
       { x: 26, y: 40, width: 48, height: 20 },
     ])
-    expect(custom.wrapper.emitted('defaultSize')).toEqual([[[48, 32]], [[48, 20]]])
+    expect(custom.wrapper.emitted('defaultSizeChanged')).toEqual([[[48, 32]], [[48, 20]]])
 
     const grid = setup({ value: null, fieldsOnly: true, size: [100, 100], fields: controls(4) })
     await grid.wrapper.get('.regions-panel .group-heading button').trigger('click')
@@ -624,8 +624,8 @@ describe('NodeView region bindings', () => {
       ]),
     }
     const wrapper = mount(NodeView, {
-      // happy-dom has no Float16 canvas. The browser suite verifies the real pixel renderer.
-      global: { plugins: [createFrontendI18n('en')], stubs: { teleport: true, PixelCanvas: true } },
+      // Real canvas drawing is covered in Chromium, independent of editor bindings.
+      global: { plugins: [createFrontendI18n('en')], stubs: { teleport: true, PixelCanvas: true, InspectorCanvas: true } },
       attachTo: document.body,
       props: {
         title: 'Test', zh: false, disabled: false, subgraph: false,

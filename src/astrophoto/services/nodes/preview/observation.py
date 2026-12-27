@@ -383,7 +383,6 @@ def _render_observed_preview(
                 display_sample_scale,
                 matrix_viewport_bounds,
                 0,
-                resize_worker_count,
             )
             if panel_pixel_dimensions != matrix_crop_dimensions:
                 rendered_preview_panel = _render_box_overview(
