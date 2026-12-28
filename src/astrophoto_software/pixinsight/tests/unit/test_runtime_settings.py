@@ -22,13 +22,13 @@ def test_worker_configuration_applies_on_next_request(tmp_path):
     worker_session_manager.apply_runtime_settings(default_settings_by_id)
     with (
         patch.object(session, "os") as worker_operating_system,
-        patch.object(session.subprocess, "Popen") as launch_worker_process,
+        patch.object(session, "start_managed_process") as launch_worker_process,
         patch.object(session.threading, "Timer") as schedule_worker_shutdown,
         patch.object(session.PixInsightProcessSession, "_read_worker_receipt") as read_worker_receipt,
     ):
         worker_operating_system.environ = {"QT_QPA_PLATFORM": "windows"}
-        launch_worker_process.return_value.pid = 42
-        launch_worker_process.return_value.poll.return_value = None
+        launch_worker_process.return_value.managed_process_id = 42
+        launch_worker_process.return_value.read_exit_status.return_value = None
         read_worker_receipt.side_effect = [
             {"available": True},
             {"number": 1, "ok": True},
@@ -37,7 +37,7 @@ def test_worker_configuration_applies_on_next_request(tmp_path):
         ]
         try:
             worker_session_manager.run_pixinsight_request(worker_executable_path, {}, lambda: None)
-            assert launch_worker_process.call_args.kwargs["env"]["QT_QPA_PLATFORM"] == "offscreen"
+            assert launch_worker_process.call_args.args[0].process_environment_values["QT_QPA_PLATFORM"] == "offscreen"
             assert worker_operating_system.environ == {"QT_QPA_PLATFORM": "windows"}
             assert schedule_worker_shutdown.call_args.args[0] == 60
             worker_session_manager.apply_runtime_settings(
@@ -51,8 +51,8 @@ def test_worker_configuration_applies_on_next_request(tmp_path):
             assert launch_worker_process.call_count == 1
             worker_session_manager.run_pixinsight_request(worker_executable_path, {}, lambda: None)
             assert launch_worker_process.call_count == 2
-            assert "QT_QPA_PLATFORM" not in launch_worker_process.call_args.kwargs["env"]
-            assert launch_worker_process.call_args.kwargs["startupinfo"] is None
+            assert "QT_QPA_PLATFORM" not in launch_worker_process.call_args.args[0].process_environment_values
+            assert not launch_worker_process.call_args.args[0].is_window_hidden
             assert schedule_worker_shutdown.call_args.args[0] == 300
             assert [receipt_read_call.args[1] for receipt_read_call in read_worker_receipt.call_args_list] == [90, 300, 10, 120]
         finally:

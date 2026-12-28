@@ -25,7 +25,7 @@ type TabId = typeof tabs[number]
 const active = ref<TabId>('nodes')
 const taskRefreshKey = ref(0)
 const settingsPage = useTemplateRef('settingsPage')
-const settingsPageName = ref<'environment' | 'settings' | 'software' | null>(null)
+const settingsPageName = ref<'environment' | 'settings' | 'storage' | 'software' | null>(null)
 const assetsPage = useTemplateRef('assetsPage')
 async function openImportedAsset(assetId: number) {
   const storageTarget = connection.availableStorageTarget('assets')
@@ -61,7 +61,7 @@ async function navigate(destination: string) {
 
 async function back(shouldCloseSettings = false) {
   if (settingsPage.value && !await settingsPage.value.canLeave()) return
-  if (!shouldCloseSettings && (settingsPageName.value === 'software' || settingsPageName.value === 'environment')) {
+  if (!shouldCloseSettings && settingsPageName.value && settingsPageName.value !== 'settings') {
     settingsPageName.value = 'settings'
     return
   }
@@ -73,6 +73,12 @@ async function back(shouldCloseSettings = false) {
 function scrollToTop() {
   const equipmentPanel = panels.value?.find(el => el.id === 'tabpanel-devices')
   if (equipmentPanel) equipmentPanel.scrollTop = 0
+}
+
+async function openStorageSettings() {
+  if (settingsPageName.value && !await settingsPage.value?.canLeave()) return
+  if (!settingsPageName.value) await navigate('settings')
+  if (settingsPageName.value) settingsPageName.value = 'storage'
 }
 
 function refreshAcceptedOperations() {
@@ -116,9 +122,10 @@ function refreshAcceptedOperations() {
           />
         </KeepAlive>
       </div>
-      <SettingsPage v-if="settingsPageName" :key="settingsPageName" ref="settingsPage" :owner="connection" :page="settingsPageName"
-        @open-environment="settingsPageName = 'environment'" @cancel="settingsPageName = 'settings'" @back="back()" @open-software="settingsPageName = 'software'" />
-      <template #footer><TaskBar @open-imported-asset="openImportedAsset" :owner="connection" :sync :refresh-key="taskRefreshKey" /></template>
+      <SettingsPage v-if="settingsPageName" :key="settingsPageName" ref="settingsPage" :owner="connection" :settings-page-name="settingsPageName"
+        @open-storage="settingsPageName = 'storage'" @open-environment="settingsPageName = 'environment'"
+        @cancel="settingsPageName = 'settings'" @back="back()" @open-software="settingsPageName = 'software'" />
+      <template #footer><TaskBar @open-imported-asset="openImportedAsset" @open-storage="openStorageSettings" :owner="connection" :sync :refresh-key="taskRefreshKey" /></template>
     </SidebarLayout>
   </TooltipProvider>
 </template>

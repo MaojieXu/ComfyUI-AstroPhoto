@@ -39,7 +39,7 @@ _SOURCE_CAPTURE_BINDINGS = tuple(
 )
 _SOURCE_CONFIGURATION_FIELDS = ("frame_type", "role", "camera_id", "primary_optics_id", "equipment_setup_id", "filter_id")
 
-type _LibraryFileChecksByItemIndex = dict[int, tuple[str, dict[str, object]]]
+type _LibraryFileChecksByItemIndex = dict[int, tuple[int, str, dict[str, object]]]
 
 
 def validate_external_source_path(media_runtime_service: MediaLibraryService, external_source_path: str | Path) -> Path:
@@ -51,7 +51,7 @@ def validate_external_source_path(media_runtime_service: MediaLibraryService, ex
     """
     try:
         resolved_source_path = resolve_checked_path(Path(external_source_path))
-        if resolved_source_path.is_relative_to(media_runtime_service.managed_media_paths.library_storage_root):
+        if media_runtime_service.is_managed_path(resolved_source_path):
             raise ValueError("Managed source")
         return resolved_source_path
     except (ValueError, OSError) as source_resolution_error:
@@ -103,12 +103,40 @@ def _allocate_asset_names(
         append_asset_name: Existing sequence asset name that append imports must reuse.
     """
     if media_import_request.imported_media_type == "sequence":
+        sequence_unit_indices = {import_source_snapshot.import_unit_index for import_source_snapshot in import_source_snapshots}
+        if len(sequence_unit_indices) > 1:
+            sequence_names_by_unit = {
+                sequence_unit_input.import_unit_index: sequence_unit_input.sequence_display_name
+                for sequence_unit_input in media_import_request.named_sequence_units or ()
+            }
+            if sequence_names_by_unit and sequence_names_by_unit.keys() != sequence_unit_indices:
+                raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
+            if media_import_request.requested_display_name is not None or media_import_request.target_directory_name is not None:
+                raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
+            default_names_by_unit: dict[int, str] = {}
+            for import_source_snapshot in import_source_snapshots:
+                default_names_by_unit.setdefault(
+                    import_source_snapshot.import_unit_index,
+                    (import_source_snapshot.source_sequence_name if isinstance(import_source_snapshot, _ImportSourceSnapshot) else import_source_snapshot.target_asset_name)
+                    or import_source_snapshot.source_file_path.parent.name or "未命名序列",
+                )
+            return [
+                sequence_names_by_unit.get(import_source_snapshot.import_unit_index, default_names_by_unit[import_source_snapshot.import_unit_index])
+                for import_source_snapshot in import_source_snapshots
+            ]
         if append_asset_name is not None:
             requested_asset_name = append_asset_name
         elif media_import_request.requested_display_name is not None:
             requested_asset_name = media_import_request.requested_display_name
         elif media_import_request.target_directory_name is not None:
             requested_asset_name = media_import_request.target_directory_name
+        elif media_import_request.named_sequence_units:
+            named_sequence_unit = media_import_request.named_sequence_units[0]
+            if len(media_import_request.named_sequence_units) != 1 or named_sequence_unit.import_unit_index not in sequence_unit_indices:
+                raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
+            requested_asset_name = named_sequence_unit.sequence_display_name
+        elif media_import_request.sequence_import_groups:
+            requested_asset_name = media_import_request.sequence_import_groups[0].sequence_display_name
         else:
             source_parent_names = {
                 import_source_snapshot.source_file_path.parent.name
@@ -166,12 +194,13 @@ def _load_append_target(media_runtime_service: MediaLibraryService, media_import
             existing_frame_count += 1
         observed_file_manifest = dict(
             media_reading_service.list_asset_entries(
-                media_runtime_service.managed_media_paths, media_asset_record.asset_media_type, media_asset_record.media_asset_name
+                media_runtime_service.managed_media_paths.bind_storage_location(media_asset_record.storage_location_id), media_asset_record.asset_media_type, media_asset_record.media_asset_name
             )
         )
         if observed_file_manifest != registered_identities_by_name:
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "managed_files_changed"})
         return _AppendTargetSnapshot(
+            storage_location_id=media_asset_record.storage_location_id,
             sequence_asset_id=media_asset_record.media_asset_id,
             sequence_asset_name=media_asset_record.media_asset_name,
             asset_row_version=media_asset_record.asset_row_version,
@@ -217,6 +246,7 @@ def _load_library_checks(
     if not selected_file_ids:
         return {}
     library_file_statement = build_source_version_statement(selected_file_ids).add_columns(
+        MediaAssetRecord.storage_location_id,
         MediaAssetRecord.asset_media_type,
         MediaAssetRecord.media_asset_name,
         ManagedFileRecord.managed_file_stored_filename,
@@ -244,6 +274,7 @@ def _load_library_checks(
             managed_file_check_row.managed_file_stored_filename,
         )
         library_source_checks_by_item[import_entry_snapshot.plan_item_index] = (
+            managed_file_check_row.storage_location_id,
             relative_storage_key,
             managed_file_check_row.managed_file_registered_fingerprint,
         )
@@ -262,9 +293,9 @@ def _verify_library_source(
         import_entry_snapshot: One immutable import entry.
         library_source_checks_by_item: Checkpointed expected library source identities by item index.
     """
-    relative_storage_key, registered_fingerprint_fields = library_source_checks_by_item[import_entry_snapshot.plan_item_index]
+    source_location_id, relative_storage_key, registered_fingerprint_fields = library_source_checks_by_item[import_entry_snapshot.plan_item_index]
     current_file_identity = media_reading_service.read_managed_file_identity(
-        media_runtime_service.managed_media_paths, relative_storage_key
+        media_runtime_service.managed_media_paths.bind_storage_location(source_location_id), relative_storage_key
     )
     if (
         current_file_identity != import_entry_snapshot.source_file_fingerprint
@@ -283,6 +314,7 @@ def _build_library_source(
         media_asset_record: ORM record for the library asset being read or created.
         managed_file_record: Managed-file ORM row being verified or copied.
     """
+    managed_media_paths = managed_media_paths.bind_storage_location(media_asset_record.storage_location_id)
     source_file_path = (
         managed_media_paths.resolve_asset_directory(media_asset_record.asset_media_type, media_asset_record.media_asset_name)
         / managed_file_record.managed_file_stored_filename

@@ -397,6 +397,8 @@ def test_asset_aggregates_match_generated_files_across_page_sizes(
                     asset_excluded_count,
                     asset_size_bytes,
                     asset_has_matrix_format,
+                    _,
+                    _,
                 ) = load_asset_file_totals(
                     aggregate_write_session,
                     collected_asset_item.selected_asset_record.media_asset_id,

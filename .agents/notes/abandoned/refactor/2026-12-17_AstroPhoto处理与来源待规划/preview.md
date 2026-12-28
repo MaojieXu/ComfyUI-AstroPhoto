@@ -4,7 +4,7 @@
 
 > [返回当前范围](../2026-12-16_AstroPhoto整体架构与业务重构/overview.md)。本页不参与产品决策。
 
-[产品决定 D05、D06、D13、D15](log.md) · [执行保护](execution.md) · [正式保存](provenance.md) · [媒体表示](../../../../../docs/backend/media.md)
+[产品决定 D05、D06、D13、D15](log.md) · [执行保护](execution.md) · [正式保存](provenance.md) · [媒体表示](../../../../../docs/backend/storage.md#媒体格式保真与验证)
 
 **设计阶段。** 复用 PreviewService 和 SoftwareBundle，不恢复 ProcessingBundle。默认不为调参和预览建立正式执行历史。
 

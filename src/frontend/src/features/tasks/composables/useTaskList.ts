@@ -52,11 +52,11 @@ export function useTaskList(taskBarProps: TaskBarProps) {
     void refresh()
   }
 
-  function saveTaskVisibility(libraryTarget: StorageTarget, finishedVersions: DismissedTaskVersions) {
+  function saveTaskVisibility(libraryTarget: StorageTarget, finishedTaskVersions: DismissedTaskVersions) {
     if (taskTarget.value !== libraryTarget) return
     try {
       const updatedVersions = new Map(dismissedVersions.value)
-      for (const [operationId, receiptVersion] of finishedVersions) updatedVersions.set(operationId, receiptVersion)
+      for (const [operationId, receiptVersion] of finishedTaskVersions) updatedVersions.set(operationId, receiptVersion)
       saveDismissedTaskVersions(libraryTarget.instanceId, updatedVersions)
       dismissedVersions.value = updatedVersions
       hasVisibilityError.value = false
@@ -73,39 +73,39 @@ export function useTaskList(taskBarProps: TaskBarProps) {
     if (!remainingPage.items.length && remainingPage.next_cursor) void refresh(remainingPage.next_cursor)
   }
 
-  async function clearFinishedTasks(pendingRetryId?: number) {
+  async function dismissFinishedTasks(retrySourceOperationId?: number) {
     const libraryTarget = taskTarget.value
     const firstTaskPage = visibleTaskPage.value
     if (!libraryTarget || busy.value || !firstTaskPage) return
     busy.value = true
-    const clearController = new AbortController()
-    listController = clearController
+    const dismissalController = new AbortController()
+    listController = dismissalController
     try {
       const taskService = createMediaService(taskBarProps.owner.client, libraryTarget)
-      const finishedVersions: DismissedTaskVersions = new Map()
-      const seenCursors = new Set<string>()
+      const finishedTaskVersions: DismissedTaskVersions = new Map()
+      const visitedTaskCursors = new Set<string>()
       let historyPage = firstTaskPage
       while (true) {
-        for (const operation of historyPage.items) {
-          if (operation.operation_id !== pendingRetryId && canDismissTask(operation))
-            finishedVersions.set(operation.operation_id, operation.updated_at_utc)
+        for (const taskOperation of historyPage.items) {
+          if (taskOperation.operation_id !== retrySourceOperationId && canDismissTask(taskOperation))
+            finishedTaskVersions.set(taskOperation.operation_id, taskOperation.updated_at_utc)
         }
         const nextCursor = historyPage.next_cursor
         if (!nextCursor) break
-        if (seenCursors.has(nextCursor)) throw new TypeError('Repeated task history cursor')
-        seenCursors.add(nextCursor)
+        if (visitedTaskCursors.has(nextCursor)) throw new TypeError('Repeated task history cursor')
+        visitedTaskCursors.add(nextCursor)
         historyPage = await taskService.listOperations(
-          { operationView: 'all', after: nextCursor, limit: historyPageSize }, clearController.signal,
+          { operationView: 'all', after: nextCursor, limit: historyPageSize }, dismissalController.signal,
         )
-        if (clearController.signal.aborted || taskTarget.value !== libraryTarget) return
+        if (dismissalController.signal.aborted || taskTarget.value !== libraryTarget) return
       }
-      // Commit only after the entire list was read, so a failed page cannot clear a partial selection.
-      saveTaskVisibility(libraryTarget, finishedVersions)
+      // Hide task versions only after every page has been read successfully.
+      saveTaskVisibility(libraryTarget, finishedTaskVersions)
       if (firstTaskPage.next_cursor) await readTaskPage(libraryTarget)
     } catch (cause) {
-      if (taskTarget.value === libraryTarget && !clearController.signal.aborted) listError.value = cause
+      if (taskTarget.value === libraryTarget && !dismissalController.signal.aborted) listError.value = cause
     } finally {
-      if (listController === clearController) listController = undefined
+      if (listController === dismissalController) listController = undefined
       if (taskTarget.value === libraryTarget) busy.value = false
     }
   }
@@ -220,6 +220,6 @@ export function useTaskList(taskBarProps: TaskBarProps) {
 
   return {
     taskTarget, open, busy, taskPage: visibleTaskPage, listError, unavailable, summary, refresh, readTaskPage,
-    hasVisibilityError, dismissFinishedTask, clearFinishedTasks,
+    hasVisibilityError, dismissFinishedTask, dismissFinishedTasks,
   }
 }

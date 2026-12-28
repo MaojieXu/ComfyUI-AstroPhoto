@@ -2,7 +2,9 @@
 
 from typing import Literal, get_args
 
-type MediaOperationKind = Literal["import", "export", "delete", "delete_frame", "repair", "publish"]
+type StorageOperationKind = Literal["migration", "backup", "restore", "archive"]
+STORAGE_OPERATION_KINDS = get_args(StorageOperationKind.__value__)
+type MediaOperationKind = Literal["import", "export", "delete", "delete_frame", "repair", "publish", "migration", "backup", "restore", "archive"]
 type OperationCallerScope = Literal["workbench", "agent"]
 type OperationStatusKind = Literal["queued", "running", "completed", "partial", "failed", "paused", "blocked", "cancelled", "unconfirmed"]
 type OperationPhaseKind = Literal[

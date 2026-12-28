@@ -13,6 +13,8 @@ from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
+from astrophoto.nodes.processes import ManagedProcessOptions, start_managed_process
+
 WORKER_STOP_TIMEOUT_SECONDS = 2.0
 WORKER_POLL_INTERVAL_SECONDS = 0.01
 WORKER_SCRIPT_FILES = ("request_worker.js", "image_exchange.jsh")
@@ -57,17 +59,13 @@ class PixInsightProcessSession:
             for worker_script_name in WORKER_SCRIPT_FILES:
                 shutil.copyfile(script_directory_path / worker_script_name, self.exchange_directory_path / worker_script_name)
             worker_script_path = self.exchange_directory_path / "request_worker.js"
-            worker_startup_options = None
             worker_launch_environment = os.environ.copy()
             if worker_runtime_settings.is_background_enabled:
-                worker_startup_options = subprocess.STARTUPINFO()
-                worker_startup_options.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-                worker_startup_options.wShowWindow = subprocess.SW_HIDE
                 # Qt can show its main window after STARTUPINFO has been applied.
                 worker_launch_environment["QT_QPA_PLATFORM"] = "offscreen"
             else:
                 worker_launch_environment.pop("QT_QPA_PLATFORM", None)
-            self.worker_host_process = subprocess.Popen(
+            self.worker_host_process = start_managed_process(ManagedProcessOptions(
                 [
                     str(executable_filesystem_path),
                     "-n",
@@ -76,13 +74,10 @@ class PixInsightProcessSession:
                     "--force-exit",
                     f"-r={worker_script_path.as_posix()}",
                 ],
-                cwd=self.exchange_directory_path,
-                env=worker_launch_environment,
-                startupinfo=worker_startup_options,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
+                self.exchange_directory_path,
+                worker_launch_environment,
+                is_window_hidden=worker_runtime_settings.is_background_enabled,
+            ))
         except BaseException:
             self.worker_exchange_directory.cleanup()
             raise
@@ -117,14 +112,14 @@ class PixInsightProcessSession:
         response_deadline_seconds = time.monotonic() + wait_timeout_seconds
         while not response_file_path.exists():
             operation_cancellation_callback()
-            if self.worker_host_process.poll() is not None:
+            if self.worker_host_process.read_exit_status() is not None:
                 raise RuntimeError("PixInsight exited before returning the result")
             if time.monotonic() >= response_deadline_seconds:
                 raise TimeoutError("PixInsight did not respond in time")
             time.sleep(WORKER_POLL_INTERVAL_SECONDS)
         worker_response_fields = json.loads(response_file_path.read_text(encoding="utf-8-sig"))
         response_file_path.unlink()
-        if not isinstance(worker_response_fields, dict) or str(worker_response_fields.get("pid")) != str(self.worker_host_process.pid):
+        if not isinstance(worker_response_fields, dict) or str(worker_response_fields.get("pid")) != str(self.worker_host_process.managed_process_id):
             raise RuntimeError("Unexpected PixInsight instance")
         return worker_response_fields
 
@@ -145,7 +140,7 @@ class PixInsightProcessSession:
             json.dumps(
                 frame_execution_request
                 | {
-                    "pid": self.worker_host_process.pid,
+                    "pid": self.worker_host_process.managed_process_id,
                     "number": self.worker_request_number,
                     "idleTimeoutSeconds": self.worker_runtime_settings.idle_timeout_seconds,
                 },
@@ -168,14 +163,15 @@ class PixInsightProcessSession:
 
     def close_worker_session(self) -> None:
         """Stop only the owned process and wait for its file handles before cleanup."""
-        if self.worker_host_process.poll() is None:
+        if self.worker_host_process.read_exit_status() is None:
             with suppress(OSError):
                 (self.exchange_directory_path / "stop").touch()
             try:
-                self.worker_host_process.wait(timeout=WORKER_STOP_TIMEOUT_SECONDS)
+                self.worker_host_process.wait_for_exit(WORKER_STOP_TIMEOUT_SECONDS)
             except subprocess.TimeoutExpired:
-                self.worker_host_process.terminate()
-                self.worker_host_process.wait()
+                self.worker_host_process.stop_process_tree()
+                self.worker_host_process.wait_for_exit()
+        self.worker_host_process.close_process_session()
         self.worker_exchange_directory.cleanup()
 
 
@@ -188,6 +184,30 @@ class PixInsightSessionManager:
         self.active_worker_session: PixInsightProcessSession | None = None
         self.worker_idle_timer: threading.Timer | None = None
         self.worker_runtime_settings = DEFAULT_WORKER_SETTINGS
+
+    def read_idle_session(self) -> tuple[int, Callable[[int], bool]] | None:
+        """Return the current generation for pre-admission and idle inspection."""
+        worker_session_snapshot = self.active_worker_session
+        if worker_session_snapshot is None:
+            return None
+        return worker_session_snapshot.worker_host_process.process_execution_generation,self.try_close_idle_session
+
+    def try_close_idle_session(self,expected_session_generation: int) -> bool:
+        """Retire the expected generation only while no operation holds its lock.
+
+        Args:
+            expected_session_generation: Session generation first seen by the manager.
+        """
+        if not self.session_access_lock.acquire(blocking=False):
+            return False
+        try:
+            current_session_snapshot=self.read_idle_session()
+            if not current_session_snapshot or current_session_snapshot[0]!=expected_session_generation or self.worker_idle_timer is None:
+                return False
+            self._release_worker_session()
+            return True
+        finally:
+            self.session_access_lock.release()
 
     def apply_runtime_settings(self, setting_values_by_id: Mapping[str, bool | int]) -> None:
         """Publish one immutable snapshot without interrupting a running request.
@@ -246,7 +266,7 @@ class PixInsightSessionManager:
             if self.active_worker_session is not None and (
                 self.active_worker_session.executable_filesystem_path != executable_filesystem_path
                 or self.active_worker_session.worker_runtime_settings != requested_worker_settings
-                or self.active_worker_session.worker_host_process.poll() is not None
+                or self.active_worker_session.worker_host_process.read_exit_status() is not None
             ):
                 self._release_worker_session()
             if self.active_worker_session is None:

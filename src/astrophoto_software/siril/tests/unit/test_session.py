@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
 import tempfile
 import threading
 import time
@@ -140,34 +139,34 @@ class SimulatedSirilProcessController:
         self.is_process_killed = False
         self.is_process_waited = False
 
-    def check_process_status(self) -> int | None:
+    def read_exit_status(self) -> int | None:
         """Return the simulated process exit code or None while running."""
         return self.process_return_code
 
-    def stop_running_process(self) -> None:
+    def stop_process_tree(self) -> None:
         """Kill the simulated process and close its output pipe channel."""
         self.is_process_killed = True
         self.process_return_code = -9
         self.recorded_pipe_pair.close_output_channel()
+        self.simulated_process_group.is_process_stopped = True
 
-    def wait_for_process_exit(self, **wait_process_options) -> int:
-        """Record that the session waited and return the simulated exit code.
+    def close_process_session(self) -> None:
+        """Release the subgroup after the process has terminated."""
+        self.simulated_process_group.is_job_handle_closed = True
+
+    def wait_for_exit(self, exit_timeout_seconds: float) -> int:
+        """Record that the session waited for the simulated exit.
 
         Args:
-            wait_process_options: Wait keyword options supplied by the session.
+            exit_timeout_seconds: Maximum wait passed by the adapter.
         """
-        assert wait_process_options["timeout"] > 0
+        assert exit_timeout_seconds > 0
         self.is_process_waited = True
         return (
             self.process_return_code
             if self.process_return_code is not None
             else 1
         )
-
-
-SimulatedSirilProcessController.poll = SimulatedSirilProcessController.check_process_status
-SimulatedSirilProcessController.kill = SimulatedSirilProcessController.stop_running_process
-SimulatedSirilProcessController.wait = SimulatedSirilProcessController.wait_for_process_exit
 
 
 class RecordingWindowsJob:
@@ -183,16 +182,6 @@ class RecordingWindowsJob:
         self.is_process_stopped = False
         self.is_job_handle_closed = False
 
-    def stop_assigned_processes(self) -> None:
-        """Stop the assigned process and close its output pipe channel."""
-        self.is_process_stopped = True
-        self.recorded_child_process.process_return_code = -1
-        self.recorded_child_process.recorded_pipe_pair.close_output_channel()
-
-    def close_job_handle(self) -> None:
-        """Mark the simulated job handle as closed."""
-        self.is_job_handle_closed = True
-
 
 def _install_recording_pipe(
     monkeypatch_test_fixture,
@@ -200,7 +189,6 @@ def _install_recording_pipe(
     *,
     initial_response_bytes: bytes = b"ready\n",
     write_response_callback=None,
-    should_use_windows_job: bool = True,
 ):
     """Install recording pipe, process, and job doubles for one session test.
 
@@ -209,10 +197,9 @@ def _install_recording_pipe(
         temporary_directory_path: Pytest temporary directory receiving session files.
         initial_response_bytes: Response bytes available before commands are written.
         write_response_callback: Optional callback responding to written command bytes.
-        should_use_windows_job: Whether the simulated job binds the child process.
 
     Returns:
-        Pipe pair, process, recorded Popen calls, recorded jobs, and removed paths.
+        Pipe pair, process, recorded launch options, jobs and removed paths.
     """
     recording_pipe_pair = RecordingPipeBuffer(initial_response_bytes)
     siril_process_double = SimulatedSirilProcessController(recording_pipe_pair)
@@ -221,27 +208,22 @@ def _install_recording_pipe(
     removed_workspace_paths: list[Path] = []
     recording_pipe_pair.write_response_callback = write_response_callback
 
-    def record_popen_call(process_command_arguments, **process_keyword_options):
-        """Record one subprocess launch request and return the simulated process.
+    def record_managed_launch(managed_process_options):
+        """Observe the trusted options passed to the injected SDK capability.
 
         Args:
-            process_command_arguments: Argument vector passed to subprocess.Popen.
-            process_keyword_options: Keyword options passed to subprocess.Popen.
+            managed_process_options: Arguments and isolated workspace choices.
         """
-        recorded_popen_calls.append(
-            (list(process_command_arguments), process_keyword_options)
-        )
-        return siril_process_double
-
-    def bind_process_to_windows_job(launched_child_process):
-        """Bind the simulated process to a recording Windows job when enabled.
-
-        Args:
-            launched_child_process: Simulated process passed by the session.
-        """
-        recording_windows_job = RecordingWindowsJob(launched_child_process)
+        recorded_popen_calls.append((list(managed_process_options.program_command_arguments),{
+            "env":managed_process_options.process_environment_values,
+            "cwd":managed_process_options.working_directory_path,
+            "hidden":managed_process_options.is_window_hidden,
+            "pipes":managed_process_options.has_input_pipe or managed_process_options.has_output_pipe,
+        }))
+        recording_windows_job = RecordingWindowsJob(siril_process_double)
         recorded_windows_jobs.append(recording_windows_job)
-        return recording_windows_job if should_use_windows_job else None
+        siril_process_double.simulated_process_group = recording_windows_job
+        return siril_process_double
 
     def remove_test_workspace_directory(workspace_directory_path):
         """Record and remove the session workspace directory.
@@ -252,10 +234,7 @@ def _install_recording_pipe(
         removed_workspace_paths.append(workspace_directory_path)
         shutil.rmtree(workspace_directory_path)
 
-    monkeypatch_test_fixture.setattr(session.subprocess, "Popen", record_popen_call)
-    monkeypatch_test_fixture.setattr(
-        session, "_bind_process_to_windows_job", bind_process_to_windows_job
-    )
+    monkeypatch_test_fixture.setattr(session,"start_managed_process",record_managed_launch)
     monkeypatch_test_fixture.setattr(
         session,
         "os",
@@ -405,14 +384,8 @@ def test_run_uses_one_isolated_pipe_process_and_confirms_each_command(
     ] == session.build_isolated_siril_environment(
         session_directory_path
     )
-    assert process_keyword_options["stdin"] == subprocess.DEVNULL
-    assert process_keyword_options["stdout"] == subprocess.DEVNULL
-    assert process_keyword_options["stderr"] == subprocess.DEVNULL
-    assert process_keyword_options["shell"] is False
-    assert (
-        process_keyword_options["creationflags"]
-        == session.WINDOWS_PROCESS_CREATION_FLAGS
-    )
+    assert process_keyword_options["hidden"]
+    assert not process_keyword_options["pipes"]
 
     input_pipe_name = process_command_arguments[
         process_command_arguments.index("--inpipe") + 1
@@ -468,7 +441,7 @@ def test_image_worker_releases_session_on_failed_exchange(monkeypatch, tmp_path)
     monkeypatch.setattr(image_bridge, "Client", connect_worker_mock)
     monkeypatch.setattr(image_bridge, "tempfile", session.tempfile)
     monkeypatch.setenv("PYTHONPATH", "host-only")
-    siril_process_double.pid = 456
+    siril_process_double.managed_process_id = 456
     image_exchange_adapter = image_bridge.SirilImageExchangeAdapter()
     with pytest.raises(RuntimeError, match="Siril worker failed: ValueError"):
         image_exchange_adapter.run_siril_autostretch_exchange(
@@ -730,10 +703,10 @@ def test_timeout_and_cancel_destroy_pipe_session_and_release_workspace(
     assert not list(tmp_path.glob("siril-session-*"))
 
 
-def test_eof_reports_exit_code_without_path_and_reaps_without_job(
+def test_eof_reports_exit_code_and_reaps_exited_process(
     monkeypatch, tmp_path
 ):
-    """Report the process exit code on EOF and reap it when no job is available."""
+    """Report the process exit code on EOF and release its membership."""
     executable_file_path = tmp_path / "siril-cli.exe"
     executable_file_path.write_bytes(b"one")
     (
@@ -743,7 +716,7 @@ def test_eof_reports_exit_code_without_path_and_reaps_without_job(
         _recorded_windows_jobs,
         removed_workspace_paths,
     ) = _install_recording_pipe(
-        monkeypatch, tmp_path, should_use_windows_job=False
+        monkeypatch, tmp_path
     )
 
     def stop_process_after_command_write(written_command_bytes: bytes) -> None:
@@ -1112,8 +1085,8 @@ def test_invalid_input_is_rejected_before_spawn(
     executable_file_path = tmp_path / "siril-cli.exe"
     executable_file_path.write_bytes(b"one")
     monkeypatch.setattr(
-        session.subprocess,
-        "Popen",
+        session,
+        "start_managed_process",
         lambda *ignored_call_arguments, **ignored_keyword_arguments: pytest.fail(
             "spawned"
         ),

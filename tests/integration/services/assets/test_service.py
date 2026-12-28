@@ -552,7 +552,7 @@ def test_rename_recovery_follows_database_and_exact_directory_spelling(
                 )
             elif recovery_stage_name != "prepared":
                 asset_rename_transaction.move_asset_directory(database_write_transaction.database_write_session)
-    marker_document_path = managed_media_paths.library_storage_root / "runtime" / "staging" / "renames" / f"{verified_rename_asset_id}.json"
+    marker_document_path = managed_media_paths.library_storage_root / "staging" / "renames" / f"{verified_rename_asset_id}.json"
     assert marker_document_path.exists() and str(managed_media_paths.library_storage_root) not in marker_document_path.read_text()
     recover_asset_renames(isolated_transaction_manager, managed_media_paths)
     assert not marker_document_path.exists()
@@ -676,7 +676,7 @@ def test_rename_commit_failure_checks_database_before_rollback(
     assert [storage_entry_path.name for storage_entry_path in current_asset_directory.parent.iterdir()] == [
         current_asset_detail.asset_display_name
     ]
-    assert not list((managed_media_paths.library_storage_root / "runtime" / "staging" / "renames").iterdir())
+    assert not list((managed_media_paths.library_storage_root / "staging" / "renames").iterdir())
 
 
 @pytest.mark.parametrize(

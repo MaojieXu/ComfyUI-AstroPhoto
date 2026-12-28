@@ -1,6 +1,7 @@
 import {
   loadSoftware, managedNodeTypes, parseSoftwareChanged, software, type SoftwareChanged,
 } from '@/api/software'
+import { parseResourceStatus } from '@/api/resources'
 import NodeView from '@/features/nodeEditor/NodeView.vue'
 import NodeResourceControls from '@/features/nodeEditor/components/NodeResourceControls.vue'
 import NodeSourcePicker from '@/features/assets/components/NodeSourcePicker.vue'
@@ -85,6 +86,12 @@ export function registerExtension(host: Host, apiClient: ApiClient) {
       resources.value = {
         controlsComponent: NodeResourceControls,
         controlProps: { owner: runtime, sync, sourcePicker: NodeSourcePicker, importSettings: NodeImportSettings, taskDetail: TaskDetailDialog },
+        async readResourceWait(ownerKey, signal) {
+          const resourceUsage = await runtime.client.json('/resources/status', {
+            target: runtime.runtimeTarget(), signal, cache: 'no-store', parse: parseResourceStatus,
+          })
+          return resourceUsage.waitingTasks.find(waitEntry => waitEntry.ownerKey === ownerKey)?.waitReason
+        },
         async listMemberNames(ref, signal) {
           if (runtime.state.value.phase !== 'ready') await runtime.refresh()
           const cacheTarget = runtime.availableStorageTarget('canvas_cache')

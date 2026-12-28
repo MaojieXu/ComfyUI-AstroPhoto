@@ -176,8 +176,8 @@ def _create_ready_driver(
         ),
     )
     monkeypatch_test_fixture.setattr(
-        subprocess,
-        "run",
+        driver,
+        "start_managed_process",
         lambda *ignored_call_arguments, **ignored_keyword_arguments: pytest.fail(
             "constructor launched a process"
         ),
@@ -242,7 +242,7 @@ def isolated_siril_detection(monkeypatch):
         monkeypatch.setenv(search_environment_key, "")
     monkeypatch.setattr(driver, "_read_windows_product_name", Mock(return_value="Siril"))
     monkeypatch.setattr(driver, "validate_siril_executable", Mock(side_effect=pytest.fail.Exception("detect called validate")))
-    monkeypatch.setattr(subprocess, "run", Mock(side_effect=pytest.fail.Exception("detect launched a process")))
+    monkeypatch.setattr(driver,"start_managed_process", Mock(side_effect=pytest.fail.Exception("detect launched a process")))
 
 
 @pytest.mark.usefixtures("isolated_siril_detection")
@@ -324,8 +324,8 @@ def test_validate_rejects_relative_network_and_device_paths_without_running(
 ):
     """Reject relative, network, and device paths without launching a process."""
     monkeypatch.setattr(
-        subprocess,
-        "run",
+        driver,
+        "start_managed_process",
         lambda *ignored_call_arguments, **ignored_keyword_arguments: pytest.fail(
             "process was launched"
         ),
@@ -344,8 +344,8 @@ def test_validate_rejects_other_program_names_and_non_files(monkeypatch, tmp_pat
     python_program_file.write_bytes(b"")
     named_directory_path.mkdir()
     monkeypatch.setattr(
-        subprocess,
-        "run",
+        driver,
+        "start_managed_process",
         lambda *ignored_call_arguments, **ignored_keyword_arguments: pytest.fail(
             "process was launched"
         ),
@@ -379,8 +379,8 @@ def test_validate_rejects_renamed_windows_executable_before_launch(
     renamed_executable_path = tmp_path / "siril-cli.exe"
     shutil.copyfile(system_where_executable_path, renamed_executable_path)
     monkeypatch.setattr(
-        subprocess,
-        "run",
+        driver,
+        "start_managed_process",
         lambda *ignored_call_arguments, **ignored_keyword_arguments: pytest.fail(
             "renamed process was launched"
         ),
@@ -442,29 +442,25 @@ def test_validate_uses_cli_version_for_supported_range(
         lambda candidate_path_value: "Siril",
     )
 
-    version_probe_mock = Mock(return_value=completed_process_result)
-    monkeypatch.setattr(subprocess, "run", version_probe_mock)
+    version_process_session = Mock()
+    version_process_session.wait_for_exit.return_value=completed_process_result.returncode
+    version_process_session.read_exit_status.return_value=completed_process_result.returncode
+    version_process_session.process_output_stream.read.return_value=(completed_process_result.stdout+completed_process_result.stderr).encode()
+    version_probe_mock = Mock(return_value=version_process_session)
+    monkeypatch.setattr(driver,"start_managed_process",version_probe_mock)
 
     assert driver.validate_siril_executable(candidate_executable_path) == (
         expected_validation_pair
     )
     version_probe_mock.assert_called_once()
-    (version_process_command,) = version_probe_mock.call_args.args
-    version_process_options = version_probe_mock.call_args.kwargs
-    assert version_process_command == [str(candidate_executable_path), "--version"]
-    assert version_process_options["shell"] is False
-    assert version_process_options["timeout"] == 5.0
-    assert version_process_options["creationflags"] == (getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0)
-    assert Path(version_process_options["cwd"]).name.startswith(
-        "astrophoto-siril-version-"
-    )
-    assert version_process_options["env"] == {
-        "HOME": str(version_process_options["cwd"]),
-        "FROM_SESSION": "1",
-    }
-    assert recording_siril_session.isolated_environment_paths == [
-        Path(version_process_options["cwd"])
-    ]
+    (version_process_options,) = version_probe_mock.call_args.args
+    assert version_process_options.program_command_arguments == [str(candidate_executable_path), "--version"]
+    version_process_session.wait_for_exit.assert_called_once_with(5.0)
+    version_process_session.close_process_session.assert_called_once_with()
+    assert version_process_options.is_window_hidden and version_process_options.has_output_pipe and version_process_options.should_merge_errors
+    assert version_process_options.working_directory_path.name.startswith("astrophoto-siril-version-")
+    assert version_process_options.process_environment_values == {"HOME":str(version_process_options.working_directory_path),"FROM_SESSION":"1"}
+    assert recording_siril_session.isolated_environment_paths == [version_process_options.working_directory_path]
 
 
 @pytest.mark.parametrize(
@@ -481,13 +477,11 @@ def test_validate_accepts_missing_or_matching_product_metadata(
         "_read_windows_product_name",
         lambda candidate_path_value: reported_product_name,
     )
-    monkeypatch.setattr(
-        subprocess,
-        "run",
-        lambda *ignored_call_arguments, **ignored_keyword_arguments: subprocess.CompletedProcess(
-            [], 0, "siril 1.4.5\n", ""
-        ),
-    )
+    version_process_session = Mock()
+    version_process_session.wait_for_exit.return_value=0
+    version_process_session.read_exit_status.return_value=0
+    version_process_session.process_output_stream.read.return_value=b"siril 1.4.5\n"
+    monkeypatch.setattr(driver,"start_managed_process",Mock(return_value=version_process_session))
 
     assert driver.validate_siril_executable(candidate_executable_path) == (
         "ready",
@@ -508,8 +502,8 @@ def test_validate_rejects_unrelated_product_metadata_before_launch(
         lambda candidate_path_value: "Microsoft Windows Operating System",
     )
     monkeypatch.setattr(
-        subprocess,
-        "run",
+        driver,
+        "start_managed_process",
         lambda *ignored_call_arguments, **ignored_keyword_arguments: pytest.fail(
             "unrelated process was launched"
         ),
@@ -533,7 +527,7 @@ def test_validate_maps_timeout_and_launch_failure_to_invalid(
         """Raise a version check timeout for the launched process."""
         raise subprocess.TimeoutExpired("siril", driver.VERSION_PROBE_TIMEOUT_SECONDS)
 
-    monkeypatch.setattr(subprocess, "run", raise_version_timeout)
+    monkeypatch.setattr(driver, "start_managed_process", raise_version_timeout)
     assert driver.validate_siril_executable(candidate_executable_path) == (
         "invalid",
         None,
@@ -543,7 +537,7 @@ def test_validate_maps_timeout_and_launch_failure_to_invalid(
         """Raise an operating system launch failure for the version process."""
         raise OSError("cannot launch")
 
-    monkeypatch.setattr(subprocess, "run", raise_launch_failure)
+    monkeypatch.setattr(driver,"start_managed_process",raise_launch_failure)
     assert driver.validate_siril_executable(candidate_executable_path) == (
         "invalid",
         None,

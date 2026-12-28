@@ -24,13 +24,14 @@ from ...database.connection.schema import initialize_database_schema, validate_d
 from ...database.postgres.cluster import PostgresServerController
 from ...database.postgres.credentials import PostgresCredentialStore, PostgresDirectoryBinding, read_directory_identity
 from ...database.postgres.platform import POSTGRES_INITIALIZATION_TOOLS, POSTGRES_SERVER_TOOLS, resolve_postgres_tools
+from ...database.postgres.recovery import VerifiedRestoreSource, restore_staging_catalog
 from .layout import LibraryStorageLayout, acquire_library_lock, can_initialize_library
 
 LIBRARY_IDENTITY_MAX_BYTES = 1024
 _MAX_POSTGRES_VERSION_BYTES = 32
 _PUBLICATION_RETRY_DELAYS_SECONDS = (0.1, 0.2, 0.4, 0.8, 1.6)
 _WINDOWS_ACCESS_DENIED = 5
-_ALLOWED_STAGING_NAMES = frozenset({"postgres", "logs", "launch", "identity.json"})
+_ALLOWED_STAGING_NAMES = frozenset({"postgres", "logs", "launch", "identity.json", "restore.pending"})
 
 
 def read_library_instance_id(library_storage_layout: LibraryStorageLayout) -> str:
@@ -210,11 +211,14 @@ class LibraryPostgresManager:
         self.postgres_credential_store.remove_pending_record(library_root_path)
         return None
 
-    def _publish_new_database(self, postgres_tool_paths_by_name: dict[str, Path]) -> str:
+    def _publish_new_database(
+        self, postgres_tool_paths_by_name: dict[str, Path], verified_restore_source: VerifiedRestoreSource | None = None
+    ) -> str:
         """Initialize a sibling, shut it down and publish without replacing any files.
 
         Args:
             postgres_tool_paths_by_name: Initialization and server tools checked before creating a stage.
+            verified_restore_source: Optional trusted database dump for an empty new library.
         """
         library_root_path = self.library_storage_layout.library_root_path
         library_root_path.mkdir(exist_ok=True)
@@ -244,22 +248,36 @@ class LibraryPostgresManager:
             preparation_cleanup_stack.pop_all()
         self.postgres_server_controller.initialize_postgres_cluster(staging_postgres_credentials.database_administrator_password)
         staging_postgres_process = self.postgres_server_controller.start_postgres_server()
-        self.postgres_server_controller.initialize_postgres_database(staging_postgres_credentials)
-        initialize_database_schema(
-            PostgresConnectionSettings(
-                staging_postgres_process.postgres_listener_port,
-                staging_postgres_credentials.database_administrator_password,
-                database_login_name="postgres",
-                postgres_runtime_settings=self.postgres_runtime_settings,
-            ),
-            library_instance_identifier,
+        self.postgres_server_controller.initialize_postgres_database(
+            staging_postgres_credentials, is_recovery_target=verified_restore_source is not None
         )
+        database_admin_settings = PostgresConnectionSettings(
+            staging_postgres_process.postgres_listener_port,
+            staging_postgres_credentials.database_administrator_password,
+            database_login_name="postgres",
+            target_database_name="astrophoto_recovery" if verified_restore_source else "astrophoto",
+            postgres_runtime_settings=self.postgres_runtime_settings,
+        )
+        if verified_restore_source:
+            restore_staging_catalog(verified_restore_source, database_admin_settings, library_instance_identifier)
+            with self.postgres_server_controller.connect_postgres_database(
+                staging_postgres_credentials.database_administrator_password, is_administrator_login=True
+            ) as staging_admin_connection:
+                staging_admin_connection.execute("ALTER DATABASE astrophoto_recovery RENAME TO astrophoto")
+        else:
+            initialize_database_schema(database_admin_settings, library_instance_identifier)
         self._stop_owned_server()
         write_atomic_json(
             staging_library_layout.identity_document_path,
             {"instance_id": library_instance_identifier},
             should_replace_destination=False,
         )
+        if verified_restore_source:
+            write_atomic_json(
+                staging_library_layout.database_directory_path / "restore.pending",
+                {"target": library_instance_identifier},
+                should_replace_destination=False,
+            )
         self._publish_stopped_database(staging_library_layout, staging_postgres_credentials.postgres_directory_binding)
         return library_instance_identifier
 
@@ -290,13 +308,22 @@ class LibraryPostgresManager:
             except OSError as database_publication_error:
                 windows_error_code = getattr(database_publication_error, "winerror", None)
                 if publication_attempt_index == len(_PUBLICATION_RETRY_DELAYS_SECONDS) or not (
-                    windows_error_code == _WINDOWS_ACCESS_DENIED or local_filesystem_driver.is_transient_sharing_error(database_publication_error)
+                    windows_error_code == _WINDOWS_ACCESS_DENIED
+                    or local_filesystem_driver.is_transient_sharing_error(database_publication_error)
                 ):
-                    write_fallback_message(f"stage=publish_new_database winerror={windows_error_code} attempts={publication_attempt_index + 1}")
+                    write_fallback_message(
+                        f"stage=publish_new_database winerror={windows_error_code} attempts={publication_attempt_index + 1}"
+                    )
                     raise
 
-    def open_library_database(self) -> tuple[str, PostgresConnectionSettings]:
+    def open_library_database(
+        self, *, verified_restore_source: VerifiedRestoreSource | None = None, recovery_target_id: str | None = None
+    ) -> tuple[str, PostgresConnectionSettings]:
         """Publish readiness only after application authentication succeeds.
+
+        Args:
+            verified_restore_source: Restore only when the chosen root is new and empty.
+            recovery_target_id: Allow a final independent verification of this unpublished recovery target.
 
         Returns:
             The library instance identifier and connection settings for the running database.
@@ -305,14 +332,22 @@ class LibraryPostgresManager:
             raise RuntimeError("Already open")
         self._library_root_lock = acquire_library_lock(self.library_storage_layout)
         try:
+            if verified_restore_source and (
+                any(self.library_storage_layout.library_root_path.iterdir())
+                or self.postgres_credential_store.read_pending_publication(self.library_storage_layout.library_root_path)
+            ):
+                raise FileExistsError("Recovery requires an empty directory")
             pending_instance_id = self._recover_interrupted_publication()
             should_initialize_library = pending_instance_id is None and can_initialize_library(self.library_storage_layout)
             postgres_tool_paths_by_name = resolve_postgres_tools(
                 POSTGRES_INITIALIZATION_TOOLS if should_initialize_library else POSTGRES_SERVER_TOOLS
             )
             if should_initialize_library:
-                pending_instance_id = self._publish_new_database(postgres_tool_paths_by_name)
+                pending_instance_id = self._publish_new_database(postgres_tool_paths_by_name, verified_restore_source)
             library_instance_identifier = validate_library_postgres_layout(self.library_storage_layout, self.postgres_runtime_settings)
+            restore_marker_path = resolve_checked_path(self.library_storage_layout.database_directory_path / "restore.pending")
+            if restore_marker_path.exists() and not verified_restore_source and recovery_target_id != library_instance_identifier:
+                raise ValueError("Restore has not been verified")
             if pending_instance_id is not None and pending_instance_id != library_instance_identifier:
                 raise ValueError("Unexpected published identity")
             postgres_library_credentials = self.postgres_credential_store.load_postgres_credentials(

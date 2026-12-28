@@ -12,7 +12,7 @@
 
 ## 现有路径
 
-1. 开发者按[环境初始化](../../../../../docs/development.md#环境初始化)准备宿主 uv 环境和前端依赖。[日常启动入口](../../../../../scripts/start_astrophoto_dev_host.ps1)负责启动或复用宿主与前端构建进程。发行环境由 ComfyUI 加载随包提供的 `js/`。
+1. 开发者按[环境初始化](../../../../../docs/dev-host.md#环境初始化)准备宿主 uv 环境和前端依赖。[日常启动入口](../../../../../scripts/start_astrophoto_dev_host.ps1)负责启动或复用宿主与前端构建进程。发行环境由 ComfyUI 加载随包提供的 `js/`。
 2. [扩展入口](../../../../../__init__.py)的 `on_load()` 调用[宿主装配](../../../../../src/astrophoto/host/extension.py)，在绑定应用、路由和生命周期回调前准备好节点。同一宿主重复加载复用应用和节点类。重开进程会重新读取配置和装配节点。
 3. aiohttp 启动回调进入[应用生命周期](../../../../../src/astrophoto/app.py)。[存储管理](../../../../../src/astrophoto/storage/library/runtime.py)通过[数据库管理](../../../../../src/astrophoto/storage/library/postgres.py)打开选定的库。开库成功后才补齐配置、恢复媒体操作并初始化画布缓存。若未收到关闭请求，才公开已恢复的存储绑定并按条件启动 MCP。
 4. [前端入口](../../../../../src/frontend/src/main.ts)经[扩展注册](../../../../../src/frontend/src/app/registerExtension.ts)接入宿主。扩展初始化时统一读取[运行时状态](../../../../../src/astrophoto/api/routes/status.py)。分别核对宿主可访问、素材库可用和 MCP 可连接的依据。
@@ -24,10 +24,10 @@
 | 批次 | 用户操作与最低验收条件 | 最小反例 | 优先核对的证据 |
 | --- | --- | --- | --- |
 | A　环境与启动 | 首次准备后启动，再执行同一入口。分清依赖安装、构建、宿主启动与复用的职责，说明开发版与发行版各需要哪些产物。 | 8188 被其他实例占用，或只剩旧的 JS 产物，启动入口是否误报本项目已就绪？ | [评审与验证](verification.md)、[启动器测试](../../../../../tests/integration/host/test_launch_config.py) |
-| B　装配与配置 | 加载扩展及重复加载。确认配置来源、启动根和素材库根的区别，核对宿主信任条件、路由、节点与回调注册次数。 | 同一宿主加载两次重复注册，或配置损坏后被默认值覆盖。 | [配置优先级](../../../../../docs/backend/config.md#加载与优先级)、`tests/integration/host/test_entrypoint.py`、`test_extension.py` |
+| B　装配与配置 | 加载扩展及重复加载。确认配置来源、启动根和素材库根的区别，核对宿主信任条件、路由、节点与回调注册次数。 | 同一宿主加载两次重复注册，或配置损坏后被默认值覆盖。 | [配置优先级](../../../../../docs/backend/core.md#加载与优先级)、`tests/integration/host/test_entrypoint.py`、`test_extension.py` |
 | C　建库与重开 | 在空根首次建库、已有库正常重开、发布中断后再开。指出根锁取得时机、实例身份、结构校验、服务可用时点及允许清理的范围。 | 库已被占用、版本不符或暂存目录归属不明时，是否会误建空库、覆盖已有库或删除他人文件？ | [数据库结构](../../../../../src/astrophoto/database/connection/schema.py)、`tests/integration/database/test_postgres_lifecycle.py`、`tests/integration/storage/library/test_runtime.py` |
 | D　恢复与可用状态 | 追踪未完成媒体操作、缓存、日志及 MCP 启动。打开侧栏并重连，逐项对照后端状态、用户可用操作和重试入口。 | 素材库不可用却展示为空库，或 8765 冲突导致可用的 HTTP 功能也被阻断。 | [启动恢复](../../../../../src/astrophoto/services/media/recovery/startup.py)、[状态同步](../../../../../docs/frontend/runtime.md)、`tests/contract/http/test_status.py`、`src/frontend/tests/integration/runtimeStatus.test.ts` |
-| E　中断、关闭与再启动 | 分别追踪启动中途失败、正常关闭和进程意外退出。核对在途操作、监听、数据库、日志和根锁的释放责任，说明下一次启动能复用什么。 | 尚有请求持有库租约，或数据库尚未确认停止就放开根锁。仅凭端口释放能否证明清理回调已执行？ | [生命周期](../../../../../docs/architecture.md#生命周期与数据流)、[在途操作及资源重试](../../../../../tests/integration/host/test_services.py)、[启动中断](../../../../../tests/unit/host/test_application_shutdown.py) |
+| E　中断、关闭与再启动 | 分别追踪启动中途失败、正常关闭和进程意外退出。核对在途操作、监听、数据库、日志和根锁的释放责任，说明下一次启动能复用什么。 | 尚有请求持有库租约，或数据库尚未确认停止就放开根锁。仅凭端口释放能否证明清理回调已执行？ | [生命周期](../../../../../docs/README.md#生命周期与数据流)、[在途操作及资源重试](../../../../../tests/integration/host/test_services.py)、[启动中断](../../../../../tests/unit/host/test_application_shutdown.py) |
 
 按 A → B → C → D → E 推进。每批从正式入口追到结果和失败分支，记录已有保证及未覆盖路径。遇到看似重复的初始化，先区分每进程、每宿主、每素材库、每次侧栏挂载和每个测试的执行次数，再判断省去一次会影响哪项操作。
 

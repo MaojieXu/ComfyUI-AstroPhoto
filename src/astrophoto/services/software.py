@@ -10,6 +10,7 @@ from ..core.config.preferences import RuntimePreferenceFile, RuntimeSoftwarePref
 from ..core.errors.catalog import ApplicationErrorCode
 from ..core.errors.exceptions import AstroPhotoError, OperationFailureEvidence, StartupConfigurationError
 from ..core.logging import get_module_logger
+from ..core.resource_budget import ExecutionResourceRequest
 from ..nodes import (
     ExternalProgramDefinition,
     LocalizedTextValue,
@@ -27,6 +28,7 @@ from ..schemas.software import (
     SoftwareSettingRecord,
 )
 from .environment.service import EnvironmentSettingsService
+from .resources.manager import RuntimeResourceManager
 
 
 def _read_program_identity(executable_file_path: Path) -> tuple[int, int, int, int] | None:
@@ -130,13 +132,15 @@ class SoftwareProgramSnapshot:
 class SoftwareRegistryService:
     """Bind installed software bundles to preferences and live program identities."""
 
-    def __init__(self, environment_settings_service: EnvironmentSettingsService | None):
+    def __init__(self, environment_settings_service: EnvironmentSettingsService | None,runtime_resource_manager: RuntimeResourceManager|None=None):
         """Prepare the program registry before host node registration.
 
         Args:
             environment_settings_service: Settings service or None for a host without persistent preferences.
+            runtime_resource_manager: Instance controlling validation and owned software sessions.
         """
         self.environment_settings_service = environment_settings_service
+        self.runtime_resource_manager = runtime_resource_manager
         self.software_change_listener: Callable[[bool], None] | None = None
         self.software_items_by_id: dict[str, SoftwarePackageRecord] = {}
         self._external_programs_by_id: dict[str, ExternalProgramDefinition] = {}
@@ -202,6 +206,8 @@ class SoftwareRegistryService:
             external_program_info = None
             if external_program_spec:
                 self._external_programs_by_id[software_bundle_id] = external_program_spec
+                if self.runtime_resource_manager and external_program_spec.idle_session_provider:
+                    self.runtime_resource_manager.register_idle_session(software_bundle_id,external_program_spec.idle_session_provider)
                 configured_program_path = software_bundle_preferences.executable_file_path if software_bundle_preferences else None
                 if external_program_spec.apply_settings_callback:
                     external_program_spec.apply_settings_callback(effective_program_settings)
@@ -246,9 +252,24 @@ class SoftwareRegistryService:
             candidate_program_path = Path(executable_file_path)
             if "\x00" in executable_file_path or not candidate_program_path.is_absolute():
                 raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
-        program_probe_status, external_program_version = (
-            external_program_spec.program_validation_callback(candidate_program_path) if candidate_program_path else ("not_found", None)
-        )
+        if candidate_program_path and external_program_spec.validation_memory_bytes and self.runtime_resource_manager:
+            try:
+                import time
+                validation_timeout_at=time.monotonic()+5
+                def check_validation_deadline()->None:
+                    """Return control to the user if a program probe cannot be admitted."""
+                    if time.monotonic()>=validation_timeout_at:
+                        raise AstroPhotoError(ApplicationErrorCode.RESOURCE_LIMIT_EXCEEDED)
+                with self.runtime_resource_manager.open_execution_scope(ExecutionResourceRequest(
+                    f"validation:{software_bundle_id}","validation",external_program_spec.validation_memory_bytes,is_process_required=True
+                ),check_validation_deadline):
+                    program_probe_status,external_program_version=external_program_spec.program_validation_callback(candidate_program_path)
+            except AstroPhotoError:
+                program_probe_status,external_program_version="invalid",None
+        else:
+            program_probe_status, external_program_version = (
+                external_program_spec.program_validation_callback(candidate_program_path) if candidate_program_path else ("not_found", None)
+            )
         validated_software_program = None
         if candidate_program_path and program_probe_status == "ready" and external_program_version:
             probed_file_identity = _read_program_identity(candidate_program_path)

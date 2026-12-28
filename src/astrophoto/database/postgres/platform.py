@@ -4,7 +4,7 @@ import ctypes
 import os
 import stat
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 
@@ -121,6 +121,8 @@ def run_postgres_command(
     additional_environment_map: Mapping[str, str] | None = None,
     is_error_output_captured: bool = False,
     should_raise_on_error: bool = False,
+    streamed_output_path: Path | None = None,
+    output_admission_callback: Callable[[int], None] | None = None,
 ) -> int:
     """Run a packaged PostgreSQL executable with platform subprocess containment.
 
@@ -131,6 +133,8 @@ def run_postgres_command(
         additional_environment_map: Child-only environment values added after libpq filtering.
         is_error_output_captured: Capture stderr instead of discarding it.
         should_raise_on_error: Raise when the child process exits unsuccessfully.
+        streamed_output_path: Private dump destination when streaming.
+        output_admission_callback: Authorize each actual output block.
 
     Returns:
         The child process exit status.
@@ -153,6 +157,34 @@ def run_postgres_command(
     error_output_target = subprocess.PIPE if is_error_output_captured else subprocess.DEVNULL
     # Give pg_ctl time to report its own timeout before terminating the child.
     effective_timeout_seconds = None if command_timeout_seconds is None else command_timeout_seconds + _POSTGRES_COMMAND_GRACE_SECONDS
+    if streamed_output_path is not None:
+        if not output_admission_callback:
+            raise ValueError("Missing dump output budget")
+        with (
+            streamed_output_path.open("xb") as archive_output_stream,
+            subprocess.Popen(
+                postgres_command_parts,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                creationflags=platform_creation_flags,
+                env=process_environment_map,
+            ) as database_dump_process,
+        ):
+            try:
+                while archive_block_bytes := database_dump_process.stdout.read(1024 * 1024):
+                    output_admission_callback(len(archive_block_bytes))
+                    archive_output_stream.write(archive_block_bytes)
+                archive_output_stream.flush()
+                os.fsync(archive_output_stream.fileno())
+                database_exit_code = database_dump_process.wait(timeout=effective_timeout_seconds)
+                if database_exit_code:
+                    raise subprocess.CalledProcessError(database_exit_code, postgres_command_parts)
+                return database_exit_code
+            except BaseException:
+                if database_dump_process.poll() is None:
+                    database_dump_process.kill()
+                raise
     try:
         return subprocess.run(
             postgres_command_parts,

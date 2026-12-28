@@ -16,7 +16,7 @@ Phase 2 由[素材库](02_Asset/plan.md#能力交付矩阵)维护身份、资料
 
 | 阅读顺序 | 要完成的事 | 详细设计 |
 |---|---|---|
-| 1 | 指定类型、检查格式和正式导入 | [导入](02_Asset/plan.md#导入轻量化-0164) · [媒体标准化](../../../../../docs/backend/media.md#从输入到受管文件) · [受管存储](02_Asset/storage.md) |
+| 1 | 指定类型、检查格式和正式导入 | [导入](02_Asset/plan.md#导入轻量化-0164) · [媒体标准化](../../../../../docs/backend/storage.md#从输入到受管文件) · [受管存储](02_Asset/storage.md) |
 | 2 | 找到 Image、Sequence、Video，浏览和整理 | [素材](02_Asset/asset.md) · [成员和顺序](02_Asset/sequence.md) · [工作台](02_Asset/ui.md) · [HTTP](02_Asset/http.md) · [MCP](02_Asset/mcp.md) |
 | 3 | 解释素材实拍条件 | [设备](01_Equipment/equipment.md) · [组合](01_Equipment/equipment_setup.md) · [消费级设备](01_Equipment/equipment.md) |
 | 4 | 从素材查找校准资源 | [素材筛选](02_Asset/ui.md) |

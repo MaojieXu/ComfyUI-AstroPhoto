@@ -6,6 +6,7 @@ import json
 import pytest
 from scripts import check_standards
 from scripts.standards.docstrings import check_docstrings
+from scripts.standards.naming import check_callable_name
 from scripts.standards.source import inspect_python_source
 
 
@@ -23,6 +24,13 @@ def collect_semantic_evidence(python_source_text):
     diagnostic_rule_entries = inspect_python_source(source_module_path, parsed_module_tree)
     diagnostic_rule_entries.extend(check_docstrings(source_module_path, parsed_module_tree))
     return {(rule_diagnostic_entry.rule, rule_diagnostic_entry.evidence) for rule_diagnostic_entry in diagnostic_rule_entries}
+
+
+def test_shared_storage_actions_reject_unknown_verbs():
+    """Keep storage actions discoverable without permitting arbitrary verbs."""
+    for function_name in ("reconcile_storage_operation", "resume_storage_operation", "reserve_storage_capacity"):
+        assert check_callable_name(function_name) is None
+    assert check_callable_name("rerecheck_storage_operation")[0] == "NAM024"
 
 
 @pytest.mark.parametrize(

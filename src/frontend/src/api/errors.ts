@@ -1,15 +1,6 @@
 export type ErrorKind = 'network' | 'timeout' | 'http' | 'decode' | 'schema'
 
-interface ErrorOptions {
-  kind: ErrorKind
-  code: string
-  status?: number
-  requestId?: string
-  details?: Record<string, unknown>
-  stage?: string
-  reasonCode?: string
-  cause?: unknown
-}
+type ErrorOptions = Pick<ApiError, 'kind' | 'code' | 'status' | 'requestId' | 'details' | 'stage' | 'reasonCode' | 'cause'>
 
 export class ApiError extends Error {
   readonly kind: ErrorKind
@@ -20,16 +11,16 @@ export class ApiError extends Error {
   readonly stage?: string
   readonly reasonCode?: string
 
-  constructor(options: ErrorOptions) {
-    super(options.code, { cause: options.cause })
+  constructor(errorOptions: ErrorOptions) {
+    super(errorOptions.code, { cause: errorOptions.cause })
     this.name = 'ApiError'
-    this.kind = options.kind
-    this.code = options.code
-    this.status = options.status
-    this.requestId = options.requestId
-    this.details = options.details
-    this.stage = options.stage
-    this.reasonCode = options.reasonCode
+    this.kind = errorOptions.kind
+    this.code = errorOptions.code
+    this.status = errorOptions.status
+    this.requestId = errorOptions.requestId
+    this.details = errorOptions.details
+    this.stage = errorOptions.stage
+    this.reasonCode = errorOptions.reasonCode
   }
 
   get fields() {
@@ -42,7 +33,8 @@ export function knownRejection(error: unknown) {
   if (!(error instanceof ApiError) || error.kind !== 'http' || error.code === 'WRITE_UNCONFIRMED') return false
   if (error.status === 503 && error.code === 'STORAGE_NOT_OPEN') return true
   if (error.status === 409)
-    return ['EQUIPMENT_CONFLICT', 'REVISION_CONFLICT', 'TARGET_INSTANCE_MISMATCH', 'DATABASE_TARGET_EXISTS'].includes(error.code)
+    return ['EQUIPMENT_CONFLICT', 'REVISION_CONFLICT', 'TARGET_INSTANCE_MISMATCH', 'DATABASE_TARGET_EXISTS',
+      'STORAGE_LOCATION_UNAVAILABLE', 'STORAGE_LOCATION_OCCUPIED'].includes(error.code)
   return error.status !== undefined && error.status >= 400 && error.status < 500 && error.status !== 408
 }
 
@@ -66,14 +58,14 @@ export async function httpError(response: Response) {
   const body: unknown = await response.json().catch(() => null)
   const envelope = isRecord(body) ? body : {}
   const error = isRecord(envelope.error) ? envelope.error : {}
-  const header = (key: string) => text(response.headers.get(key))
+  const readErrorHeader = (headerName: string) => text(response.headers.get(headerName))
   return new ApiError({
     kind: 'http',
     status: response.status,
-    code: header('X-AstroPhoto-Error-Code') ?? text(error.code) ?? 'http',
-    requestId: text(envelope.request_id) ?? header('X-Request-ID'),
+    code: readErrorHeader('X-AstroPhoto-Error-Code') ?? text(error.code) ?? 'http',
+    requestId: text(envelope.request_id) ?? readErrorHeader('X-Request-ID'),
     details: isRecord(error.details) ? error.details : undefined,
-    stage: text(error.stage) ?? header('X-AstroPhoto-Failure-Stage'),
-    reasonCode: text(error.reason_code) ?? header('X-AstroPhoto-Failure-Reason'),
+    stage: text(error.stage) ?? readErrorHeader('X-AstroPhoto-Failure-Stage'),
+    reasonCode: text(error.reason_code) ?? readErrorHeader('X-AstroPhoto-Failure-Reason'),
   })
 }

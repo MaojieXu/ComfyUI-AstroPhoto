@@ -379,6 +379,9 @@ class AssetDetailRecord(AssetSummaryRecord):
     capture_metadata_record: CaptureMetadataRecord = Field(alias="capture_fields")
     equipment_association_snapshot: AssetEquipmentSnapshotRecord | None = Field(alias="equipment_snapshot")
     file_read_state_kind: AssetFileReadStateKind = Field(alias="read_state")
+    storage_location_id: ResourceIdentifierValue
+    storage_location_name: str
+    archived_frame_count: NonNegativeInt
     total_size_bytes: NonNegativeInt = Field(alias="size_bytes")
 
 

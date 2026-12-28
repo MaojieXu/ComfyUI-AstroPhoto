@@ -309,11 +309,14 @@ class PostgresServerController:
             raise
         return postgres_database_connection
 
-    def initialize_postgres_database(self, postgres_login_credentials: PostgresCredentialRecord) -> None:
+    def initialize_postgres_database(
+        self, postgres_login_credentials: PostgresCredentialRecord, *, is_recovery_target: bool = False
+    ) -> None:
         """Create a non-owner login without global privileges or public database access.
 
         Args:
             postgres_login_credentials: Administrator and application login passwords.
+            is_recovery_target: Use a fresh, non-reserved database during a verified restore.
         """
         with self.connect_postgres_database(
             postgres_login_credentials.database_administrator_password,
@@ -327,9 +330,12 @@ class PostgresServerController:
             administrator_database_connection.execute(
                 sql.SQL("CREATE ROLE astrophoto LOGIN PASSWORD {}").format(encrypted_password_verifier.decode())
             )
-            administrator_database_connection.execute("CREATE DATABASE astrophoto")
-            for managed_database_name in ("postgres", "template1", "astrophoto"):
+            initial_database_name = "astrophoto_recovery" if is_recovery_target else "astrophoto"
+            administrator_database_connection.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(initial_database_name)))
+            for managed_database_name in ("postgres", "template1", initial_database_name):
                 administrator_database_connection.execute(
                     sql.SQL("REVOKE ALL ON DATABASE {} FROM PUBLIC").format(sql.Identifier(managed_database_name))
                 )
-            administrator_database_connection.execute("GRANT CONNECT ON DATABASE astrophoto TO astrophoto")
+            administrator_database_connection.execute(
+                sql.SQL("GRANT CONNECT ON DATABASE {} TO astrophoto").format(sql.Identifier(initial_database_name))
+            )

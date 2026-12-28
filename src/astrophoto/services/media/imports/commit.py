@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import Future
 from contextlib import contextmanager
 from dataclasses import replace
-from itertools import batched
+from itertools import batched, groupby
 
 from sqlalchemy.orm import Session
 
@@ -26,12 +26,14 @@ from ....database.repositories.media_operations import (
     update_media_operation,
     update_media_operation_item,
 )
+from ....database.repositories.storage_locations import list_storage_locations
 from ....domain.assets import AssetMediaType
 from ....domain.equipment import normalize_search_name_key
 from ....domain.operations import OperationCallerScope, OperationPhaseKind, OperationStatusKind
-from ....schemas.media import AcceptedMediaOperation, MediaImportInput, PlanSelectionSource
+from ....schemas.media import AcceptedMediaOperation, ImportLocationTarget, MediaImportInput, PlanSelectionSource
 from ....storage.media.uploads import build_upload_key
 from ...assets.equipment import capture_equipment_basis
+from ...storage.capacity import is_volume_full
 from ..decoding import MediaDecodeError
 from ..operations import (
     _build_queue_rejection_error,
@@ -44,7 +46,9 @@ from ..operations import (
 )
 from ..runner import MediaOperationControlState, MediaQueueFullError, MediaRunnerStoppedError
 from ..runtime import MediaLibraryService
+from .locations import validate_import_locations
 from .models import _ImportEntrySnapshot, _ImportPlanSnapshot, _mark_plan_consumed
+from .pause import record_import_pause, restore_queued_continuation
 from .preview import _load_owned_import_plan, check_import_plan_settings
 from .publish import _BatchRecoveryRequiredError, _publish_image_batch, _publish_import_unit
 from .sources import _allocate_asset_names
@@ -87,6 +91,9 @@ def _build_import_item_intent(
     """
     operation_item_intent = {
         "source_index": import_entry_snapshot.input_source_index,
+        "storage_location_id": import_entry_snapshot.storage_location_id,
+        "location_version": import_entry_snapshot.location_row_version,
+        "source_name": import_entry_snapshot.source_file_name,
         "asset_name": import_entry_snapshot.target_asset_name,
         "stored_filename": import_entry_snapshot.stored_file_name,
         "media_type": imported_media_type,
@@ -209,6 +216,8 @@ def commit_import_plan(
     operation_caller_scope: OperationCallerScope = "workbench",
     operation_scheduled_callback: Callable[[Future[None]], None] | None = None,
     confirmed_import_request: MediaImportInput | None = None,
+    confirmed_location_targets: list[ImportLocationTarget] | None = None,
+    is_split_confirmed: bool = False,
 ) -> AcceptedMediaOperation:
     """Create or reactivate one owned import operation and schedule its worker job.
 
@@ -217,13 +226,19 @@ def commit_import_plan(
         import_preview_id: Identifier of a live import preview.
         operation_retry_key: Idempotency key for the submitted import operation.
         confirmed_import_request: Optional edits to the browser selection.
+        confirmed_location_targets: Reviewed storage assignment for every selected unit.
+        is_split_confirmed: Acceptance of a multi-disk allocation in the agent preview.
         operation_caller_scope: Caller scope that owns the preview or operation.
         operation_scheduled_callback: Callback receiving the scheduled operation future.
     """
     with _acquire_import_submission(media_runtime_service, import_preview_id):
         confirmed_request_digest = (
-            _compute_request_digest(confirmed_import_request.model_dump(mode="json", by_alias=True, exclude_unset=True))
-            if confirmed_import_request
+            _compute_request_digest({
+                "selection": confirmed_import_request.model_dump(mode="json", by_alias=True, exclude_unset=True) if confirmed_import_request else None,
+                "targets": [location_target_entry.model_dump(by_alias=True) for location_target_entry in confirmed_location_targets or ()],
+                "split": is_split_confirmed,
+            })
+            if confirmed_import_request or confirmed_location_targets or is_split_confirmed
             else None
         )
         with media_runtime_service.database_transaction_manager.open_read_session() as database_read_session:
@@ -252,19 +267,25 @@ def commit_import_plan(
                 selected_media_type = import_plan_snapshot.media_import_request.imported_media_type
                 selected_asset_entries = import_plan_snapshot.import_entry_snapshots
                 if selected_media_type == "sequence":
-                    selected_asset_entries = selected_asset_entries[:1]
+                    selected_asset_entries = tuple(
+                        {selected_import_entry.import_unit_index: selected_import_entry for selected_import_entry in selected_asset_entries}.values()
+                    )
                 candidate_name_keys = {
                     normalize_search_name_key(proposed_import_entry.target_asset_name)
                     for proposed_import_entry in selected_asset_entries
                     if proposed_import_entry.target_asset_name
                 }
                 occupied_asset_names = find_reserved_asset_names(database_read_session, selected_media_type, candidate_name_keys)
+        import_plan_snapshot = validate_import_locations(
+            media_runtime_service, import_plan_snapshot, confirmed_location_targets, is_split_confirmed=is_split_confirmed
+        )
         if import_plan_snapshot.is_deferred_selection:
-            occupied_asset_names.update(
-                media_runtime_service.managed_media_paths.list_asset_directory_names(
-                    import_plan_snapshot.media_import_request.imported_media_type
+            for confirmed_location_id in {selected_import_entry.storage_location_id for selected_import_entry in import_plan_snapshot.import_entry_snapshots}:
+                occupied_asset_names.update(
+                    media_runtime_service.managed_media_paths.bind_storage_location(confirmed_location_id).list_asset_directory_names(
+                        import_plan_snapshot.media_import_request.imported_media_type
+                    )
                 )
-            )
             for selected_import_entry in selected_asset_entries:
                 requested_asset_name = selected_import_entry.target_asset_name
                 suggested_asset_name = media_runtime_service.managed_media_paths.allocate_asset_directory_name(
@@ -279,8 +300,7 @@ def commit_import_plan(
                             "suggested_name": suggested_asset_name,
                         },
                     )
-                if import_plan_snapshot.media_import_request.imported_media_type != "sequence":
-                    occupied_asset_names.add(normalize_search_name_key(requested_asset_name))
+                occupied_asset_names.add(normalize_search_name_key(requested_asset_name))
         if import_plan_snapshot.media_import_request.import_retry_target is not None:
             raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, public_error_details={"reason": "retry_plan_requires_retry"})
         if import_plan_snapshot.import_blocker_codes or not import_plan_snapshot.import_entry_snapshots:
@@ -298,7 +318,18 @@ def commit_import_plan(
             matching_operation_record = find_media_operation_by_preview(
                 database_write_transaction.database_write_session, operation_caller_scope, import_preview_id
             )
+            if import_plan_snapshot.import_location_options:
+                current_versions_by_id = {
+                    active_location_record.storage_location_id: active_location_record.location_row_version
+                    for active_location_record in list_storage_locations(database_write_transaction.database_write_session)
+                    if active_location_record.location_binding_state == "active" and active_location_record.asset_priority_order is not None
+                }
+                if any(current_versions_by_id.get(selected_import_entry.storage_location_id) != selected_import_entry.location_row_version
+                       for selected_import_entry in import_plan_snapshot.import_entry_snapshots):
+                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
             if matching_operation_record is not None:
+                if (matching_operation_record.media_operation_receipt or {}).get("confirmation") != confirmed_request_digest:
+                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
                 existing_import_receipt = _get_import_replay(matching_operation_record)
                 if existing_import_receipt is not None:
                     return existing_import_receipt
@@ -351,7 +382,7 @@ def commit_import_plan(
                             "confirmation": confirmed_request_digest,
                             "append": import_plan_snapshot.append_target_id is not None,
                             "request_metadata": import_plan_snapshot.media_import_request.model_dump(
-                                mode="json", by_alias=True, exclude_unset=True, exclude={"source"}
+                                mode="json", by_alias=True, exclude_unset=True, exclude={"import_source_spec"}
                             ),
                             "equipment_basis": equipment_basis_payload,
                             "origin": import_plan_snapshot.asset_import_origin,
@@ -416,6 +447,7 @@ def _submit_import_job(
     operation_stage_keys_by_unit: dict[int, str],
     *,
     is_retry_submission: bool,
+    is_resume_submission: bool = False,
     operation_scheduled_callback: Callable[[Future[None]], None] | None = None,
 ) -> AcceptedMediaOperation:
     """Submit an admitted job and persist a blocked receipt if the runner cannot accept it.
@@ -426,6 +458,7 @@ def _submit_import_job(
         import_plan_snapshot: Authorized entries for this submission.
         operation_stage_keys_by_unit: Stage keys recorded before scheduling.
         is_retry_submission: Only retries can legitimately encounter a still-registered job.
+        is_resume_submission: Preserve the paused checkpoint if admission fails.
         operation_scheduled_callback: Observer notified after successful submission.
     """
     try:
@@ -436,6 +469,10 @@ def _submit_import_job(
             ),
         )
     except (MediaQueueFullError, MediaRunnerStoppedError, ValueError) as job_submission_error:
+        if is_resume_submission:
+            # The previous worker may still own this id while draining after a pause.
+            # A rejected submission has no new worker, even on a duplicate runner id.
+            return restore_queued_continuation(media_runtime_service, media_operation_id)
         if isinstance(job_submission_error, ValueError) and not is_retry_submission:
             raise
         with media_runtime_service.database_transaction_manager.open_write_transaction() as database_write_transaction:
@@ -512,13 +549,27 @@ def _process_import_units(
                 return
             if media_operation_record.is_cancellation_requested:
                 operation_control_state.operation_cancel_event.set()
-            media_runtime_service.prepared_counts_by_operation[media_operation_id] = media_operation_record.processed_item_count
+            is_queued_continuation = media_operation_record.media_operation_status == "queued" and bool(
+                (media_operation_record.media_operation_receipt or {}).get("pause")
+            )
+            media_runtime_service.prepared_counts_by_operation[media_operation_id] = media_operation_record.processed_item_count + sum(
+                selected_import_entry.prepared_import_frame is not None
+                for selected_import_entry in import_plan_snapshot.import_entry_snapshots
+            )
+        if is_queued_continuation and operation_control_state.is_stop_requested:
+            restore_queued_continuation(media_runtime_service, media_operation_id)
+            return
         import_entries_by_unit: dict[int, list[_ImportEntrySnapshot]] = {}
         for import_entry_snapshot in import_plan_snapshot.import_entry_snapshots:
             import_entries_by_unit.setdefault(import_entry_snapshot.import_unit_index, []).append(import_entry_snapshot)
         if import_plan_snapshot.is_independent_image_import:
             files_per_checkpoint = media_runtime_service.media_runtime_settings.import_checkpoint_files
-            for batch_import_units in batched(import_entries_by_unit.items(), files_per_checkpoint):
+            location_import_batches = (
+                unit_group_batch for _, location_import_units in groupby(
+                    import_entries_by_unit.items(),key=lambda unit_group_entry: unit_group_entry[1][0].storage_location_id
+                ) for unit_group_batch in batched(location_import_units, files_per_checkpoint)
+            )
+            for batch_import_units in location_import_batches:
                 if operation_control_state.is_stop_requested:
                     _finish_import_operation(media_runtime_service, media_operation_id, is_operation_cancelled=True)
                     return
@@ -526,8 +577,11 @@ def _process_import_units(
                 unit_failures_by_index: dict[int, tuple[Exception, OperationPhaseKind]] = {}
                 is_operation_cancelled = False
                 try:
+                    batch_location_id = batch_import_units[0][1][0].storage_location_id
+                    if media_runtime_service.storage_management_service:
+                        media_runtime_service.storage_management_service.update_location_capacity(batch_location_id)
                     _publish_image_batch(
-                        media_runtime_service,
+                        media_runtime_service.bind_media_location(batch_location_id),
                         media_operation_id,
                         import_plan_snapshot,
                         [unit_member_entries for _, unit_member_entries in batch_import_units],
@@ -545,12 +599,20 @@ def _process_import_units(
                         and raised_operation_error.application_error_code == ApplicationErrorCode.WRITE_UNCONFIRMED
                     ):
                         return
+                    if is_volume_full(raised_operation_error):
+                        record_import_pause(media_runtime_service,media_operation_id,import_plan_snapshot,
+                                            batch_location_id,raised_operation_error)
+                        return
                     for import_unit_index, unit_member_entries in batch_import_units:
                         if import_unit_index not in unit_failures_by_index:
                             _record_import_unit_failure(
                                 media_runtime_service, media_operation_id, unit_member_entries, raised_operation_error
                             )
+                volume_full_error = None
                 for import_unit_index, (unit_failure_error, unit_failure_phase) in unit_failures_by_index.items():
+                    if is_volume_full(unit_failure_error):
+                        volume_full_error = unit_failure_error
+                        continue
                     _record_import_unit_failure(
                         media_runtime_service,
                         media_operation_id,
@@ -558,20 +620,32 @@ def _process_import_units(
                         unit_failure_error,
                         media_operation_phase=unit_failure_phase,
                     )
+                if volume_full_error is not None and not operation_control_state.is_stop_requested:
+                    record_import_pause(media_runtime_service,media_operation_id,import_plan_snapshot,
+                                        batch_location_id,volume_full_error)
+                    return
                 if is_operation_cancelled or operation_control_state.is_stop_requested:
                     _finish_import_operation(media_runtime_service, media_operation_id, is_operation_cancelled=True)
                     return
         else:
-            for unit_member_entries in import_entries_by_unit.values():
+            for import_unit_index, unit_member_entries in import_entries_by_unit.items():
                 if operation_control_state.is_stop_requested:
                     _finish_import_operation(media_runtime_service, media_operation_id, is_operation_cancelled=True)
                     return
-
+                operation_control_state.stage_failure_event.clear()
+                operation_control_state.failed_source_name = None
+                operation_control_state.failed_source_index = None
+                unit_import_plan = import_plan_snapshot
+                if import_unit_index != import_plan_snapshot.import_entry_snapshots[0].import_unit_index:
+                    unit_import_plan = replace(import_plan_snapshot, retained_stage_directory=None)
+                unit_location_id = unit_member_entries[0].storage_location_id
                 try:
+                    if media_runtime_service.storage_management_service:
+                        media_runtime_service.storage_management_service.update_location_capacity(unit_location_id)
                     _publish_import_unit(
-                        media_runtime_service,
+                        media_runtime_service.bind_media_location(unit_location_id),
                         media_operation_id,
-                        import_plan_snapshot,
+                        unit_import_plan,
                         unit_member_entries,
                         operation_control_state,
                     )
@@ -583,6 +657,10 @@ def _process_import_units(
                         isinstance(raised_operation_error, AstroPhotoError)
                         and raised_operation_error.application_error_code == ApplicationErrorCode.WRITE_UNCONFIRMED
                     ):
+                        return
+                    if is_volume_full(raised_operation_error):
+                        record_import_pause(media_runtime_service,media_operation_id,unit_import_plan,
+                                            unit_location_id,raised_operation_error)
                         return
                     _record_import_unit_failure(
                         media_runtime_service,
@@ -672,6 +750,13 @@ def _finish_import_operation(
             return
         media_operation_receipt = dict(media_operation_record.media_operation_receipt or {})
         import_unit_groups_by_index = _group_import_units(database_write_transaction.database_write_session, media_operation_id)
+        if media_operation_receipt.pop("pause", None):
+            for import_unit_items in import_unit_groups_by_index.values():
+                for completed_item_record in import_unit_items:
+                    completed_item_intent = dict(completed_item_record.media_operation_item_intent or {})
+                    if "checkpoint" in completed_item_intent:
+                        del completed_item_intent["checkpoint"]
+                        completed_item_record.media_operation_item_intent = completed_item_intent
         browser_upload_ids: set[str] = set()
         created_unit_receipts: list[dict[str, object]] = []
         failed_unit_receipts: list[dict[str, object]] = []
@@ -733,6 +818,7 @@ def _finish_import_operation(
                 "receipt": media_operation_receipt,
             },
         )
+    media_runtime_service.paused_plans_by_operation.pop(media_operation_id,None)
     if media_operation_status == "completed":
         _release_completed_uploads(media_runtime_service, media_operation_id, browser_upload_ids)
 
@@ -750,6 +836,8 @@ def _compute_plan_digest(import_plan_snapshot: _ImportPlanSnapshot) -> str:
             {
                 "source_index": import_entry_snapshot.input_source_index,
                 "unit_index": import_entry_snapshot.import_unit_index,
+                "storage_location_id": import_entry_snapshot.storage_location_id,
+                "location_version": import_entry_snapshot.location_row_version,
                 "name": import_entry_snapshot.source_file_name,
                 "fingerprint": _encode_fingerprint_json(import_entry_snapshot.source_file_fingerprint),
                 "asset_name": import_entry_snapshot.target_asset_name,

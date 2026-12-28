@@ -10,7 +10,7 @@
 
 ## 当前开发依据
 
-先按操作核对[设备规则](../../../../../../docs/modules/equipment.md)、[共享契约](../../../../../../docs/contracts.md)和实际调用方。前端实现见[前端接入](../../../../../../docs/frontend/development.md)，业务层见[业务服务](../../../../../../docs/backend/services.md)。证据见[验收矩阵](acceptance.md)。
+先按操作核对[设备规则](../../../../../../docs/modules/equipment.md)、[共享契约](../../../../../../docs/contracts.md)和实际调用方。前端实现见[前端接入](../../../../../../docs/frontend/architecture.md#前端功能接入与-vue-开发)，业务层见[业务服务](../../../../../../docs/backend/database.md#业务服务与事务编排)。证据见[验收矩阵](acceptance.md)。
 
 ## 前置条件
 

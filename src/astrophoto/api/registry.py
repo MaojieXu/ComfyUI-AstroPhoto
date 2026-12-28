@@ -7,12 +7,16 @@ from .router import HttpRouteDefinition
 from .routes import asset_preview, assets, cache, equipment, equipment_setups, media, media_management
 from .routes.environment import build_environment_routes
 from .routes.node_preview import build_node_preview_routes
+from .routes.resources import build_resource_routes
+from .routes.recovery import build_recovery_routes
 from .routes.software import build_software_routes
 from .routes.status import build_runtime_routes
+from .routes.storage_management import build_storage_routes
 from .routes.workflow import build_workflow_routes
 
 ROUTE_GROUP_FACTORIES = {
     "canvas_cache": cache.build_cache_routes,
+    "storage_management": build_storage_routes,
     "equipment": equipment.build_equipment_routes,
     "equipment_setups": equipment_setups.build_equipment_setup_routes,
     "asset_statistics": assets.build_statistics_routes,
@@ -62,8 +66,11 @@ def build_http_routes[T](
         advertised_capability_names += ("asset_append", "asset_library_copy")
     settings_http_routes: list[HttpRouteDefinition] = []
     environment_settings_service = bound_application_instance.environment_settings_service
+    if 'storage_management' in selected_route_groups:
+        settings_http_routes.extend(build_recovery_routes(bound_application_instance.offline_recovery_service))
     if environment_settings_service:
         settings_http_routes.extend(build_environment_routes(environment_settings_service))
+        settings_http_routes.extend(build_resource_routes(bound_application_instance.runtime_resource_manager))
         settings_http_routes.extend(build_software_routes(bound_application_instance.software_registry_service))
     workflow_http_routes = (
         build_workflow_routes(bound_application_instance.workflow_router_service)

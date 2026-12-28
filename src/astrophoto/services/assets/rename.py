@@ -34,6 +34,7 @@ class _RenameIntentDocument(ProtocolInputModel):
 
     library_instance_identifier: str = Field(alias="instance_id")
     target_asset_identifier: ResourceIdentifierValue = Field(alias="asset_id")
+    storage_location_id: ResourceIdentifierValue
     expected_asset_version: ResourceIdentifierValue = Field(alias="version")
     asset_media_type: AssetMediaType = Field(alias="media_type")
     previous_asset_name: str = Field(alias="old_name")
@@ -97,7 +98,7 @@ def _resolve_rename_marker_directory(managed_media_paths: ManagedMediaPaths) -> 
     Returns:
         Absolute staging directory for owned rename intent documents.
     """
-    return join_storage_key(managed_media_paths.library_storage_root, "runtime/staging/renames")
+    return join_storage_key(managed_media_paths.library_storage_root, "staging/renames")
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,6 +151,7 @@ class AssetRenameTransaction:
             expected_registered_files_by_name,
             registered_manifest_digest,
         ) = _load_registered_manifest(database_write_session, managed_asset_record.media_asset_id)
+        managed_media_paths = managed_media_paths.bind_storage_location(managed_asset_record.storage_location_id)
         try:
             source_directory_identity = managed_directory_operations.read_asset_directory_identity(
                 managed_media_paths,
@@ -176,6 +178,7 @@ class AssetRenameTransaction:
             {
                 "instance_id": database_transaction_manager.library_instance_id,
                 "asset_id": managed_asset_record.media_asset_id,
+                "storage_location_id": managed_asset_record.storage_location_id,
                 "version": managed_asset_record.asset_row_version,
                 "media_type": managed_asset_record.asset_media_type,
                 "old_name": managed_asset_record.media_asset_name,
@@ -390,12 +393,12 @@ def recover_asset_renames(
                 raise ValueError("Unexpected rename intent key")
             target_asset_identifier = rename_intent_document.target_asset_identifier
             AssetRenameTransaction(
-                managed_media_paths,
+                managed_media_paths.bind_storage_location(rename_intent_document.storage_location_id),
                 rename_intent_document,
                 marker_entry_path,
                 marker_file_identity,
             ).restore_rename_intent(database_transaction_manager)
-        except (OSError, ValueError) as recovery_conflict_error:
+        except (OSError, ValueError, AstroPhotoError) as recovery_conflict_error:
             asset_rename_logger.warning(
                 "asset.rename_recovery_conflict",
                 error=recovery_conflict_error,

@@ -71,6 +71,8 @@ PIXINSIGHT_SOFTWARE_BUNDLE = SoftwareBundleDefinition(
         program_validation_callback=driver.validate_pixinsight_executable,
         program_creation_callback=driver.PixInsightProgramDriver,
         program_shutdown_callback=session.pixinsight_session_manager.shutdown_pixinsight_session,
+        idle_session_provider=session.pixinsight_session_manager.read_idle_session,
+        startup_memory_bytes=1024**3,
         runtime_setting_definitions=PIXINSIGHT_RUNTIME_SETTINGS,
         apply_settings_callback=session.pixinsight_session_manager.apply_runtime_settings,
     ),

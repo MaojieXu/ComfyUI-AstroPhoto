@@ -1,11 +1,15 @@
-"""Validate managed keys, resolve paths and allocate names under a single storage root."""
+"""Validate relative media keys inside a selected, verified storage location."""
 
 from __future__ import annotations
 
 import os
 import stat
 import uuid
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from threading import Lock, RLock
+from weakref import WeakValueDictionary
 
 from ...core.filesystem.paths import (
     ensure_no_links,
@@ -24,7 +28,7 @@ _MEDIA_STORAGE_DIRECTORIES: dict[AssetMediaType, str] = {
     "video": "videos",
 }
 _MAX_SAFE_OPERATION_ID = 2**53 - 1
-OPERATION_STAGE_RELATIVE_PATH = Path("runtime", "staging", "operations")
+OPERATION_STAGE_RELATIVE_PATH = Path("staging", "operations")
 
 
 def validate_media_directory(media_directory_path: Path) -> tuple[Path, os.stat_result]:
@@ -89,11 +93,11 @@ def validate_operation_stage_parts(storage_key_components: tuple[str, ...]) -> N
     Args:
         storage_key_components: Individually validated storage key components.
     """
-    if len(storage_key_components) != 5 or storage_key_components[:3] != OPERATION_STAGE_RELATIVE_PATH.parts:
+    if len(storage_key_components) != 4 or storage_key_components[:2] != OPERATION_STAGE_RELATIVE_PATH.parts:
         raise ValueError("Expected an operation staging key")
-    media_operation_id = int(storage_key_components[3])
+    media_operation_id = int(storage_key_components[2])
     validate_operation_id(media_operation_id)
-    if storage_key_components[3] != str(media_operation_id):
+    if storage_key_components[2] != str(media_operation_id):
         raise ValueError("Operation staging key is not canonical")
 
 
@@ -104,21 +108,66 @@ def validate_asset_stage_parts(storage_key_components: tuple[str, ...]) -> None:
         storage_key_components: Individually validated storage key components.
     """
     validate_operation_stage_parts(storage_key_components)
-    if not storage_key_components[4].startswith(("asset-", "remove-asset-")):
+    if not storage_key_components[3].startswith(("asset-", "remove-asset-")):
         raise ValueError("Expected an operation-owned Asset directory key")
 
 
 class ManagedMediaPaths:
     """Resolve managed asset and staging paths within one verified storage layout."""
 
-    def __init__(self, library_storage_layout: LibraryStorageLayout) -> None:
+    def __init__(self, library_storage_layout: LibraryStorageLayout, *,
+                 location_root_provider: Callable[[int], Path] | None = None,
+                 storage_location_id: int = 1) -> None:
         """Bind managed paths to a checked library root.
 
         Args:
             library_storage_layout: Directory layout of the active library.
+            location_root_provider: Resolve a registered directory against its live disk.
+            storage_location_id: Destination or source location for relative operations.
         """
         self.library_storage_layout = library_storage_layout
-        self.library_storage_root = resolve_checked_path(library_storage_layout.library_root_path)
+        self._asset_locks_by_id: WeakValueDictionary[int, RLock] = WeakValueDictionary()
+        self._asset_registry_lock = Lock()
+        self.location_root_provider = location_root_provider
+        self.storage_location_id = storage_location_id
+        self.library_storage_root = resolve_checked_path(location_root_provider(storage_location_id)
+                                                         if location_root_provider else library_storage_layout.library_root_path)
+
+    def bind_storage_location(self, storage_location_id: int) -> ManagedMediaPaths:
+        """Isolate file operations for one location without redirecting concurrent requests.
+
+        Args:
+            storage_location_id: Catalog identifier carried by the asset or work item.
+        """
+        if not self.location_root_provider:
+            if self.storage_location_id != storage_location_id:
+                raise ValueError("Unknown storage location")
+            return self
+        scoped_media_paths = ManagedMediaPaths(self.library_storage_layout, location_root_provider=self.location_root_provider,
+                                 storage_location_id=storage_location_id)
+        scoped_media_paths._asset_locks_by_id = self._asset_locks_by_id
+        scoped_media_paths._asset_registry_lock = self._asset_registry_lock
+        return scoped_media_paths
+
+    @contextmanager
+    def acquire_asset_files(self, target_asset_id: int) -> Iterator[None]:
+        """Serialize file handoffs with actual reads, without pinning independent NPY results.
+
+        Args:
+            target_asset_id: Library identity common to all members of a sequence.
+
+        Yields:
+            Control while a reader or publisher owns the selected asset files.
+        """
+        with self._asset_registry_lock:
+            asset_access_lock = self._asset_locks_by_id.setdefault(target_asset_id, RLock())
+        with asset_access_lock:
+            yield
+
+    def verify_location_root(self) -> None:
+        """Prevent writes through stale bindings after disconnect or reassignment."""
+        if self.location_root_provider and self.location_root_provider(self.storage_location_id) != self.library_storage_root:
+            raise ValueError("Location moved during operation")
 
     def resolve_asset_directory(self, asset_media_type: AssetMediaType, asset_directory_name: str) -> Path:
         """Resolve a single asset under its media category without creating it.
@@ -216,6 +265,7 @@ class ManagedMediaPaths:
         Args:
             storage_key_components: Individually validated storage key components.
         """
+        self.verify_location_root()
         resolved_storage_path = self.library_storage_root.joinpath(*storage_key_components)
         ensure_no_links(resolved_storage_path)
         return resolved_storage_path
@@ -242,7 +292,7 @@ class ManagedMediaPaths:
             storage_relative_key: Slash-separated path relative to the library.
         """
         storage_key_components = parse_storage_key(storage_relative_key)
-        if len(storage_key_components) == 6 and storage_key_components[4].startswith("asset-"):
+        if len(storage_key_components) == 5 and storage_key_components[3].startswith("asset-"):
             validate_operation_stage_parts(storage_key_components[:-1])
             return self._resolve_validated_components(storage_key_components), False
         validate_operation_stage_parts(storage_key_components)
@@ -274,6 +324,7 @@ class ManagedMediaPaths:
         Args:
             media_directory_path: Path to inspect without following links.
         """
+        self.verify_location_root()
         media_directory_path = validate_storage_path(media_directory_path)
         directory_relative_path = media_directory_path.relative_to(self.library_storage_root)
         if media_directory_path.is_dir():
@@ -304,7 +355,8 @@ class ManagedMediaPaths:
             cleanup_start_dir: Directory to inspect or clean.
             is_operation_stage: Stop at the staging boundary instead of the library root.
         """
-        cleanup_boundary_root = self.library_storage_root / "runtime" / "staging" if is_operation_stage else self.library_storage_root
+        self.verify_location_root()
+        cleanup_boundary_root = self.library_storage_root / "staging" if is_operation_stage else self.library_storage_root
         while cleanup_start_dir != cleanup_boundary_root and cleanup_start_dir.is_relative_to(cleanup_boundary_root):
             validate_media_directory(cleanup_start_dir)
             try:

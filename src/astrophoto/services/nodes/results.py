@@ -14,14 +14,18 @@ from typing import TYPE_CHECKING, Literal
 from ...core.config.system import RUNTIME_DEFAULT_PREVIEW_LIMITS, RuntimeCacheSettings, RuntimePreviewLimits
 from ...core.filesystem.paths import resolve_checked_path
 from ...core.logging import write_fallback_message
+from ...core.resource_budget import ExecutionResourceRequest
 from ...nodes import NodeRegistrationRecord
 from ...nodes.context import RegionStatisticsRecord
+from ...nodes.registration import ExternalProgramDefinition
 from ...storage.matrices import ZARR_IMAGE_SUFFIX
 from ...storage.media import MediaFileIdentity
 from ...storage.media.reading import read_authorized_source_identity
 from ...storage.nodes.cache import remove_cache_tree
 from ...storage.nodes.matrices import NODE_IMAGE_SUFFIX
 from ...storage.nodes.results import NodeResultStageStore, NodeWorkingFileStore
+from ..resources.manager import RuntimeResourceManager
+from .placement import CacheLocationManager
 from .preview.frames import (
     PreparedWorkingImageRecord,
     PublishedMatrixFrameRecord,
@@ -49,6 +53,20 @@ type NodePublicationKind = Literal["output", "preview"]
 
 class NodeCacheCapacityError(OSError):
     """Report insufficient capacity for a node cache publication."""
+
+    def __init__(self,capacity_failure_kind:Literal["disk_full","cache_limit"],required_byte_count:int,available_byte_count:int)->None:
+        """Separate the cache quota from disk headroom.
+
+        Args:
+            capacity_failure_kind: Source of the failed admission.
+            required_byte_count: Requested working size.
+            available_byte_count: Capacity after reserves and prior grants.
+        """
+        self.capacity_failure_kind=capacity_failure_kind
+        self.required_byte_count=required_byte_count
+        self.available_byte_count=max(0,available_byte_count)
+        capacity_error_label="cache limit" if capacity_failure_kind=="cache_limit" else "disk space"
+        super().__init__(f"Insufficient {capacity_error_label}: need {required_byte_count} bytes, available {self.available_byte_count} bytes")
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,6 +210,8 @@ class CanvasNodeCacheState:
 
     node_cache_directory_path: Path
     registered_node_type: str
+    storage_location_id: int = 1
+    is_location_bound: bool = False
     current_versions_by_kind: dict[NodePublicationKind, CachedResultVersionRecord] = field(default_factory=dict)
     input_fingerprints_by_kind: dict[NodePublicationKind, tuple[object, int]] = field(default_factory=dict)
     active_writer_kinds: set[NodePublicationKind] = field(default_factory=set)
@@ -247,6 +267,70 @@ class NodeResultStore:
         self.node_states_by_identifier: dict[tuple[int, str], CanvasNodeCacheState] = {}
         self.used_cache_bytes = 0
         self._reserved_cache_bytes = 0
+        self.runtime_resource_manager: RuntimeResourceManager | None = None
+        self.cache_location_manager: CacheLocationManager | None = None
+
+    @contextmanager
+    def open_node_computation(
+        self, target_canvas_identifier: int,canvas_node_identifier: str, working_memory_bytes: int, *,
+        is_preview_execution: bool, execution_interrupt_callback: Callable[[],None] | None=None,
+        external_program_definition: ExternalProgramDefinition | None=None, requested_cpu_slots: int = 1,
+    ) -> Iterator[None]:
+        """Share instance admission between cache materialization, execution and parameter trials.
+
+        Args:
+            target_canvas_identifier: Canvas instance, independent of its label.
+            canvas_node_identifier: Node that can cancel the waiting work.
+            working_memory_bytes: Concurrent working buffers, excluding mapped files at rest.
+            is_preview_execution: Select the foreground preview class.
+            execution_interrupt_callback: Host cancellation or stale generation check.
+            external_program_definition: Optional software launch and ownership declaration.
+            requested_cpu_slots: Host worker parallelism for this calculation.
+
+        Yields:
+            Scoped SDK execution with an admitted managed-process capability.
+        """
+        runtime_resource_manager=self.runtime_resource_manager
+        if runtime_resource_manager is None:
+            yield
+            return
+        def check_node_cancellation() -> None:
+            """Reject retired nodes without holding the cache lock during a budget wait."""
+            if execution_interrupt_callback:
+                execution_interrupt_callback()
+            with self.state_condition_lock:
+                if self._get_node_state(target_canvas_identifier,canvas_node_identifier).node_cancellation_event.is_set():
+                    raise InterruptedError("Node retired")
+
+        process_execution_generation=None
+        process_startup_bytes=0
+        if external_program_definition:
+            session_idle_provider=external_program_definition.idle_session_provider
+            current_session_snapshot=session_idle_provider() if session_idle_provider else None
+            if current_session_snapshot:
+                process_execution_generation=current_session_snapshot[0]
+            else:
+                process_startup_bytes=external_program_definition.startup_memory_bytes
+        with runtime_resource_manager.open_execution_scope(ExecutionResourceRequest(
+            f"node:{target_canvas_identifier}:{canvas_node_identifier}","preview" if is_preview_execution else "node",
+            working_memory_bytes+process_startup_bytes,requested_cpu_slots=requested_cpu_slots,
+            replacement_startup_bytes=external_program_definition.startup_memory_bytes if process_execution_generation is not None else 0,
+            is_process_required=bool(external_program_definition and external_program_definition.startup_memory_bytes),
+        ),check_node_cancellation,process_execution_generation=process_execution_generation):
+            yield
+
+    def _record_cache_usage(self,node_cache_state: CanvasNodeCacheState,usage_delta_bytes: int) -> None:
+        """Charge one successful publication or confirmed removal to its location.
+
+        Args:
+            node_cache_state: Holder of the stable disk assignment.
+            usage_delta_bytes: Positive bytes added or negative bytes released.
+        """
+        self.used_cache_bytes += usage_delta_bytes
+        if self.cache_location_manager:
+            used_bytes_by_location = self.cache_location_manager.used_bytes_by_location
+            storage_location_id = node_cache_state.storage_location_id
+            used_bytes_by_location[storage_location_id] = used_bytes_by_location.get(storage_location_id,0)+usage_delta_bytes
 
     def attach_node_cache(
         self,
@@ -311,10 +395,10 @@ class NodeResultStore:
         for node_cache_state in retired_node_states:
             for cached_version_record in node_cache_state.current_versions_by_kind.values():
                 self.preview_display_cache.remove_generation_pixels(cached_version_record.result_publication_generation)
-            self.used_cache_bytes -= sum(
+            self._record_cache_usage(node_cache_state, -sum(
                 cached_version_record.stored_output_bytes + cached_version_record.converted_working_bytes
                 for cached_version_record in node_cache_state.current_versions_by_kind.values()
-            )
+            ))
         for node_cache_state in waiting_node_states:
             node_cache_state.is_retiring_node = False
         return replaced_node_identifiers
@@ -364,7 +448,7 @@ class NodeResultStore:
         except (OSError, ValueError) as retirement_operation_error:
             write_fallback_message(f"stage=retire_result exception={type(retirement_operation_error).__name__}")
         else:
-            self.used_cache_bytes -= cached_version_record.stored_output_bytes
+            self._record_cache_usage(node_cache_state,-cached_version_record.stored_output_bytes)
         self.preview_display_cache.remove_generation_pixels(cached_version_record.result_publication_generation)
         if node_cache_state.current_versions_by_kind.get(result_publication_kind) is cached_version_record:
             del node_cache_state.current_versions_by_kind[result_publication_kind]
@@ -431,72 +515,41 @@ class NodeResultStore:
             return
         if cached_version_record.converted_files_by_port.get(output_port_identifier) is converted_working_record:
             del cached_version_record.converted_files_by_port[output_port_identifier]
-        self.used_cache_bytes -= converted_working_record.converted_output_bytes
-
-    def _prune_working_files(self) -> Iterator[int]:
-        """Evict idle converted working files and yield freed byte counts.
-
-        Yields:
-            Bytes released by each removed conversion.
-        """
-        for candidate_node_state in self.node_states_by_identifier.values():
-            for cached_version_record in candidate_node_state.current_versions_by_kind.values():
-                for output_port_identifier, converted_working_record in list(cached_version_record.converted_files_by_port.items()):
-                    if converted_working_record.active_reader_count:
-                        continue
-                    used_bytes_before = self.used_cache_bytes
-                    self._remove_working_file(
-                        candidate_node_state,
-                        cached_version_record,
-                        output_port_identifier,
-                        converted_working_record,
-                    )
-                    yield used_bytes_before - self.used_cache_bytes
+        self._record_cache_usage(node_cache_state,-converted_working_record.converted_output_bytes)
 
     def _ensure_cache_capacity(
-        self,
-        node_cache_state: CanvasNodeCacheState,
-        required_byte_count: int,
-        *,
-        has_staged_output: bool = False,
+        self, node_cache_state: CanvasNodeCacheState, required_byte_count: int, *, has_staged_output: bool = False
     ) -> None:
-        """Check capacity and evict idle cache entries before the caller records a reservation.
+        """Fail before eviction or replacement, reporting distinct disk and cache shortfalls.
 
         Args:
-            node_cache_state: Cache node state whose directory will receive the bytes.
-            required_byte_count: Bytes required for the staged or published output.
-            has_staged_output: Whether staged files already consume physical free space.
+            node_cache_state: Bound cache node.
+            required_byte_count: New stage or measured result size.
+            has_staged_output: The new bytes are already reflected in disk usage.
         """
-        cache_limit_bytes = self.runtime_cache_settings.cache_limit_bytes
-        # Free space already reflects staged files, including other writers' bytes.
-        # Reservations still count against the logical cache limit until publication.
-        available_cache_bytes = disk_usage(node_cache_state.node_cache_directory_path).free - self.runtime_cache_settings.minimum_free_bytes
-        available_cache_bytes += required_byte_count if has_staged_output else -self._reserved_cache_bytes
-        if cache_limit_bytes:
-            available_cache_bytes = min(
-                available_cache_bytes,
-                cache_limit_bytes - self.used_cache_bytes - self._reserved_cache_bytes,
+        free_disk_bytes = disk_usage(node_cache_state.node_cache_directory_path).free
+        available_disk_bytes = free_disk_bytes - self.runtime_cache_settings.minimum_free_bytes
+        cache_location_manager = self.cache_location_manager
+        storage_location_id = node_cache_state.storage_location_id
+        capacity_limits_bytes = []
+        if self.runtime_cache_settings.cache_limit_bytes:
+            capacity_limits_bytes.append(self.runtime_cache_settings.cache_limit_bytes-self.used_cache_bytes-self._reserved_cache_bytes)
+        if cache_location_manager and cache_location_manager.storage_management_service:
+            storage_location_entry = cache_location_manager.storage_management_service.read_location_settings(storage_location_id)
+            if storage_location_entry.location_cache_limit_bytes:
+                capacity_limits_bytes.append(storage_location_entry.location_cache_limit_bytes-cache_location_manager.read_allocated_bytes(storage_location_id))
+            available_disk_bytes = cache_location_manager.storage_management_service.volume_capacity_manager.update_volume_capacity(
+                storage_location_entry.storage_volume_id, free_disk_bytes, storage_location_entry.volume_reserved_bytes
             )
-        if available_cache_bytes >= required_byte_count:
-            return
-        for candidate_node_state in self.node_states_by_identifier.values():
-            preview_version_record = candidate_node_state.current_versions_by_kind.get("preview")
-            # An output writer may reclaim its own idle preview even after staging.
-            if (
-                preview_version_record
-                and not preview_version_record.active_reader_count
-                and "preview" not in candidate_node_state.active_writer_kinds
-            ):
-                used_bytes_before = self.used_cache_bytes
-                self._drop_version_record(candidate_node_state, "preview", preview_version_record)
-                available_cache_bytes += used_bytes_before - self.used_cache_bytes
-                if available_cache_bytes >= required_byte_count:
-                    return
-        for freed_cache_bytes in self._prune_working_files():
-            available_cache_bytes += freed_cache_bytes
-            if available_cache_bytes >= required_byte_count:
-                return
-        raise NodeCacheCapacityError(f"Insufficient cache space: need {required_byte_count} bytes, available {available_cache_bytes} bytes")
+        elif not has_staged_output:
+            available_disk_bytes -= self._reserved_cache_bytes
+        remaining_cache_bytes = min(capacity_limits_bytes, default=None)
+        if remaining_cache_bytes is not None and remaining_cache_bytes < required_byte_count:
+            raise NodeCacheCapacityError("cache_limit", required_byte_count, remaining_cache_bytes)
+        if has_staged_output:
+            available_disk_bytes += required_byte_count
+        if available_disk_bytes < required_byte_count:
+            raise NodeCacheCapacityError("disk_full",required_byte_count,available_disk_bytes)
 
     def calculate_input_fingerprint(
         self,
@@ -562,17 +615,26 @@ class NodeResultStore:
         Yields:
             Session holding the staged store, generation, and cancellation event.
         """
+        cache_reservation_stack = ExitStack()
         with self.state_condition_lock:
             node_cache_state = self._get_node_state(target_canvas_identifier, canvas_node_identifier, registered_node_type)
             if result_publication_kind in node_cache_state.active_writer_kinds:
                 raise RuntimeError("Node already running")
+            if self.cache_location_manager:
+                self.cache_location_manager.bind_node_directory(target_canvas_identifier,node_cache_state,expected_stage_bytes)
             self._ensure_cache_capacity(node_cache_state, expected_stage_bytes)
             result_publication_generation = next(self._cache_sequence_counter)
             staged_result_store = NodeResultStageStore(
                 node_cache_state.node_cache_directory_path,
                 node_cache_state.node_cache_directory_path / "temp" / str(result_publication_generation),
             )
-            staged_result_store.stage_directory_path.mkdir(parents=True)
+            if self.cache_location_manager:
+                self.cache_location_manager.acquire_cache_capacity(cache_reservation_stack,node_cache_state.storage_location_id,expected_stage_bytes)
+            try:
+                staged_result_store.stage_directory_path.mkdir(parents=True)
+            except BaseException:
+                cache_reservation_stack.close()
+                raise
             node_cache_state.active_writer_kinds.add(result_publication_kind)
             node_cache_state.active_user_count += 1
             self._reserved_cache_bytes += expected_stage_bytes
@@ -589,6 +651,7 @@ class NodeResultStore:
             with self.state_condition_lock:
                 if self.node_states_by_identifier.get((target_canvas_identifier, canvas_node_identifier)) is not node_cache_state:
                     raise RuntimeError("Node removed during calculation")
+                cache_reservation_stack.close()
                 self._reserved_cache_bytes -= expected_stage_bytes
                 expected_stage_bytes = 0
                 self._ensure_cache_capacity(node_cache_state, stored_output_bytes, has_staged_output=True)
@@ -606,11 +669,12 @@ class NodeResultStore:
                 node_cache_state.current_versions_by_kind[result_publication_kind] = cached_version_record
                 if result_publication_kind == "output":
                     node_cache_state.input_fingerprints_by_kind.pop("preview", None)
-                self.used_cache_bytes += stored_output_bytes
+                self._record_cache_usage(node_cache_state,stored_output_bytes)
                 if previous_version_record:
                     self._release_replaced_version(node_cache_state, result_publication_kind, previous_version_record)
         finally:
             with self.state_condition_lock:
+                cache_reservation_stack.close()
                 self._reserved_cache_bytes -= expected_stage_bytes
                 node_cache_state.active_writer_kinds.remove(result_publication_kind)
                 try:
@@ -785,6 +849,38 @@ class NodeResultStore:
                     )
         raise RuntimeError("Stale IMAGE publication")
 
+    @contextmanager
+    def open_trial_workspace(self, published_image_reference: PublishedNodeReference, temporary_budget_bytes: int) -> Iterator[Path]:
+        """Charge a transient comparison to the same node as its published baseline.
+
+        Args:
+            published_image_reference: Leased baseline owned by the calling trial.
+            temporary_budget_bytes: Simultaneous exchange footprint.
+
+        Yields:
+            An exclusive temporary directory removed after the adapter releases its files.
+        """
+        with ExitStack() as trial_resource_stack:
+            with self.state_condition_lock:
+                trial_node_state = self._get_node_state(published_image_reference.target_canvas_identifier,
+                                                        published_image_reference.canvas_node_identifier)
+                self._ensure_cache_capacity(trial_node_state,temporary_budget_bytes)
+                if self.cache_location_manager:
+                    self.cache_location_manager.acquire_cache_capacity(trial_resource_stack,trial_node_state.storage_location_id,temporary_budget_bytes)
+                trial_stage_store = NodeResultStageStore(
+                    trial_node_state.node_cache_directory_path,
+                    trial_node_state.node_cache_directory_path/"temp"/str(next(self._cache_sequence_counter)),
+                )
+                trial_stage_store.stage_directory_path.mkdir(parents=True)
+                self._reserved_cache_bytes += temporary_budget_bytes
+            try:
+                yield trial_stage_store.stage_directory_path
+            finally:
+                with self.state_condition_lock:
+                    self._reserved_cache_bytes -= temporary_budget_bytes
+                    trial_resource_stack.close()
+                    trial_stage_store.remove_staged_outputs()
+
     def _release_node_user(self, node_cache_state: CanvasNodeCacheState) -> None:
         """Release one active user and wake waiters on the cache condition.
 
@@ -899,6 +995,19 @@ class NodeResultStore:
                     ),
                 )
         raise RuntimeError("Stale or incompatible result")
+
+    def estimate_result_memory(self, node_result_reference: PublishedNodeReference, *, is_display_request: bool) -> int:
+        """Reserve a bounded display band or a full Float32 conversion and working copies.
+
+        Args:
+            node_result_reference: Exact input generation.
+            is_display_request: Whether the request can use a mapped viewport.
+        """
+        published_result_metadata=self.read_result_metadata(node_result_reference)
+        image_width_pixels,image_height_pixels=published_result_metadata.original_pixel_dimensions or (2048,2048)
+        if is_display_request:
+            return min(image_height_pixels,512)*image_width_pixels*3*8 + min(image_width_pixels*image_height_pixels,4096**2)*3
+        return image_height_pixels*image_width_pixels*3*4*3
 
     def read_result_metadata(
         self, node_result_reference: PublishedNodeReference, *, is_formal_required: bool = False
@@ -1292,6 +1401,10 @@ class NodeResultStore:
                 cached_working_entry = self._acquire_working_record(leaf_cache_entry)
                 if cached_working_entry is None:
                     self._ensure_cache_capacity(leaf_node_state, estimated_stage_bytes)
+                    working_reservation_stack = ExitStack()
+                    if self.cache_location_manager:
+                        self.cache_location_manager.acquire_cache_capacity(working_reservation_stack,leaf_node_state.storage_location_id,estimated_stage_bytes)
+                        resource_lease_stack.callback(working_reservation_stack.close)
                     working_stage_path = leaf_node_state.node_working_file_store.allocate_working_stage_path(
                         next(self._cache_sequence_counter)
                     )
@@ -1310,6 +1423,7 @@ class NodeResultStore:
                     source_lease_record.leaf_source_file.read_verified_source_path()
                 stored_output_bytes = working_stage_path.stat().st_size
                 with self.state_condition_lock:
+                    working_reservation_stack.close()
                     self._reserved_cache_bytes -= estimated_stage_bytes
                     estimated_stage_bytes = 0
                     leaf_node_key = (leaf_node_reference.target_canvas_identifier, leaf_node_reference.canvas_node_identifier)
@@ -1331,10 +1445,11 @@ class NodeResultStore:
                             leaf_node_state.current_versions_by_kind.get(leaf_cache_entry.result_publication_kind)
                             is not leaf_version_record
                         )
-                        self.used_cache_bytes += stored_output_bytes
+                        self._record_cache_usage(leaf_node_state,stored_output_bytes)
                     resource_lease_stack.callback(self._release_working_record, leaf_cache_entry, converted_working_record)
             finally:
                 with self.state_condition_lock:
+                    working_reservation_stack.close()
                     self._reserved_cache_bytes -= estimated_stage_bytes
                     leaf_node_state.node_working_file_store.remove_working_stage(working_stage_path)
             yield inspected_working_frame._replace(working_filesystem_path=cached_filesystem_path)

@@ -41,8 +41,8 @@ const currentProvenance = computed(() => library.provenance.value.phase === 'rea
   ? library.provenance.value.data : undefined)
 const pendingRelation = ref<RelationKind>()
 const failedRelation = ref<RelationKind>()
-let request: AbortController | undefined
-onScopeDispose(() => request?.abort())
+let relatedAssetsController: AbortController | undefined
+onScopeDispose(() => relatedAssetsController?.abort())
 async function moreRelations(kind: RelationKind) {
   const target = props.owner.availableStorageTarget('asset_relations')
   const previous = library[kind].value
@@ -50,7 +50,7 @@ async function moreRelations(kind: RelationKind) {
   const { asset_id, next_cursor } = previous.data
   const api = assetService(props.owner.client, target)
   const controller = new AbortController()
-  request = controller
+  relatedAssetsController = controller
   const valid = () => !controller.signal.aborted && library[kind].value === previous && props.owner.availableStorageTarget('asset_relations') === target
   pendingRelation.value = kind
   failedRelation.value = undefined
@@ -69,21 +69,26 @@ async function moreRelations(kind: RelationKind) {
   } catch {
     if (valid()) failedRelation.value = kind
   } finally {
-    request = undefined
+    relatedAssetsController = undefined
     pendingRelation.value = undefined
   }
 }
 
-const basic = computed(() => {
+const basicAssetFields = computed(() => {
   const a = props.asset
   return [
     { label: t('mediaType'), value: t(a.media_type === 'sequence' ? 'imageSequence' : a.media_type === 'image' ? 'previewImage' : 'previewVideo') },
+    { label: t('storageImportTarget'), value: a.storage_location_name },
+    { label: t('readState'), value: a.read_state === 'unchecked' ? null : t('read_' + a.read_state) },
+    { label: t('storageTab_compression'), value: a.media_type === 'video' || a.archived_frame_count === undefined ? null :
+      !a.archived_frame_count ? t('storageFast') : a.archived_frame_count === a.file_count ? t('storageArchived')
+        : t('storagePartArchived', { count: a.archived_frame_count, total: a.file_count }) },
     { label: t('frameType'), value: a.frame_type && t('frame_' + a.frame_type) },
     { label: t('assetRole'), value: t('role_' + a.role) },
     { label: t('calibrationState'), value: t(a.is_calibrated === null ? 'calibration_undeclared' : a.is_calibrated ? 'calibration_calibrated' : 'calibration_uncalibrated') },
   ]
 })
-const capture = computed(() => {
+const captureFields = computed(() => {
   const a = props.asset
   return [
     { label: t('target'), value: a.target },
@@ -105,7 +110,7 @@ const relations = computed(() => !!props.owner.availableStorageTarget('asset_rel
 
 <template>
   <AssetImagePreview class="detail-placeholder" :owner :asset :file-id="library.selectedMatch.value?.file_id" />
-  <SettingGroup :title="t('basicInfo')"><ResourceDetailFields :items="basic" /></SettingGroup>
+  <SettingGroup :title="t('basicInfo')"><ResourceDetailFields :items="basicAssetFields" /></SettingGroup>
   <SettingGroup v-if="asset.media_type === 'sequence'" :title="t('assetSequenceInfo')">
     <ResourceDetailFields :items="[
       { label: t('assetFrameCount'), value: asset.file_count },
@@ -116,7 +121,7 @@ const relations = computed(() => !!props.owner.availableStorageTarget('asset_rel
       { label: t('assetExposureUsed'), value: asset.unexcluded_exposure_s == null ? null : asset.unexcluded_exposure_s + ' s' },
     ]" />
   </SettingGroup>
-  <SettingGroup v-if="capture.length" :title="t('assetCapture')"><ResourceDetailFields :items="capture" /></SettingGroup>
+  <SettingGroup v-if="captureFields.length" :title="t('assetCapture')"><ResourceDetailFields :items="captureFields" /></SettingGroup>
   <SettingGroup v-if="devices.length" :title="t('equipmentSnapshot')"><ResourceDetailFields :items="devices" /></SettingGroup>
   <AssetFileList :asset :asset-file-page="files" :library :owner :sync @append="$emit('append')" @copy="$emit('copy', $event)"
     @deleted="$emit('deleted', $event)" @operation-accepted="$emit('operationAccepted', $event)" />
@@ -124,9 +129,9 @@ const relations = computed(() => !!props.owner.availableStorageTarget('asset_rel
     <section v-for="group in usage" :key="group.kind" class="usage">
       <strong>{{ label(group.relation) }}<template v-if="group.page"> ({{ group.page.total }})</template></strong>
       <template v-if="group.page">
-        <template v-for="item in group.page.items" :key="item.id">
-          <button type="button" class="link" @click="$emit('navigate', item.id)">
-            <span>{{ item.name }}</span><i class="icon-[lucide--chevron-right] size-4 shrink-0" />
+        <template v-for="relatedAsset in group.page.items" :key="relatedAsset.id">
+          <button type="button" class="link" @click="$emit('navigate', relatedAsset.id)">
+            <span>{{ relatedAsset.name }}</span><i class="icon-[lucide--chevron-right] size-4 shrink-0" />
           </button>
         </template>
         <Button v-if="group.page.next_cursor" size="sm" variant="secondary" :disabled="!!pendingRelation" @click="moreRelations(group.kind)">{{ t(failedRelation === group.kind ? 'retry' : 'loadMore') }}</Button>
@@ -138,10 +143,10 @@ const relations = computed(() => !!props.owner.availableStorageTarget('asset_rel
   <SettingGroup v-if="relations" :title="t('assetSources')">
     <template v-if="currentProvenance">
       <p v-if="!currentProvenance.total">{{ t(asset.origin === 'imported' ? 'assetDirectImport' : 'assetNoSource') }}</p>
-      <template v-for="item in currentProvenance.items" :key="item.position">
-        <p v-if="item.source_deleted || !item.source_asset_id">{{ item.name }} · {{ t(item.source_deleted ? 'sourceDeleted' : 'assetNoSource') }}</p>
-        <button v-else type="button" class="link" @click="$emit('navigate', item.source_asset_id)">
-          <span>{{ item.name }}</span><i class="icon-[lucide--chevron-right] size-4 shrink-0" />
+      <template v-for="sourceRecord in currentProvenance.items" :key="sourceRecord.position">
+        <p v-if="sourceRecord.source_deleted || !sourceRecord.source_asset_id">{{ sourceRecord.name }} · {{ t(sourceRecord.source_deleted ? 'sourceDeleted' : 'assetNoSource') }}</p>
+        <button v-else type="button" class="link" @click="$emit('navigate', sourceRecord.source_asset_id)">
+          <span>{{ sourceRecord.name }}</span><i class="icon-[lucide--chevron-right] size-4 shrink-0" />
         </button>
       </template>
       <Button v-if="currentProvenance.next_cursor" size="sm" variant="secondary" :disabled="!!pendingRelation" @click="moreRelations('provenance')">{{ t(failedRelation === 'provenance' ? 'retry' : 'loadMore') }}</Button>

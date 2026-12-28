@@ -41,7 +41,7 @@ def test_stage_paths_distinguish_single_items_from_private_asset_directories(man
     operation_stage_key = managed_media_paths.allocate_operation_stage_key(maximum_operation_id, 0)
     asset_stage_key = managed_media_paths.allocate_asset_stage_key(maximum_operation_id, 1)
     removal_stage_key = managed_media_paths.allocate_removal_stage_key(maximum_operation_id)
-    operation_parent_path = managed_media_paths.library_storage_root / "runtime/staging/operations/9007199254740991"
+    operation_parent_path = managed_media_paths.library_storage_root / "staging/operations/9007199254740991"
     operation_file_path, needs_stage_parent = managed_media_paths.resolve_stage_destination(operation_stage_key)
     assert operation_file_path.parent == operation_parent_path
     assert operation_file_path.name.startswith("0-") and operation_file_path.suffix == ".part"

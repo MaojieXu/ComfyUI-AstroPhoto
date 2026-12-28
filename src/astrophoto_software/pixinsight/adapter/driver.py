@@ -3,7 +3,7 @@
 import os
 import shutil
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 
 import numpy
@@ -110,6 +110,22 @@ class PixInsightProgramDriver:
         """
         self.executable_filesystem_path = executable_filesystem_path
 
+    @staticmethod
+    def estimate_frame_storage(frame_layout_entries: list[tuple[int,int,int,bool]]) -> tuple[int,int]:
+        """Borrow direct Float32 inputs and reserve normalized monochrome NPY files only as needed.
+
+        Args:
+            frame_layout_entries: Width, height, channels and direct NPY eligibility per input.
+
+        Returns:
+            RGB channel count and temporary matrix size including NPY headers.
+        """
+        matrix_header_bytes = 128
+        return image_exchange.RGB_CHANNEL_COUNT, sum(
+            frame_width_pixels*frame_height_pixels*frame_channel_count*image_exchange.EXCHANGE_PIXEL_DTYPE.itemsize+matrix_header_bytes
+            for frame_width_pixels,frame_height_pixels,frame_channel_count,is_direct_matrix in frame_layout_entries if not is_direct_matrix
+        )
+
     @contextmanager
     def open_image_frame(
         self,
@@ -117,7 +133,7 @@ class PixInsightProgramDriver:
         target_filesystem_path: Path,
         operation_cancellation_callback: Callable[[], None],
         input_generation_key: object,
-        frame_reader_callback: Callable[[Path], numpy.ndarray],
+        frame_scope_callback: Callable[[Path], AbstractContextManager[numpy.ndarray]],
         frame_writer_callback: Callable[[Path, numpy.ndarray], None],
     ) -> Iterator[PixInsightFrameAdapter]:
         """Hand off leased inputs and one unpublished RGB output to the worker.
@@ -127,7 +143,7 @@ class PixInsightProgramDriver:
             target_filesystem_path: Reserved output path in the SDK staging directory.
             operation_cancellation_callback: Interrupt checkpoint for the current computation.
             input_generation_key: SDK cache identity; no source pixels are retained.
-            frame_reader_callback: SDK decoder for sources outside the NPY cache.
+            frame_scope_callback: Borrow Float32 pixels for non-native channel layouts.
             frame_writer_callback: SDK array writer, unused for direct file exchange.
 
         Yields:
@@ -140,7 +156,7 @@ class PixInsightProgramDriver:
         if native_process_request is None:
             raise RuntimeError("Missing PixInsight process")
         with image_exchange.prepare_rgb_exchange(
-            frame_paths_by_port, target_filesystem_path, frame_reader_callback, operation_cancellation_callback
+            frame_paths_by_port, target_filesystem_path, frame_scope_callback, operation_cancellation_callback
         ) as image_exchange_request:
             session.pixinsight_session_manager.run_pixinsight_request(
                 self.executable_filesystem_path, native_process_request | image_exchange_request, operation_cancellation_callback

@@ -9,6 +9,7 @@ from ....core.config.system import RuntimeMediaSettings
 from ....core.filesystem.paths import validate_storage_filename
 from ....database.repositories.media_operations import get_media_operation, load_operation_checkpoint, update_media_operation
 from ....storage.media import MediaFileIdentity, StagedAssetDirectoryRecord
+from ...storage.capacity import is_volume_full
 from ..decoding import MediaDecodeError, MediaProbeFactsRecord
 from ..operations import _OperationCancelledError, _set_operation_item
 from ..runner import MediaOperationControlState
@@ -64,7 +65,7 @@ def collect_staged_members[TImportMember, TStageResult](
                 selected_import_member = member_by_future.pop(completed_stage_future)
                 stage_failure_error = completed_stage_future.exception()
                 if stage_failure_error is not None:
-                    is_submission_finished |= should_stop_on_error
+                    is_submission_finished |= should_stop_on_error or is_volume_full(stage_failure_error)
                     yield selected_import_member, None, stage_failure_error
                 else:
                     yield selected_import_member, completed_stage_future.result(), None
@@ -104,7 +105,7 @@ def stage_import_members(
         Args:
             import_entry_snapshot: One immutable import entry.
         """
-        if import_entry_snapshot.source_asset_id is not None:
+        if import_entry_snapshot.source_asset_id is not None and not import_entry_snapshot.prepared_import_frame:
             _verify_library_source(media_runtime_service, import_entry_snapshot, library_source_checks_by_item)
         stored_file_name = validate_storage_filename(import_entry_snapshot.publication_file_name)
         staged_media_file, managed_media_facts, conversion_metadata_record = prepare_import_file(
@@ -151,7 +152,8 @@ def stage_import_members(
                                 operation_control_state.failed_source_index = candidate_frame_entry.input_source_index
                                 operation_control_state.stage_failure_event.set()
                                 break
-                    media_runtime_service.prepared_counts_by_operation[media_operation_id] += 1
+                    if not selected_import_entry.prepared_import_frame:
+                        media_runtime_service.prepared_counts_by_operation[media_operation_id] += 1
                 if member_stage_failure is not None and first_member_error is None:
                     first_member_error = member_stage_failure
                     operation_control_state.failed_source_name = selected_import_entry.source_file_name
@@ -197,7 +199,10 @@ def stage_import_members(
         for import_entry_batch in batched(import_entry_snapshots, media_runtime_service.media_runtime_settings.import_checkpoint_files):
             if operation_control_state.is_stop_requested:
                 raise _OperationCancelledError
-            library_source_checks_by_item = _load_library_checks(media_runtime_service, import_entry_batch)
+            library_source_checks_by_item = _load_library_checks(
+                media_runtime_service, tuple(import_entry_snapshot for import_entry_snapshot in import_entry_batch
+                                             if not import_entry_snapshot.prepared_import_frame)
+            )
             for conversion_window_entries in batched(import_entry_batch, conversion_slot_count):
                 if operation_control_state.is_stop_requested:
                     raise _OperationCancelledError
@@ -221,6 +226,8 @@ def stage_import_members(
                         # Drain successful siblings so rollback knows their exact file identities.
                         first_staging_error = first_staging_error or raised_operation_error
                         continue
+                    if should_persist_progress and not import_entry_snapshot.prepared_import_frame:
+                        media_runtime_service.prepared_counts_by_operation[media_operation_id] += 1
                     staged_manifest_by_name[import_entry_snapshot.publication_file_name] = staged_file_identity
                     registration_fields_by_item[import_entry_snapshot.plan_item_index] = (
                         managed_media_facts,

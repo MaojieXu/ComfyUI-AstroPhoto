@@ -58,6 +58,9 @@ export interface CaptureFields {
 }
 
 export interface AssetDetail extends AssetSummary {
+  storage_location_id?: number
+  storage_location_name?: string
+  archived_frame_count?: number
   notes: string | null
   camera_id: number | null
   primary_optics_id: number | null

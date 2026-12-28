@@ -8,7 +8,7 @@ from time import perf_counter_ns
 
 import sirilpy
 
-REQUEST_PAYLOAD_MAX_BYTES = 1024
+REQUEST_PAYLOAD_MAX_BYTES = 128 * 1024
 
 
 def run_worker_request(
@@ -27,7 +27,9 @@ def run_worker_request(
     Raises:
         ValueError: The request sequence violates the worker protocol.
     """
-    request_sequence_number, frame_operation_commands, is_file_operation = image_request_parameters
+    request_sequence_number, frame_operation_commands, is_file_operation, exchange_directory_path = image_request_parameters
+    if exchange_directory_path and any(unsafe_path_character in exchange_directory_path for unsafe_path_character in ('"', '\n', '\r', '\x00')):
+        raise ValueError("Invalid exchange path")
     if request_sequence_number != expected_request_number:
         raise ValueError("Invalid job")
     stage_timestamps_ns = [perf_counter_ns()]
@@ -35,15 +37,20 @@ def run_worker_request(
     if is_file_operation:
         (file_command_tokens,) = frame_operation_commands
         stage_timestamps_ns.append(perf_counter_ns())
-        connected_siril_interface.cmd(*file_command_tokens, f"-out={result_file_name}")
+        if exchange_directory_path:
+            connected_siril_interface.cmd(file_command_tokens[0],
+                *(f'"{exchange_directory_path}/{input_file_name}"' for input_file_name in file_command_tokens[1:]),
+                f'"-out={exchange_directory_path}/{result_file_name}"')
+        else:
+            connected_siril_interface.cmd(*file_command_tokens, f"-out={result_file_name}")
         stage_timestamps_ns.append(perf_counter_ns())
     else:
-        connected_siril_interface.cmd("load", "input.fit")
+        connected_siril_interface.cmd("load", f'"{exchange_directory_path}/input.fit"' if exchange_directory_path else "input.fit")
         stage_timestamps_ns.append(perf_counter_ns())
         for frame_command_tokens in frame_operation_commands:
             connected_siril_interface.cmd(*frame_command_tokens)
         stage_timestamps_ns.append(perf_counter_ns())
-        connected_siril_interface.cmd("save", result_file_name)
+        connected_siril_interface.cmd("save", f'"{exchange_directory_path}/{result_file_name}"' if exchange_directory_path else result_file_name)
     stage_timestamps_ns.append(perf_counter_ns())
     if not is_file_operation or connected_siril_interface.is_image_loaded():
         connected_siril_interface.cmd("close")

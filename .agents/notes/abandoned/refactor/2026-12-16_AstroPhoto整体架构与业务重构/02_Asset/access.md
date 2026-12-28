@@ -2,7 +2,7 @@
 
 > 本期按 D11 延后媒体预览，按 D12 支持原样导出。结果加入项目的交互见 Q13。
 
-[当前范围](../overview.md) · [素材](asset.md) · [导入](../../../../../../docs/backend/media.md#从输入到受管文件) · [存储](storage.md) · [产品决策](../decisions.md)
+[当前范围](../overview.md) · [素材](asset.md) · [导入](../../../../../../docs/backend/storage.md#从输入到受管文件) · [存储](storage.md) · [产品决策](../decisions.md)
 
 ## 边界
 

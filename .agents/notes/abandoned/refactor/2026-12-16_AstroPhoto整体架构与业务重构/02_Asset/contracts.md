@@ -46,7 +46,7 @@ AssetQuery 各字段可省略，省略不筛选。多选条件内取并集，字
 | AssetSummary | id、name、media_type、role、is_calibrated?、frame_type?、origin、row_version、file_count、excluded_count、created_at_utc、updated_at_utc、target?、captured_at?、filter_id?、camera_name?、filter_name?、primary_optics_name?、gain?、temperature_c?、bin?、exposure_s?、total_exposure_s?、unexcluded_exposure_s?、match?。摘要名称取登记快照。命中文件时 match 为首个匹配的 {file_id,position,name,stored_filename}，仅命中素材名或目标时为 null |
 | AssetPage | Page 的 items 为 AssetSummary。多帧命中只计一份素材 |
 | AssetDetail | AssetSummary 加 notes?、camera_id?、primary_optics_id?、equipment_setup_id?、capture_fields、equipment_snapshot?、read_state、size_bytes。target 和 captured_at 同源投影。read_state 为 unchecked、readable、partial、missing、unavailable、changed。未实查不能报可读，size_bytes 为登记字节总和 |
-| FilePage | Page 加 asset_id、row_version、excluded_count。items 为 {file_id,position,name,stored_filename,file_format,size_bytes,read_state,media_properties,conversion}，序列另返 excluded。name 取原文件名；技术信息按[媒体契约](../../../../../../docs/backend/media.md#当前格式边界)返回确知项，转换只公开来源格式、方法、可用解码依据，不给路径或原始 Header |
+| FilePage | Page 加 asset_id、row_version、excluded_count。items 为 {file_id,position,name,stored_filename,file_format,size_bytes,read_state,media_properties,conversion}，序列另返 excluded。name 取原文件名；技术信息按[媒体契约](../../../../../../docs/backend/storage.md#当前格式边界)返回确知项，转换只公开来源格式、方法、可用解码依据，不给路径或原始 Header |
 | FrameChange | asset_id、file_id、row_version、excluded、excluded_count。相同状态不增版本。非序列拒绝 |
 | ReferencePage | Page 加 asset_id、row_version、counts，items 为 {relation,id,name}。首期 relation 为 derived_result，查直接下游，按 ID 去重。后续项目按 reference_id 列位置、绑定按 binding_id。未开放关系省略，不伪报零 |
 | SourcePage | Page 加 asset_id，items 为 {position,source_asset_id,name,media_type,row_version,source_deleted,source_file_id?,frame_index?,time_offset_s?,workflow_ref?,external_reference?}，按输入位置。无可靠依据为空，不读源文件 |
@@ -133,7 +133,7 @@ AssetQuery 各字段可省略，省略不筛选。多选条件内取并集，字
 
 ## 本轮产品验收
 
-原 AS 系列连同 AS46～AS57 已统一保留在[验收矩阵](acceptance.md#本轮产品验收)。导入与修复另核对 [MC 系列](../../../../../../docs/backend/media.md#当前格式边界)。
+原 AS 系列连同 AS46～AS57 已统一保留在[验收矩阵](acceptance.md#本轮产品验收)。导入与修复另核对 [MC 系列](../../../../../../docs/backend/storage.md#当前格式边界)。
 
 ## 协议模型与类型
 

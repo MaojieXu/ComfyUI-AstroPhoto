@@ -7,7 +7,6 @@ from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from errno import ENOSPC
 from functools import partial
-from math import prod
 from pathlib import Path
 from typing import Any, cast
 
@@ -24,7 +23,14 @@ from ...schemas.media import HostPathsSource, MediaImportInput
 from ...storage.matrices import inspect_image_array
 from ...storage.media import MediaFileIdentity
 from ...storage.media.identity import read_media_file_identity
-from ...storage.nodes.matrices import NODE_IMAGE_SUFFIX, open_node_image_matrix, write_node_image_from_zarr, write_node_image_matrix
+from ...storage.nodes.matrices import (
+    NODE_IMAGE_SUFFIX,
+    measure_matrix_bytes,
+    open_node_image_matrix,
+    read_node_image_header,
+    write_node_image_from_zarr,
+    write_node_image_matrix,
+)
 from ..media.decoding import MediaProbeFactsRecord, MediaProbeResult
 from ..media.imports.commit import commit_import_plan
 from ..media.imports.models import _ImportSourceSnapshot
@@ -33,7 +39,7 @@ from ..media.receipts import lookup_operation_receipt
 from ..media.runtime import MediaLibraryService
 from .cache import CanvasCacheSnapshotRecord, CanvasResultCache, CanvasResultScope
 from .execution import PublishedNodeExecutionResult
-from .preview.frames import read_working_pixels
+from .preview.frames import open_working_image_pixels
 from .results import (
     AuthorizedSourceFile,
     NodeCacheCapacityError,
@@ -44,7 +50,6 @@ from .results import (
 )
 
 _ASSET_LOCATOR_PREFIX = "asset:"
-_NODE_IMAGE_HEADER_RESERVATION_BYTES = 4096
 _EXTRACT_IMAGE_SUFFIXES = frozenset({NODE_IMAGE_SUFFIX, ".fit", ".fits", ".fts"})
 
 
@@ -54,6 +59,7 @@ class NodeSourceMemberRecord[TSourceReference: AuthorizedSourceFile | PublishedN
 
     member_display_filename: str
     node_result_reference: TSourceReference
+    pixel_source_identity: tuple[int, int] | None = None
 
 
 type PublishedSourceMemberAlias = NodeSourceMemberRecord[PublishedNodeReference]
@@ -126,7 +132,7 @@ def _build_managed_source(
         stored_file_name: Filename within that asset's directory.
         registered_file_fingerprint: Stored identity from the same file row.
     """
-    managed_media_paths = media_runtime_service.managed_media_paths
+    managed_media_paths = media_runtime_service.managed_media_paths.bind_storage_location(library_asset_record.storage_location_id)
     relative_storage_key = managed_media_paths.build_asset_relative_key(
         library_asset_record.asset_media_type, library_asset_record.media_asset_name, stored_file_name
     )
@@ -183,15 +189,20 @@ def list_source_file_members(
                 ApplicationErrorCode.RESOURCE_NOT_FOUND,
                 public_error_details={"reason": "reselect_source"},
             )
-        managed_file_query = build_file_identity_statement(
-            database_asset_identifier, int(managed_file_id_text) if member_separator_text else None
-        ).where(ManagedFileRecord.is_file_excluded.is_(False))
+        managed_file_query = (
+            build_file_identity_statement(database_asset_identifier, int(managed_file_id_text) if member_separator_text else None)
+            .where(ManagedFileRecord.is_file_excluded.is_(False))
+            .add_columns(ManagedFileRecord.pixel_content_generation)
+        )
         source_member_records = tuple(
             NodeSourceMemberRecord(
                 stored_file_name,
                 _build_managed_source(media_runtime_service, library_asset_record, stored_file_name, registered_file_fingerprint),
+                (managed_file_id, pixel_content_generation),
             )
-            for _, _, stored_file_name, registered_file_fingerprint in database_read_session.execute(managed_file_query)
+            for managed_file_id, _, stored_file_name, registered_file_fingerprint, pixel_content_generation in database_read_session.execute(
+                managed_file_query
+            )
         )
         if member_separator_text and not source_member_records:
             raise AstroPhotoError(
@@ -404,7 +415,8 @@ def _select_named_members(
 
 
 def sync_canvas_sources(
-    canvas_result_cache: CanvasResultCache, media_runtime_service: MediaLibraryService,
+    canvas_result_cache: CanvasResultCache,
+    media_runtime_service: MediaLibraryService,
     canvas_cache_snapshot: CanvasCacheSnapshotRecord,
 ) -> CanvasResultScope:
     """Capture selected frames after releasing the canvas lifecycle lock.
@@ -419,22 +431,29 @@ def sync_canvas_sources(
     if canvas_result_scope.scope_canvas_identifier is not None:
         for cache_node_record in canvas_cache_snapshot.cache_node_records or ():
             if cache_node_record.source_input_locator and cache_node_record.cache_node_registered_type in (
-                "AstroPhotoFileSource", "AstroPhotoFolderSource",
+                "AstroPhotoFileSource",
+                "AstroPhotoFolderSource",
             ):
                 try:
                     cache_library_source(
-                        canvas_result_cache.node_result_store, media_runtime_service,
-                        canvas_result_scope.scope_canvas_identifier, cache_node_record.cache_node_identifier,
-                        cache_node_record.cache_node_registered_type, cache_node_record.source_input_locator,
+                        canvas_result_cache.node_result_store,
+                        media_runtime_service,
+                        canvas_result_scope.scope_canvas_identifier,
+                        cache_node_record.cache_node_identifier,
+                        cache_node_record.cache_node_registered_type,
+                        cache_node_record.source_input_locator,
                         cache_node_record.cache_node_registered_type == "AstroPhotoFolderSource",
                     )
                 except AstroPhotoError as source_preparation_error:
                     source_failure_reasons_by_node[cache_node_record.cache_node_identifier] = (
-                        "disk_full" if source_preparation_error.application_error_code == ApplicationErrorCode.INSUFFICIENT_DISK_SPACE
+                        "disk_full"
+                        if source_preparation_error.application_error_code == ApplicationErrorCode.INSUFFICIENT_DISK_SPACE
                         else "unavailable"
                     )
-                except NodeCacheCapacityError:
-                    source_failure_reasons_by_node[cache_node_record.cache_node_identifier] = "disk_full"
+                except NodeCacheCapacityError as source_capacity_error:
+                    source_failure_reasons_by_node[cache_node_record.cache_node_identifier]=source_capacity_error.capacity_failure_kind
+                    canvas_result_scope.source_capacity_by_node[cache_node_record.cache_node_identifier]={
+                        "required":source_capacity_error.required_byte_count,"available":source_capacity_error.available_byte_count}
                 except OSError as source_preparation_error:
                     source_failure_reasons_by_node[cache_node_record.cache_node_identifier] = (
                         "disk_full" if source_preparation_error.errno == ENOSPC else "unavailable"
@@ -467,6 +486,45 @@ def cache_library_source(
         is_folder_source: Whether to publish an ordered sequence.
         copy_checkpoint_callback: Optional host interruption check between frames.
     """
+    source_locator_parts = source_selector_value.split(":", 3)
+    if len(source_locator_parts) < 3 or not source_locator_parts[2].isdecimal():
+        raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
+    source_asset_id = int(source_locator_parts[2])
+    with media_runtime_service.managed_media_paths.acquire_asset_files(source_asset_id):
+        return _cache_selected_pixels(
+            node_result_store,
+            media_runtime_service,
+            target_canvas_identifier,
+            canvas_node_identifier,
+            registered_node_type,
+            source_selector_value,
+            is_folder_source,
+            copy_checkpoint_callback,
+        )
+
+
+def _cache_selected_pixels(
+    node_result_store: NodeResultStore,
+    media_runtime_service: MediaLibraryService,
+    target_canvas_identifier: int,
+    canvas_node_identifier: str,
+    registered_node_type: str,
+    source_selector_value: str,
+    is_folder_source: bool,
+    copy_checkpoint_callback: Callable[[], None] | None,
+) -> PublishedNodeExecutionResult:
+    """Create the independent source only for a changed set of pixel versions.
+
+    Args:
+        node_result_store: Cache for the current library.
+        media_runtime_service: Owner of the registered source files.
+        target_canvas_identifier: Canvas instance requesting the source.
+        canvas_node_identifier: Stable source node ID.
+        registered_node_type: Expected SDK source type.
+        source_selector_value: User-selected library locator.
+        is_folder_source: Whether to materialize a sequence.
+        copy_checkpoint_callback: Optional cancellation between frames.
+    """
     source_member_records = list_source_file_members(media_runtime_service, source_selector_value, is_folder_source)
     if not source_member_records:
         raise ValueError("No included frames")
@@ -474,27 +532,48 @@ def cache_library_source(
         "source",
         source_selector_value,
         tuple(
-            (source_member_record.member_display_filename, source_member_record.node_result_reference.tracked_file_identity)
+            (source_member_record.member_display_filename, source_member_record.pixel_source_identity)
             for source_member_record in source_member_records
         ),
     )
     cached_source_result = node_result_store.lookup_published_results(
-        target_canvas_identifier, canvas_node_identifier, source_cache_key,
-        registered_node_type=registered_node_type, is_formal_only_lookup=True,
+        target_canvas_identifier,
+        canvas_node_identifier,
+        source_cache_key,
+        registered_node_type=registered_node_type,
+        is_formal_only_lookup=True,
     )
     if cached_source_result:
         return PublishedNodeExecutionResult(*cached_source_result)
     total_stage_bytes = 0
+    largest_frame_bytes = 0
+    source_frame_dimensions=[]
     for source_member_record in source_member_records:
         authorized_source_file = source_member_record.node_result_reference
         source_image_array = inspect_image_array(
             authorized_source_file.source_filesystem_path, authorized_source_file.tracked_file_identity
         )
-        total_stage_bytes += prod(source_image_array.shape) * source_image_array.dtype.itemsize + _NODE_IMAGE_HEADER_RESERVATION_BYTES
-    with node_result_store.begin_result_stage(
-        target_canvas_identifier, canvas_node_identifier, "output", source_cache_key,
-        total_stage_bytes, registered_node_type=registered_node_type,
-    ) as result_execution_session:
+        current_matrix_bytes = measure_matrix_bytes(source_image_array.shape, source_image_array.dtype)
+        source_frame_dimensions.append((source_image_array.shape[1],source_image_array.shape[0]))
+        total_stage_bytes += current_matrix_bytes
+        largest_frame_bytes = max(largest_frame_bytes, current_matrix_bytes)
+    with (
+        node_result_store.open_node_computation(
+            target_canvas_identifier,
+            canvas_node_identifier,
+            largest_frame_bytes * 3,
+            is_preview_execution=False,
+            execution_interrupt_callback=copy_checkpoint_callback,
+        ),
+        node_result_store.begin_result_stage(
+            target_canvas_identifier,
+            canvas_node_identifier,
+            "output",
+            source_cache_key,
+            total_stage_bytes,
+            registered_node_type=registered_node_type,
+        ) as result_execution_session,
+    ):
         for source_member_index, source_member_record in enumerate(source_member_records):
             if copy_checkpoint_callback:
                 copy_checkpoint_callback()
@@ -504,41 +583,53 @@ def cache_library_source(
             cached_member_filename = str(Path(source_member_record.member_display_filename).with_suffix(NODE_IMAGE_SUFFIX))
             output_port_id = f"folder_path.{source_member_index}" if is_folder_source else "file_path"
             target_output_path = result_execution_session.staged_result_store.allocate_output_file_path(
-                output_port_id, cached_member_filename,
+                output_port_id,
+                cached_member_filename,
             )
             write_node_image_from_zarr(
-                target_output_path, authorized_source_file.source_filesystem_path, authorized_source_file.tracked_file_identity,
+                target_output_path,
+                authorized_source_file.source_filesystem_path,
+                authorized_source_file.tracked_file_identity,
             )
             result_execution_session.result_metadata_by_port[output_port_id] = PublishedResultMetadata(
+                original_pixel_dimensions=source_frame_dimensions[source_member_index],
                 member_frame_count=len(source_member_records),
                 display_file_name=cached_member_filename,
                 source_origin_reference_or_path=authorized_source_file.source_filesystem_path,
                 is_unscaled_source=True,
             )
-        return PublishedNodeExecutionResult(
-            "output", tuple(
+        published_source_result = PublishedNodeExecutionResult(
+            "output",
+            tuple(
                 result_execution_session.create_node_reference(output_port_id)
                 for output_port_id in result_execution_session.result_metadata_by_port
             ),
         )
+    from ...database.models.base import generate_record_timestamp_utc
+
+    with media_runtime_service.database_transaction_manager.open_write_transaction() as database_write_transaction:
+        source_asset_id = int(source_selector_value.split(":", 3)[2])
+        source_asset_record = database_write_transaction.database_write_session.get_one(MediaAssetRecord, source_asset_id)
+        source_asset_record.asset_last_used_at_utc = generate_record_timestamp_utc()
+    return published_source_result
 
 
-def convert_native_image_pixels(raw_matrix_pixels: numpy.ndarray) -> numpy.ndarray:
-    """Pack an unscaled HWC image as one contiguous float32 RGB batch.
+def build_comfy_image_batch(source_image_pixels: numpy.ndarray) -> numpy.ndarray:
+    """Fill the final owned Float32 RGB batch directly from borrowed HWC samples.
 
     Args:
-        raw_matrix_pixels: Decoded samples owned by the current operation.
+        source_image_pixels: Unscaled native samples or normalized working pixels.
     """
-    computed_output_pixels = raw_matrix_pixels.astype(numpy.float32, copy=False)
-    if raw_matrix_pixels.dtype.kind in "ui":
-        integer_dtype_limits = numpy.iinfo(raw_matrix_pixels.dtype)
-        computed_output_pixels -= float(integer_dtype_limits.min)
-        computed_output_pixels /= float(integer_dtype_limits.max - integer_dtype_limits.min)
-    if computed_output_pixels.shape[-1] < 3:
-        computed_output_pixels = numpy.repeat(computed_output_pixels[..., :1], 3, axis=-1)
-    else:
-        computed_output_pixels = computed_output_pixels[..., :3]
-    return numpy.array(computed_output_pixels[None, ...], dtype=numpy.float32, order="C", copy=True)
+    image_height_pixels, image_width_pixels, image_channel_count = source_image_pixels.shape
+    comfy_image_batch = numpy.empty((1, image_height_pixels, image_width_pixels, 3), dtype=numpy.float32)
+    output_channel_count = 1 if image_channel_count < 3 else 3
+    output_image_pixels = comfy_image_batch[0]
+    numpy.copyto(output_image_pixels, source_image_pixels[..., :output_channel_count], casting="unsafe")
+    if source_image_pixels.dtype.kind in "ui":
+        integer_dtype_limits = numpy.iinfo(source_image_pixels.dtype)
+        output_image_pixels -= float(integer_dtype_limits.min)
+        output_image_pixels /= float(integer_dtype_limits.max - integer_dtype_limits.min)
+    return comfy_image_batch
 
 
 def run_resource_operation(
@@ -574,16 +665,28 @@ def run_resource_operation(
     if resource_operation_callback is None:
         raise ValueError("Resource node requires an execution callback")
     if declared_node_definition.resource_action_kind in ("file", "folder"):
-        resource_execution_context = ImageSourceContext(partial(
-            cache_library_source, node_result_store, media_runtime_service,
-            target_canvas_identifier, canvas_node_identifier, declared_node_definition.node_type_identifier,
-            is_folder_source=declared_node_definition.resource_action_kind == "folder",
-            copy_checkpoint_callback=execution_checkpoint_callback,
-        ))
+        resource_execution_context = ImageSourceContext(
+            partial(
+                cache_library_source,
+                node_result_store,
+                media_runtime_service,
+                target_canvas_identifier,
+                canvas_node_identifier,
+                declared_node_definition.node_type_identifier,
+                is_folder_source=declared_node_definition.resource_action_kind == "folder",
+                copy_checkpoint_callback=execution_checkpoint_callback,
+            )
+        )
     else:
         resource_execution_context = CanvasResourceExecutionContext(
-            registered_node_entry, node_result_store, media_runtime_service, target_canvas_identifier,
-            canvas_node_identifier, is_trial_execution, execution_checkpoint_callback, host_prompt_identifier,
+            registered_node_entry,
+            node_result_store,
+            media_runtime_service,
+            target_canvas_identifier,
+            canvas_node_identifier,
+            is_trial_execution,
+            execution_checkpoint_callback,
+            host_prompt_identifier,
         )
     resource_execution_result = resource_operation_callback(resource_execution_context, supplied_parameter_values)
     if declared_node_definition.resource_action_kind == "collect":
@@ -627,13 +730,24 @@ class CanvasResourceExecutionContext:
             source_image_reference: Image published on this canvas.
         """
         (validated_frame_reference,) = _validate_source_references(source_image_reference, self.target_canvas_identifier)
-        with self.node_result_store.acquire_result_path(
-            validated_frame_reference, is_formal_lease=not self.is_trial_execution,
-        ) as leased_frame_path:
+        with (
+            self.node_result_store.open_node_computation(
+                self.target_canvas_identifier,
+                self.canvas_node_identifier,
+                self.node_result_store.estimate_result_memory(validated_frame_reference, is_display_request=False),
+                is_preview_execution=self.is_trial_execution,
+                execution_interrupt_callback=self.execution_checkpoint_callback,
+            ),
+            self.node_result_store.acquire_result_path(
+                validated_frame_reference,
+                is_formal_lease=not self.is_trial_execution,
+            ) as leased_frame_path,
+        ):
             if leased_frame_path.suffix.lower() in (".fit", ".fits", ".fts"):
-                return convert_native_image_pixels(read_working_pixels(leased_frame_path))
-            with open_node_image_matrix(leased_frame_path) as raw_matrix_pixels:
-                return convert_native_image_pixels(raw_matrix_pixels)
+                with open_working_image_pixels(leased_frame_path) as working_image_pixels:
+                    return build_comfy_image_batch(working_image_pixels)
+            with open_node_image_matrix(leased_frame_path) as mapped_image_pixels:
+                return build_comfy_image_batch(mapped_image_pixels)
 
     def cache_image_tensor(self, input_image_tensor: object) -> PublishedNodeExecutionResult:
         """Publish one native image as a float32 canvas frame.
@@ -644,25 +758,45 @@ class CanvasResourceExecutionContext:
         import torch
 
         if (
-            not isinstance(input_image_tensor, torch.Tensor) or not input_image_tensor.is_floating_point()
-            or input_image_tensor.ndim != 4 or input_image_tensor.shape[0] != 1
-            or input_image_tensor.shape[-1] not in (1, 3) or not input_image_tensor.numel()
+            not isinstance(input_image_tensor, torch.Tensor)
+            or not input_image_tensor.is_floating_point()
+            or input_image_tensor.ndim != 4
+            or input_image_tensor.shape[0] != 1
+            or input_image_tensor.shape[-1] not in (1, 3)
+            or not input_image_tensor.numel()
         ):
             raise ValueError("Expected one floating point grayscale or RGB IMAGE")
         output_port_identifier = self.registered_node_entry.registered_output_ports[0].node_port_identifier
-        with self.node_result_store.begin_result_stage(
-            self.target_canvas_identifier, self.canvas_node_identifier, self.result_publication_kind, self.host_prompt_identifier,
-            input_image_tensor.numel() * 4, registered_node_type=self.registered_node_type,
-        ) as result_execution_session:
+        with (
+            self.node_result_store.open_node_computation(
+                self.target_canvas_identifier,
+                self.canvas_node_identifier,
+                input_image_tensor.numel() * 4,
+                is_preview_execution=self.is_trial_execution,
+                execution_interrupt_callback=self.execution_checkpoint_callback,
+            ),
+            self.node_result_store.begin_result_stage(
+                self.target_canvas_identifier,
+                self.canvas_node_identifier,
+                self.result_publication_kind,
+                self.host_prompt_identifier,
+                measure_matrix_bytes(tuple(input_image_tensor.shape[1:]), numpy.dtype("float32")),
+                registered_node_type=self.registered_node_type,
+            ) as result_execution_session,
+        ):
             target_output_path = result_execution_session.staged_result_store.allocate_output_file_path(output_port_identifier, "image.npy")
             frame_pixel_matrix = input_image_tensor.detach().to(device="cpu", dtype=torch.float32).numpy()[0]
             write_node_image_matrix(target_output_path, frame_pixel_matrix)
+            del frame_pixel_matrix
             self.execution_checkpoint_callback()
             result_execution_session.result_metadata_by_port[output_port_identifier] = PublishedResultMetadata(
-                (frame_pixel_matrix.shape[1], frame_pixel_matrix.shape[0]), (0.0, 1.0), display_file_name="image.npy",
+                (input_image_tensor.shape[2], input_image_tensor.shape[1]),
+                (0.0, 1.0),
+                display_file_name="image.npy",
             )
             return PublishedNodeExecutionResult(
-                self.result_publication_kind, (result_execution_session.create_node_reference(output_port_identifier),),
+                self.result_publication_kind,
+                (result_execution_session.create_node_reference(output_port_identifier),),
             )
 
     def save_library_asset(self, source_reference_values: object, catalog_settings_text: str) -> int:
@@ -682,13 +816,19 @@ class CanvasResourceExecutionContext:
             True,
         )
         return _import_source_members(
-            self.media_runtime_service, self.node_result_store, source_member_records,
-            catalog_settings_text, isinstance(source_reference_values, tuple),
-            self.host_prompt_identifier, self.canvas_node_identifier,
+            self.media_runtime_service,
+            self.node_result_store,
+            source_member_records,
+            catalog_settings_text,
+            isinstance(source_reference_values, tuple),
+            self.host_prompt_identifier,
+            self.canvas_node_identifier,
         )
 
     def merge_sequence_members(
-        self, image_input_group: dict[str, object], sequence_input_group: dict[str, object],
+        self,
+        image_input_group: dict[str, object],
+        sequence_input_group: dict[str, object],
     ) -> PublishedNodeExecutionResult:
         """Resolve dynamic slots in numeric order and retain the first occurrence of each source.
 
@@ -698,7 +838,9 @@ class CanvasResourceExecutionContext:
         """
         connected_source_references: list[PublishedNodeReference] = []
         for dynamic_input_group, dynamic_input_values in zip(
-            self.registered_node_entry.registered_input_ports, (image_input_group, sequence_input_group), strict=True,
+            self.registered_node_entry.registered_input_ports,
+            (image_input_group, sequence_input_group),
+            strict=True,
         ):
             for dynamic_input_key in sorted(
                 dynamic_input_values,
@@ -711,14 +853,20 @@ class CanvasResourceExecutionContext:
                 )
         unique_members_by_origin: dict[Path | PublishedNodeReference, PublishedSourceMemberAlias] = {}
         for source_member_record in _build_source_members(
-            self.node_result_store, tuple(connected_source_references), not self.is_trial_execution,
+            self.node_result_store,
+            tuple(connected_source_references),
+            not self.is_trial_execution,
         ):
             source_origin_reference = self.node_result_store.resolve_source_origin(source_member_record.node_result_reference)
             unique_members_by_origin.setdefault(source_origin_reference, source_member_record)
         return self._publish_selected_members(_normalize_member_names(tuple(unique_members_by_origin.values())))
 
     def select_sequence_members(
-        self, sequence_reference_values: object, selected_frame_names: str, *, is_multi_selection: bool,
+        self,
+        sequence_reference_values: object,
+        selected_frame_names: str,
+        *,
+        is_multi_selection: bool,
     ) -> PublishedNodeExecutionResult:
         """Select by display name while preserving the requested order.
 
@@ -738,7 +886,8 @@ class CanvasResourceExecutionContext:
         return self._publish_selected_members(source_member_records)
 
     def _publish_selected_members(
-        self, source_member_records: tuple[PublishedSourceMemberAlias, ...],
+        self,
+        source_member_records: tuple[PublishedSourceMemberAlias, ...],
     ) -> PublishedNodeExecutionResult:
         """Publish ordered references with display metadata, without copying pixels.
 
@@ -833,22 +982,40 @@ def _build_workflow_snapshot(source_file_path: Path, source_file_name: str) -> _
     if source_file_path.suffix.lower() != NODE_IMAGE_SUFFIX:
         return _ImportSourceSnapshot(source_file_path, source_file_name, None, is_path_admitted=True)
     source_file_identity = read_media_file_identity(source_file_path, is_single_link_required=True)
-    with open_node_image_matrix(source_file_path) as stored_image_array:
-        image_height_pixels, image_width_pixels, image_channel_count = stored_image_array.shape
-        stored_sample_data_type = stored_image_array.dtype.name
-        stored_sample_bit_depth = stored_image_array.dtype.itemsize * 8
+    with source_file_path.open("rb") as source_image_stream:
+        image_array_shape, image_sample_dtype, _ = read_node_image_header(source_image_stream)
+    image_height_pixels, image_width_pixels, image_channel_count = image_array_shape
     media_probe_facts = MediaProbeFactsRecord(
-        "npy", source_file_identity.media_size_bytes, image_width_pixels, image_height_pixels, image_channel_count,
-        "mono" if image_channel_count == 1 else "rgb" if image_channel_count == 3 else "unknown", stored_sample_bit_depth,
-        stored_sample_data_type, {"array_shape": [image_height_pixels, image_width_pixels, image_channel_count]},
+        "npy",
+        source_file_identity.media_size_bytes,
+        image_width_pixels,
+        image_height_pixels,
+        image_channel_count,
+        "mono" if image_channel_count == 1 else "rgb" if image_channel_count == 3 else "unknown",
+        image_sample_dtype.itemsize * 8,
+        image_sample_dtype.name,
+        {"array_shape": [image_height_pixels, image_width_pixels, image_channel_count]},
     )
     media_probe_result = MediaProbeResult(
-        "to_zarr", "npy", "zarr", media_probe_facts.pixel_value_representation, media_probe_facts.sample_bit_depth,
-        "unknown", media_probe_facts.media_format_properties, media_probe_facts.estimated_decoded_bytes, (), (), media_probe_facts,
+        "to_zarr",
+        "npy",
+        "zarr",
+        media_probe_facts.pixel_value_representation,
+        media_probe_facts.sample_bit_depth,
+        "unknown",
+        media_probe_facts.media_format_properties,
+        media_probe_facts.estimated_decoded_bytes,
+        (),
+        (),
+        media_probe_facts,
     )
     return _ImportSourceSnapshot(
-        source_file_path, source_file_name, None, source_file_fingerprint=source_file_identity,
-        media_probe_result=media_probe_result, is_path_admitted=True,
+        source_file_path,
+        source_file_name,
+        None,
+        source_file_fingerprint=source_file_identity,
+        media_probe_result=media_probe_result,
+        is_path_admitted=True,
     )
 
 

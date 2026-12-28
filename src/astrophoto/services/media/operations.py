@@ -60,26 +60,33 @@ def cancel_media_operation(
     operation_caller_scope: OperationCallerScope,
     media_operation_kind: MediaOperationKind | None = None,
 ) -> OperationCancellationReceipt:
-    """Request cancellation of an owned import or export operation.
+    """Request cancellation of an owned operation or a paused import from the workbench.
 
     Args:
         media_runtime_service: Runtime service exposing media storage, settings, and database transactions.
         media_operation_id: Identifier of the durable media operation.
-        operation_caller_scope: Caller scope that owns the preview or operation.
+        operation_caller_scope: Caller scope requesting the cancellation.
         media_operation_kind: Kind of media operation accepted by this call.
     """
     with media_runtime_service.database_transaction_manager.open_write_transaction() as database_write_transaction:
         media_operation_record = get_media_operation(database_write_transaction.database_write_session, media_operation_id)
         if (
             media_operation_record is None
-            or media_operation_record.media_operation_caller_scope != operation_caller_scope
+            or (
+                media_operation_record.media_operation_caller_scope != operation_caller_scope
+                and not (
+                    operation_caller_scope == "workbench"
+                    and media_operation_record.media_operation_kind == "import"
+                    and media_operation_record.media_operation_status == "paused"
+                )
+            )
             or media_operation_record.media_operation_kind not in ("import", "export")
             or (media_operation_kind is not None and media_operation_record.media_operation_kind != media_operation_kind)
         ):
             raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         if media_operation_record.media_operation_kind == "export" and media_operation_record.media_operation_phase == "verifying":
             raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, public_error_details={"reason": "operation_not_cancellable"})
-        if media_operation_record.media_operation_status not in ("queued", "running"):
+        if media_operation_record.media_operation_status not in ("queued", "running", "paused"):
             return OperationCancellationReceipt(
                 media_operation_identifier=media_operation_record.media_operation_id,
                 operation_status_kind=media_operation_record.media_operation_status,
@@ -87,7 +94,13 @@ def cancel_media_operation(
             )
         media_operation_record.is_cancellation_requested = True
         media_operation_status = media_operation_record.media_operation_status
-    media_runtime_service.media_operation_runner.request_operation_cancel(media_operation_id)
+    if media_operation_status == "paused":
+        from .imports.pause import cancel_paused_import
+
+        cancel_paused_import(media_runtime_service,media_operation_id)
+        media_operation_status = "cancelled"
+    else:
+        media_runtime_service.media_operation_runner.request_operation_cancel(media_operation_id)
     return OperationCancellationReceipt(
         media_operation_identifier=media_operation_id,
         operation_status_kind=media_operation_status,

@@ -5,7 +5,7 @@
 
 本文保留调查时的 `LibraryHTTP` 名称；该客户端后已更名为 HostHTTP（`mcp/src/astrophoto_mcp/api/host.py`）。
 
-调查日期：2026-11-27。调查起点为提交 `2ac6d8f9` 的干净工作树；报告写作后新增本文件。本文补充[架构现状调查](review-2026-11-27.md)与[边界和防御性编程调查](boundaries-contracts-assessment-2026-11-27.md)，不替代[产品需求](../../../../../../../../../docs/README.md)、[架构](../../../../../../../../../docs/architecture.md)和各领域/API 文档。本次没有修改业务源码、测试、配置、数据库 Schema 或现有 Skills。
+调查日期：2026-11-27。调查起点为提交 `2ac6d8f9` 的干净工作树；报告写作后新增本文件。本文补充[架构现状调查](review-2026-11-27.md)与[边界和防御性编程调查](boundaries-contracts-assessment-2026-11-27.md)，不替代[产品需求](../../../../../../../../../docs/README.md)、[架构](../../../../../../../../../docs/README.md#系统架构)和各领域/API 文档。本次没有修改业务源码、测试、配置、数据库 Schema 或现有 Skills。
 
 **读法：**“现状/已确认”指源码、配置或本次限定验证直接支持；“目标建议”是供技术设计采用和调整的方案，不是已批准的项目契约；“风险”是有触发条件的推论，不等于已发生；“决策”需产品或技术负责人确认。表中 `R`/`M`/`X`/`C`/`+`/`?` 分别代表 Retain、Remove、Replace、Consolidate、Complete、Investigate；迁移责任在建议列明确写 `Relocate`。不可将调查建议视作修改代码的授权。
 
@@ -410,7 +410,7 @@ flowchart TD
 - **目标/模块：**ProcessingBundle（`astrophoto/bundles.py`）、[SirilBundle](../../../../../../../../../extension/siril/bundle.py#L9)、NodeTuning（`astrophoto/api/node_tuning.py`）、[FrontendBundle](../../../../../../../../../frontend/src/bundles/types.ts#L4)明示必需贡献、可选预览及关闭；C-04/C-05/P-04。
 - **保留/迁移/删除：**保留无 Bundle、Siril 节点与现有 source fingerprint/TTL；把预览可用性和结果验证责任表达到明确接口；删除公共调用方对未声明 `.previews`/可选 `shutdown` 的猜测。无需为未出现的第二处理软件建设 registry。
 - **接口/调用方：**[扩展入口](../../../../../../../../../__init__.py#L27)、bootstrap（`astrophoto/bootstrap.py`）、canvas routes（`astrophoto/api/canvas.py`）、[Siril routes](../../../../../../../../../extension/siril/routes.py#L31)、[MCP node tools](../../../../../../../../../mcp/src/astrophoto_mcp/tools/node_tuning.py#L17)和[前端 bundle](../../../../../../../../../extension/siril/frontend/index.ts#L8)。需要明确 `input_state` 与 current_result 的缺失/失败表示，不自行改为关闭所有预览。
-- **测试/文档：**[无 Bundle](../../../../../../../../../tests/integration/test_siril_api.py#L103)、[canvas](../../../../../../../../../tests/integration/test_canvas_api.py#L118)、[Siril](../../../../../../../../../tests/backend/test_siril.py#L138)、MCP node contract（`docs/api/mcp/node.md`）；覆盖无 Bundle、无预览、有预览、启动失败、停止中任务及 formal 过期。更新 [architecture](../../../../../../../../../docs/architecture.md) 和 [Siril](../../../../../../../../../docs/modules/siril.md)。
+- **测试/文档：**[无 Bundle](../../../../../../../../../tests/integration/test_siril_api.py#L103)、[canvas](../../../../../../../../../tests/integration/test_canvas_api.py#L118)、[Siril](../../../../../../../../../tests/backend/test_siril.py#L138)、MCP node contract（`docs/api/mcp/node.md`）；覆盖无 Bundle、无预览、有预览、启动失败、停止中任务及 formal 过期。更新 [architecture](../../../../../../../../../docs/README.md#系统架构) 和 [Siril](../../../../../../../../../docs/modules/siril.md)。
 - **前置/验收：**先确定能力粒度和对外失败字段；契约可表达运行顺序、optional、关闭；`PREVIEW_STALE` 不再与根本无当前结果不可区分，且输入可用性按设计保留。
 
 ### G-03 初始化资源、持久任务与文件恢复（安全优先）
@@ -419,7 +419,7 @@ flowchart TD
 - **保留/补充：**保留锁、源身份、预留、durable plan、marker 和恢复；补全初始化阶段资源所有权转移与逆序关闭，确保单个 shutdown 失败不会静默跳过其他必须清理项。明确文件已发布/DB 未提交、DB 已提交/通知失败、清理待续及 Agent operation 已提交但短任务号登记失败这四类独立状态；不删除用户工作区搬迁及离线 rollback。
 - **数据/调用方：**如果现有 receipt 不足表达状态，先定义受影响字段；[任务面板](../../../../../../../../../frontend/src/features/tasks/taskState.ts#L49)、MCP import status（`mcp/src/astrophoto_mcp/tools/catalog.py`）、storage API（`astrophoto/api/storage.py`）和宿主启动日志均需更新。是否增加持久通知属于产品时效决策，不作为默认。
 - **测试/fixtures：**[storage init](../../../../../../../../../tests/integration/test_storage_init.py)、[storage backend](../../../../../../../../../tests/backend/test_storage.py)、[direct import](../../../../../../../../../tests/integration/test_direct_import.py)、[managed rename](../../../../../../../../../tests/backend/test_managed_rename.py)、[notifications](../../../../../../../../../tests/backend/test_library_notifications.py)、[Siril API](../../../../../../../../../tests/integration/test_siril_api.py)。在每个工厂/prepare/recover/登记/close 点及 Agent 任务提交与短任务号登记之间注入异常；检查锁、线程、cache、事务、marker 和重新启动；用临时隔离 Data Root 和合成素材，另补真实外盘场景。
-- **前置/验收：**定义资源所有权转移及恢复矩阵，保留第一个错误及清理错误诊断；任何注入点不能无依据对未知文件做删除或把未确认当成功。更新 [storage](../../../../../../../../../docs/modules/storage.md) 和 [architecture](../../../../../../../../../docs/architecture.md)。
+- **前置/验收：**定义资源所有权转移及恢复矩阵，保留第一个错误及清理错误诊断；任何注入点不能无依据对未知文件做删除或把未确认当成功。更新 [storage](../../../../../../../../../docs/modules/storage.md) 和 [architecture](../../../../../../../../../docs/README.md#系统架构)。
 
 ### G-04 Widget 参数与绘图上传（用户可见，需按仓库前端流程）
 

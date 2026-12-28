@@ -240,10 +240,16 @@ class AssetLibraryService:
             Public asset detail with current registered file aggregates.
         """
         with self.database_transaction_manager.open_read_session() as database_read_session:
-            return _project_asset_detail(
+            asset_detail_record = _project_asset_detail(
                 database_read_session,
                 _resolve_asset_record(database_read_session, target_asset_selector),
             )
+        if asset_detail_record.file_read_state_kind == "unchecked":
+            try:
+                self.managed_media_paths.bind_storage_location(asset_detail_record.storage_location_id)
+            except (OSError, ValueError, AstroPhotoError):
+                return asset_detail_record.model_copy(update={"file_read_state_kind":"unavailable"})
+        return asset_detail_record
 
     def read_asset_file_page(
         self,
@@ -280,9 +286,13 @@ class AssetLibraryService:
                 maximum_item_count=file_page_query.maximum_item_count,
             )
             managed_file_summaries = []
+            try:
+                assigned_media_paths = self.managed_media_paths.bind_storage_location(managed_asset_record.storage_location_id)
+            except (OSError,ValueError,AstroPhotoError):
+                assigned_media_paths = None
             for managed_file_record in file_record_page.page_item_records:
-                observed_file_state = managed_file_reader.inspect_file_presence(
-                    self.managed_media_paths,
+                observed_file_state = "missing" if managed_file_record.is_file_missing else "unavailable" if assigned_media_paths is None else managed_file_reader.inspect_file_presence(
+                    assigned_media_paths,
                     managed_asset_record.asset_media_type,
                     managed_asset_record.media_asset_name,
                     managed_file_record.managed_file_stored_filename,

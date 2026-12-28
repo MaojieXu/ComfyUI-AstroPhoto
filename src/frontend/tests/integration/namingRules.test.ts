@@ -47,6 +47,19 @@ function hasNamingCode(
 }
 
 describe('frontend semantic naming rule', () => {
+  it('accepts shared storage actions and rejects a vague action on the same object', async () => {
+    const namingMessages = await collectNamingMessages({
+      code: [
+        'function reconcileStorageOperation() {}',
+        'function resumeStorageOperation() {}',
+        'function reserveStorageCapacity() {}',
+        'function handleStorageOperation() {}',
+      ].join('\n'),
+    })
+    expect(namingMessages).toHaveLength(1)
+    expect(hasNamingCode(namingMessages, 'vague-action', 'handleStorageOperation')).toBe(true)
+  })
+
   it('distinguishes filler from a measured width and preserves transport keys', async () => {
     const namingMessages = await collectNamingMessages({
       code: [

@@ -37,7 +37,7 @@ def is_asset_operation_active(
     candidate_operation_query = select(MediaOperationRecord.media_operation_id).where(
         or_(MediaOperationRecord.target_asset_id == target_asset_id, asset_item_reference_exists),
         or_(
-            MediaOperationRecord.media_operation_status.in_(("queued", "running")),
+            MediaOperationRecord.media_operation_status.in_(("queued", "running", "paused")),
             (MediaOperationRecord.media_operation_kind != "export")
             & or_(MediaOperationRecord.is_cleanup_pending, MediaOperationRecord.media_operation_status == "unconfirmed"),
         ),

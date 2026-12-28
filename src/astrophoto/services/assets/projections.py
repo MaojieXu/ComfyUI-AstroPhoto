@@ -4,6 +4,7 @@ from pydantic import MISSING
 from sqlalchemy.orm import Session
 
 from ...database.models.assets import MediaAssetRecord
+from ...database.models.storage_locations import StorageLocationRecord
 from ...database.repositories.assets.files import load_asset_file_totals
 from ...database.repositories.assets.projections import AssetFileMatchRecord as RepositoryFileMatchRecord
 from ...database.repositories.assets.projections import AssetStatisticsRecord
@@ -142,7 +143,7 @@ def _project_asset_detail(database_read_session: Session, managed_asset_record: 
     Returns:
         Public asset detail without inspecting managed file contents.
     """
-    registered_file_count, excluded_file_count, registered_size_bytes, has_matrix_format = load_asset_file_totals(
+    registered_file_count, excluded_file_count, registered_size_bytes, has_matrix_format,archived_frame_count,missing_file_count = load_asset_file_totals(
         database_read_session, managed_asset_record.media_asset_id
     )
     total_exposure_seconds, unexcluded_exposure_seconds = calculate_sequence_exposure(
@@ -167,7 +168,10 @@ def _project_asset_detail(database_read_session: Session, managed_asset_record: 
         equipment_setup_id=managed_asset_record.equipment_setup_id,
         capture_metadata_record=_project_capture_fields(managed_asset_record),
         equipment_association_snapshot=_project_equipment_snapshot(managed_asset_record),
-        file_read_state_kind="unchecked",
+        storage_location_id=managed_asset_record.storage_location_id,
+        storage_location_name=database_read_session.get_one(StorageLocationRecord,managed_asset_record.storage_location_id).storage_location_name,
+        archived_frame_count=archived_frame_count,
+        file_read_state_kind=("missing" if missing_file_count==registered_file_count else "partial") if missing_file_count else "unchecked",
         total_size_bytes=registered_size_bytes,
     )
 

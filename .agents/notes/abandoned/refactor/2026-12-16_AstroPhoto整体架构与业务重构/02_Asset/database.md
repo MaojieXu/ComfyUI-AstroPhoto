@@ -4,11 +4,11 @@
 
 ## 当前数据库交付边界
 
-素材本体含 assets、managed_files、asset_sources 三表，另有[媒体任务与单元](../../../../../../docs/backend/media.md#任务读取与提交)。共用[设备库](../../../../../../src/astrophoto/database/models/equipment.py)和实例身份。空库有效；发布前须核对每份素材的非空基数及文件类型。仅靠外键无法拒绝没有子行的父记录。
+素材本体含 assets、managed_files、asset_sources 三表，另有[媒体任务与单元](../../../../../../docs/backend/storage.md#任务读取与提交)。共用[设备库](../../../../../../src/astrophoto/database/models/equipment.py)和实例身份。空库有效；发布前须核对每份素材的非空基数及文件类型。仅靠外键无法拒绝没有子行的父记录。
 
 ## 物理边界
 
-复用现行 SQLite、WAL、实例身份、SQLAlchemy Base 和 TimestampMixin。database/models/__init__.py 显式导入每张表。首版开发不维护数据库结构版本号，正式初始化、结构校验与备份打开检查依据当前 ORM、实际约束和库身份。结构不匹配时拒绝打开，不在启动时补表、迁移或自动删库。仅在确认需要替换且核实归属后，按[开发产物管理](../../../../../../docs/development.md#开发产物管理)重建本项目 .artifact/dev-home/ 下的开发根，不保留历史副本。SQLite 备份不含媒体。
+复用现行 SQLite、WAL、实例身份、SQLAlchemy Base 和 TimestampMixin。database/models/__init__.py 显式导入每张表。首版开发不维护数据库结构版本号，正式初始化、结构校验与备份打开检查依据当前 ORM、实际约束和库身份。结构不匹配时拒绝打开，不在启动时补表、迁移或自动删库。仅在确认需要替换且核实归属后，按[开发产物管理](../../../../../../docs/dev-host.md#开发产物管理)重建本项目 .artifact/dev-home/ 下的开发根，不保留历史副本。SQLite 备份不含媒体。
 
 本期工程设计采用 SQLite INTEGER PRIMARY KEY AUTOINCREMENT 作为 assets、managed_files 各表独立的 ID。对外范围 1～9007199254740991，禁止复用已删除的正式 ID，不要求连续，跨表同号不表示同一对象。引用单件、主镜、滤镜和组合的外键为 INTEGER，快照内的设备与组合 ID 也使用整数。时间为 UTC 六位小数 Z；拍摄时刻可另保留原偏移。? 表示可空，未标明则非空。结构化 JSON 由共享模型验证，禁止保存 ORM、原始异常、未过滤的 Header、外部访问凭据或任意客户端字典。
 
@@ -70,7 +70,7 @@ Q76 按媒体类型、角色及帧用途查询素材库，不建独立主帧登�
 
 ## 后续任务的边界
 
-[媒体任务与恢复](../../../../../../docs/backend/media.md#任务读取与提交) 持有操作记录及明细设计，任务按操作号关联实际单元。来源无可核实的输入时按上节处理。不得用历史任务记录充当正式素材。
+[媒体任务与恢复](../../../../../../docs/backend/storage.md#任务读取与提交) 持有操作记录及明细设计，任务按操作号关联实际单元。来源无可核实的输入时按上节处理。不得用历史任务记录充当正式素材。
 ### 持久化和查询约定
 
 | 需求 | 存储依据与查询 | 不应出现的结果 |

@@ -38,9 +38,11 @@ PROTECTED_FILES = frozenset(
         ".github/CODEOWNERS",
         "AGENTS.md",
         ".agents/skills/semantic-rename/SKILL.md",
+        ".agents/skills/standards-maintenance/SKILL.md",
         "scripts/check_policy.py",
         "scripts/check_standards.py",
-        "scripts/check_semantic_rename.ps1",
+        ".agents/skills/semantic-rename/scripts/check_semantic_rename.ps1",
+        "scripts/check_semantic_rename.ps1",  # Protect deletion of the former entry and prevent unreviewed reinstatement.
         "scripts/check_architecture.py",
         "scripts/check_i18n.py",
         "scripts/ci_tests.py",

@@ -1,10 +1,10 @@
 # 内置 MCP 服务
 
-[后端导航](README.md) · [开发环境](../development.md#开发实例) · [测试规范](../testing.md#运行与验证)
+[客户端连接和排障](../modules/mcp.md) · [公开入口](#公开入口) · [领域契约](#mcp-tool-设计规范) · [注册](#领域操作接入)
 
 ## 连接与状态
 
-端点、活动记录策略和嵌入式服务器参数见[配置管理](config.md)。同一监听器的重试沿用启动快照。修改环境变量后重启宿主。关闭等待限于 Uvicorn 的在途请求，不能保证宿主原生退出时执行清理钩子。
+端点、活动记录策略和嵌入式服务器参数见[配置管理](core.md#后端配置管理)。同一监听器的重试沿用启动快照。修改环境变量后重启宿主。关闭等待限于 Uvicorn 的在途请求，不能保证宿主原生退出时执行清理钩子。
 
 [宿主装配](../../src/astrophoto/host/extension.py) 传入可信部署判断及可选业务目录。配置管理器与监听器共享启动快照。非法配置仅向监听器传递失败字段名，独立创建的监听器自行加载配置。默认端点为 `http://127.0.0.1:8765/mcp`。更换端口使用 ASTROPHOTO_MCP_PORT 并重启。当前只面向单用户可信本机，不用 IP 或客户端名称判定业务权限。
 
@@ -18,7 +18,7 @@
 
 宿主直接启动时先运行应用回调，再绑定 HTTP 端口。宿主适配层会预留与 MCP 地址重叠的 HTTP 端口。MCP 监听 socket 在 Windows 保持独占，非 Windows 使用平台安全行为；冲突或预绑定失败时报告 PORT_IN_USE，不寻找替代端口。只有本控制器完成启动后才发布 URL。非 running 时 url 为 null、recent_clients 为空。失败可手动重试原配置，工作台应重读详情。监听就绪或失败时通知已打开的面板重读状态。停止优先于迟到的启动结果。
 
-嵌入式 Server 不接管主线程信号。由外层管理 FastMCP lifespan，避免 Uvicorn 重复进入。serve 边界单独隔离启动时的 SystemExit。连接重置时遵守有界优雅关闭，避免在外层再次无限等待，资源排空见[应用生命周期](runtime.md#取消与关闭)。
+嵌入式 Server 不接管主线程信号。由外层管理 FastMCP lifespan，避免 Uvicorn 重复进入。serve 边界单独隔离启动时的 SystemExit。连接重置时遵守有界优雅关闭，避免在外层再次无限等待，资源排空见[应用生命周期](architecture.md#取消与关闭)。
 
 ### 嵌入式 SDK 隔离
 
@@ -43,9 +43,9 @@ Auto Stretch 也可用 `search` 替代 `variants`。第一轮传 `{}`，以固�
 ### 复用边界
 
 - 先查锁定版本的 [FastMCP Tools](https://gofastmcp.com/docs/servers/tools)、[Tool Search](https://gofastmcp.com/docs/servers/transforms/tool-search) 和 [Pydantic JSON Schema](https://docs.pydantic.dev/latest/concepts/json_schema/)。复用 SDK 的协议、客户端与工具结果，复用业务模型的校验和 Schema 生成。保留适配时说明框架在哪个实际场景无法满足项目契约。
-- 默认目录只公开四入口。分类列表只提供分类信息，分类下先列摘要，按操作名获取 Schema。公开指南不复制全量业务清单。列表过滤不负责禁止按名称直调，验证时要分别尝试两条路径。
+- 默认目录只公开四入口。分类列表只提供分类信息，分类下先列摘要，按操作名获取 Schema。公开指南不复制全量业务清单。列表过滤不负责禁止按名称直调，实现时同时保护发现和直调两条路径。
 - 接入操作时复用共享模型，核对参数有无额外包装、类型强制转换和字段别名。声明可见性与执行权限，调用时重新检查。不要将含内部引用的提交对象直接交给通用序列化器。取消时核对持有资源的线程实际结束。
-- 修改发现或执行机制时优先用 FastMCP 进程内 Client 对比多领域目录、直接调用、动态权限和回执。需要证明监听、传输或进程退出行为时才使用隔离宿主。测试样本数量不构成产品上限。
+- 修改发现或执行机制时，从工具声明、参数模型和正式调用方核对身份与权限。初验只选一次进程内参数映射或权限判断。多领域 Client、真实监听、进程退出和隔离宿主验证按[专项范围](../testing.md#本地测试分级)执行。
 
 ### 公开入口
 
@@ -85,13 +85,13 @@ names 省略或 null 表示摘要。空列表、重复名、空白名或未指�
 | 03 | 控制调用成本 | 沿用户任务统计调用次数、输入、输出、反复回填的标识和失败恢复成本。按需发现和分页，保留身份、版本、单位、顺序和限制。计量见 [Token 基准](../../tests/performance/mcp/README.md#token-基准)。 |
 | 04 | 减少无效往返 | 已知目标且满足操作前提时，直接使用已有输入或上次结果。仅为搬运标识符而增加的查询可以优化。消歧、版本核对、影响预检和用户确认不得省略。 |
 | 05 | 区分当前名称与稳定身份 | 先明确唯一范围、大小写、空白、改名和名称复用规则。名称只能在确定的范围内精确解析。用户已选定实物、引用历史记录或确认破坏性操作时，沿用已核实的稳定 ID。 |
-| 06 | 明确参数语义 | 在 `arguments` 内直接表达业务字段。用[输入模型](schemas.md#何时新增模型)声明类型、必填、缺省、可空、互斥、数组顺序与替换语义。Schema 和运行时校验保持一致，跨字段前提在操作描述中说明。 |
+| 06 | 明确参数语义 | 在 `arguments` 内直接表达业务字段。用[输入模型](http.md#何时新增模型)声明类型、必填、缺省、可空、互斥、数组顺序与替换语义。Schema 和运行时校验保持一致，跨字段前提在操作描述中说明。 |
 | 07 | 消歧与缺失 | 搜索命中不等于选定目标。只有型号、简称或多个候选时，列出足以区分的资料，请用户指定。精确引用不存在时返回可定位的错误，不猜第一条、不自动创建或恢复。 |
 | 08 | 按业务结果确定操作粒度 | 优先检查现有操作能否表达同一意图。应当原子完成的多表变更交给同一 Service。权限、确认范围或失败后果不同的动作分别处理，避免按表逐个暴露写操作。 |
 | 09 | 让结果支持下一步 | 创建或更新后按业务需要返回实际 ID、版本、名称及关键关系。需要继续分页时返回游标。异步受理应提供后续查询依据，不能把已受理报告为已完成。 |
 | 10 | 错误可恢复 | 通过受控错误码、字段、原因和请求编号区分修正输入、重新选择、重新读取与结果核对。错误字段对应调用者实际使用的参数。不得回显任意原始输入、内部异常或确认凭据。 |
 | 11 | 保护写入 | 调用时重新授权，在事务内复核可能变化的身份、版本和引用。版本冲突保留用户意图，不自动换版本覆盖。删除按影响范围预检并确认。结果未知只在原库回读，不能因内容相同或记录消失就认定本次写入成功。 |
-| 12 | 验证真实调用路径 | 对照[测试归属](#测试归属)检查发现、参数、结果和副作用。用相同任务比较所需业务调用、Agent 手填字段与返回规模。只有在相同模型和计量口径下实测过，才报告 Token 节省量。 |
+| 12 | 核对实际调用路径 | 用一个任务示例走查参数、调用成本、结果和副作用。实测须另获授权，只有同一模型、同一口径的测量才可支持 Token 节省结论。 |
 
 ### 身份选择与调用示例
 
@@ -106,7 +106,7 @@ names 省略或 null 表示摘要。空列表、重复名、空白名或未指�
 
 例如用户要求“用主机、镜头和 Ha 建立星野组合”。若三者均是确切设备名，发现工具后可直接使用[按名称建组](#组合成员按名称或-id-引用)的请求。若“主机”指的是先前已经选定的一台相机，则沿用其 `camera_id`。若用户只说“用 ASI2600”，先搜索并区分同型号实物。三种路径共用相同的成员校验与写事务。
 
-创建成功后可从 `SetupDetail` 取得组合 ID、`row_version` 和有序成员。需要核对其他入口是否同步时再从该入口回读。请求中断时按[回执与故障](services.md#9-回执与故障)处理，不能把一次核对变成第二次创建。
+创建成功后可从 `SetupDetail` 取得组合 ID、`row_version` 和有序成员。需要核对其他入口是否同步时再从该入口回读。请求中断时按[回执与故障](database.md#9-回执与故障)处理，不能把一次核对变成第二次创建。
 
 ### 开发前自检
 
@@ -117,7 +117,7 @@ names 省略或 null 表示摘要。空列表、重复名、空白名或未指�
 - 名称缺失、重名、改名或被复用时，如何防止选错资源？
 - 公开结果是否足够完成下一步？若请求失败，Agent 能否判断应修正输入、重新确认还是只读核对？
 - 重复提交、过期版本和确认失效会产生什么后果？谁负责权限、事务和最终一致性？
-- 复用了哪些现有服务与规则？哪条测试能够发现本次新增的协议差异或真实副作用？
+- 复用了哪些已有服务和规则？哪个代表输入最能区分本次差异？哪些真实副作用还待验收？
 
 ### 短编号与核账
 
@@ -173,7 +173,7 @@ names 省略或 null 表示摘要。空列表、重复名、空白名或未指�
 
 例如向 call_tool 传入 `{"name":"equipment_list","arguments":{"type":"camera","limit":20}}`。参数平铺，limit 是 JSON 整数。目标 ID 与版本来自当前实例的实际读取。组合 usage 省略 relation，按 next_cursor 传 after 读取后续素材；单件省略 relation 时包含组合和素材。删除先读影响并核对用户确认，成功返回目标 ID。
 
-可见性决定发现和按名调用。已知但无执行权限返回 UNAUTHORIZED_STORAGE_OPERATION。可信本机默认允许读写，操作分别检查读写策略。开库失败返回 STORAGE_NOT_OPEN。工具失败检查 is_error、request_id 和[受控业务详情](../api/README.md#新后端-http-错误契约)，不能自动重放。
+可见性决定发现和按名调用。已知但无执行权限返回 UNAUTHORIZED_STORAGE_OPERATION。可信本机默认允许读写，操作分别检查读写策略。开库失败返回 STORAGE_NOT_OPEN。工具失败检查 is_error、request_id 和[受控业务详情](http.md#新后端-http-错误契约)，不能自动重放。
 
 ### 组合成员按名称或 ID 引用
 
@@ -190,13 +190,13 @@ names 省略或 null 表示摘要。空列表、重复名、空白名或未指�
 ### 注册与启动
 
 1. [宿主扩展](../../src/astrophoto/host/extension.py) 传递绑定当前 AstroPhotoApplication 的目录工厂。[McpListenerController](../../src/astrophoto/mcp/lifecycle.py) 在监听启动时调用工厂。测试可注入替代工厂，禁止与正式目录自动合并。
-2. [registry.py](../../src/astrophoto/mcp/registry.py) 的 `build_operation_catalog(app)` 在函数内显式导入 equipment 并调用 `build_domain_catalog`。显式替代服务不加载正式领域。目录声明失败时 MCP 报 `startup_failed`，释放端口，HTTP 和存储独立运行，重试重新装配。
+2. [registry.py](../../src/astrophoto/mcp/registry.py) 的 `build_operation_catalog` 将设备、素材传给 `build_domain_catalog`。存在工作流路由服务时再加入工作流和节点预览。显式替代服务不加载正式领域。目录声明失败时 MCP 报 `startup_failed`，释放端口，HTTP 和存储独立运行，重试重新装配。
 3. [discovery.py](../../src/astrophoto/mcp/discovery.py) 验证全局操作名、分类、保留名，按请求生成模型 Schema。操作名直接索引，按声明顺序发现。构造时不执行操作、不取存储租约。每次查询重算可见性，当前不缓存 Schema 或权限结果。
 4. [entrypoints.py](../../src/astrophoto/mcp/entrypoints.py) 注册四个公共入口，处理外层参数与 ToolResult。[server.py](../../src/astrophoto/mcp/server.py) 负责网络装配。增加业务操作不改这两处。
 
 ### 增加一个操作
 
-- 在 [operations/](../../src/astrophoto/mcp/operations/) 选择对应领域，首次接入领域才新增模块，并在 `build_operation_catalog` 的领域元组中登记一次。模块满足 OperationDomainProvider 的结构约定，无需继承。不要扫描目录或靠操作名前缀推断分类。
+- 在 [operations/](../../src/astrophoto/mcp/operations/) 选择对应领域，首次接入领域才新增模块，并在 `build_operation_catalog` 的领域列表中登记一次。模块满足 OperationDomainProvider 的结构约定，无需继承。不要扫描目录或靠操作名前缀推断分类。
 - 模块声明 `OPERATION_CATEGORY_NAME`、`OPERATION_DESCRIPTION_TEXT` 和 `build_domain_operations(app)`。分类键稳定且唯一，描述说明用户能完成的任务。操作名全局唯一，推荐英文小写下划线，使用有辨识度的资源和动作名称。
 - `build_domain_operations(app)` 返回 PublicOperationDefinition 序列，逐项显式使用关键字。以下为声明片段，字段模型和处理函数由实际业务提供，并非已注册接口。
 
@@ -214,20 +214,22 @@ PublicOperationDefinition(
 )
 ```
 
-- `operation_input_model` 与 `operation_output_model` 复用共享 InputModel 和 OutputModel。字段直接放在 arguments 内。无参用 Empty。执行函数只做适配，需要存储时在函数内通过 `with app.storage.acquire_library_service_binding() as binding` 调用 `binding.active_library_services`。业务事务和回读依据见[功能接入流程](development.md)。
+- `operation_input_model` 与 `operation_output_model` 复用共享 InputModel 和 OutputModel。字段直接放在 arguments 内。无参用 Empty。执行函数只做适配，需要存储时在函数内通过 `with app.storage.acquire_library_service_binding() as binding` 调用 `binding.active_library_services`。业务事务和回读依据见[功能接入流程](architecture.md#后端功能接入流程)。
 - `operation_visibility_predicate` 决定是否披露。全部操作不可见时不返回分类。未找到或不可见返回 UNKNOWN_TOOL。仍可见但 `operation_allowed_predicate` 为假时拒绝调用。`is_read_only` 仅向客户端提示，不能代替授权或 Service 对最新业务状态的检查。
 
 ### 测试归属
 
+以下为证据归属，日常仅在需要行为证据时按[最小连通规则](../testing.md#选择验证范围)选择一项。
+
 - [Unit](../../tests/unit/mcp/) 验证注册冲突、目录隔离、可见性与调用前权限复核。
-- [Contract](../../tests/contract/mcp/) 验证四入口、多领域渐进发现、输入输出与回执。日常新增操作覆盖其参数映射和权限，不重复测试完整业务。
-- [Integration](../../tests/integration/mcp/) 验证监听、装配失败、重试、活动和关闭。需要真实数据库与宿主事件时使用[隔离 Probe](../../tests/integration/runtime/test_probe.py)。具体 Software 的测试始终由所属 Software 维护。
+- [Contract](../../tests/contract/mcp/) 保存公开格式和回执的证据。使用真实依赖或串联发现、执行与回读的场景需要相应的集成授权。
+- [Integration](../../tests/integration/mcp/) 获准后验证监听、装配失败、重试、活动和关闭。需要真实数据库与宿主事件时使用[隔离 Probe](../../tests/integration/runtime/test_probe.py)。具体 Software 的测试始终由所属 Software 维护。
 
 ## 指南与活动
 
-[服务端](../../src/astrophoto/mcp/server.py)加载[管理指南](../../src/astrophoto/mcp/skills/astrophoto-management/SKILL.md)、[素材指南](../../src/astrophoto/mcp/skills/assets/SKILL.md)和[节点调参指南](../../src/astrophoto/mcp/skills/node-tuning/SKILL.md)。每份指南的名称必须匹配，正文必须非空。指南缺失或损坏时报告 GUIDE_INVALID，HTTP 保持可用。修复指南后可在连接面板手动重试，启动时由工作线程重新加载指南。支持的现代客户端显式启用 SkillsClientExtension 后验证 skills/list 和三个资源 `skill://astrophoto-management/SKILL.md`、`skill://astrophoto-assets/SKILL.md`、`skill://astrophoto-node-tuning/SKILL.md`。经典握手可通过指南和资源读取验证。默认协商的现代协议不一定提供 ping，优先验证工具发现和只读调用。
+[服务端](../../src/astrophoto/mcp/server.py)加载[管理指南](../../src/astrophoto/mcp/skills/astrophoto-management/SKILL.md)、[素材指南](../../src/astrophoto/mcp/skills/assets/SKILL.md)和[节点调参指南](../../src/astrophoto/mcp/skills/node-tuning/SKILL.md)。每份指南的名称必须匹配，正文必须非空。指南缺失或损坏时报告 GUIDE_INVALID，HTTP 保持可用。修复指南后可在连接面板手动重试，启动时由工作线程重新加载指南。仅在用户要求协议集成验证时才执行以下握手。支持的现代客户端显式启用 SkillsClientExtension 后验证 skills/list 和三个资源 `skill://astrophoto-management/SKILL.md`、`skill://astrophoto-assets/SKILL.md`、`skill://astrophoto-node-tuning/SKILL.md`。经典握手可通过指南和资源读取验证。默认协商的现代协议不一定提供 ping，优先验证工具发现和只读调用。
 
-[ClientActivityRegistry](../../src/astrophoto/mcp/activity.py) 在工具调用开始和结束时按客户端声明名称更新内存记录及并发计数。短调用完成后仍可见，active 表示还有调用在途。同名合并只用于展示，不是授权或在线证明。关闭时清空，活动事件提示工作台按运行身份重读详情。字段、上限和过期规则见[最近活动契约](../api/README.md#新版-mcp-最近活动)。
+[ClientActivityRegistry](../../src/astrophoto/mcp/activity.py) 在工具调用开始和结束时按客户端声明名称更新内存记录及并发计数。短调用完成后仍可见，active 表示还有调用在途。同名合并只用于展示，不是授权或在线证明。关闭时清空，活动事件提示工作台按运行身份重读详情。字段、上限和过期规则见[最近活动契约](http.md#新版-mcp-最近活动)。
 
 ## 素材操作
 
@@ -235,7 +237,9 @@ PublicOperationDefinition(
 
 按管理指南进入素材 Skill，按需读取 assets 分类中的[素材](../../src/astrophoto/mcp/operations/assets.py)和[媒体](../../src/astrophoto/mcp/operations/media.py)声明。先用已知字段定位，精确名称出现多个候选时让用户选定。更新、导出或永久删除使用已确认的整数 ID，必要的版本或影响凭据来自正式读取。检查结果 Schema 时解析引用和联合分支，验证实际序列化结果。
 
-本机新建素材用 `asset_import_preview` 传入 `paths` 或 `directory`、素材类型及已知资料。按扩展名筛选，保持选取或枚举次序，按需用 `asset_import_plan` 查清单。计划就绪时，文件的 `checking` 表示解码校验留到后台。核对入选和忽略项后，用原 `preview_id` 调用 `asset_import_commit`。受理响应丢失先用 `asset_operation_lookup` 查原清单，再用 `asset_operation_get` 读回执。工作台和 MCP 共享任务摘要，各自取消和重试自己发起的任务。见[长任务核账](../contracts.md#长任务核账)。
+本机新建素材用 `asset_import_preview` 传入 `paths` 或 `directory`、素材类型及已知资料。按扩展名筛选，保持选取或枚举次序，按需用 `asset_import_plan` 查清单。计划就绪时，文件的 `checking` 表示解码校验留到后台。核对入选和忽略项后，用原 `preview_id` 调用 `asset_import_commit`。受理响应丢失先用 `asset_operation_lookup` 查原清单，再用 `asset_operation_get` 读回执。工作台和 MCP 共享任务摘要，各自取消和重试自己发起的任务。导入因磁盘空间不足暂停时，用户也可在工作台继续或取消该暂停任务。见[长任务核账](../contracts.md#长任务核账)。
+
+一次导入多条序列时，在 `paths` 中列出所有原件，并用 `sequence_groups` 明确每条序列的名称和原件下标。例如 `[{"name":"Red","indices":[0,1]},{"name":"Green","indices":[2,3]}]`。每个下标必须恰好属于一组，系统不根据文件名猜测分组。预览按完整序列推荐位置。提交时可传入每组的 `targets`，或经用户确认后使用 `confirm_split` 接受推荐分盘。单条序列继续使用已有输入。
 
 ## 原生 IMAGE 实验观察
 

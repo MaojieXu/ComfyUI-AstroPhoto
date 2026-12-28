@@ -10,17 +10,21 @@ from ....core.errors.catalog import ApplicationErrorCode
 from ....core.errors.exceptions import AstroPhotoError
 from ....database.connection.transactions import DatabaseChangeScope
 from ....database.models.assets import ManagedFileRecord, MediaAssetRecord
+from ....database.models.base import generate_record_timestamp_utc
 from ....database.repositories.assets import append_asset_sources, get_asset_record
 from ....database.repositories.media_operations import get_media_operation, update_media_operation, update_media_operation_item
 from ....storage.media import MediaFileIdentity, PublishedMediaFile, StagedMediaFile
+from ....storage.media import deletions as media_deletion_storage
 from ....storage.media import publication as media_publication_service
 from ....storage.media import reading as media_reading_service
+from ...storage.capacity import is_volume_full
 from ..decoding import MediaProbeFactsRecord
 from ..operations import _mark_cleanup_pending, _mark_commit_unconfirmed, _OperationCancelledError, _set_operation_item
 from ..recovery.imports import delete_append_stage_file
 from ..runner import MediaOperationControlState
 from ..runtime import MediaLibraryService
-from .models import _ImportEntrySnapshot, _ImportPlanSnapshot
+from .models import PreparedImportFrameRecord, _ImportEntrySnapshot, _ImportPlanSnapshot
+from .pause import ImportVolumeFullError
 from .prepare import prepare_import_file
 from .registration import build_imported_file_record, load_import_source_inputs
 from .sources import _load_library_checks, _verify_library_source
@@ -57,13 +61,19 @@ def _append_sequence_unit(
     files_per_checkpoint = media_runtime_service.media_runtime_settings.import_checkpoint_files
     staged_append_frames: list[_StagedFrameRecord] = []
     published_append_frames: list[_PublishedFrameRecord] = []
+    is_append_registering = False
     try:
         for import_entry_batch in batched(import_entry_snapshots, files_per_checkpoint):
             if operation_control_state.is_stop_requested:
                 raise _OperationCancelledError
-            library_source_checks_by_item = _load_library_checks(media_runtime_service, import_entry_batch)
+            library_source_checks_by_item = _load_library_checks(
+                media_runtime_service, tuple(import_entry_snapshot for import_entry_snapshot in import_entry_batch
+                                             if not import_entry_snapshot.prepared_import_frame)
+            )
             allocated_stage_keys = [
-                media_runtime_service.managed_media_paths.allocate_operation_stage_key(
+                import_entry_snapshot.prepared_import_frame.staged_media_file.storage_relative_key
+                if import_entry_snapshot.prepared_import_frame
+                else media_runtime_service.managed_media_paths.allocate_operation_stage_key(
                     media_operation_id, import_entry_snapshot.plan_item_index
                 )
                 for import_entry_snapshot in import_entry_batch
@@ -84,7 +94,7 @@ def _append_sequence_unit(
             for import_entry_snapshot, operation_stage_key in zip(import_entry_batch, allocated_stage_keys, strict=True):
                 if operation_control_state.is_stop_requested:
                     raise _OperationCancelledError
-                if import_entry_snapshot.source_asset_id is not None:
+                if import_entry_snapshot.source_asset_id is not None and not import_entry_snapshot.prepared_import_frame:
                     _verify_library_source(media_runtime_service, import_entry_snapshot, library_source_checks_by_item)
                 staged_media_file, managed_media_facts, conversion_metadata_record = prepare_import_file(
                     media_runtime_service,
@@ -94,6 +104,8 @@ def _append_sequence_unit(
                     media_runtime_settings=import_plan_snapshot.runtime_media_settings,
                 )
                 staged_append_frames.append((import_entry_snapshot, staged_media_file, managed_media_facts, conversion_metadata_record))
+                if not import_entry_snapshot.prepared_import_frame:
+                    media_runtime_service.prepared_counts_by_operation[media_operation_id] += 1
 
             # A rename can finish before the next checkpoint. Persist both names and the identity first.
             with media_runtime_service.database_transaction_manager.open_write_transaction() as database_write_transaction:
@@ -162,6 +174,7 @@ def _append_sequence_unit(
         _verify_append_directory(media_runtime_service, import_plan_snapshot, expected_identities_by_name)
         if operation_control_state.is_stop_requested:
             raise _OperationCancelledError
+        is_append_registering = True
         with media_runtime_service.database_transaction_manager.open_write_transaction() as database_write_transaction:
             database_write_session = database_write_transaction.database_write_session
             append_target_record = get_asset_record(database_write_session, import_plan_snapshot.append_target_id)
@@ -172,6 +185,7 @@ def _append_sequence_unit(
             media_asset_record = _validate_append_target(append_target_record, current_file_count, import_plan_snapshot)
             asset_provenance_inputs = load_import_source_inputs(database_write_session, import_entry_snapshots)
             media_asset_record.asset_row_version += 1
+            media_asset_record.asset_last_used_at_utc = generate_record_timestamp_utc()
             for sequence_frame_position, (
                 import_entry_snapshot,
                 published_media_file,
@@ -231,6 +245,30 @@ def _append_sequence_unit(
             }
             database_write_transaction.register_change_scope(DatabaseChangeScope.LIBRARY)
     except BaseException as raised_operation_error:
+        if is_volume_full(raised_operation_error) and not is_append_registering:
+            # Only the uncommitted append owns these frames. Return them to the
+            # original stage keys before recording a resumable checkpoint.
+            try:
+                for staged_frame_record, published_frame_record in zip(staged_append_frames, published_append_frames, strict=False):
+                    staged_media_file = staged_frame_record[1]
+                    media_deletion_storage.stage_file_deletion(
+                        media_runtime_service.managed_media_paths,
+                        published_frame_record[1].published_relative_key,
+                        media_operation_id,
+                        staged_media_file.staged_file_identity,
+                        requested_stage_key=staged_media_file.storage_relative_key,
+                    )
+            except (OSError, ValueError, AstroPhotoError) as restaging_failure_error:
+                _mark_cleanup_pending(media_runtime_service, media_operation_id)
+                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT) from restaging_failure_error
+            raise ImportVolumeFullError(
+                {
+                    selected_import_entry.plan_item_index: PreparedImportFrameRecord(
+                        staged_media_file, managed_media_facts, conversion_metadata_record
+                    )
+                    for selected_import_entry, staged_media_file, managed_media_facts, conversion_metadata_record in staged_append_frames
+                }
+            ) from raised_operation_error
         if (
             isinstance(raised_operation_error, AstroPhotoError)
             and raised_operation_error.application_error_code == ApplicationErrorCode.WRITE_UNCONFIRMED
@@ -250,6 +288,8 @@ def _append_sequence_unit(
                 is_cleanup_pending = True
         if is_cleanup_pending:
             _mark_cleanup_pending(media_runtime_service, media_operation_id)
+        elif is_volume_full(raised_operation_error):
+            raise ImportVolumeFullError({}, is_publication_reverted=True) from raised_operation_error
         raise
 
 

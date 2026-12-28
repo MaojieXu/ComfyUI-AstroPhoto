@@ -156,7 +156,7 @@ def restore_managed_media_file(
     repair_source_path = resolve_checked_path(Path(operation_request_payload.repair_source_spec.host_file_paths[0]))
     if not repair_source_path.is_file():
         raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, public_error_details={"reason": "repair_source_unavailable"})
-    if repair_source_path.is_relative_to(resolve_checked_path(media_runtime_service.managed_media_paths.library_storage_root)):
+    if media_runtime_service.is_managed_path(repair_source_path):
         raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, public_error_details={"reason": "repair_source_inside_storage"})
     repair_source_identity = media_file_reading.read_source_fingerprint(repair_source_path)
     encoded_source_identity = repair_source_identity.encode_file_identity()
@@ -300,6 +300,7 @@ def restore_managed_media_file(
                             "asset_name": media_asset_name,
                             "media_type": asset_media_type,
                             "stored_filename": managed_file_record.managed_file_stored_filename,
+                            "storage_location_id": media_asset_record.storage_location_id,
                             "relative_key": media_runtime_service.managed_media_paths.build_asset_relative_key(
                                 asset_media_type, media_asset_name, managed_file_record.managed_file_stored_filename
                             ),
@@ -404,6 +405,7 @@ def _run_repair_operation(
                 if operation_item_record is None or not operation_item_record.media_operation_item_intent:
                     raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
                 saved_repair_intent = operation_item_record.media_operation_item_intent
+                media_runtime_service = media_runtime_service.bind_media_location(media_asset_record.storage_location_id)
                 expected_asset_version = int(saved_repair_intent["expected_version"])
                 registered_file_layout = saved_repair_intent["layout"]
                 repair_impact_digest = saved_repair_intent["impact"]
@@ -436,7 +438,12 @@ def _run_repair_operation(
                 operation_item_stage="staging",
                 operation_item_intent={"stage_key": operation_stage_key},
             )
+            if media_runtime_service.storage_management_service:
+                media_runtime_service.storage_management_service.update_location_capacity(
+                    media_runtime_service.managed_media_paths.storage_location_id
+                )
             repair_conversion_entry = _ImportEntrySnapshot(
+                storage_location_id=media_runtime_service.managed_media_paths.storage_location_id,
                 input_source_index=0,
                 plan_item_index=0,
                 import_unit_index=0,
@@ -588,6 +595,9 @@ def _commit_repair_record(
         ):
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
         # Verify the entire directory against the proposed registration in this transaction.
+        managed_file_record.managed_file_generation += 1
+        managed_file_record.pixel_content_generation += 1
+        managed_file_record.is_file_missing = False
         managed_file_record.managed_file_registered_fingerprint = published_file_fingerprint
         managed_file_record.managed_file_size_bytes = media_file_identity.media_size_bytes
         managed_file_record.managed_file_media_properties = operation_item_intent["media_properties"]

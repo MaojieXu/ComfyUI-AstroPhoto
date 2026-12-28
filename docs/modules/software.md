@@ -1,6 +1,6 @@
 # Software 开发指南
 
-一个 Software 是一组共用算法环境和开关的节点。扩展随包交付 [Basic Nodes](../../src/astrophoto_software/basic_nodes/)，提供 27 个算法节点。逐帧类型由 SDK 派生，当前顺序见[清单](../../src/astrophoto_software/basic_nodes/registry.py)。`AstroPhotoResult` 依赖文本和整数输出，当前 SDK 尚无该端口协议，暂不注册。正式清单还包含 2 个 Siril 节点、自动拉伸的批量版和 PixInsight LRGB 合成。具体软件分开运行 CI。
+一个 Software 是一组共用算法环境的节点。公用节点始终启用，处理软件按各自声明管理开关。扩展随包交付 [Basic Nodes](../../src/astrophoto_software/basic_nodes/)，提供 27 个算法节点。逐帧类型由 SDK 派生，当前顺序见[清单](../../src/astrophoto_software/basic_nodes/registry.py)。`AstroPhotoResult` 依赖文本和整数输出，当前 SDK 尚无该端口协议，暂不注册。正式清单还包含 2 个 Siril 节点、自动拉伸的批量版和 PixInsight LRGB 合成。具体软件分开运行 CI。
 
 ## Software 结构
 
@@ -24,7 +24,7 @@ Basic Nodes 按工作图像的矩阵索引计算。多图运算检查所需尺�
 
 新版单图算法节点采用下文的[原生 IMAGE 节点设计](#原生-image-节点设计)。本节的文件路径、`execute(ctx)` 和 Batch 派生约定适用于现有 FITS 节点。
 
-检查器分组、枚举翻译与分段控件见[检查器参数](../frontend/node-widgets.md#检查器参数)。
+检查器分组、枚举翻译与分段控件见[检查器参数](../frontend/components.md#检查器参数)。
 
 一个算法节点一个 Python 文件。以[反双曲正弦拉伸](../../src/astrophoto_software/basic_nodes/nodes/stretch/asinh_stretch.py)为样板，依次声明端口、双语参数、可选的纯算法函数 process、execute(ctx) 和 NODE。NodeDefinition 显式指定稳定 ID、双语分类、组件、批量来源及 backend=execute。单帧和批量共用实现。纯函数可独立验证，参见[乘法](../../src/astrophoto_software/basic_nodes/nodes/pixel_math/pixel_math.py)。
 
@@ -66,9 +66,13 @@ execute 通过 ctx.env 读写 FITS，直接使用工作像素，只有算法承�
 
 「合并序列」按连接的图像和序列合并并去重。「提取图像」按帧名输出单图。「筛选序列」按选中的帧名列表输出序列。三者共享上游缓存，预览和正式运行都不复制像素。
 
-「转为 ComfyUI IMAGE」将一帧转为 float32 RGB 张量，灰度扩展为三通道，不自动拉伸。「转为 AstroPhoto 图像」接收批大小为 1 的灰度或 RGB 浮点张量，写入 NPY 画布缓存。两种转换均使用 `image` 作为输入和输出名。
+[NPY 存储](../../src/astrophoto/storage/nodes/matrices.py)将 Zarr 解码结果直接写到新文件的映射区。入库时在已核验的文件句柄上只读映射，编码完成即关闭。解码器仍可能分配整帧缓冲。关闭映射不删除画布缓存文件。
 
-「保存至素材库」可接单图或序列，单帧序列也按序列保存。预览不写库，正式运行时直接复制压缩数组，保留独立副本。正式入库复用素材导入计划和任务回执。任务接管节点结果的读取保护，画布关闭后已提交任务仍可完成。若来源是画布临时文件，失败后可重新执行入库节点，或在任务栏重选来源。工作流内的素材引用绑定所属素材库，换库后需要重选。没有库身份的早期引用也需要重选。
+[工作像素](../../src/astrophoto/services/nodes/preview/frames.py)通过 `open_working_image_pixels` 在上下文内借用。Float32 NPY 直接只读映射，其他类型按需转换。适配器通过 `frame_scope_callback` 逐个借用输入，写完交换文件即退出，禁止保留视图。调参比较仅在展示当前结果时读取其像素。
+
+「转为 ComfyUI IMAGE」直接填充独立的 float32 RGB 批次，灰度广播为三通道，不自动拉伸。张量生命周期由宿主管理。「转为 AstroPhoto 图像」接收批大小为 1 的灰度或 RGB 浮点张量，写入 NPY 画布缓存。两种转换均使用 `image` 作为输入和输出名。
+
+「保存至素材库」可接单图或序列，单帧序列也按序列保存。预览不写库，正式运行时由[导入准备](../../src/astrophoto/services/media/imports/prepare.py)读取 NPY 像素，校验形状、类型与通道后写入独立的 Zarr 副本。正式入库复用素材导入计划和任务回执。任务接管节点结果的读取保护，画布关闭后已提交任务仍可完成。若来源是画布临时文件，失败后可重新执行入库节点，或在任务栏重选来源。工作流内的素材引用绑定所属素材库，换库后需要重选。没有库身份的早期引用也需要重选。
 
 入库节点将设置保存在 `catalog` 对象内，用 `role` 和 `frame_type` 表示用途和帧类型。单图允许 `result`（默认）、`intermediate` 和 `master`，序列允许 `intermediate`（默认）和 `result`。仅省略用途时采用默认值。显式传入其他用途（包括 `capture`、`unknown`）、直接保存旧式设置或使用 `asset_type`、`kind`、`master_type` 时，节点拒绝入库。编辑器提示重新填写并保存，取消不改原设置。此限制仅适用于工作流入库，外部素材导入和校准状态规则保持不变。
 
@@ -83,14 +87,14 @@ components = (viewer, RectSelector(viewer, area, crop_output=result))
 ```
 
 - [组件投影](../../src/astrophoto/host/nodes/views.py) 将来源方向、字段 ID、端口槽位和控件关联放在 V3 的 astrophoto_components。画布保留宿主数值控件，Inspector 通过同一 widget 写值。Slider、NumberField、Toggle 和 Select 可按字段覆盖。控件类型与参数不匹配时在注册阶段报告。
-- 新增交互前查[节点组件选择表](../frontend/node-widgets.md#组件选择)。前端按[声明与绑定](../frontend/node-widgets.md#声明与绑定)接入已有视图。
-- 展开后按需取图，缺少输入显示端口提示。Inspector 的输入和结果共用原图坐标，后端按显示曲线和可见范围返回 Uint8 概览或瓦片。缩放、平移、分割位置由前端处理，显示状态不属于算法参数。见[节点预览与检查器](../frontend/node-widgets.md#节点预览与检查器)。
+- 新增交互前查[节点组件选择表](../frontend/components.md#组件选择)。前端按[声明与绑定](../frontend/components.md#声明与绑定)接入已有视图。
+- 展开后按需取图，缺少输入显示端口提示。Inspector 的输入和结果共用原图坐标，后端按显示曲线和可见范围返回 Uint8 概览或瓦片。缩放、平移、分割位置由前端处理，显示状态不属于算法参数。见[节点预览与检查器](../frontend/components.md#节点预览与检查器)。
 - Batch 试算按 astrophoto_frame 指定单个成员。匹配正式结果可复用完整发布，未命中时保留原成员后缀。正式运行不读取试算选帧。整组输入节点直接声明序列，不能套用逐帧策略。
 - [校准](../../src/astrophoto_software/basic_nodes/nodes/calibration/image_calibration.py)批量只遍历主输入。Flat 减 Bias 或 Dark Flat 后叠加。Light 扣暗场时避免重复扣 Bias，再除以统一中位数归一的主平场。无效分母输出 NaN。由用户匹配曝光、增益、温度和 CFA 排列。
 - 彩色原始帧依次经过校准、[Debayer](../../src/astrophoto_software/basic_nodes/nodes/calibration/debayer.py)、配准、叠加和裁剪。Malvar 2004 按矩阵首像素的 BAYERPAT 或手选排列重建 RGB。缺少有效排列头时必须全尺寸手选，普通缩略图已混合相位。参考帧也要去马赛克。制作主校准帧直接叠加同相位矩阵。
 - 背景提取使用 Photutils 自动网格，先观察模型中是否有星云轮廓，再决定是否使用扣减图。残留色偏可选一块空天空做背景中和。白平衡另选可信中性参考区，以 G 为基准调整增益。两种矩形都不能省略。
 - 矩形、矩形组与点集使用原图左上角坐标。拖动仅更新草稿，释放时写一次，Esc 撤销草稿。原生字符串控件保存 JSON，执行时直接校验输入像素坐标。矩形须在边界内，采样点须小于宽高。SDK 仅在将预览选区转成矩阵索引时处理显示方向。裁剪输出保持真实尺寸，显示可按 Placement 叠回输入。
-- 输出默认沿用可用的输入显示范围，归一化拉伸明确声明 display_range=(0.0, 1.0)。显示曲线不会改写 FITS。见[渲染契约](../api/README.md#节点图像显示)。
+- 输出默认沿用可用的输入显示范围，归一化拉伸明确声明 display_range=(0.0, 1.0)。显示曲线不会改写 FITS。见[渲染契约](../backend/http.md#节点图像显示)。
 
 ## 软件管理
 
@@ -106,7 +110,7 @@ components = (viewer, RectSelector(viewer, area, crop_output=result))
 
 设置 → 软件管理展示 [公共页面](../../src/frontend/src/features/settings/SoftwarePage.vue)。点击名称查看基础、派生数量和分组。开关保存到宿主环境，切换素材库不重置，默认值来自软件声明。具体软件无需单独维护开关页面。 其他页面更新程序配置时，未编辑的详情跟随刷新，已编辑的草稿保留原版本以防覆盖新配置。
 
-[软件服务](../../src/astrophoto/services/software.py) 从注册项生成目录，保存通过现有环境版本及原子写入处理。协议见 [HTTP 接口](../api/README.md#查询接口)。切换后客户端刷新软件状态，宿主注册表保持不变。禁用会隐藏 AstroPhoto 树和收藏中的相关节点，拒绝 MCP 发现、添加与包含该类型的 JSON 写入。查看现有画布、节点和连线仍然可用。ComfyUI 全局目录可能仍列出已注册类型。
+[软件服务](../../src/astrophoto/services/software.py) 从注册项生成目录，保存通过现有环境版本及原子写入处理。协议见 [HTTP 接口](../backend/http.md#查询接口)。切换后客户端刷新软件状态，宿主注册表保持不变。禁用会隐藏 AstroPhoto 树和收藏中的相关节点，拒绝 MCP 发现、添加与包含该类型的 JSON 写入。查看现有画布、节点和连线仍然可用。ComfyUI 全局目录可能仍列出已注册类型。
 
 提交时验证，排队后实际进入计算时再检查当前开关。已开始的节点允许完成。关闭软件不清空画布、缓存或收藏，重新启用可复用有效结果。
 
@@ -119,7 +123,7 @@ components = (viewer, RectSelector(viewer, area, crop_output=result))
 - `runtime_setting_definitions` 按顺序放置 `SoftwareSettingDefinition`。每项使用独立的 `program_setting_id`、双语标题和说明。布尔默认值生成开关，整数配 `choice_option_values` 生成下拉菜单，其他整数生成数字框，可设置上下限。秒数指定 `setting_unit_name="seconds"`。高级项指定 `is_advanced_setting=True`。
 - `apply_settings_callback` 在注册和运行选项提交成功后接收完整有效值。适配器只更新配置快照，下一次任务取用。无需启动程序、操作配置文件或为该软件添加前端分支。无运行选项时省略两项。
 
-字段名同时用于 [HTTP 请求](../api/README.md#查询接口)和 [preferences.toml](../backend/config.md#preferencestoml) 的软件分组。选项应只影响运行环境。会改变图像结果的参数仍归节点声明。
+字段名同时用于 [HTTP 请求](../backend/http.md#查询接口)和 [preferences.toml](../backend/core.md#preferencestoml) 的软件分组。选项应只影响运行环境。会改变图像结果的参数仍归节点声明。
 
 ### PixInsight LRGB 合成
 
@@ -136,35 +140,33 @@ components = (viewer, RectSelector(viewer, area, crop_output=result))
 以下流程适用于现有文件节点。原生 IMAGE 的当前入口见 [Siril 实验](#siril-原生-image-实验)。
 
 1. 在软件包内实现节点，在 registry.py 导入模块并将模块的 NODE 加入 NODES。新增软件才需在软件清单中登记。
-2. 按[声明式节点接入](../architecture.md#声明式节点接入)生成节点和分组的中文资源，核对已有翻译和派生版本。
-3. 按[测试结构](#测试结构)验证节点，后端注册变更按开发流程重载。
+2. 按[声明式节点接入](../README.md#声明式节点接入)生成节点和分组的中文资源，核对已有翻译和派生版本。
+3. 完成正式注册、参数、执行回调和必要的消费者修改，集中[初验](#测试结构)。确需重载时按[开发流程](../dev-host.md#修改后如何生效)处理。
 4. 向用户提供节点入口、示例输入、关键参数和预期输出，注明观察端口及显示拉伸设置。
 
 ## 测试结构
 
-具体 Software 以用户确认节点效果为验收终点。保留[单元和契约测试](../../src/astrophoto_software/basic_nodes/tests/README.md)，不维护与 AstroPhoto、宿主、浏览器或 MCP 的联测。独立性能工具按需运行，不作为节点验收门槛。
+按[本地分级](../testing.md#本地测试分级)集中初验。每项功能只核对单节点自身的一个关键结果。保留已有[单元和契约测试](../../src/astrophoto_software/basic_nodes/tests/README.md)，不随普通修改启动软件套件、工作流、浏览器、MCP、真实软件或性能实验。用户可单独确认节点效果。
 
-公共 SDK、软件开关、HTTP 和页面使用 Core 或独立测试包验证。SDK 示例和测试节点只在测试目录装配。
+公共 SDK、开关和页面归公共层维护，具体软件用例由对应软件维护。SDK 示例和测试节点只在测试目录装配。
 
 ### 外部软件适配节点
 
 选择接入路线时，在对应软件说明按需记录平台和版本、输入输出方式、会话复用、精度限制及证据来源（官方说明、本机源码或实测）。未确认的能力留空或标明待验证。仅某个适配器需要的文件交接不推及公共节点接口。
 
-Siril 等外部软件的节点只验证本项目负责的适配行为。项目自研算法按[用例设计](../testing/design.md#用例设计)验证数值。普通适配节点的自动化验收限于以下三项。真实外部程序的执行按[本地分级](../testing.md#本地测试分级)另行授权。
+Siril、PixInsight 等节点的日常开发只检查本项目负责的适配。复用 SDK 和现有声明，仍需行为证据时选一个代表输入，捕获程序调用参数或核对单个输出契约。自研算法可用一份极小内存矩阵核对结果。遵守[行为测试预算](../testing.md#行为测试预算与停止)，无需按节点、端口或参数逐项建文件。
 
-1. **默认执行**。每个节点用一份合法的小型输入、声明的默认参数和真实软件独立执行，回读指定输出，确认可读且非空。缺少软件或版本不兼容时报告未完成的验收，模拟调用和跳过均不能算作通过。
-2. **参数传递**。有可调参数时选一组用户可选的合法非默认值，在软件调用边界核对命令、位置参数和选项语义。允许捕获调用，不穷举组合，不固定无语义的选项顺序。
-3. **特殊输出**。仅在节点改变尺寸、通道、数量或类型时核对相应契约，优先并入默认执行。例如像素合并同时核对实际尺寸和节点报告的尺寸。
+用户明确要求外部软件专项时，按实际授权从以下证据中选择，不自动扩展到其他节点或套件。
 
-同类节点复用正式注册表、SDK 上下文和软件专属夹具，不另建完整清单或逐节点复制测试文件。使用临时目录，退出时释放测试创建的资源。以下为仓库根目录的 Siril 专项入口示例，按授权和实际影响选择目标。
+1. **默认效果**。在独立软件实例中只执行目标节点，使用一份合法小输入和默认参数，回读可读、非空的输出。缺少软件、执行超时或跳过都要注明待验。
+2. **参数传递**。捕获一组有意义的合法值，检查命令与选项语义。已有初验证据能证明时直接复用。
+3. **特殊输出**。仅在尺寸、通道、数量或类型改变时核对相关输出，可并入同一次独立执行。
 
-```powershell
-..\..\.venv\Scripts\python.exe -m pytest -q src/astrophoto_software/siril/tests/contract/test_nodes.py src/astrophoto_software/siril/tests/unit/test_parameters.py
-```
+真实软件使用独立工作目录并按归属释放资源。模拟结果只证明本项目的参数与调用约定。
 
 不复现第三方算法、像素公式或视觉效果，不重复测试公共层已保证的参数约束，不构造正常操作不可达的输入。不测试节点连线、工作流、Batch 派生、公共预览、浏览器、MCP、宿主或用户数据库。不锁定界面文案、控件排列、内部调用路径、注册总数或顺序。
 
-程序识别、文件安全、进程管理、取消、超时与恢复由驱动和会话测试独立负责，按相应改动运行。性能实验独立按需运行。缺陷复现后按[测试准入](../testing/design.md#测试准入)决定是否保留用例。超出上述边界前，Agent 须先说明具体用户风险并取得用户授权。
+程序识别、文件安全、进程管理、取消、超时与恢复由驱动和会话实现负责。额外验证需要用户明确要求。不得从单节点初验推断完整软件效果。
 
 ## Siril 原生 IMAGE 实验
 
@@ -240,4 +242,4 @@ exposure = Parameter.float(
 }
 ```
 
-宿主把 `summary` 作为原生控件的短提示，向[检查器参数](../frontend/node-widgets.md#检查器参数)提供摘要、详情与建议，由参数名旁的信息按钮统一展示。MCP 读取同一宿主节点定义，不增加专用协议。接入时核对中英文键集与节点声明一致、参数约束来自 Python、切换语言不改变工作流值。通用加载与展示由 SDK 和宿主测试验证一次。
+宿主把 `summary` 作为原生控件的短提示，向[检查器参数](../frontend/components.md#检查器参数)提供摘要、详情与建议，由参数名旁的信息按钮统一展示。MCP 读取同一宿主节点定义，不增加专用协议。接入时核对中英文键集与节点声明一致、参数约束来自 Python、切换语言不改变工作流值。已有通用证据直接复用，真实宿主展示单列待验。

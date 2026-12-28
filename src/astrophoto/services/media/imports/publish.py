@@ -23,12 +23,13 @@ from ....database.repositories.media_operations import (
 from ....domain.equipment import normalize_search_name_key
 from ....domain.operations import OperationPhaseKind
 from ....schemas.assets import AssetMetadataPatchInput
-from ....storage.media import MediaFileIdentity, PublishedAssetDirectoryRecord, StagedAssetDirectoryRecord
+from ....storage.media import MediaFileIdentity, PublishedAssetDirectoryRecord, StagedAssetDirectoryRecord, StagedMediaFile
 from ....storage.media import deletions as media_deletion_service
 from ....storage.media import publication as media_publication_service
 from ....storage.media.paths import OPERATION_STAGE_RELATIVE_PATH
 from ...assets.equipment import apply_equipment_change
 from ...assets.projections import CAPTURE_FIELD_BINDINGS
+from ...storage.capacity import is_volume_full
 from ..operations import (
     _mark_cleanup_pending,
     _mark_commit_unconfirmed,
@@ -40,7 +41,8 @@ from ..runner import MediaOperationControlState
 from ..runtime import MediaLibraryService
 from .append import _append_sequence_unit
 from .generated import FileRegistrationFields, collect_staged_members, stage_import_members
-from .models import _ImportEntrySnapshot, _ImportPlanSnapshot
+from .models import PreparedImportFrameRecord, _ImportEntrySnapshot, _ImportPlanSnapshot
+from .pause import ImportVolumeFullError
 from .prepare import _measure_conversion_slots
 from .registration import build_imported_file_record, load_import_source_inputs
 from .sources import _read_capture_value
@@ -88,6 +90,7 @@ def _register_imported_asset(
     if is_asset_calibrated is MISSING:
         is_asset_calibrated = {"master": True, "capture": False}.get(media_import_request.asset_role_kind)
     media_asset_record = MediaAssetRecord(
+        storage_location_id=import_entry_snapshots[0].storage_location_id,
         asset_media_type=media_import_request.imported_media_type,
         media_asset_origin=import_plan_snapshot.asset_import_origin,
         media_asset_name=target_asset_name,
@@ -197,7 +200,8 @@ def _publish_import_unit(
             operation_control_state,
         )
         return
-    asset_stage_key = media_runtime_service.managed_media_paths.allocate_asset_stage_key(
+    retained_stage_directory = import_plan_snapshot.retained_stage_directory
+    asset_stage_key = retained_stage_directory.directory_stage_key if retained_stage_directory else media_runtime_service.managed_media_paths.allocate_asset_stage_key(
         media_operation_id, first_import_item.import_unit_index
     )
     with media_runtime_service.database_transaction_manager.open_write_transaction() as database_write_transaction:
@@ -215,7 +219,7 @@ def _publish_import_unit(
                 "media_type": import_plan_snapshot.media_import_request.imported_media_type,
             },
         )
-    staged_asset_directory = media_publication_service.create_asset_stage(
+    staged_asset_directory = retained_stage_directory or media_publication_service.create_asset_stage(
         media_runtime_service.managed_media_paths,
         media_operation_id,
         first_import_item.import_unit_index,
@@ -289,6 +293,15 @@ def _publish_import_unit(
                 "operation_id": media_operation_id,
             }
     except BaseException as import_publication_error:
+        if is_volume_full(import_publication_error) and published_asset_directory is None:
+            retained_frames_by_index = {
+                selected_import_entry.plan_item_index: PreparedImportFrameRecord(
+                    StagedMediaFile(f"{asset_stage_key}/{selected_import_entry.publication_file_name}",
+                                    expected_file_identities_by_name[selected_import_entry.publication_file_name]),
+                    *registration_fields_by_item[selected_import_entry.plan_item_index],
+                ) for selected_import_entry in import_entry_snapshots if selected_import_entry.plan_item_index in registration_fields_by_item
+            }
+            raise ImportVolumeFullError(retained_frames_by_index, staged_asset_directory) from import_publication_error
         if (
             not isinstance(import_publication_error, AstroPhotoError)
             or import_publication_error.application_error_code != ApplicationErrorCode.WRITE_UNCONFIRMED
@@ -303,6 +316,8 @@ def _publish_import_unit(
             )
             if is_cleanup_pending:
                 _mark_cleanup_pending(media_runtime_service, media_operation_id)
+            elif is_volume_full(import_publication_error):
+                raise ImportVolumeFullError({}, is_publication_reverted=True) from import_publication_error
         else:
             _mark_commit_unconfirmed(media_runtime_service, media_operation_id)
         raise
@@ -362,6 +377,8 @@ def _publish_image_batch(
             )
         except Exception as raised_operation_error:
             unit_failures_by_index[first_import_item.import_unit_index] = (raised_operation_error, "preparing")
+            if is_volume_full(raised_operation_error):
+                break
             continue
         staged_image_units.append(_StagedImageUnitRecord([first_import_item], staged_asset_directory))
     if not staged_image_units:
@@ -388,6 +405,10 @@ def _publish_image_batch(
                 _mark_cleanup_pending(media_runtime_service, media_operation_id)
             except Exception as raised_operation_error:
                 raise _BatchRecoveryRequiredError(f"Cannot persist cleanup for import {media_operation_id}") from raised_operation_error
+
+    if any(is_volume_full(unit_failure_error) for unit_failure_error, _ in unit_failures_by_index.values()):
+        rollback_staged_image_units(staged_image_units)
+        return
 
     try:
         with media_runtime_service.database_transaction_manager.open_write_transaction() as database_write_transaction:
@@ -448,7 +469,6 @@ def _publish_image_batch(
         import_plan_snapshot.runtime_media_settings,
         [staged_image_unit.unit_member_entries[0] for staged_image_unit in staged_image_units],
     )
-    rejected_image_stages = []
     for selected_image_unit, _, image_preparation_error in collect_staged_members(
         staged_image_units,
         prepare_independent_image,
@@ -457,7 +477,6 @@ def _publish_image_batch(
         should_stop_on_error=False,
     ):
         if image_preparation_error is not None:
-            rejected_image_stages.append(selected_image_unit)
             if isinstance(image_preparation_error, Exception) and not isinstance(image_preparation_error, _OperationCancelledError):
                 unit_failures_by_index[selected_image_unit.unit_member_entries[0].import_unit_index] = (
                     image_preparation_error,
@@ -471,7 +490,10 @@ def _publish_image_batch(
     if operation_control_state.is_stop_requested:
         rollback_staged_image_units(staged_image_units)
         raise _OperationCancelledError
-    rollback_staged_image_units(rejected_image_stages)
+    # A full disk stops dispatch. Release the empty private stages of undispatched images too.
+    prepared_unit_indices = {prepared_image_unit.unit_member_entries[0].import_unit_index for prepared_image_unit in prepared_image_units}
+    rollback_staged_image_units([image_stage_record for image_stage_record in staged_image_units
+                                 if image_stage_record.unit_member_entries[0].import_unit_index not in prepared_unit_indices])
     prepared_image_units.sort(key=lambda prepared_image_unit: prepared_image_unit.unit_member_entries[0].plan_item_index)
     if not prepared_image_units:
         return

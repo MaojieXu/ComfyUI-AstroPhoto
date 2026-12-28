@@ -3,10 +3,12 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { OperationSummaryResponse } from '@/api/media/mediaTypes'
 import { Button } from '@/shared/ui'
+import { formatSize } from '@/shared/formatSize'
 import AssetsListItem from './comfyui/AssetsListItem.vue'
+import { getTaskProgressCount } from '../model/task'
 
 const { operation, busy, canDismiss } = defineProps<{ operation: OperationSummaryResponse; busy: boolean; canDismiss?: boolean }>()
-const emit = defineEmits<{ open: []; cancel: []; dismiss: [] }>()
+const emit = defineEmits<{ open: []; cancel: []; dismiss: []; continueImport: []; openStorage: [] }>()
 const { t } = useI18n({ useScope: 'global' })
 const isActive = computed(() => operation.status === 'queued' || operation.status === 'running')
 const taskTitle = computed(() => operation.asset_name || t('operation_' + operation.kind))
@@ -31,11 +33,14 @@ const taskIcon = computed(() => {
   }
 })
 const taskProgress = computed(() => {
-  if (!isActive.value || !operation.total) return
-  const completedCount = operation.kind === 'import' ? operation.prepared ?? operation.processed : operation.processed
-  return { done: completedCount, total: operation.total }
+  if ((!isActive.value && operation.status !== 'paused') || !operation.total) return
+  return { done: getTaskProgressCount(operation), total: operation.total }
 })
 const taskSummary = computed(() => {
+  if (operation.wait_reason && !operation.cancel_requested) {
+    const taskWaitReason = t('resourcesWait_' + operation.wait_reason)
+    return operation.memory_deficit_bytes ? taskWaitReason + ' · ' + t('resourcesShortfall', { size: formatSize(operation.memory_deficit_bytes) }) : taskWaitReason
+  }
   if (operation.kind === 'import') {
     if (taskProgress.value) {
       const preparedCount = t(operation.media_type === 'sequence' ? 'taskPreparedFrames' : 'taskPreparedFiles', taskProgress.value)
@@ -44,6 +49,8 @@ const taskSummary = computed(() => {
     }
     if (operation.status === 'completed' && operation.media_type === 'sequence' && operation.imported === 1 && operation.total != null)
       return t('taskImportedSequence', { total: operation.total })
+    if (['completed', 'partial', 'failed'].includes(operation.status) && operation.media_type === 'sequence' && operation.imported != null)
+      return t('taskImportedSequences', { done: operation.imported, failed: operation.unsuccessful ?? 0 })
     if (['completed', 'partial', 'failed'].includes(operation.status) && operation.media_type === 'image' && operation.imported != null)
       return t('taskImportedImages', { done: operation.imported, failed: operation.unsuccessful ?? 0 })
     if (operation.imported != null) return taskStatus.value
@@ -59,9 +66,22 @@ const taskSummary = computed(() => {
     <template #actions>
       <Button v-if="canDismiss" type="button" class="relative mr-2" size="icon" variant="muted-textonly"
         icon="icon-[lucide--x]" :aria-label="dismissLabel" :title="dismissLabel" :disabled="busy" @click="emit('dismiss')" />
-      <Button v-else-if="operation.cancellable && operation.kind === 'import'"
+      <Button v-else-if="operation.cancellable && operation.kind !== 'export' && !operation.can_resume"
         type="button" class="relative mr-2" size="sm" variant="muted-textonly" :disabled="busy || operation.cancel_requested"
         @click="emit('cancel')">{{ t('cancel') }}</Button>
     </template>
   </AssetsListItem>
+  <li v-if="operation.can_resume" class="paused-actions">
+    <small>{{ t('storagePaused', { name: operation.location_name }) }}</small>
+    <Button size="sm" variant="muted-textonly" @click="emit('openStorage')">{{ t('storageTitle') }}</Button>
+    <Button size="sm" variant="muted-textonly" :disabled="busy" @click="emit('cancel')">{{ t('cancel') }}</Button>
+    <Button size="sm" variant="secondary" :disabled="busy" @click="emit('continueImport')">
+      {{ t(operation.requires_selection ? 'storageReselect' : 'storageContinue') }}
+    </Button>
+  </li>
 </template>
+
+<style scoped>
+.paused-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .25rem; padding: .25rem .5rem .5rem; }
+small { flex-basis: 100%; overflow-wrap: anywhere; color: var(--muted-foreground); }
+</style>

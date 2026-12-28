@@ -3,7 +3,7 @@
      Use the icon-only preview and one progress layer. Provide separate keyboard targets for details and actions. -->
 <script setup lang="ts">
 import { useId } from 'vue'
-import ProgressFill from './ProgressFill.vue'
+import ProgressBar from '@/shared/components/ProgressBar.vue'
 
 defineProps<{
   iconName: string
@@ -21,10 +21,8 @@ const taskSummaryId = useId()
 
 <template>
   <li class="task-item" :class="{ running: isRunning }">
-    <div v-if="progress" class="progress-background" role="progressbar" :aria-labelledby="taskTitleId"
-      :aria-valuemin="0" :aria-valuemax="progress.total" :aria-valuenow="progress.done" :aria-valuetext="secondaryText">
-      <ProgressFill :progress="progress.done / progress.total" />
-    </div>
+    <ProgressBar v-if="progress || isRunning" class="progress-background" :aria-labelledby="taskTitleId"
+      :completed-count="progress?.done" :total-count="progress?.total" :progress-label="primaryText" :progress-text="secondaryText" />
     <button type="button" class="task-open" aria-haspopup="dialog" :aria-labelledby="taskTitleId" :aria-describedby="taskSummaryId"
       :title="primaryText" @click="emit('open')">
       <span class="task-icon" :class="{ 'text-destructive': hasError }" aria-hidden="true">
@@ -52,7 +50,7 @@ const taskSummaryId = useId()
 }
 .task-item.running { background: var(--secondary); }
 .task-item:hover { background: var(--accent); }
-.progress-background { position: absolute; inset: 0; pointer-events: none; opacity: .3; }
+.task-item .progress-background { position: absolute; inset: 0; height: auto; border-radius: inherit; background: transparent; opacity: .3; }
 .task-open {
   position: relative;
   display: flex;

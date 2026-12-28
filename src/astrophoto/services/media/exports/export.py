@@ -64,8 +64,7 @@ def _validate_external_destination(media_runtime_service: MediaLibraryService, e
         media_runtime_service: Library whose storage must stay separate.
         export_destination_path: Checked absolute path of the selected directory.
     """
-    managed_storage_root = resolve_checked_path(media_runtime_service.managed_media_paths.library_storage_root)
-    if export_destination_path.is_relative_to(managed_storage_root):
+    if media_runtime_service.is_managed_path(export_destination_path):
         raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, public_error_details={"reason": "export_into_managed_storage"})
 
 
@@ -418,6 +417,7 @@ def _run_export_operation(
                 media_asset_record = get_asset_record(database_access_session, media_asset_id)
                 if media_asset_record is None or media_asset_record.media_asset_name != media_asset_name:
                     raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
+                media_runtime_service = media_runtime_service.bind_media_location(media_asset_record.storage_location_id)
                 output_directory_name = str((media_operation_record.media_operation_receipt or {}).get("output_name", media_asset_name))
                 if media_operation_record.is_cancellation_requested:
                     operation_control_state.operation_cancel_event.set()

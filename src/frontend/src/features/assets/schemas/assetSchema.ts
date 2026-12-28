@@ -54,6 +54,8 @@ export function parseAssetPage(value: unknown): AssetPage {
 export function parseAssetDetail(value: unknown, id?: number): AssetDetail {
   const summary = parseAssetSummary(value)
   if (!isRecord(value) || (id !== undefined && summary.id !== id)
+    || (value.storage_location_id !== undefined && (!isId(value.storage_location_id) || typeof value.storage_location_name !== 'string'))
+    || (value.archived_frame_count !== undefined && !isCount(value.archived_frame_count))
     || !(value.notes === null || typeof value.notes === 'string') || ![value.camera_id, value.primary_optics_id, value.equipment_setup_id].every(item => item === null || isId(item))
     || !isRecord(value.capture_fields) || !(value.equipment_snapshot === null || isRecord(value.equipment_snapshot))
     || typeof value.read_state !== 'string' || !readStates.includes(value.read_state) || !isCount(value.size_bytes)) {

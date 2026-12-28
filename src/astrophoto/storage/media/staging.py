@@ -47,6 +47,7 @@ def write_image_array(
     stage_directory_identity: MediaDirectoryIdentity | None = None,
     runtime_zarr_settings: RuntimeZarrSettings = RUNTIME_DEFAULT_ZARR_SETTINGS,
     source_file_identity: MediaFileIdentity | None = None,
+    write_admission_callback: Callable[[int], None] | None = None,
 ) -> StagedMediaFile:
     """Stage one encoded frame or copy an already compressed library member.
 
@@ -57,10 +58,16 @@ def write_image_array(
         stage_directory_identity: Expected identity of the enclosing asset stage.
         runtime_zarr_settings: Blosc policy for new pixels, ignored when copying an array.
         source_file_identity: Original registered identity when copying a library image.
+        write_admission_callback: Authorize actual encoded bytes before touching the destination.
     """
     stage_file_path = _resolve_stage_path(managed_media_paths, operation_stage_key, stage_directory_identity)
     staged_file_identity = write_image_directory(
-        stage_file_path, source_pixel_array, source_file_identity, stage_directory_identity, runtime_zarr_settings=runtime_zarr_settings
+        stage_file_path,
+        source_pixel_array,
+        source_file_identity,
+        stage_directory_identity,
+        runtime_zarr_settings=runtime_zarr_settings,
+        write_admission_callback=write_admission_callback,
     )
     return StagedMediaFile(operation_stage_key, staged_file_identity)
 
@@ -71,15 +78,20 @@ def write_image_directory(
     source_file_identity: MediaFileIdentity | None,
     stage_directory_identity: MediaDirectoryIdentity | None = None,
     runtime_zarr_settings: RuntimeZarrSettings = RUNTIME_DEFAULT_ZARR_SETTINGS,
+    write_admission_callback: Callable[[int], None] | None = None,
+    *,
+    is_archive_frame: bool = False,
 ) -> MediaFileIdentity:
     """Write a new flat Zarr store under an authorized directory without replacing anything.
 
     Args:
         stage_file_path: Checked destination in an import or export stage.
+        write_admission_callback: Charge known image size against the target disk.
         source_pixel_array: Native samples or a library store whose bytes can be reused.
         source_file_identity: Required registered identity for a library copy.
         stage_directory_identity: Asset stage expected after the encoding step.
-        runtime_zarr_settings: Blosc policy for new pixels, ignored when copying an array.
+        runtime_zarr_settings: Codec policy for new pixels, ignored when copying an array.
+        is_archive_frame: Use the archive serializer for this new frame.
     """
     image_buffers_by_name: dict[str, memoryview] = {}
     if isinstance(source_pixel_array, Path):
@@ -89,7 +101,13 @@ def write_image_directory(
     else:
         from ..matrices import encode_image_array
 
-        image_buffers_by_name = encode_image_array(source_pixel_array, runtime_zarr_settings)
+        image_buffers_by_name = encode_image_array(source_pixel_array, runtime_zarr_settings, is_archive_frame=is_archive_frame)
+    if write_admission_callback:
+        write_admission_callback(
+            source_file_identity.media_size_bytes
+            if isinstance(source_pixel_array, Path) and source_file_identity
+            else sum(encoded_part_buffer.nbytes for encoded_part_buffer in image_buffers_by_name.values())
+        )
     if stage_directory_identity:
         assert_directory_identity(stage_file_path.parent, stage_directory_identity)
     else:
@@ -137,6 +155,7 @@ def write_staged_file(
     *,
     stage_budget_bytes: int,
     stage_directory_identity: MediaDirectoryIdentity | None = None,
+    write_admission_callback: Callable[[int], None] | None = None,
 ) -> StagedMediaFile:
     """Let a trusted converter write directly to an exclusive budgeted stage file.
 
@@ -146,11 +165,14 @@ def write_staged_file(
         stage_write_callback: Converter invoked with the bounded binary stream.
         stage_budget_bytes: Maximum permitted output length in bytes.
         stage_directory_identity: Expected identity of an already created asset stage.
+        write_admission_callback: Authorize only stream growth, not header rewrites.
     """
     if stage_budget_bytes <= 0:
         raise ValueError("A positive byte budget is required")
     stage_file_path = _resolve_stage_path(managed_media_paths, operation_stage_key, stage_directory_identity)
-    return StagedMediaFile(operation_stage_key, _write_stage_stream(stage_file_path, stage_write_callback, stage_budget_bytes))
+    return StagedMediaFile(
+        operation_stage_key, _write_stage_stream(stage_file_path, stage_write_callback, stage_budget_bytes, write_admission_callback)
+    )
 
 
 def _resolve_stage_path(
@@ -177,7 +199,10 @@ def _resolve_stage_path(
 
 
 def _write_stage_stream(
-    stage_file_path: Path, stage_write_callback: Callable[[BinaryIO], object], stage_budget_bytes: int
+    stage_file_path: Path,
+    stage_write_callback: Callable[[BinaryIO], object],
+    stage_budget_bytes: int,
+    write_admission_callback: Callable[[int], None] | None = None,
 ) -> MediaFileIdentity:
     """Flush an exclusive file and remove its partial output on failure.
 
@@ -185,12 +210,13 @@ def _write_stage_stream(
         stage_file_path: Verified stage destination.
         stage_write_callback: Converter or encoded chunk writer.
         stage_budget_bytes: Maximum output length.
+        write_admission_callback: Optional admission for streaming writes.
     """
     opened_stage_stat = None
     try:
         with stage_file_path.open("xb", buffering=0) as raw_stage_stream:
             opened_stage_stat = os.fstat(raw_stage_stream.fileno())
-            with _StageBudgetWriter(raw_stage_stream, stage_budget_bytes) as bounded_stage_stream:
+            with _StageBudgetWriter(raw_stage_stream, stage_budget_bytes, write_admission_callback) as bounded_stage_stream:
                 stage_write_callback(bounded_stage_stream)
                 bounded_stage_stream.flush()
                 os.fsync(bounded_stage_stream.fileno())
@@ -205,6 +231,38 @@ def _write_stage_stream(
         raise
     staged_file_identity = verify_written_file(stage_file_path, opened_stage_stat, bounded_stage_stream.stage_length_bytes)
     return staged_file_identity
+
+
+def copy_registered_file(
+    source_file_path: Path,
+    destination_file_path: Path,
+    registered_file_identity: MediaFileIdentity,
+    destination_parent_identity: MediaDirectoryIdentity,
+    write_admission_callback: Callable[[int], None],
+) -> MediaFileIdentity:
+    """Copy a single registered SER or Zarr member into a new owned directory.
+
+    Args:
+        source_file_path: Verified library or backup file.
+        destination_file_path: Absent target inside this operation.
+        registered_file_identity: Durable source identity, including Zarr parts.
+        destination_parent_identity: Previously claimed output directory.
+        write_admission_callback: Shared volume approval using the exact length.
+    """
+    resolve_checked_path(source_file_path)
+    resolve_checked_path(destination_file_path)
+    if registered_file_identity.image_part_identities:
+        return write_image_directory(
+            destination_file_path,
+            source_file_path,
+            registered_file_identity,
+            destination_parent_identity,
+            write_admission_callback=write_admission_callback,
+        )
+    assert_file_identity(source_file_path, registered_file_identity)
+    write_admission_callback(registered_file_identity.media_size_bytes)
+    assert_directory_identity(destination_file_path.parent, destination_parent_identity)
+    return _copy_image_part(source_file_path, destination_file_path, registered_file_identity)
 
 
 def _copy_image_part(source_part_path: Path, destination_part_path: Path, image_part_identity: MediaFileIdentity) -> MediaFileIdentity:
@@ -250,15 +308,19 @@ def remove_staged_file(managed_media_paths: ManagedMediaPaths, staged_media_file
 class _StageBudgetWriter(io.BufferedWriter):
     """File-like wrapper enforcing the output size limit as bytes are written."""
 
-    def __init__(self, media_file_stream: io.FileIO, stage_budget_bytes: int) -> None:
+    def __init__(
+        self, media_file_stream: io.FileIO, stage_budget_bytes: int, write_admission_callback: Callable[[int], None] | None = None
+    ) -> None:
         """Bind the writer to the exclusive stage file and its byte limit.
 
         Args:
             media_file_stream: Exclusive destination for the encoded bytes.
             stage_budget_bytes: Maximum permitted output length in bytes.
+            write_admission_callback: Approve each newly allocated range.
         """
         super().__init__(media_file_stream)
         self._stage_budget_bytes = stage_budget_bytes
+        self._write_admission_callback = write_admission_callback
         self.stage_length_bytes = 0
 
     def write(self, output_chunk_bytes: bytes | bytearray | memoryview) -> int:
@@ -271,6 +333,8 @@ class _StageBudgetWriter(io.BufferedWriter):
         projected_end_bytes = self.tell() + chunk_size_bytes
         if projected_end_bytes > self._stage_budget_bytes:
             raise ValueError("Stage exceeds byte budget")
+        if self._write_admission_callback and projected_end_bytes > self.stage_length_bytes:
+            self._write_admission_callback(projected_end_bytes - self.stage_length_bytes)
         written_byte_count = super().write(output_chunk_bytes)
         if written_byte_count != chunk_size_bytes:
             raise OSError("Incomplete stage write")

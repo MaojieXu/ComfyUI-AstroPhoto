@@ -193,8 +193,17 @@ class RuntimeMediaLimits(RuntimeSettingsBase):
     )
 
 
+class RuntimeArchiveSettings(RuntimeSettingsBase):
+    """Set the independent Zarr serializer for long-term storage."""
+
+    compression_codec_name: Literal["pco"] = Field(default="pco", alias="compression_codec", description="Lossless archival serializer.")
+    compression_level_value: Literal[12] = Field(default=12, alias="compression_level", description="Pco level for archived frames.")
+
+
 class RuntimeZarrSettings(RuntimeSettingsBase):
     """Select lossless Blosc settings for newly encoded image arrays."""
+
+    runtime_archive_settings: RuntimeArchiveSettings = Field(default=RuntimeArchiveSettings(), alias="archive")
 
     compression_codec_name: Literal["lz4", "lz4hc", "blosclz", "zlib", "zstd"] = Field(
         default="lz4", alias="compression_codec", description="Blosc codec (lz4, lz4hc, blosclz, zlib or zstd)."

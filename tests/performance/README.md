@@ -1,6 +1,6 @@
 # 公共性能测试
 
-按[性能分析](../../.agents/skills/performance-analysis/SKILL.md)选择任务。业务诊断使用[逐轮探查](../../.agents/skills/performance-analysis/references/workflow.md)，模块基准用于隔离成本和同口径比较。命令示例不增加[操作授权](../../AGENTS.md#沟通与协作)。
+仅当用户明确要求性能分析时进入[性能分析流程](../../.agents/skills/performance-analysis/SKILL.md)。实际运行遵守[专项授权](../../AGENTS.md#沟通与协作)与[行为测试预算](../../docs/testing.md#行为测试预算与停止)。本页命令为独立专项参考。一次测量不自动追加[多轮探查](../../.agents/skills/performance-analysis/SKILL.md#业务探查与恢复)。
 
 ## 分层与入口
 
@@ -44,7 +44,7 @@
 
 ## 测量口径
 
-- Benchmark 是唯一正式耗时对比模式；Profile/Trace 用于解释瓶颈，报告明确标出插桩开销。 日常探查按[每轮报告](../../.agents/skills/performance-analysis/references/report.md)记录单次观测，探针变化的轮次不合并统计。
+- Benchmark 是唯一正式耗时对比模式；Profile/Trace 用于解释瓶颈，报告明确标出插桩开销。 日常探查按[每轮报告](../../.agents/skills/performance-analysis/SKILL.md#每轮报告)记录单次观测，探针变化的轮次不合并统计。
 - 公共场景和独立 Software 实验都记录实现版本及本地差异、环境、并发、参数、预热与正式次数、缓存状态、计时起止、结果校验及异常样本。图像分列原始、实际处理和输出尺寸、类型与通道。少于 5 个正式样本不发布 P95。
 - 仅对照条件一致、输出等价的组。分别列出各批中位数和波动，批间漂移或顺序变化先排查，避免合并掩盖偏差。独立实验声明采样及波动判据，超预算仍不稳定标为不确定。累计改动只说明阶段差异，单因素归因需控制其他变化。
 - 手动新增插桩不改变生产逻辑；退出时恢复 SQLAlchemy 监听、psycopg/OS 包装、Future 包装和临时宿主。
@@ -53,4 +53,4 @@
 
 ## 实验归属与资源
 
-默认报告写入 `.artifact/performance/reports/`，分轮实验使用 `.artifact/performance/<实验名>/`。数据归属与清理见[开发产物管理](../../docs/development.md#开发产物管理)。每个实验使用独立临时库和文件目录，隔离宿主仅使用专用端口，避开日常 8188/8765 和开发数据。
+默认报告写入 `.artifact/performance/reports/`，分轮实验使用 `.artifact/performance/<实验名>/`。数据归属与清理见[开发产物管理](../../docs/dev-host.md#开发产物管理)。每个实验使用独立临时库和文件目录，隔离宿主仅使用专用端口，避开日常 8188/8765 和开发数据。

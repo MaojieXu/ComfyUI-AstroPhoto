@@ -14,7 +14,7 @@
 
 ## 依据和优先级
 
-1. 以用户最新决定、D1–D3、D14 和 Step 交付边界为依据。执行前核对 [项目规则](../../../../../AGENTS.md)、[Feature 生命周期](../../../../skills/feature-lifespan/SKILL.md)、[架构](../../../../../docs/architecture.md)、[开发指南](../../../../../docs/development.md)、[MCP 规则](../../../../skills/mcp-develop/SKILL.md)及受影响的业务契约。按 [R7、R8](log.md#当前需求) 编排。用户已明确确认本 Feature 允许公开业务服务直连、每个 Step 独立闭环。将规则同步列入 Step 00，不重复征询这两项，也不把许可写成已完成迁移。
+1. 以用户最新决定、D1–D3、D14 和 Step 交付边界为依据。执行前核对 [项目规则](../../../../../AGENTS.md)、[Feature 生命周期](../../../../skills/feature-lifespan/SKILL.md)、[架构](../../../../../docs/README.md#系统架构)、[开发指南](../../../../../docs/development.md)、[MCP 规则](../../../../skills/mcp-develop/SKILL.md)及受影响的业务契约。按 [R7、R8](log.md#当前需求) 编排。用户已明确确认本 Feature 允许公开业务服务直连、每个 Step 独立闭环。将规则同步列入 Step 00，不重复征询这两项，也不把许可写成已完成迁移。
 2. 用实际源码、注册入口、调用链、工具 Schema、测试收集配置、发行白名单验证 [分析](analysis-01-current-architecture.md)、[原提案](proposal-01-target-architecture.md)、[文件清单](proposal-02-file-consolidation.md)、[旧决策清单](decision-list.md)与[证据](evidence/README.md)。标出基线提交、工作树差异、路径与行号。当前行为、用户决定、建议和未验证假设分别记录。
 3. 保持公开服务直连和来源实例校验。不能沿用 HTTP 路由键二次调度、独立任务库或错误实例降级。后两个 Feature 只核对接口依赖，不设计其新产品功能。涉及改变交付顺序、用户能力、新的规则覆盖或删除仍有职责的代码，列出证据、选项、影响及建议，交用户决定。
 

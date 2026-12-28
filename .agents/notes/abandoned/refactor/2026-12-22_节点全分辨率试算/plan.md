@@ -109,7 +109,7 @@
 
 1. **调度。** [nodePreviewSession.ts](../../../../../src/frontend/src/host/nodePreviewSession.ts#L134) 与 [nodeTrial.ts](../../../../../src/frontend/src/host/nodeTrial.ts#L51) 保留防抖、取消旧任务、过期响应丢弃、活动画布、参数、上游代次及端口核对。关闭自动试算仍可看旧结果并提示失效，手动刷新用当前参数。保留 `AstroPhotoPreviewTarget`、`astrophoto_preview`、`astrophoto_frame`、`astrophoto_readonly` 和必要上游选择。禁止把当前完整工作流当试算提交。
 2. **资源与回执。** [resources.py](../../../../../src/astrophoto/services/nodes/resources.py) 保留预览引用、正式复制与正式入库的区分，资源只读观察不能触发上游算法。前端和后端都禁止试算入库。[views.py](../../../../../src/astrophoto/host/nodes/views.py) 回执和 `host/widgets/mount.ts` 继续区分试算请求与正式发布，包括帧编号、总帧数、父代次、诊断和非图像来源。
-3. **HTTP。** [POST /nodes/render](../../../../../docs/api/README.md#节点图像显示) 的 `source` 精确指定画布、节点、代次和端口，例 `{"source":{"canvas_id":1,"node_id":"12","generation":3,"port":"result"},"mode":"normal","linked":true}`。可选 baseline 同画布，通道不兼容时独立拉伸并返回标志。保持 UInt16LE、宽高、通道、原始尺寸、位置及失效错误；不从此次重构引入新图像协议。
+3. **HTTP。** [POST /nodes/render](../../../../../docs/backend/http.md#节点图像显示) 的 `source` 精确指定画布、节点、代次和端口，例 `{"source":{"canvas_id":1,"node_id":"12","generation":3,"port":"result"},"mode":"normal","linked":true}`。可选 baseline 同画布，通道不兼容时独立拉伸并返回标志。保持 UInt16LE、宽高、通道、原始尺寸、位置及失效错误；不从此次重构引入新图像协议。
 4. **画布与检查器。** [nodeRender.ts](../../../../../src/frontend/src/host/nodeRender.ts)、[ImageInspector.vue](../../../../../src/frontend/src/shared/components/image/ImageInspector.vue)、`GeometryEditor.vue`、`RegionsEditor.vue`、`NodeView.vue` 核对端口、可见画面、选区、对比、换帧和中心保持。移除只为倍率切换服务的分支及文案。检查器原图聚焦、裁剪叠加、换帧中心保持及 `features/nodeEditor/geometry/coordinates.ts` 按实际图像坐标处理。保留显示矩阵尺寸、放大、平移、1:1、原图定位和真实尺寸变化时的处理。普通节点返回当前 FITS 完整矩阵。前端按已有 [PixelCanvas](../../../../../src/frontend/src/shared/components/image/PixelCanvas.vue) 绘制，不静默退回 8 位。
 5. **MCP。** [工作流桥](../../../../../src/frontend/src/host/workflow/preview.ts)、[操作注册](../../../../../src/astrophoto/mcp/operations/node_preview.py)、[请求及回执模型](../../../../../src/astrophoto/schemas/node_preview.py)、[观察服务](../../../../../src/astrophoto/services/nodes/preview/observation.py) 保持五个操作名及主要结构。去掉 `Frame.map` 对 SDK Geometry 的构造，直接在结果实际宽高上裁剪。保留中心归一化坐标、边界、方向、`native` 与 `matched` 语义。matched 对比仍须尺寸和 placement 相容，不兼容返回 `PREVIEW_GEOMETRY_MISMATCH`。
 6. **Agent 实际路径。** 先 `get_preview` 读已有结果。仅确需更新时 `refresh_preview`，收到 running 后读回，同请求在途复用。丢失响应先查现有状态，不直接重复调度。以回执 generation 作为后续 `expected_generation`，使用 `crop_preview`、`inspect_preview` 或 `compare_preview`。示例：`{"canvas_id":1,"node_id":12,"frame":0,"expected_generation":3,"scale":"native","center":[0.5,0.5],"size":[256,256]}` 用于裁切；实际代次必须取自当前回执。失效、未就绪、失败、运行中分别处理，禁止误读新版本。
@@ -127,7 +127,7 @@
 | Siril | 仅在 `src/astrophoto_software/siril/tests/` 更新 `conftest.py`、`contract/test_nodes.py`、实际受影响的参数用例。按软件范围只覆盖默认执行、代表性参数传递与特殊输出。 |
 | Siril 性能探针 | [trace_host.py](../../../../../src/astrophoto_software/siril/tests/performance/trace_host.py) 按函数名及 yield/return 识别 `acquire_reduced`、`reduce_fits`。[comparison_hooks.py](../../../../../src/astrophoto_software/siril/tests/performance/comparison_hooks.py) 动态替换 `_InputFrame.prepare`，依赖 scale、original_path、geometry.current_size，PNG 分支仍用 L/RGB 解读字节。同步修正 `report_latency.py`、`test_probes.py`、`README.md` 和对照夹具，去除 factor 及缩图计时假设，区分直用、转换命中、转换未命中和缺事件。PNG 对照按 UInt16 解码，禁止把低字节当独立像素。保留其他计时阶段，不启动性能实验。 |
 | 展示回归 | `test_node_render.py`、`test_preview_stretch.py`、`nodePreviewSession.dom.test.ts`、`nodeTrial.test.ts`、`host/workflow/preview.test.ts`、`PixelCanvas.browser.test.ts`、`ImageInspector.browser.test.ts` 等。核对手动/自动、过期回执、实际尺寸、前后对比、16 位回读及素材库隔离。 |
-| 说明与交付 | 更新 [API](../../../../../docs/api/README.md)、[软件开发](../../../../../docs/modules/software.md)、[检查器](../../../../../docs/frontend/components.md#节点图像检查器)、[测试规范](../../../../../docs/testing.md)、受影响的 SDK 活动决定、运行时 Skill 和生成翻译。旧验收保留历史时点。复用单个前端 watch，核对 `js/main.js` 和 `js/assets/main.css`，无差异不制造变更。 |
+| 说明与交付 | 更新 [API](../../../../../docs/backend/http.md#接口参考)、[软件开发](../../../../../docs/modules/software.md)、[检查器](../../../../../docs/frontend/components.md#节点图像检查器)、[测试规范](../../../../../docs/testing.md)、受影响的 SDK 活动决定、运行时 Skill 和生成翻译。旧验收保留历史时点。复用单个前端 watch，核对 `js/main.js` 和 `js/assets/main.css`，无差异不制造变更。 |
 
 **完成标准。** 检查所有新旧导入、按名称挂接、动态替换、翻译和夹具，不按字符串全删 `preview`、`geometry`、`scale` 或 `factor`。保留真实缩放、软件参数和显示功能。全部核对后集中重载一次，见第 5 节。
 
@@ -162,7 +162,7 @@
 
 - **依赖。** Batch 1 明确配置切换；Batch 2 确定工作文件和实际尺寸的唯一来源；Batch 3 同步改执行层、SDK、节点和夹具；Batch 4 迁移显示及 MCP 消费端；Batch 5 核销全链路。共享的 `factory.py`、`execution.py`、`observation.py` 由同一实施者统一整合，不在中间状态重启或提交不配套的前后端。
 - **验证范围。** 本次按 Deep 专项分层验证，见[验证分级](../../../../../docs/testing.md#选择验证范围)。
-- **切换与恢复。** 全部批次核对后，在同一环境确认 8188、8765、实例身份、配置清理和单个 watch，按[宿主验证](../../../../../docs/development.md#宿主验证)统一重载一次。确认环境回读、MCP 就绪和实际 JS/CSS 与本次产物一致，由用户刷新。会话缓存可重建，失效回执须重新获取。失败时先区分偏好文件、构建版本和实例问题，保留其他设置和业务库，不因开库失败清库。以原项目备份对照，不自动回退或强推。
+- **切换与恢复。** 全部批次核对后，在同一环境确认 8188、8765、实例身份、配置清理和单个 watch，按[宿主验证](../../../../../docs/dev-host.md#宿主验证)统一重载一次。确认环境回读、MCP 就绪和实际 JS/CSS 与本次产物一致，由用户刷新。会话缓存可重建，失效回执须重新获取。失败时先区分偏好文件、构建版本和实例问题，保留其他设置和业务库，不因开库失败清库。以原项目备份对照，不自动回退或强推。
 - **性能影响。** 曾用 1/2 试算的输入改为全尺寸后像素量为原来的四倍，当前已选 1 的实例没有这项倍率差。6000×4000 RGB 的 Float32 数组约 288 MB，UInt16 HTTP 正文约 144 MB，均为理论载荷。保留现有取消与容量策略，超时或资源不足明确报告。不得用估算宣称加速。
 - **暂不纳入。** 试算自动转正式、内存数组缓存、前端按视口取图、GPU 重写、Tile、局部算法试算、新增测量工具、改 ComfyUI 队列，以及调整 `workflow/preview.ts` 现有 180 秒 MCP 试算超时。当前可预见长任务超时，若发生则单独判断，不自动改策略。
 

@@ -10,8 +10,8 @@ from ....core.config.system import RuntimeMediaSettings
 from ....domain.assets import AssetOriginKind
 from ....domain.operations import OperationCallerScope
 from ....schemas.assets import EquipmentAssociationBasisInput
-from ....schemas.media import ImportPlanItem, ImportPrefillSnapshot, ImportPrefillSource, MediaImportInput
-from ....storage.media import MediaFileIdentity
+from ....schemas.media import ImportLocationOptionRecord, ImportPlanItem, ImportPrefillSnapshot, ImportPrefillSource, MediaImportInput
+from ....storage.media import MediaFileIdentity, StagedAssetDirectoryRecord, StagedMediaFile
 from .. import decoding
 
 
@@ -30,6 +30,17 @@ class _ImportSourceSnapshot:
     source_file_fingerprint: MediaFileIdentity | None = None
     media_probe_result: decoding.MediaProbeResult | None = None
     is_path_admitted: bool = False
+    import_unit_index: int = 0
+    source_sequence_name: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedImportFrameRecord:
+    """Keep a completely staged member's identity and registration facts across a pause."""
+
+    staged_media_file: StagedMediaFile
+    managed_media_facts: decoding.MediaProbeFactsRecord
+    conversion_metadata_record: dict[str, object]
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,6 +62,10 @@ class _ImportEntrySnapshot:
     source_row_version: int | None = None
     library_source_summary: dict[str, object] | None = None
 
+    storage_location_id: int = 1
+    location_row_version: int = 1
+    prepared_import_frame: PreparedImportFrameRecord | None = None
+
     @property
     def publication_file_name(self) -> str:
         """Use the same filename for staging, publication, registration and rollback."""
@@ -61,6 +76,7 @@ class _ImportEntrySnapshot:
 class _AppendTargetSnapshot:
     """Keep the existing sequence layout, configuration and verified files together during preview."""
 
+    storage_location_id: int
     sequence_asset_id: int
     sequence_asset_name: str
     asset_row_version: int
@@ -99,6 +115,9 @@ class _ImportPlanSnapshot:
     ignored_source_names: tuple[str, ...] = ()
     is_deferred_selection: bool = False
     is_native_selection: bool = False
+    import_location_options: tuple[ImportLocationOptionRecord,...] = ()
+    is_reference_size_large: bool = False
+    retained_stage_directory: StagedAssetDirectoryRecord | None = None
 
     @property
     def is_independent_image_import(self) -> bool:
@@ -110,7 +129,7 @@ class _ImportPlanSnapshot:
         """Count new assets across the entire plan, independent of the current page."""
         if self.append_target_id is not None or not self.import_entry_snapshots:
             return 0
-        return 1 if self.media_import_request.imported_media_type == "sequence" else len(self.import_entry_snapshots)
+        return len({import_entry_snapshot.import_unit_index for import_entry_snapshot in self.import_entry_snapshots})
 
     def build_equipment_basis_payload(self) -> dict[str, object] | None:
         """Project the same equipment versions for preview, operation and item receipts."""

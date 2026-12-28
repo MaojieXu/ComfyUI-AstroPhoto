@@ -90,6 +90,7 @@ def build_imported_file_record(
         managed_file_stored_filename=stored_file_name,
         stored_name_key=stored_file_name.casefold(),
         managed_file_format=managed_media_facts.media_file_format,
+        is_frame_archived=conversion_metadata_record.get("archived", False),
         managed_file_size_bytes=published_file_identity.media_size_bytes,
         image_width_pixels=managed_media_facts.image_width_pixels,
         image_height_pixels=managed_media_facts.image_height_pixels,

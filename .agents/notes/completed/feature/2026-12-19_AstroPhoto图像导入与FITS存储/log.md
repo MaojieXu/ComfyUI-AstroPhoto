@@ -23,7 +23,7 @@
 
 1. [预检](../../../../../src/astrophoto/services/media/imports/preview.py)已有来源信息。外部图片统一计划为 `to_fits`，目标后缀为 `.fits`。库内组合和单帧另存直接复制已标准化文件。重选清单沿用原来源身份。
 2. [新建发布](../../../../../src/astrophoto/services/media/imports/publish.py)和[序列追加](../../../../../src/astrophoto/services/media/imports/append.py)都调用 [prepare_file](../../../../../src/astrophoto/services/media/imports/prepare.py)。在此复用 [convert_to_fits](../../../../../src/astrophoto/services/media/decoding/fits.py)，外部 FITS 用 Astropy 延迟读取主图，忽略所有扩展，其他来源按对应 SDK 读取数组，fitsio 1.4.2 在内存写入，运行时核对类型、形状和编码长度。Astropy 逐像素回读移至测试。RAW 使用 rawpy 0.28.0 取有效区。
-3. [新建素材](../../../../../src/astrophoto/services/media/imports/generated.py)直接写入一个独占暂存目录。整组序列按[并发预算](../../../../../docs/backend/config.md#媒体导入)分窗口并行写入，协调线程按顺序登记。独立 Image 并行转换、逐份发布。追加与异常恢复保留专门路径。
+3. [新建素材](../../../../../src/astrophoto/services/media/imports/generated.py)直接写入一个独占暂存目录。整组序列按[并发预算](../../../../../docs/backend/core.md#媒体导入)分窗口并行写入，协调线程按顺序登记。独立 Image 并行转换、逐份发布。追加与异常恢复保留专门路径。
 
 不新增格式转换接口、表、任务或页面。主图外的扩展不入库。TIFF 读取第一页，动画 PNG、WebP 读取第一帧并提示。保留空主图、截断、非法位深等必要拒绝。FITS 非标准 `BSCALE/BZERO` 与 `BLANK` 不再拒绝，保存原始存储样本且不应用或保留缩放、空值语义；读取禁止 Astropy 自动缩放。TIFF float16 无损提升为 float32；调色板 TIFF 展开为 uint16 RGB 或 RGBA；16 位 RGB、LA、RGBA PNG 保留完整 uint16 通道。RAW 后缀按 LibRaw/rawpy 可识别范围扩充，具体相机和文件仍按单文件预检裁决。设备 CFA 配置独立。
 

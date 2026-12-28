@@ -9,7 +9,7 @@ import { readReceipt, readImportTask, type ReadImage, type Reference, type Recei
 import { parameterActions, parameterValue } from './parameters'
 import { bindNodeWidgets } from './bindings'
 import { takeContainer } from './registration'
-import { sourcePreparationByNode } from '../sourcePreparation'
+import { sourceCapacityByNode, sourcePreparationByNode } from '../sourcePreparation'
 import labels from '../../../../../locales/zh/nodeDefs.json'
 
 type Mount = {
@@ -122,6 +122,7 @@ export function invalidateLibraryViews(host: Host) {
 export type ResourceAccess = {
   controlsComponent: Component
   controlProps: Record<string, unknown>
+  readResourceWait?(ownerKey: string, signal: AbortSignal): Promise<string | undefined>
   listMemberNames(ref: Reference, signal: AbortSignal): Promise<string[]>
 }
 
@@ -149,6 +150,7 @@ export function mountNode(NodeView: Component, host: Host, node: LGraphNode, sco
   const actions = parameterActions(node, controls, () => isNodeDisabled() || isCanvasLocked())
   const sessions = definition.viewers.map(viewer => previewSession({
     node, host, definitions, scope, read, zh, automatic, actions, disabled: () => isNodeDisabled() || subgraph.value,
+    readResourceWait: resources?.()?.readResourceWait,
   }, viewer))
   function refreshFields() {
     const names = zh.value ? translations[type] : undefined
@@ -241,6 +243,7 @@ export function mountNode(NodeView: Component, host: Host, node: LGraphNode, sco
       resource && resourceFields.length ? h(resource.controlsComponent, {
         fields: resourceFields, revision: revision.value, task: importTask.value, upstream: upstream.value,
         sourcePreparation: sourcePreparationByNode.get(node),
+        sourceCapacity: sourceCapacityByNode.get(node),
         ...resource.controlProps, write: actions.write,
         loadResourceMembers: (inputPort: string, signal: AbortSignal) => inputMembers({ node, host, scope, definitions }, inputPort, resource.listMemberNames, signal),
       }) : undefined,

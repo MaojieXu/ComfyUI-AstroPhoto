@@ -19,7 +19,7 @@ from .identity import (
 )
 from .paths import ManagedMediaPaths, validate_media_directory
 
-_UPLOAD_DIRECTORY_KEY = "runtime/staging/uploads"
+_UPLOAD_DIRECTORY_KEY = "staging/uploads"
 _UPLOAD_FILE_SUFFIX = ".upload"
 
 

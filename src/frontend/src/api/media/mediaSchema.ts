@@ -9,7 +9,7 @@ import type {
 const mediaTypes: MediaType[] = ['image', 'sequence', 'video']
 const planStates = ['checking', 'ready', 'blocked']
 const actions = ['checking', 'copy', 'to_zarr', 'to_ser', 'blocked']
-const operationKinds = ['import', 'export', 'delete', 'delete_frame', 'repair', 'publish']
+const operationKinds = ['import', 'export', 'delete', 'delete_frame', 'repair', 'publish','migration','backup','restore','archive']
 const operationStates = ['queued', 'running', 'completed', 'partial', 'failed', 'paused', 'blocked', 'cancelled', 'unconfirmed']
 const frameTypes: FrameType[] = ['light', 'dark', 'dark_flat', 'flat', 'bias', 'unknown']
 const roles: Role[] = ['capture', 'master', 'intermediate', 'result', 'unknown']
@@ -88,6 +88,13 @@ export function parseImportPlan(importPlan: unknown): ImportPlanResponse {
     || !isOptionalByteCount(importPlan.selected_bytes) || (importPlan.ignored_names !== undefined && !isStringArray(importPlan.ignored_names))
     || !isNonnegativeCount(importPlan.ignored_count) || !isNonnegativeCount(importPlan.input_file_count)
     || !isNonnegativeCount(importPlan.planned_asset_count)
+    || (importPlan.size_warning !== undefined && typeof importPlan.size_warning !== 'boolean')
+    || (importPlan.locations !== undefined && (!Array.isArray(importPlan.locations) || !importPlan.locations.every(importLocation =>
+      isRecord(importLocation) && isPositiveInteger(importLocation.id) && isPositiveInteger(importLocation.version)
+      && typeof importLocation.name === 'string' && typeof importLocation.online === 'boolean')))
+    || (importPlan.targets !== undefined && (!Array.isArray(importPlan.targets) || !importPlan.targets.every(importDestination =>
+      isRecord(importDestination) && isNonnegativeCount(importDestination.unit_index) && isPositiveInteger(importDestination.storage_location_id)
+      && isPositiveInteger(importDestination.expected_version))))
     || !isOptionalByteCount(importPlan.estimated_peak_bytes) || !isOptionalByteCount(importPlan.available_bytes)
     || typeof importPlan.allowed !== 'boolean' || !isStringArray(importPlan.blockers) || !isStringArray(importPlan.warnings)
     || !(importPlan.expires_at_utc === undefined || isNullableText(importPlan.expires_at_utc))
@@ -122,6 +129,12 @@ export function parseAcceptedOperation(acceptedOperation: unknown): AcceptedOper
 export function parseOperationSummary(taskSummary: unknown): OperationSummaryResponse {
   if (!isRecord(taskSummary) || !isPositiveInteger(taskSummary.operation_id) || !operationKinds.includes(String(taskSummary.kind))
     || !operationStates.includes(String(taskSummary.status)) || typeof taskSummary.phase !== 'string'
+    || (taskSummary.wait_reason != null && typeof taskSummary.wait_reason !== 'string')
+    || !isOptionalByteCount(taskSummary.memory_deficit_bytes)
+    || (taskSummary.can_resume !== undefined && typeof taskSummary.can_resume !== 'boolean')
+    || (taskSummary.pause_version != null && !isPositiveInteger(taskSummary.pause_version))
+    || (taskSummary.requires_selection !== undefined && typeof taskSummary.requires_selection !== 'boolean')
+    || (taskSummary.location_name != null && typeof taskSummary.location_name !== 'string')
     || (taskSummary.media_type != null && !mediaTypes.includes(taskSummary.media_type as MediaType))
     || (taskSummary.imported != null && !isNonnegativeCount(taskSummary.imported)) || (taskSummary.unsuccessful != null && !isNonnegativeCount(taskSummary.unsuccessful))
     || (taskSummary.asset_name != null && typeof taskSummary.asset_name !== 'string') || (taskSummary.prepared != null && !isNonnegativeCount(taskSummary.prepared))

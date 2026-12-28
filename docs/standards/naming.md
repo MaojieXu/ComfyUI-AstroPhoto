@@ -1,10 +1,10 @@
 # 分层命名与自动准入
 
-[开发规范](../development.md) · [Python 规则](../../scripts/standards/naming.py) · [前端语义规则](../../src/frontend/eslint/naming-semantics.mjs) · [专项用例](../../tests/unit/standards/) · [数据库命名](database-naming.md) · [后端整改顺序](#后端整改顺序) · [前端整改顺序](#前端整改顺序) · [脚本强制执行方案](#脚本强制执行方案)
+[开发规范](../development.md) · [Python 规则](../../scripts/standards/naming.py) · [前端语义规则](../../src/frontend/eslint/naming-semantics.mjs) · [专项用例](../../tests/unit/standards/) · [数据库命名](database-naming.md) · [Python](#python-命名) · [TypeScript 与 Vue](#typescript-与-vue-命名) · [检查入口](#本地检查)
 
 ## 适用范围
 
-Python 业务检查覆盖根入口、`src/astrophoto/`、`src/astrophoto_software/` 和公共及软件测试。前端由 ESLint 检查 TS、Vue 和测试。开发脚本执行 Ruff 和工具自测，不把检查器内部的 AST 对象当作业务对象。行数、词数、增长量不做质量门槛。
+Python 业务检查覆盖根入口、`src/astrophoto/`、`src/astrophoto_software/` 和公共及软件测试。前端由 ESLint 检查 TS、Vue 和测试。开发脚本按需执行 Ruff，工具自测遵守[本地范围](../testing.md#本地测试分级)，不把检查器内部的 AST 对象当作业务对象。行数、词数、增长量不做质量门槛。
 
 **职责域由路径或所属类型给出。** 域内每个可独立命名的业务对象表达三个语义位置。一个位置可以由复合词承担。私有前缀、数字、无意义的中间词和重复的域名都不能补齐语义。不要把前缀机械复制到每个符号。
 
@@ -32,14 +32,56 @@ Python 业务检查覆盖根入口、`src/astrophoto/`、`src/astrophoto_softwar
 ## 检查如何裁决
 
 - Python 按 AST 上的声明、作用域、装饰器、已知返回类型和资源构造器判定。NAM001～020 覆盖拼写、基本对象类别、目录、测试、日志及环境变量。NAM021～030 检查动作、限定、对象、模糊词、缩写、重复、私有函数与布尔语义。NAM031～043 检查记录、接口、属性、夹具、回调、事件、节点、集合、映射、路径、单位、资源和方向。前端由 `astrophotoNaming/naming` 输出具体原因。
-- 动作、谓词、角色与禁用词在规则文件中维护。`load_image` 缺少限定，`process_input_data` 只有表面结构，`get_asset_status() -> bool` 混淆状态与判断。不能靠补 `data`、`helper` 或数字修复。
+- 共同动作和谓词来自[共享词表](../../scripts/standards/vocabulary.json)，语言特有语法与禁用词由对应检查器裁决。`load_image` 缺少限定，`process_input_data` 只有表面结构，`get_asset_status() -> bool` 混淆状态与判断。不能靠补 `data`、`helper` 或数字修复。
 - 外部调用和上游定义不参与检查。只对可识别的 Python 协议、宿主入口、pytest 注入及导入来源明确的外部基类接口保留固定拼写。项目定义的类、字段、额外参数、方法体和导入别名继续检查。同名、`@override`、回调注册、公开发布都不能单独证明名称来自第三方。前端区分传输键和本地别名。
 - Google Style Docstring 用英文说明职责。DOC001 检查摘要，002～004 检查 Args 内容、签名对应与重复，005～006 检查 Returns 和 Yields，007 检查结构，008 检查语言。简单转发和直接属性按实际语法裁决。测试函数用场景及断言说明意图。
-- 脚本能证明结构、已知类型和明确契约。术语是否符合业务、换算是否正确、异常后是否可重试，由实现者核对实际调用方和已有证据。内部改名按[改名验证](../testing/execution.md#执行与复测)处理，规则维护按[测试准入](../testing/design.md#测试准入)判断检查器用例。不得为了通过检查添加空转包装函数。
+- 脚本能证明结构、已知类型和明确契约。术语是否符合业务、换算是否正确、异常后是否可重试，由实现者核对实际调用方和已有证据。内部改名按[改名验证](../testing.md#执行与复测)处理，规则维护按[测试准入](../testing.md#测试准入)判断检查器用例。不得为了通过检查添加空转包装函数。
+
+## 从业务术语反查实现
+
+源码用英文标识符检索。中文仅用于文档说明和用户沟通，定位界面行为时从翻译键追踪绑定。把需求转换成能区分职责的英文对象、动作、状态或失败条件。例如路径格式搜 `validate_storage_path`，目录存在性搜 `validate_media_directory`，目录重叠搜 `location` 与 `separation` 或 `overlap`。看到真实声明后沿调用和条件追踪。
+
+[共享词表](../../scripts/standards/vocabulary.json)只维护稳定的英文语义。`terms` 记录有区分价值的概念，`definition` 说明边界，`related` 和 `distinguishFrom` 分别指向同组相关概念和易混概念。`actions` 的键与 `predicates` 参与检查器准入，动作值仅在需要消歧时附说明。不要维护逐词翻译、搜索别名、函数名清单或路径索引。
+
+### 词表准入与淘汰
+
+先检查源码命名、已有词根组合及相近词条。只有现有表达仍不能区分职责，且具备跨模块复用、独立检索反复误判、混淆会导致错误写入或数据损失、确有独立业务语义之一，才考虑收录。单次漏查、局部变量、按规则可组合的全名均不足以立项。
+
+获准维护时优先合并同义项，淘汰已退役、可推导或无区分价值的术语，清理失效关联。核心概念接近 100～150 项时先复核重叠，相关项通常不超过 4 个，易混项通常不超过 3 个。这些是复核提示，不设最低规模或硬配额。涉及自动准入的动作键等另按[规则维护](#规则维护)处理。
+
+### 命名优先级
+
+先核实已有职责能否复用，再为确需新增或修改的声明选词。查现有实现可以从已知符号直接进入。选名时按下表取最先适用的依据，同一批次复用已确认的词义。
+
+| 顺序 | 依据 | 使用方式 |
+|---|---|---|
+| P0 | 外部固定契约 | 保留宿主、官方 SDK、持久化和协议要求的拼写，如 `canvas_id`、`targetbg`。在现有适配层核实映射 |
+| P1 | 共享标准术语 | 同一事实优先使用词表中的标准对象、状态、动作和谓词，如 `storage_location`。按语言和上下文组合 |
+| P2 | 同领域准确声明 | 缺少对应标准词时沿用已验证的正式用语。历史异名不优先于准确标准词，已有可复用实现不因异名另写一份 |
+| P3 | 已知语义组合 | 现成名称不足时按[对象结构](#适用范围)组合必要的动作、对象和限定，如 `validate_backup_destination_directory` |
+| P4 | 新业务概念 | 用准确英文表达并遵守现有准入，不等待收录。只有符合[词表准入与淘汰](#词表准入与淘汰)时才建议补词 |
+
+跨端保留业务词根，如 `storage_location` 与 `storageLocation`。沿 Vue 事件、客户端、路由和注册核实映射。下层若改为读取检查点、恢复副本或提交回执，按实际职责命名。类和模块可提供上下文。局部变量补足必要的角色、方向、单位或分组依据，如 `available_bytes_by_volume`。不能为检索堆叠同义词、拆出单行函数或增设转发层。
+
+**可检索性判断。** 从用户意图推导英文词根，检查读者能否借助所属模块或类型找到实际操作，并区分相邻职责。公开函数应让人识别动作和对象，参数与变量体现对象的来源、用途和单位。只隐藏已结束的任务可用 `dismissFinishedTasks`，不会误导为删除记录。
+
+**调用方语义。** 同一事实沿用相同的对象词根，动作按各层实际职责命名。例如页面的 `refreshImportReceipt` 触发更新，内部 `lookupImportReceipt` 查询回执。不要把查询写成重新提交，也不要把提交前的幂等键命名为受理后的任务编号。类型或作用域已消歧时无需重复限定词。
+
+### 动作与实际后果
+
+| 要表达的事实 | 如何区分 |
+|---|---|
+| 输入与证据 | `validate` 检查输入约束，`verify` 对照证据核实事实，`inspect` 观察并返回现状，`resolve` 确定目标，`ensure` 保证前置条件或失败。若会创建或修改资源，明确写出副作用。能精确表达时避免笼统的 `check` |
+| 纯判断 | `is` 当前状态，`has` 是否拥有，`can` 是否允许，`should` 是否应执行。写入后返回成功标志仍用动作名 |
+| 查回与修复 | `lookup` 按已知标识查回，`reconcile` 核对并可能处理差异。区分 `restore` 从备份还原、`recover` 异常恢复、`resume` 继续暂停任务、`retry` 重试失败工作 |
+| 清理与展示 | 前端 `dismiss` 从当前展示移除，隐藏只改变可见性。`clear` 清空指定容器，`remove` 解除集合成员或关系，`delete` 删除对象。界面“清空”不能单独证明数据库删除 |
+| 资源与发布 | `reserve` 预留，`release` 释放，`save` 保存状态，`publish` 使暂存结果正式可用。可恢复工作副本与正式素材分别命名 |
+
+例如 [HTTP 核账入口](../../src/astrophoto/api/routes/storage_management.py)调用 [`reconcile_storage_operation`](../../src/astrophoto/services/storage/jobs.py)，可能触发恢复与清理。前端使用 `reconcileStorageOperation`，两端都能从动作辨认潜在写入。范围与处理条件见[渐进式存量治理](../development.md#渐进式存量治理)。
 
 ## 从业务事实确定名称
 
-先读产生值的表达式，再查消费者如何使用它。以[共享词表](../../scripts/standards/vocabulary.json)区分素材和媒体、调度任务和业务操作、会话和事务、物理身份和检索键、试算和显示。Python 与前端共享填充后缀、部分时间和容量单位。词表中的术语释义用于人工判断，业务语义由逐文件阅读核实。
+先查产生值的表达式，再核实消费者如何使用。术语释义辅助人工判断，自动准入不能证明副作用和业务归属。
 
 | 现场证据 | 应避免 | 有对应证据时可用 |
 |---|---|---|
@@ -66,13 +108,13 @@ Python 检查器只读源码。E0 表示明确的结构或词义规则，E1 表�
 
 例如 `from io import BufferedWriter` 的子类实现 `write` 时保留方法名。普通类的 `write`、子类自定的形参及局部变量仍受检。静态分析无法确定的动态继承、再导出或协议拼写，须查真实消费者并报告，不自动放行。HTTP、MCP、TOML 等外部键与 Python 属性分别核实，不为改名破坏协议。
 
-脚本不裁决业务方向、隐含策略、魔法值、副作用与说明是否贴切。逐文件核对，即使零诊断也要读完。禁止为通过检查拼凑词语、添加空转包装或绕开检测。
+脚本不裁决业务方向、隐含策略、魔法值、副作用与说明是否贴切。日常按[增量探查](../development.md#增量探查)核对实际变更，指定存量整改时逐文件通读，零诊断也不跳过。禁止为通过检查拼凑词语、添加空转包装或绕开检测。
 
-单人和并行整改采用相同验收标准。并行时按[契约与分工](../development.md#契约与分工)分配文件。跨模块改名先确定统一拼写，由各文件负责人同步，主 Agent 对照实际声明、调用方和测试验收。外部键与内部符号分别核实。
+专项改名的逐文件顺序、全清单核销与分工见[专项流程](../../.agents/skills/semantic-rename/SKILL.md)。
 
-## 后端整改顺序
+## Python 命名
 
-[统一检查入口](../../scripts/check_standards.py)在原有 `NAM`、`DOC`、`SEM`、`UNT`、`ENG` 基础上增加下列静态检查。按表中优先级核实存量诊断。运行时生成、跨文件注册和业务副作用仍需相应契约测试或人工核实。
+[统一检查入口](../../scripts/check_standards.py)在原有 `NAM`、`DOC`、`SEM`、`UNT`、`ENG` 基础上增加下列静态检查。运行时生成、跨文件注册和业务副作用仍需相应契约测试或人工核实。
 
 | 规则 | 已接入的静态范围 |
 |---|---|
@@ -81,21 +123,11 @@ Python 检查器只读源码。E0 表示明确的结构或词义规则，E1 表�
 | [ARR001～002](../../scripts/standards/inference.py) | 已识别的 NumPy、Torch、Zarr 表示及形状、类型、元素数冲突。单位冲突沿用 UNT001 |
 | [API001～004](../../scripts/standards/contracts.py) | 可解析的协议拼写、重复名、保留名、导出及动态属性。环境键沿用 NAM020 |
 
-| 优先级 | 专项 | 工作内容 |
-|---|---|---|
-| P0 | [现有规则完善](#现有规则完善) | 补齐规则测试、核对特殊放行、完善词表使用 |
-| P0 | [数据库命名 DBN](#数据库命名-dbn) | 落实已经确认的数据库规范 |
-| P1 | [类型体系 TYP](#类型体系-typ) | 类型别名、ORM、Pydantic、Dataclass、泛型 |
-| P1 | [函数及变量语义](#函数及变量语义) | 完善动作、返回值、资源及方向判断 |
-| P1 | [天文计算 ARR / UNT](#天文计算与单位) | NumPy、Torch、Zarr、像素矩阵、物理量单位 |
-| P2 | [协议命名 API](#协议命名-api) | HTTP、MCP、节点、配置、错误码 |
-| P2 | [动态对象](#动态对象) | 动态属性、注册表、运行时生成名称 |
-
 ### 现有规则完善
 
 - **规则测试。** 对变化的检查规则，复用[专项用例](../../tests/unit/standards/)核对正确与错误写法。用有效源码触发目标编号，核对违规符号、位置和证据等级。仅断言检查失败会掩盖其他规则代替目标规则报错的问题。容易误判的独立边界按需补证。
 - **特殊放行。** 根据导入来源、所属类型、作用域和外部签名确定固定拼写。测试同名普通方法、导入后被遮蔽的外部类、额外形参和局部变量仍受检。单字母只在含义明确的数学坐标或算法下标中保留。业务顺序用 `import_member_index` 等名称，不能只凭变量出现在循环或推导式中放行。
-- **共享词表。** [词表](../../scripts/standards/vocabulary.json)中的 `terms` 解释业务含义。脚本统一读取 `directions`、`lifecycle`、`conflictingRoles`、`numericPlaceholders`、`fillerEndings` 和 `units`，避免维护两份冲突清单。先结合声明和用途判定角色。例如打开事务使用的会话可以同时涉及 transaction 和 session，不能仅凭两词相邻就拒绝。
+- **角色冲突。** 先结合声明和用途判定。例如打开事务使用的会话可以同时涉及 transaction 和 session，不能仅凭两词相邻就拒绝。
 - **语义位置。** 当前检查器对部分名称设有最少分词数判断。调整判据时，区分缺少角色、用泛称凑词和含义明确的复合词。目录、模块和导入别名还需结合职责核实，词数无法证明职责正确。
 
 以下八个编号已有直接断言。
@@ -109,7 +141,7 @@ Python 检查器只读源码。E0 表示明确的结构或词义规则，E1 表�
 
 ### 数据库命名 DBN
 
-表、列、主外键、约束、索引和 JSONB 键统一按[数据库命名规范](database-naming.md)裁决。P0 复用现有实体识别，由 `DBN` 检查持久化角色、`Record` 后缀、表名、属性与列名的一致性及数据库对象前缀。P1 接入 `TYP` 时共享类型识别结果，不重复诊断。检查 `__tablename__`、`__table_args__` 中的实际名称，保留 SQLAlchemy 的固定属性拼写。
+表、列、主外键、约束、索引和 JSONB 键统一按[数据库命名规范](database-naming.md)裁决。由 `DBN` 检查持久化角色、`Record` 后缀、表名、属性与列名的一致性及数据库对象前缀。类型层的同一事实不重复诊断。检查 `__tablename__`、`__table_args__` 中的实际名称，保留 SQLAlchemy 的固定属性拼写。
 
 按[数据库检查分工](database-naming.md#自动检查与人工核实)核对静态声明和最终建库结果。验收包括独立唯一索引误用 `uq_`、63 与 64 字节边界、模板生成名冲突和设备重名错误映射。改名不得改变引用关系或公开字段。
 
@@ -118,7 +150,7 @@ Python 检查器只读源码。E0 表示明确的结构或词义规则，E1 表�
 | 对象 | 命名要求与检查依据 |
 |---|---|
 | 类型别名与类型工厂 | 类型名用 PascalCase，结尾表达业务角色或表示。识别 `type`、显式 `TypeAlias`、`NewType` 和 `TypeAliasType`。工厂声明的名称字面量应与绑定名一致。普通赋值的 `Annotated`、`Literal`、联合类型和 `Callable` 要结合实际注解用途区分类型别名、配置常量与回调 |
-| ORM、Pydantic | 解析基类来源、继承与 `Mapped` 字段。按[模型用途](../backend/schemas.md#何时新增模型)区分持久化记录、输入、查询和输出，区分 Python 属性与协议别名。持久化专属规则交给 `DBN`，公开键交给 `API` |
+| ORM、Pydantic | 解析基类来源、继承与 `Mapped` 字段。按[模型用途](../backend/http.md#何时新增模型)区分持久化记录、输入、查询和输出，区分 Python 属性与协议别名。持久化专属规则交给 `DBN`，公开键交给 `API` |
 | Dataclass、NamedTuple、TypedDict | 根据对象承载的事实选择 `Record`、`Snapshot`、`Options` 等角色。检查类式和可静态解析的工厂式声明及项目自有字段。装饰器本身不能决定业务后缀 |
 | ABC、Protocol、Mixin、泛型 | 接口表达能力，混入类说明提供的行为。区分类型形参和普通变量，覆盖类、函数、别名上的泛型以及 `TypeVar`、`ParamSpec`、`TypeVarTuple`。单一通用类型可用 `T`，有业务角色时用 `TAssetRecord` 等名称 |
 
@@ -162,37 +194,21 @@ Python 检查器只读源码。E0 表示明确的结构或词义规则，E1 表�
 - 以[节点注册](../../src/astrophoto/nodes/registration.py)为例，通过正式注册入口展开批量变体，再检查最终 ID、端口和重复项。动态生成的 `Batch` 名与已有节点冲突时应拒绝注册。
 - 静态无法展开的分支先核对真实注册和消费者。存在未覆盖的动态绑定风险时选隔离验证。无法取得证据时明确未确认的对象，不能将未解析当作通过。
 
-## 前端整改顺序
+## TypeScript 与 Vue 命名
 
-前后端共享[业务术语](../../scripts/standards/vocabulary.json)和[语义位置](#适用范围)。前端沿用 [ESLint 配置](../../src/frontend/eslint.config.mjs)中的 `astrophotoNaming/naming`。**新增静态规则已接入，常规 lint 仍使用历史基线。** 表中的 `TYP`、`ARR`、`UNT`、`API`、`DOC` 表示与后端对应的专项，前端仍用 ESLint 的诊断代码。实施与验收见[前端脚本](#前端脚本)和[前端检查](#前端检查)。
-
-| 优先级 | 专项 | 工作内容 |
-|---|---|---|
-| P0 | [现有规则完善](#前端规则校准) | 补齐规则测试，修正误判，收紧特殊放行，核对共享词表和文件范围 |
-| P0 | [历史基线治理](#前端历史基线治理) | 无抵扣盘点，分批核实和消除存量，最终按全量结果阻断 |
-| P1 | [类型体系 TYP](#前端类型与成员) | 类型别名、接口、类、枚举、泛型、导入与导出别名 |
-| P1 | [函数及变量语义](#前端函数与变量) | 动作、返回值、回调、集合、方向和作用域 |
-| P1 | [Vue 响应式状态](#vue-响应式状态) | 区分原始状态、派生值、侦听副作用和 Composable 对外返回值 |
-| P1 | [异步与资源生命周期](#前端异步与资源生命周期) | 请求、取消、计时器、目标、草稿、确认与恢复 |
-| P1 | [天文图像 ARR / UNT](#前端图像表示与单位) | 像素格式、帧和通道、坐标空间、时间及物理量 |
-| P2 | [Vue 组件契约](#vue-组件契约) | Props、Emits、Slots、Model、模板绑定和挂载键 |
-| P2 | [协议命名 API](#前端协议与动态对象) | HTTP、ComfyUI、MCP、配置、错误码及跨端事件 |
-| P2 | [动态对象](#前端协议与动态对象) | 注册表、计算属性名、动态组件、动态事件和运行时绑定 |
-| P2 | [职责说明 DOC](#typescript-职责说明) | 核对英文 JSDoc、复杂副作用、资源归属和失败语义 |
+前后端共享[业务术语](../../scripts/standards/vocabulary.json)和[语义位置](#适用范围)。前端使用 [ESLint 配置](../../src/frontend/eslint.config.mjs)中的 `astrophotoNaming/naming`。TYP、ARR、UNT、API、DOC 表示与后端对应的检查方向，实际标识使用 ESLint 诊断代码。
 
 ### 前端规则校准
 
-- **文件和测试。** 按 [Vue 代码规范](../frontend/development.md#vue-代码规范)用 PascalCase 命名组件，普通 TypeScript 业务文件用 camelCase。测试沿用[文件归属与命名](../frontend/development.md#测试设计)，标题用英文说明场景和预期结果。对照 [NAMING_TARGET_FILES](../../src/frontend/eslint/naming-rule.mjs) 核对入口、生产源码、同目录测试、独立测试和配置。`tests/**/*.{ts,tsx,vue,mts,cts}` 已纳入独立测试组件和性能测试配置。专项测试用违规片段验证路径实际命中规则。
-- **词表和上下文。** 现有规则读取共享填充后缀和部分时间、容量单位。补齐方向、生命周期、角色冲突、数字占位和适用单位的消费，按标识符分词对齐两端的业务含义。Vue 语法和宿主接口留在前端规则。用 `TaskBar.vue`、`TaskBarProps` 验证组件角色中的 `Bar`，用 `uploadFiles`、`revokePreview` 验证合法动作，同时保留对占位词和 `handleUserData` 的拒绝用例。
+- **文件和测试。** 按 [Vue 代码规范](../frontend/architecture.md#vue-代码规范)用 PascalCase 命名组件，普通 TypeScript 业务文件用 camelCase。测试沿用[文件归属与命名](../frontend/architecture.md#测试设计)，标题用英文说明场景和预期结果。对照 [NAMING_TARGET_FILES](../../src/frontend/eslint/naming-rule.mjs) 核对入口、生产源码、同目录测试、独立测试和配置。`tests/**/*.{ts,tsx,vue,mts,cts}` 已纳入独立测试组件和性能测试配置。专项测试用违规片段验证路径实际命中规则。
+- **词表和上下文。** 两端共享动作、谓词、角色冲突、状态、方向及单位分组。Python 从来源识别事务，前端结合标量类型检查身份歧义。缺少类型证据时不能单凭相邻词裁决。Vue 事件与宿主固定名称另按绑定关系判断。保留 `TaskBar.vue` 的组件角色，拒绝 `handleUserData`。
 - **特殊放行。** 先查声明来源和绑定关系。目录为 `api/`、`host/` 或 `contracts/`，文件名为 `types.ts`，类型以 `Options`、`Result` 等结尾，或键含下划线，都不能单独证明整个类型属于外部协议。覆盖同一文件中的传输字段、项目自有成员、同名遮蔽及解构别名。禁止通过给业务符号加入白名单来消除诊断。
 
 ### 前端历史基线治理
 
 当前[历史基线](../../src/frontend/eslint/naming-baseline.json)按相对路径记录规则、诊断代码、作用域和符号，重复项按次数抵扣。行号变化不影响匹配。现有规则对路径段 `core` 和显式配置的 `zeroBaselinePaths` 禁用抵扣。常规 lint 通过只说明抵扣后没有剩余错误或警告。
 
-1. **盘点。** 复用[基线工具](../../src/frontend/eslint/generate-naming-baseline.mjs)在内存中以空基线检查同一批目标，保留原始位置。按文件和诊断代码区分仍命中、已失效及新增记录。逐项判断真实违规、误判或证据不足。现有 `--check` 只比较重新生成的清单与保存内容是否一致，不能证明零违规。盘点期间不写回基线。
-2. **分批清理。** 误判先用反例修正规则，真实违规逐文件核实声明、调用方和测试再改名，禁止批量脚本改名。每批只移除已核实消失的指纹及对应次数，不新增、替换或转移额度。已清理范围无抵扣复查，重现同一违规必须报错。基线有记录时仍须检查同名的新违规和文件移动。
-3. **退出抵扣。** 全部目标无抵扣检查通过后，将基线收缩为 `{}`，在独立规则维护中同步更新 ESLint 配置、基线工具和[专项测试](../../src/frontend/tests/integration/namingRules.test.ts)。保留[策略检查](../../scripts/check_policy.py)对基线增长的保护。最终本地和 CI 统一全量阻断，任何旧记录都不能再抵扣。后续新增规则启用前同样核清全量影响。
+基线不可新增、替换或转移额度。只允许经授权移除已核实失效的指纹和相应次数。`--check` 只比较清单，原始诊断看[前端检查](#前端检查)。
 
 ### 前端类型与成员
 
@@ -204,7 +220,7 @@ Python 检查器只读源码。E0 表示明确的结构或词义规则，E1 表�
 
 | 场景 | 命名和验收依据 |
 |---|---|
-| 动作、结果与回调 | 函数声明、箭头函数、对象方法、类方法和返回对象中的自有函数键按同一职责判断。[导入计划](../../src/frontend/src/features/assets/composables/useAssetImportPlan.ts)中的 `rerecheck` 应表达 `recheckImportPlan`。区分读取已有计划与重新预检。纯判断使用谓词，提交草稿并返回成功标志仍用动作名 |
+| 动作、结果与回调 | 函数声明、箭头函数、对象方法、类方法和返回对象中的自有函数键按同一职责判断。例如 `rerecheck` 无法区分读取计划与再次核对。按真实职责选择 `readImportPlan` 或 `recheckImportPlan`。纯判断使用谓词，提交草稿并返回成功标志仍用动作名 |
 | 局部绑定 | 从初始化、赋值、解构和消费者核实方向。`images.map(image => image.width)` 中的 `image` 已有明确上下文。坐标运算可用 `x`、`y`。跨回调或重排后仍使用的原始索引要区分 `sourceIndex` 与 `visibleRowIndex`，不能全局放行单字母或强制补齐词数 |
 | 集合与索引 | 区分 `removedSourceIndices`、`uploadedFileIds`、`uploadReceiptsById`。按元素、键值和访问方式识别数组、集合、映射及固定元组。`[width, height]` 表示一个尺寸，不能仅因可迭代就要求复数 |
 
@@ -236,47 +252,22 @@ Composable 用 `use` 加业务职责命名。沿 `ref`、`shallowRef`、`reactiv
 ### 前端协议与动态对象
 
 - **协议。** 按[跨端交接表](../contracts.md#跨端交接表)核对 HTTP 请求和响应、MCP 操作、ComfyUI 钩子、配置键、错误码和资源事件。保留固定传输拼写，例如 `asset_id`，解构到业务作用域时可绑定为 `assetId`。不为统一大小写改写协议。用同一组样例同时验证发送、解析和消费。
-- **动态对象。** 检查可展开的对象键、常量映射、注册表、动态组件和事件名，按注册作用域核对重复、缺失和保留名。无法静态确定时，通过实际注册入口和消费者的隔离测试验证组件解析、事件订阅与解绑，记录仍无法确认的绑定。用户提供的键按输入契约处理。
+- **动态对象。** 检查可展开的对象键、常量映射、注册表、动态组件和事件名，按注册作用域核对重复、缺失和保留名。无法静态确定时，先记录无法确认的绑定，获准集成验证后再核对实际组件解析、事件订阅与解绑。用户提供的键按输入契约处理。
 
 ### TypeScript 职责说明
 
 对类型签名和名称难以说明的公共契约、异步副作用、资源释放、坐标转换及失败恢复，用英文 JSDoc 交代调用者需要知道的条件和后果。检查已有说明的语言、参数对应、重复占位、返回值和已知签名冲突。对照调用方核实取消、异常与资源归属。简单转发或含义清楚的局部变量无需添加复述名称的说明。
 
-## 脚本强制执行方案
-
-### 后端脚本
-
-沿用[本地检查](#本地检查)入口。扩展规则时按[后端整改顺序](#后端整改顺序)验证。
-
-1. **核对规则证据**。按[现有规则完善](#现有规则完善)检查[命名测试](../../tests/unit/standards/test_naming.py)和[语义测试](../../tests/unit/standards/test_semantic_checks.py)，确认合法外部名称不会放过同一作用域内的业务违规。
-2. **复用一次解析。** 在[统一入口](../../scripts/check_standards.py)登记规则族和编号，复用[源码检查器](../../scripts/standards/source.py)的 AST、作用域及来源事实。静态阶段不执行受检模块，不启动宿主或数据库。相同事实由一条规则裁决，动态对象沿用所属规则族。
-3. **按证据分流。** 结构明确的违规用 E0，来源或类型可证的冲突用 E1。沿用[诊断格式](../../scripts/standards/diagnostics.py)输出文件、行号、规则号、符号和原因。验证文本、JSON、汇总及规则筛选结果一致，指定规则时仍报告 `ENG001`。无法静态证明的业务含义不生成臆测诊断。
-4. **隔离验证。** 跨模块和运行时约束放入相应的数据库、协议或节点测试。使用正式注册入口、独立数据根和必要的隔离库。静态检查通过后，契约测试失败仍须阻断。人工核实项记录证据或缺口。
-5. **接入本地与 CI。** 先核对全量影响，分开处理业务改名和规则维护。启用后由[现有 CI](../../.github/workflows/ci.yml)运行无过滤的统一入口，专项测试进入相应测试组。用错误样例验证检查进程返回 1，合法样例返回 0，非法参数返回 2。策略检查独立执行，防止削弱规则或增加豁免。
-
-### 前端脚本
-
-复用 [ESLint 规则](../../src/frontend/eslint/naming-rule.mjs)、[语义判断](../../src/frontend/eslint/naming-semantics.mjs)和 [Vitest 专项用例](../../src/frontend/tests/integration/namingRules.test.ts)，由同一套规则服务本地和 CI。
-
-1. **核对诊断**。用真实配置解析受影响的 TypeScript 或 Vue 片段，确认文件命中规则且无解析错误。函数声明、箭头函数、返回对象、模板和导入别名只在对应解析路径有独立风险时分别取证。核对诊断代码、符号、作用域及位置，避免文件被忽略或其他规则报错时测试仍通过。
-2. **复用解析结果。** 在现有访问器中收集声明、作用域、导入来源、类型、初始化和模板绑定，由语义规则统一裁决。明确拼写或结构违规按 E0，已证实的类型或来源冲突按 E1。复用 `[naming/<code>]` 消息格式和 ESLint 文件位置，保持[历史指纹](#前端历史基线治理)可比。类型未知、来源被遮蔽或分支冲突时停止推断，列出需核实的消费者。
-3. **先看无抵扣结果。** 只读报告以空基线运行同一检查，列出受检文件、原始诊断、抵扣次数和剩余诊断。分别统计生产、测试和配置，保留零诊断文件。用故意违规的目标文件验证没有漏扫。解析失败和配置错误必须使检查失败。不得用重新生成基线、增加 `eslint-disable` 或改名脚本代替修复。
-4. **分层验证。** 两套 `vue-tsc` 配置检查生产和测试类型。对导入类型、动态注册、事件载荷、异步恢复和挂载行为按[前端验证矩阵](../frontend/development.md#前端验证矩阵)选择契约或组件测试。规则测试验证诊断，业务测试验证使用者观察到的结果。
-5. **本地与 CI 同步启用**。沿用[工程脚本](../../src/frontend/package.json)与[现有 CI](../../.github/workflows/ci.yml)的 `lint`、`typecheck`、`typecheck:test` 和 `test`。确认命名规则为 `error`、警告上限为零，专项用例进入常规测试。计数逻辑变化时核对同名多次违规的报告，退出基线时确认历史同名违规也会阻断。规则维护与业务改名按[规则维护](#规则维护)分开提交。
-
 ## 本地检查
 
 ### 后端检查
 
-Windows 逐文件整改使用[专用入口](../development.md#命名任务的-windows-入口)。下列命令从扩展根使用宿主的 uv 环境。
+日常在[整批收尾](../development.md#交付流程)时合并检查实际涉及的文件。下列为参数示例，按需选择。清单、全量统计和规则维护独立处理，逐文件整改见[专用入口](../../.agents/skills/semantic-rename/SKILL.md#环境预检)。
 
 ```powershell
-..\..\.venv\Scripts\python.exe scripts/check_standards.py
-..\..\.venv\Scripts\python.exe scripts/check_standards.py --list-files
+..\..\.venv\Scripts\python.exe scripts/check_standards.py --path src/astrophoto/core/config/toml.py
 ..\..\.venv\Scripts\python.exe scripts/check_standards.py --summary --format json
-..\..\.venv\Scripts\python.exe scripts/check_standards.py --path src/astrophoto/core --path tests/unit/core
-..\..\.venv\Scripts\python.exe scripts/check_standards.py --path tests --rule NAM004 --format json
-..\..\.venv\Scripts\python.exe -m pytest tests/unit/standards -q
+..\..\.venv\Scripts\python.exe scripts/check_standards.py --list-files
 ..\..\.venv\Scripts\python.exe scripts/check_policy.py --base HEAD
 ```
 
@@ -284,11 +275,10 @@ Windows 逐文件整改使用[专用入口](../development.md#命名任务的-wi
 
 ### 前端检查
 
-从扩展根按任务选择现有命令。专项用例使用 [Vitest 的 node 项目](../../src/frontend/vitest.config.mts)。`lint` 当前仍使用历史基线。[基线工具](../../src/frontend/eslint/generate-naming-baseline.mjs)仅提供只读命令。`--check` 比较清单是否一致。`--report` 输出无抵扣 JSON，按文件和分组统计原始诊断 `raw`、历史匹配 `matched`、剩余 `remaining`、失效记录 `stale` 和解析失败 `failures`。有原始诊断即返回 1，无诊断返回 0。缺少模式、参数非法或报告检出解析失败返回 2。
+收尾对指定文件集中运行 ESLint，按影响选择类型检查。规则专项受[验证范围](../testing.md#选择验证范围)约束。`lint` 当前仍使用历史基线。[基线工具](../../src/frontend/eslint/generate-naming-baseline.mjs)仅提供只读命令。`--check` 比较清单是否一致。`--report` 输出无抵扣 JSON，按文件和分组统计原始诊断 `raw`、历史匹配 `matched`、剩余 `remaining`、失效记录 `stale` 和解析失败 `failures`。有原始诊断即返回 1，无诊断返回 0。缺少模式、参数非法或报告检出解析失败返回 2。
 
 ```powershell
-pnpm -C src/frontend exec vitest run --project node tests/integration/namingRules.test.ts
-pnpm -C src/frontend lint
+pnpm -C src/frontend exec eslint src/api/client.ts --max-warnings 0
 pnpm -C src/frontend typecheck
 pnpm -C src/frontend typecheck:test
 pnpm -C src/frontend exec node eslint/generate-naming-baseline.mjs --report
@@ -297,4 +287,4 @@ pnpm -C src/frontend exec node eslint/generate-naming-baseline.mjs --check
 
 ## 规则维护
 
-本地与 CI 默认检查全部 Python 范围。不区分新旧，不抵扣历史问题，不设文件、符号或字段豁免。前端按[历史基线治理](#前端历史基线治理)逐步退出抵扣。规则维护与业务改名分开提交。[策略检查](../../scripts/check_policy.py)继续保护检查器、CI、前端和翻译基线。维护任务按受信事件或 `standards-maintenance` 标签核实。
+本地按本批文件集中检查。CI 和已获准的全量回归检查全部 Python 范围。不区分新旧，不抵扣历史问题，不设文件、符号或字段豁免。前端按[历史基线](#前端历史基线治理)核对原始诊断。规则维护与业务改名分开提交。[策略检查](../../scripts/check_policy.py)继续保护检查器、CI、前端和翻译基线。[维护工作流](../../.agents/skills/standards-maintenance/SKILL.md)按受信事件或 `standards-maintenance` 标签核实。

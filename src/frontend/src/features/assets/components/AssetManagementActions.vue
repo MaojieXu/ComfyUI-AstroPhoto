@@ -10,11 +10,13 @@ import type { AssetDeletionImpactResponse, OperationDetailResponse, RepairPrevie
 import { useAssetFileReceipts } from '../composables/useAssetFileReceipts'
 import { createMediaService } from '@/api/media/mediaService'
 import AssetDeletionSummary from './AssetDeletionSummary.vue'
+import StorageActionDialog from '@/runtime/components/StorageActionDialog.vue'
 
 const props = defineProps<{ asset: AssetDetail; files: AssetFile[]; owner: Owner; sync: Sync }>()
 const emit = defineEmits<{ deleted: [cleanupPending: boolean]; operationAccepted: [operationId: number] }>()
 const { t } = useI18n()
 const busy = ref(false)
+const storageAction = ref<'migration' | 'archive'>()
 const actionFailure = ref<unknown>()
 const impact = ref<AssetDeletionImpactResponse>()
 const activeAction = ref<'delete' | 'repair'>()
@@ -24,6 +26,11 @@ const missingFiles = computed(() => props.files.filter(file => file.read_state =
 const actionItems = computed<MenuItem[]>(() => {
   const actionEntries: MenuItem[] = []
   if (!props.owner.availableStorageTarget('tasks')) return actionEntries
+  if (props.owner.availableStorageTarget('storage_management')) {
+    actionEntries.push({ label: t('storageAction_migration'), command: () => { storageAction.value = 'migration' } })
+    if (props.asset.media_type !== 'video' && props.asset.archived_frame_count !== props.asset.file_count)
+      actionEntries.push({ label: t('storageAction_archive'), command: () => { storageAction.value = 'archive' } })
+  }
   if (props.owner.availableStorageTarget('asset_repair') && missingFiles.value.length)
     actionEntries.push({ label: t('operation_repair'), icon: 'icon-[lucide--file-check]', command: () => begin('repair') })
   if (props.owner.availableStorageTarget('asset_delete')) {
@@ -190,6 +197,8 @@ function reconcile(operation?: OperationDetailResponse) {
 
 <template>
   <section ref="actions" class="asset-management-actions">
+    <StorageActionDialog v-if="storageAction" :owner :storage-action="storageAction" :selected-asset-ids="[asset.id]"
+      :source-location-id="asset.storage_location_id" @close="storageAction = undefined" @operation-accepted="emit('operationAccepted', $event)" />
     <div v-if="actionItems.length" class="asset-action-row">
       <Menu :items="actionItems" align="end">
         <template #trigger>

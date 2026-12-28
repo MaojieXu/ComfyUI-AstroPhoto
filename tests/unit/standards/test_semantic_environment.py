@@ -24,9 +24,11 @@ import pytest
 def test_unsafe_rename_environment_stops_without_rebuilding(tmp_path, override_variable_name, expected_block_reason):
     host_root_path = tmp_path / "ComfyUI"
     project_root_path = host_root_path / "custom_nodes" / "AstroPhoto"
-    guard_script_path = project_root_path / "scripts" / "check_semantic_rename.ps1"
+    guard_relative_path = Path(".agents/skills/semantic-rename/scripts/check_semantic_rename.ps1")
+    guard_script_path = project_root_path / guard_relative_path
     guard_script_path.parent.mkdir(parents=True)
-    shutil.copyfile(Path(__file__).resolve().parents[3] / "scripts" / guard_script_path.name, guard_script_path)
+    shutil.copyfile(Path(__file__).resolve().parents[3] / guard_relative_path, guard_script_path)
+    (project_root_path / "scripts").mkdir()
     (host_root_path / "main.py").touch()
     for project_file_name in ("pyproject.toml", "uv.lock", "scripts/check_standards.py"):
         (project_root_path / project_file_name).touch()

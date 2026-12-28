@@ -11,6 +11,8 @@ from threading import BoundedSemaphore, Condition, Event, Lock
 from ...core.config.system import RuntimeMediaSettings
 from ...core.logging import get_module_logger
 from ...storage.library.runtime import LibraryServiceBinding, LibraryStorageLifecycleManager
+from ...storage.workers.pool import StorageWorkerPool
+from ..resources.manager import RuntimeResourceManager
 
 
 @dataclass(slots=True)
@@ -24,6 +26,9 @@ class MediaOperationControlState:
     stage_failure_event: Event = field(default_factory=Event)
     failed_source_name: str | None = None
     failed_source_index: int | None = None
+    storage_worker_pool: StorageWorkerPool | None = None
+    runtime_resource_manager: RuntimeResourceManager | None = None
+    conversion_buffer_factor: int = 1
 
     @property
     def is_stop_requested(self) -> bool:
@@ -53,17 +58,23 @@ class MediaQueueFullError(RuntimeError):
 class AssetOperationRunner:
     """Own media workers and their storage binding until the application shuts down."""
 
-    def __init__(self, media_runtime_settings: RuntimeMediaSettings) -> None:
+    def __init__(
+        self, media_runtime_settings: RuntimeMediaSettings, runtime_resource_manager: RuntimeResourceManager | None = None
+    ) -> None:
         """Limit running and queued jobs together for this application lifetime.
 
         Args:
             media_runtime_settings: Worker and pending job limits fixed at startup.
+            runtime_resource_manager: Shared admission and worker lifetime controller.
         """
         self.media_runtime_settings = media_runtime_settings
+        self.runtime_resource_manager = runtime_resource_manager
         self._media_worker_executor = ThreadPoolExecutor(
             max_workers=media_runtime_settings.media_worker_count,
             thread_name_prefix="astrophoto-media",
         )
+        # An idle-only archive must never occupy the only foreground import thread.
+        self._archive_job_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="astrophoto-archive")
         self._available_job_slots = BoundedSemaphore(
             media_runtime_settings.media_worker_count + media_runtime_settings.maximum_pending_operation_count
         )
@@ -91,12 +102,15 @@ class AssetOperationRunner:
             raise RuntimeError("Operation runner is not bound to storage")
         return library_storage_manager.acquire_library_service_binding()
 
-    def submit_media_operation[T](self, media_operation_id: int, media_work_callback: MediaOperationCallback[T]) -> Future[T]:
+    def submit_media_operation[T](
+        self, media_operation_id: int, media_work_callback: MediaOperationCallback[T], *, is_archive_job: bool = False
+    ) -> Future[T]:
         """Admit one durable operation and release its slot on rejection or completion.
 
         Args:
             media_operation_id: Identifier of the committed operation.
             media_work_callback: Worker receiving the cancellation and shutdown signals.
+            is_archive_job: Wait for idle resources outside the foreground operation executor.
         """
         if not self._available_job_slots.acquire(blocking=False):
             raise MediaQueueFullError
@@ -115,10 +129,30 @@ class AssetOperationRunner:
                     admitted_media_job = self._jobs_by_operation_id.get(media_operation_id)
                     if admitted_media_job is None or admitted_media_job.operation_control_state is not operation_control_state:
                         raise MediaRunnerStoppedError
-                return media_work_callback(operation_control_state)
+                storage_worker_pool = StorageWorkerPool(
+                    media_operation_id,
+                    max(1, self.media_runtime_settings.conversion_worker_count // self.media_runtime_settings.media_worker_count),
+                )
+                operation_control_state.storage_worker_pool = storage_worker_pool
+                operation_control_state.runtime_resource_manager = self.runtime_resource_manager
+                operation_control_state.conversion_buffer_factor = self.media_runtime_settings.conversion_buffer_factor
+                remove_pool_callback = (
+                    self.runtime_resource_manager.register_idle_session(
+                        f"worker:{media_operation_id}", storage_worker_pool.read_idle_session
+                    )
+                    if self.runtime_resource_manager
+                    else None
+                )
+                try:
+                    return media_work_callback(operation_control_state)
+                finally:
+                    if remove_pool_callback:
+                        remove_pool_callback()
+                    storage_worker_pool.close_storage_workers()
 
             try:
-                media_job_future = self._media_worker_executor.submit(run_registered_operation)
+                selected_job_executor = self._archive_job_executor if is_archive_job else self._media_worker_executor
+                media_job_future = selected_job_executor.submit(run_registered_operation)
             except Exception as job_submission_error:
                 # Thread startup can fail after enqueue. The worker checks the exact admission above.
                 self._available_job_slots.release()
@@ -159,6 +193,7 @@ class AssetOperationRunner:
                 *(asyncio.wrap_future(media_job_future) for media_job_future in pending_media_futures), return_exceptions=True
             )
         await asyncio.to_thread(self._media_worker_executor.shutdown, wait=True, cancel_futures=True)
+        await asyncio.to_thread(self._archive_job_executor.shutdown, wait=True, cancel_futures=True)
 
     def _release_media_slot(self, media_operation_id: int, media_job_future: Future[object]) -> None:
         """Release admission before reporting a worker failure.

@@ -158,7 +158,7 @@ EquipmentPreviewCard、equipmentTree、EquipmentPage 和 ResourcePreview 专项�
 ### 服务与共同契约
 
 - 当前 ORM 显式注册设备、组合和有序成员。直接核验结构和身份，不以修订号分流。开发根仅保留当前库，已删除旧副本。共用领域类型、Pydantic 差量模型、函数式 Repository 和 SQLite Unicode 搜索。
-- S1～S3 采用[轻量 Service 与纯规则](../../../../../../docs/backend/services.md)。单件和组合共用签名上下文、版本与名称约束。保留已有停用关系，附件调序改变核心配置，历史组合须另存。组合删除只清自有关系。
+- S1～S3 采用[轻量 Service 与纯规则](../../../../../../docs/backend/database.md#业务服务与事务编排)。单件和组合共用签名上下文、版本与名称约束。保留已有停用关系，附件调序改变核心配置，历史组合须另存。组合删除只清自有关系。
 - S4 共 28 个不同专项用例通过。修复无变化更新在回执丢失时缺少 resource_id 的问题。历史标记为受控模拟，真实素材关联留到资源 Phase 2。
 - S5～S8　正式设备路由和领域操作共享服务、公开错误及回读依据。能力随完整路由组发布，替代服务不装配正式领域。见[HTTP](../../../../../../docs/backend/http.md#设备与组合)、[MCP](../../../../../../docs/backend/mcp.md#设备操作)。
 

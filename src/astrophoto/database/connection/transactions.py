@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import StrEnum
+from pathlib import Path
 from types import TracebackType
 from typing import Self
 
@@ -154,6 +155,7 @@ class DatabaseTransactionManager:
             database_change_listener: Optional observer of committed changes.
         """
         self._library_instance_id = library_instance_id
+        self._backup_connection_settings = database_connection_settings
         self._database_change_listener = database_change_listener
         self._database_read_engine: Engine | None = (
             database_read_engine
@@ -167,6 +169,27 @@ class DatabaseTransactionManager:
         )
         self._read_session_factory = sessionmaker(self._database_read_engine, autobegin=False)
         self._write_session_factory = sessionmaker(self._database_write_engine, autobegin=False)
+
+    def export_database_snapshot(
+        self, storage_read_session: Session, backup_archive_path: Path, archive_write_callback: Callable[[int], None]
+    ) -> None:
+        """Bind pg_dump to the exact repeatable-read snapshot that supplied the file manifest.
+
+        Args:
+            storage_read_session: Verified open snapshot of this library.
+            backup_archive_path: Private, previously absent archive.
+            archive_write_callback: Verify actual archive chunk bytes before writing.
+        """
+        from ..postgres.backup import create_postgres_backup
+
+        database_snapshot_id = storage_read_session.connection().exec_driver_sql("SELECT pg_export_snapshot()").scalar_one()
+        create_postgres_backup(
+            self._backup_connection_settings,
+            backup_archive_path,
+            library_instance_id=self.library_instance_id,
+            database_snapshot_id=database_snapshot_id,
+            archive_write_callback=archive_write_callback,
+        )
 
     @property
     def library_instance_id(self) -> str:

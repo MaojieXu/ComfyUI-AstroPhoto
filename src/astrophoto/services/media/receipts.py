@@ -17,7 +17,7 @@ from ...database.repositories.media_operations import (
     get_media_operation,
     list_media_operations,
 )
-from ...domain.operations import MediaOperationKind, OperationCallerScope
+from ...domain.operations import STORAGE_OPERATION_KINDS, MediaOperationKind, OperationCallerScope
 from ...schemas.media import (
     AssetExportReceiptRecord,
     AssetImportReceiptRecord,
@@ -236,6 +236,10 @@ def list_operation_receipts(
         operation_list_input: Filters and pagination controls.
         operation_caller_scope: Scope allowed to act on the results.
     """
+    runtime_resource_manager = getattr(library_media_runtime.media_operation_runner,"runtime_resource_manager",None)
+    waiting_tasks_by_owner = {
+        task_wait_record.execution_owner_key:task_wait_record for task_wait_record in runtime_resource_manager.read_resource_status().resource_wait_entries
+    } if runtime_resource_manager else {}
     previous_operation_key = _read_operation_cursor(operation_list_input.after_page_cursor)
     with library_media_runtime.database_transaction_manager.open_read_session() as database_read_session:
         operation_result_page = list_media_operations(
@@ -244,13 +248,25 @@ def list_operation_receipts(
             operation_view_kind=operation_list_input.operation_view_kind,
             after_operation_cursor=previous_operation_key,
             maximum_item_count=operation_list_input.maximum_item_count,
+            should_include_storage=operation_caller_scope=="workbench",
         )
         return MediaOperationPageResponse(
             operation_summary_records=[
                 _build_operation_summary(listed_operation_record, operation_caller_scope).model_copy(
                     update={
                         "prepared_file_count": library_media_runtime.prepared_counts_by_operation.get(
-                            listed_operation_record.media_operation_id
+                            listed_operation_record.media_operation_id, ((listed_operation_record.media_operation_receipt or {}).get("pause") or {}).get("prepared")
+                        ),
+                        "resource_wait_reason": waiting_tasks_by_owner[f"operation:{listed_operation_record.media_operation_id}"].resource_wait_reason
+                        if f"operation:{listed_operation_record.media_operation_id}" in waiting_tasks_by_owner
+                        and listed_operation_record.media_operation_status in ("queued","running") else None,
+                        "memory_deficit_bytes": waiting_tasks_by_owner[f"operation:{listed_operation_record.media_operation_id}"].memory_deficit_bytes
+                        if f"operation:{listed_operation_record.media_operation_id}" in waiting_tasks_by_owner else None,
+                        "is_source_selection_required": (
+                            listed_operation_record.media_operation_status == "paused"
+                            and listed_operation_record.media_operation_kind == "import"
+                            and ((listed_operation_record.media_operation_receipt or {}).get("pause") or {}).get("requires_selection", True)
+                            and listed_operation_record.media_operation_id not in library_media_runtime.paused_plans_by_operation
                         )
                     }
                 )
@@ -347,6 +363,8 @@ def _build_operation_detail(
         media_operation_record: Durable operation record.
         operation_caller_scope: Scope used for available actions.
     """
+    if media_operation_record.media_operation_kind in STORAGE_OPERATION_KINDS and operation_caller_scope != "workbench":
+        raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
     operation_summary_fields, retryable_unit_indices = _build_retry_summary(
         database_read_session, media_operation_record, operation_caller_scope
     )
@@ -401,7 +419,9 @@ def _project_public_result(media_operation_record: MediaOperationRecord) -> dict
     return {
         public_field_name: public_field_value
         for public_field_name, public_field_value in (media_operation_record.media_operation_receipt or {}).items()
-        if public_field_name in {"asset_id", "id", "file_id", "deleted", "repaired", "row_version", "cleanup_pending", "released_bytes"}
+        if public_field_name in {"asset_id", "id", "file_id", "deleted", "repaired", "row_version", "cleanup_pending", "released_bytes",
+                                 "moved_ids","skipped","pending_ids","backup_version_id","verified","archived_count","failed_ids","copied_bytes",
+                                 "restored_path","restored_library_id","missing_count","mode","remaining_count","failed_files"}
     }
 
 
@@ -417,12 +437,20 @@ def _build_operation_summary(
     operation_error_record = (
         MediaOperationErrorRecord(**media_operation_record.media_operation_error) if media_operation_record.media_operation_error else None
     )
-    is_operation_owner = media_operation_record.media_operation_caller_scope == operation_caller_scope
+    is_operation_owner = media_operation_record.media_operation_caller_scope == operation_caller_scope or (
+        operation_caller_scope == "workbench" and media_operation_record.media_operation_kind == "import"
+        and media_operation_record.media_operation_status == "paused"
+    )
     import_result_fields = (
         media_operation_record.media_operation_receipt or {} if media_operation_record.media_operation_kind == "import" else {}
     )
+    paused_import_fields = import_result_fields.get("pause", {}) if media_operation_record.media_operation_status == "paused" else {}
     return MediaOperationSummaryRecord(
         media_operation_identifier=media_operation_record.media_operation_id,
+        can_resume_import=bool(paused_import_fields and operation_caller_scope == "workbench" and not media_operation_record.is_cancellation_requested),
+        prepared_file_count=paused_import_fields.get("prepared"),
+        import_pause_version=paused_import_fields.get("version"),
+        paused_location_name=paused_import_fields.get("location_name"),
         media_operation_kind=media_operation_record.media_operation_kind,
         operation_status_kind=media_operation_record.media_operation_status,
         operation_phase_kind=media_operation_record.media_operation_phase,
@@ -438,9 +466,11 @@ def _build_operation_summary(
         and media_operation_record.media_operation_status == "unconfirmed",
         is_operation_cancellable=(
             is_operation_owner
-            and media_operation_record.media_operation_status in ("queued", "running")
+            and media_operation_record.media_operation_status in ("queued", "running", "paused")
             and (
-                media_operation_record.media_operation_kind == "import"
+                (media_operation_record.media_operation_kind in STORAGE_OPERATION_KINDS and operation_caller_scope=="workbench"
+                 and media_operation_record.media_operation_phase not in ("committed","cleaning"))
+                or media_operation_record.media_operation_kind == "import"
                 or (media_operation_record.media_operation_kind == "export" and media_operation_record.media_operation_phase != "verifying")
             )
         ),

@@ -29,7 +29,7 @@ def test_frame_candidates_reuse_original_pixels_without_publishing(tmp_path):
 
     @contextmanager
     def open_trial_frame(
-        input_frame_paths, output_frame_path, check_trial_state, input_generation_key, read_input_pixels, write_output_pixels
+        input_frame_paths, output_frame_path, check_trial_state, input_generation_key, frame_scope_callback, write_output_pixels
     ):
         """Emulate the adapter boundary for one calculation.
 
@@ -38,7 +38,7 @@ def test_frame_candidates_reuse_original_pixels_without_publishing(tmp_path):
             output_frame_path: Disposable candidate output.
             check_trial_state: Cancellation checkpoint.
             input_generation_key: Selected source identity.
-            read_input_pixels: Read the original input.
+            frame_scope_callback: Borrow the original input.
             write_output_pixels: Collect the candidate panel.
 
         Yields:
@@ -47,7 +47,8 @@ def test_frame_candidates_reuse_original_pixels_without_publishing(tmp_path):
         trial_frame_adapter = SimpleNamespace()
         yield trial_frame_adapter
         check_trial_state()
-        trial_pixel_values = read_input_pixels(input_frame_paths["image"]) * trial_frame_adapter.gain
+        with frame_scope_callback(input_frame_paths["image"]) as input_image_pixels:
+            trial_pixel_values = input_image_pixels * trial_frame_adapter.gain
         observed_trial_pixels.append(float(trial_pixel_values[0, 0, 0]))
         write_output_pixels(output_frame_path, trial_pixel_values)
 
@@ -57,7 +58,7 @@ def test_frame_candidates_reuse_original_pixels_without_publishing(tmp_path):
     software_registry_service.get_software_program.return_value = trial_program_snapshot
     frame_registration_entry = Mock()
     frame_registration_entry.software_bundle_definition.external_program_definition.program_creation_callback.return_value = (
-        SimpleNamespace(open_image_frame=open_trial_frame)
+        SimpleNamespace(open_image_frame=open_trial_frame, estimate_frame_storage=Mock(return_value=(0, 0)))
     )
     frame_registration_entry.declared_node_definition = SimpleNamespace(
         declared_input_ports=(input_frame_port,),
@@ -70,6 +71,8 @@ def test_frame_candidates_reuse_original_pixels_without_publishing(tmp_path):
     )
     frame_trial_record = ImageParameterTrialRecord(frame_registration_entry, source_frame_reference, {"gain": 2.0}, trial_program_snapshot)
     node_result_store = Mock()
+    node_result_store.open_node_computation.return_value = nullcontext()
+    node_result_store.open_trial_workspace.side_effect = lambda *_: nullcontext(tmp_path)
     node_result_store.resolve_image_trial_record.return_value = frame_trial_record
     node_result_store.acquire_published_image.side_effect = [
         nullcontext((image_file_path, "preview", PublishedResultMetadata(display_value_bounds=(0, 1))))

@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import atexit
-import ctypes
 import math
 import os
 import queue
 import re
 import stat
-import subprocess
 import tempfile
 import threading
 import time
@@ -17,8 +15,9 @@ import uuid
 from _thread import LockType
 from collections.abc import Callable
 from contextlib import suppress
-from ctypes import wintypes
 from pathlib import Path
+
+from astrophoto.nodes.processes import ManagedProcessOptions, ManagedProcessSession, start_managed_process
 
 from .workspace import remove_workspace_directory
 
@@ -29,168 +28,10 @@ _READER_JOIN_TIMEOUT_SECONDS = 0.1
 _PIPE_READ_CHUNK_BYTES = 65536
 _CLOSED_PIPE_DESCRIPTOR = -1
 _SIRIL_INITIALIZATION_CONFIG_BYTES = b"[core]\nforce_16bit=false\n"
-WINDOWS_PROCESS_CREATION_FLAGS = (
-    getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
-)
 _SIRIL_STATUS_LINE_PATTERN = re.compile(r"status\s*:\s*(.*)")
-_JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
-_JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
 
 _session_access_lock = threading.Lock()
 _SHARED_PIPE_SESSION_SLOTS: list[_SirilCommandPipeSession | None] = [None]
-
-
-class _WindowsJobBasicLimitLayout(ctypes.Structure):
-    """Describe basic Windows process job limits for ctypes."""
-
-
-_WindowsJobBasicLimitLayout._fields_ = [
-    ("PerProcessUserTimeLimit", ctypes.c_int64),
-    ("PerJobUserTimeLimit", ctypes.c_int64),
-    ("LimitFlags", wintypes.DWORD),
-    ("MinimumWorkingSetSize", ctypes.c_size_t),
-    ("MaximumWorkingSetSize", ctypes.c_size_t),
-    ("ActiveProcessLimit", wintypes.DWORD),
-    ("Affinity", ctypes.c_size_t),
-    ("PriorityClass", wintypes.DWORD),
-    ("SchedulingClass", wintypes.DWORD),
-]
-
-
-class _WindowsJobIoCounterLayout(ctypes.Structure):
-    """Mirror the Windows job I/O counters required by the limits structure."""
-
-
-_WindowsJobIoCounterLayout._fields_ = [
-    ("ReadOperationCount", ctypes.c_uint64),
-    ("WriteOperationCount", ctypes.c_uint64),
-    ("OtherOperationCount", ctypes.c_uint64),
-    ("ReadTransferCount", ctypes.c_uint64),
-    ("WriteTransferCount", ctypes.c_uint64),
-    ("OtherTransferCount", ctypes.c_uint64),
-]
-
-
-class _WindowsJobExtendedLimitLayout(ctypes.Structure):
-    """Pass process lifetime limits through the Windows job API."""
-
-
-_WindowsJobExtendedLimitLayout._fields_ = [
-    ("BasicLimitInformation", _WindowsJobBasicLimitLayout),
-    ("IoInfo", _WindowsJobIoCounterLayout),
-    ("ProcessMemoryLimit", ctypes.c_size_t),
-    ("JobMemoryLimit", ctypes.c_size_t),
-    ("PeakProcessMemoryUsed", ctypes.c_size_t),
-    ("PeakJobMemoryUsed", ctypes.c_size_t),
-]
-
-
-class _WindowsProcessJobManager:
-    """Keep child processes scoped to the lifetime of an owned job."""
-
-    def __init__(self) -> None:
-        """Prepare the Windows job handle for a new process group."""
-        self._windows_kernel32_library = ctypes.WinDLL("kernel32", use_last_error=True)
-        self._create_job_object_function = (
-            self._windows_kernel32_library.CreateJobObjectW
-        )
-        self._create_job_object_function.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
-        self._create_job_object_function.restype = wintypes.HANDLE
-        self._set_job_information_function = (
-            self._windows_kernel32_library.SetInformationJobObject
-        )
-        self._set_job_information_function.argtypes = [
-            wintypes.HANDLE,
-            ctypes.c_int,
-            wintypes.LPVOID,
-            wintypes.DWORD,
-        ]
-        self._set_job_information_function.restype = wintypes.BOOL
-        self._assign_process_function = (
-            self._windows_kernel32_library.AssignProcessToJobObject
-        )
-        self._assign_process_function.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
-        self._assign_process_function.restype = wintypes.BOOL
-        self._terminate_job_function = (
-            self._windows_kernel32_library.TerminateJobObject
-        )
-        self._terminate_job_function.argtypes = [wintypes.HANDLE, wintypes.UINT]
-        self._terminate_job_function.restype = wintypes.BOOL
-        self._close_job_handle_function = self._windows_kernel32_library.CloseHandle
-        self._close_job_handle_function.argtypes = [wintypes.HANDLE]
-        self._close_job_handle_function.restype = wintypes.BOOL
-        job_handle_value = self._create_job_object_function(None, None)
-        if not job_handle_value:
-            raise ctypes.WinError(ctypes.get_last_error())
-        self._job_handle_value = job_handle_value
-        try:
-            limit_information_record = _WindowsJobExtendedLimitLayout()
-            limit_information_record.BasicLimitInformation.LimitFlags = (
-                _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-            )
-            if not self._set_job_information_function(
-                self._job_handle_value,
-                _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
-                ctypes.byref(limit_information_record),
-                ctypes.sizeof(limit_information_record),
-            ):
-                raise ctypes.WinError(ctypes.get_last_error())
-        except BaseException:
-            self.close_job_handle()
-            raise
-
-    def attach_process_to_job(self, launched_child_process: subprocess.Popen[bytes]) -> None:
-        """Add one launched child process to this Windows job.
-
-        Args:
-            launched_child_process: Running child process whose native handle is assigned.
-
-        Raises:
-            OSError: Windows rejects the process-to-job assignment.
-        """
-        if not self._assign_process_function(
-            self._job_handle_value, launched_child_process._handle
-        ):
-            raise ctypes.WinError(ctypes.get_last_error())
-
-    def stop_assigned_processes(self) -> None:
-        """Stop every process currently assigned to this Windows job."""
-        if self._job_handle_value and not self._terminate_job_function(
-            self._job_handle_value, 1
-        ):
-            raise ctypes.WinError(ctypes.get_last_error())
-
-    def close_job_handle(self) -> None:
-        """Release the native Windows job handle."""
-        job_handle_value = getattr(self, "_job_handle_value", None)
-        self._job_handle_value = None
-        if job_handle_value and not self._close_job_handle_function(job_handle_value):
-            raise ctypes.WinError(ctypes.get_last_error())
-
-
-def _bind_process_to_windows_job(
-    launched_child_process: subprocess.Popen[bytes],
-) -> _WindowsProcessJobManager | None:
-    """Bind a child process to a Windows job on supported systems.
-
-    Args:
-        launched_child_process: Running child process to keep inside an owned job.
-
-    Returns:
-        Owned Windows job manager, or None when job objects are unavailable.
-    """
-    if os.name != "nt":
-        return None
-    windows_job_manager: _WindowsProcessJobManager | None = None
-    try:
-        windows_job_manager = _WindowsProcessJobManager()
-        windows_job_manager.attach_process_to_job(launched_child_process)
-        return windows_job_manager
-    except (AttributeError, OSError):
-        if windows_job_manager is not None:
-            with suppress(OSError):
-                windows_job_manager.close_job_handle()
-    return None
 
 
 def build_isolated_siril_environment(
@@ -336,7 +177,7 @@ def _connect_to_siril_pipe(
     windows_pipe_name: str,
     file_open_flags: int,
     *,
-    launched_child_process: subprocess.Popen[bytes],
+    launched_child_process: ManagedProcessSession,
     remaining_time_callback: Callable[[], float],
 ) -> int:
     """Connect to a named pipe exposed by the launched Siril process.
@@ -359,7 +200,7 @@ def _connect_to_siril_pipe(
         try:
             return os.open(windows_pipe_name, file_open_flags)
         except OSError as pipe_open_error:
-            process_exit_code = launched_child_process.poll()
+            process_exit_code = launched_child_process.read_exit_status()
             if process_exit_code is not None:
                 raise RuntimeError(
                     f"Siril session exited with exit code {process_exit_code}"
@@ -386,8 +227,7 @@ class _SirilCommandPipeSession:
         self.executable_filesystem_path = executable_filesystem_path
         self.executable_file_identity = executable_file_identity
         self.workspace_directory_path = workspace_directory_path
-        self._child_siril_process: subprocess.Popen[bytes] | None = None
-        self._windows_process_job: _WindowsProcessJobManager | None = None
+        self._child_siril_process: ManagedProcessSession | None = None
         self._input_pipe_descriptor = _CLOSED_PIPE_DESCRIPTOR
         self._output_pipe_descriptor = _CLOSED_PIPE_DESCRIPTOR
         self._response_line_queue: queue.Queue[str | None] = queue.Queue()
@@ -424,7 +264,7 @@ class _SirilCommandPipeSession:
                 self.worker_authentication_key.hex()
             )
             process_environment_values.pop("PYTHONPATH", None)
-        self._child_siril_process = subprocess.Popen(
+        self._child_siril_process = start_managed_process(ManagedProcessOptions(
             [
                 str(self.executable_filesystem_path),
                 "--initfile",
@@ -436,17 +276,9 @@ class _SirilCommandPipeSession:
                 "--outpipe",
                 output_pipe_name,
             ],
-            cwd=self.workspace_directory_path,
-            env=process_environment_values,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            shell=False,
-            creationflags=WINDOWS_PROCESS_CREATION_FLAGS,
-        )
-        self._windows_process_job = _bind_process_to_windows_job(
-            self._child_siril_process
-        )
+            self.workspace_directory_path,
+            process_environment_values,
+        ))
         binary_pipe_open_mode = getattr(os, "O_BINARY", 0)
         self._output_pipe_descriptor = _connect_to_siril_pipe(
             output_pipe_name,
@@ -506,7 +338,7 @@ class _SirilCommandPipeSession:
         if child_siril_process is None:
             return False
         try:
-            return child_siril_process.poll() is None
+            return child_siril_process.read_exit_status() is None
         except OSError:
             return False
 
@@ -572,7 +404,7 @@ class _SirilCommandPipeSession:
             if received_response_line is None:
                 child_siril_process = self._child_siril_process
                 process_exit_code = (
-                    child_siril_process.poll()
+                    child_siril_process.read_exit_status()
                     if child_siril_process is not None
                     else None
                 )
@@ -671,19 +503,11 @@ class _SirilCommandPipeSession:
         self._is_session_closed = True
         self._reader_stop_event.set()
         child_siril_process = self._child_siril_process
-        windows_process_job = self._windows_process_job
-        self._windows_process_job = None
-        if windows_process_job is not None:
-            with suppress(OSError):
-                windows_process_job.stop_assigned_processes()
-            with suppress(OSError):
-                windows_process_job.close_job_handle()
         if child_siril_process is not None:
-            if child_siril_process.poll() is None:
-                with suppress(OSError):
-                    child_siril_process.kill()
-            with suppress(OSError, subprocess.TimeoutExpired):
-                child_siril_process.wait(timeout=_PROCESS_STOP_TIMEOUT_SECONDS)
+            if child_siril_process.read_exit_status() is None:
+                child_siril_process.stop_process_tree()
+            child_siril_process.wait_for_exit(_PROCESS_STOP_TIMEOUT_SECONDS)
+            child_siril_process.close_process_session()
         response_reader_thread = self._response_reader_thread
         if (
             response_reader_thread is not None

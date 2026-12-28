@@ -83,7 +83,7 @@ def test_stage_redirect_during_conversion_never_writes_outside(media_runtime_fac
         fits_conversion_result = conversion_service_function(*conversion_positional_arguments, **conversion_keyword_arguments)
         operation_stage_directory = next(
             media_runtime_service.managed_media_paths.resolve_library_path(
-                "runtime", "staging", "operations", str(media_operation_id)
+                "staging", "operations", str(media_operation_id)
             ).iterdir()
         )
         operation_stage_directory.rename(tmp_path / "original")

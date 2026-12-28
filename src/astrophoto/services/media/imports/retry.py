@@ -214,6 +214,10 @@ def _schedule_retry_operation(
                     input_source_index=int(operation_item_intent["source_index"]),
                     plan_item_index=original_item_index,
                     import_unit_index=target_unit_index,
+                    storage_location_id=operation_item_intent["storage_location_id"],
+                    location_row_version=operation_item_intent["location_version"],
+                    target_asset_name=operation_item_intent["asset_name"],
+                    stored_file_name=operation_item_intent["stored_filename"],
                 )
             )
     retried_import_plan = replace(

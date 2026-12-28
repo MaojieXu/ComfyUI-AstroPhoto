@@ -1,7 +1,7 @@
 import type { LGraph, LGraphNode, Subgraph } from '@comfyorg/comfyui-frontend-types'
 import { isRecord } from '@/api/errors'
 import type { Host } from './types'
-import { sourcePreparationByNode, type SourcePreparationState } from './sourcePreparation'
+import { sourceCapacityByNode, sourcePreparationByNode, type SourcePreparationState } from './sourcePreparation'
 
 type Workflow = Host['extensionManager']['workflow']['openWorkflows'][number]
 type NodeEntry = { name: string; id: string; type: string; asset_locator?: string }
@@ -77,14 +77,20 @@ export function observeCanvases(
     return undefined
   }
   function updateSourcePreparation(workflow: Workflow, snapshot: Snapshot, preparation: SourcePreparationState,
-    failures: Record<string, unknown> = {}) {
+    failures: Record<string, unknown> = {}, sourceCapacities: Record<string, unknown> = {}) {
     if (!('nodes' in snapshot) || store.activeWorkflow !== workflow || !host.rootGraphOrUndefined) return
     for (const sourceEntry of snapshot.nodes ?? []) {
       if (!sourceEntry.asset_locator) continue
       const sourceNode = findSourceNode(sourceEntry.id)
       if (!sourceNode || sourceNode.widgets?.find(widget => widget.name === 'source')?.value !== sourceEntry.asset_locator) continue
       const sourceFailure = failures[sourceEntry.id]
-      sourcePreparationByNode.set(sourceNode, sourceFailure === 'disk_full' || sourceFailure === 'unavailable' ? sourceFailure : preparation)
+      sourcePreparationByNode.set(sourceNode, sourceFailure === 'disk_full' || sourceFailure === 'cache_limit' || sourceFailure === 'unavailable' ? sourceFailure : preparation)
+      const sourceCapacity = sourceCapacities[sourceEntry.id]
+      if (isRecord(sourceCapacity) && typeof sourceCapacity.required === 'number' && Number.isSafeInteger(sourceCapacity.required)
+        && typeof sourceCapacity.available === 'number' && Number.isSafeInteger(sourceCapacity.available)
+        && sourceCapacity.available >= 0 && sourceCapacity.required > sourceCapacity.available)
+        sourceCapacityByNode.set(sourceNode, { requiredBytes: sourceCapacity.required, availableBytes: sourceCapacity.available })
+      else sourceCapacityByNode.delete(sourceNode)
     }
   }
   function schedule() {
@@ -105,7 +111,8 @@ export function observeCanvases(
       if (isRecord(response) && response.canvas_id === null) return null
       if (!isRecord(response) || typeof response.canvas_id !== 'number' || !Number.isSafeInteger(response.canvas_id))
         throw new Error('Invalid canvas scope')
-      return { canvasId: response.canvas_id, sourceFailures: isRecord(response.source_failures) ? response.source_failures : {} }
+      return { canvasId: response.canvas_id, sourceFailures: isRecord(response.source_failures) ? response.source_failures : {},
+        sourceCapacities: isRecord(response.source_capacity) ? response.source_capacity : {} }
     } catch (error) {
       console.warn('AstroPhoto: canvas directory sync failed', body.canvas, error)
       return false
@@ -159,7 +166,7 @@ export function observeCanvases(
       if (started !== generation) return
       if (typeof id === 'object' && id !== null) {
         tracked.set(workflow, { canvas: body.canvas, key: Object.keys(id.sourceFailures).length ? '' : key, id: id.canvasId })
-        updateSourcePreparation(workflow, body, 'ready', id.sourceFailures)
+        updateSourcePreparation(workflow, body, 'ready', id.sourceFailures, id.sourceCapacities)
       }
       else if (id === null) tracked.set(workflow, { canvas: body.canvas })
       else {

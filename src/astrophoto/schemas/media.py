@@ -135,6 +135,19 @@ class NamedSourceItem(ProtocolInputModel):
     selected_source_index: NonNegativeInt = Field(alias="source_index")
     source_display_name: DisplayNameValue = Field(alias="name")
 
+class NamedSequenceUnitInput(ProtocolInputModel):
+    """Assign a reviewed name to one selected sequence."""
+
+    import_unit_index: NonNegativeInt = Field(alias="unit_index")
+    sequence_display_name: DisplayNameValue = Field(alias="name")
+
+
+class SequenceImportGroupInput(ProtocolInputModel):
+    """Select the source indices and name belonging to one new sequence."""
+
+    sequence_display_name: DisplayNameValue = Field(alias="name")
+    selected_source_indices: list[NonNegativeInt] = Field(alias="indices", min_length=1, max_length=MAX_MEDIA_PLAN_ITEMS)
+
 
 class SequenceAppendTarget(ProtocolInputModel):
     """Identify one versioned sequence that receives appended files."""
@@ -162,6 +175,8 @@ class MediaImportInput(ProtocolInputModel):
         max_length=MAX_MEDIA_PLAN_ITEMS,
         alias="names",
     )
+    named_sequence_units: list[NamedSequenceUnitInput] | None = Field(default=None, alias="sequence_names", min_length=1)
+    sequence_import_groups: list[SequenceImportGroupInput] | None = Field(default=None, alias="sequence_groups", min_length=1)
     target_directory_name: DisplayNameValue | None = Field(default=None, alias="directory_name")
     source_order_mode: Literal["natural", "explicit"] = Field(default="natural", alias="order")
     should_keep_duplicates: bool = Field(default=False, alias="keep_duplicates")
@@ -184,6 +199,24 @@ class MediaImportInput(ProtocolInputModel):
             raise PydanticCustomError("master_image_only", "Master frames must be single images")
         if self.requested_display_name is not None and self.named_source_items is not None:
             raise PydanticCustomError("name_exclusive", "Use name or names, not both", {"related_fields": ("name", "names")})
+        if self.named_sequence_units is not None and (
+            self.imported_media_type != "sequence" or self.requested_display_name is not None
+            or self.named_source_items is not None or self.append_target_sequence is not None
+            or len({sequence_unit_input.import_unit_index for sequence_unit_input in self.named_sequence_units}) != len(self.named_sequence_units)
+        ):
+            raise PydanticCustomError("sequence_names_invalid", "Sequence names require distinct new sequence units")
+        if self.sequence_import_groups is not None:
+            if (self.imported_media_type != "sequence" or not isinstance(self.import_source_spec, HostPathsSource)
+                or self.append_target_sequence is not None or self.import_retry_target is not None
+                or self.requested_display_name is not None or self.named_source_items is not None
+                or self.named_sequence_units is not None or self.target_directory_name is not None):
+                raise PydanticCustomError("sequence_groups_invalid", "Sequence groups require a new host path selection")
+            grouped_source_indices = [
+                selected_source_index for sequence_group_input in self.sequence_import_groups
+                for selected_source_index in sequence_group_input.selected_source_indices
+            ]
+            if sorted(grouped_source_indices) != list(range(len(self.import_source_spec.host_file_paths))):
+                raise PydanticCustomError("sequence_groups_invalid", "Sequence groups must include every source exactly once")
         if self.append_target_sequence is not None:
             if (
                 self.imported_media_type != "sequence"
@@ -317,6 +350,24 @@ class ImportPickerRequest(ProtocolInputModel):
     selection_source_kind: Literal["files", "folder"] = Field(alias="kind")
     imported_media_type: AssetMediaType = Field(alias="media_type")
     dialog_language_code: Literal["zh", "en"] = Field(default="en", alias="language")
+    should_start_new_sequence: bool = Field(default=False, alias="new_sequence")
+
+
+class ImportLocationOptionRecord(ProtocolOutputModel):
+    """List available location labels and revisions without exposing local directories."""
+
+    storage_location_id: ResourceIdentifierValue = Field(alias="id")
+    storage_location_name: str = Field(alias="name")
+    location_row_version: ResourceIdentifierValue = Field(alias="version")
+    is_location_online: bool = Field(alias="online")
+
+
+class ImportLocationTarget(ProtocolInputModel):
+    """Confirm one complete image, video or sequence destination."""
+
+    import_unit_index: NonNegativeInt = Field(alias="unit_index")
+    storage_location_id: ResourceIdentifierValue
+    expected_location_version: ResourceIdentifierValue = Field(alias="expected_version")
 
 
 class AssetImportPlanRecord(ProtocolOutputModel):
@@ -327,6 +378,9 @@ class AssetImportPlanRecord(ProtocolOutputModel):
     imported_media_type: AssetMediaType = Field(alias="media_type")
     ignored_source_names: list[str] = Field(default_factory=list, alias="ignored_names")
     selected_source_bytes: NonNegativeInt = Field(default=0, alias="selected_bytes")
+    import_location_options: list[ImportLocationOptionRecord] = Field(default_factory=list,alias="locations")
+    recommended_location_targets: list[ImportLocationTarget] = Field(default_factory=list,alias="targets")
+    is_reference_size_large: bool = Field(default=False,alias="size_warning")
     ignored_source_count: NonNegativeInt = Field(alias="ignored_count")
     input_file_count: NonNegativeInt
     planned_asset_count: NonNegativeInt
@@ -378,6 +432,12 @@ class MediaOperationSummaryRecord(ProtocolOutputModel):
     operation_status_kind: OperationStatusKind = Field(alias="status")
     operation_phase_kind: OperationPhaseKind = Field(alias="phase")
     prepared_file_count: NonNegativeInt | None = Field(default=None, alias="prepared")
+    can_resume_import: bool = Field(default=False, alias="can_resume")
+    is_source_selection_required: bool = Field(default=False,alias="requires_selection")
+    import_pause_version: ResourceIdentifierValue | None = Field(default=None,alias="pause_version")
+    paused_location_name: str | None = Field(default=None,alias="location_name")
+    resource_wait_reason: str | None = Field(default=None, alias="wait_reason")
+    memory_deficit_bytes: NonNegativeInt | None = None
     imported_media_type: AssetMediaType | None = Field(default=None, alias="media_type")
     completed_asset_count: NonNegativeInt | None = Field(default=None, alias="imported")
     unsuccessful_asset_count: NonNegativeInt | None = Field(default=None, alias="unsuccessful")
@@ -497,9 +557,18 @@ class ImportCommitInput(ProtocolInputModel):
     """Commit one validated import preview exactly once."""
 
     confirmed_import_request: MediaImportInput | None = Field(default=None, alias="selection")
+    confirmed_location_targets: list[ImportLocationTarget] | None = Field(default=None,alias="targets",min_length=1,max_length=MAX_MEDIA_PLAN_ITEMS)
 
     import_preview_identifier: ImportPreviewId = Field(alias="preview_id")
     operation_idempotency_key: OperationIdempotencyKey = Field(alias="idempotency_key")
+
+
+class ImportResumeRequest(ProtocolInputModel):
+    """Continue the original job after a disk-full checkpoint."""
+
+    expected_pause_version: ResourceIdentifierValue = Field(alias="expected_version")
+    operation_idempotency_key: OperationIdempotencyKey = Field(alias="idempotency_key")
+    replacement_preview_id: ImportPreviewId | None = Field(default=None,alias="preview_id")
 
 
 class RetryImportInput(ProtocolInputModel):

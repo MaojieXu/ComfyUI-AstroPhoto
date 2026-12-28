@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { operationMessage, mediaReason } from '@/runtime/feedback'
 import RequestReference from '@/runtime/components/RequestReference.vue'
-import { ref, watch } from 'vue'
+import { computed } from 'vue'
+import ResourceDialog from '@/shared/components/ResourceDialog.vue'
+import ProgressBar from '@/shared/components/ProgressBar.vue'
+import { isRecord } from '@/api/errors'
 import { useI18n } from 'vue-i18n'
 import type { AppendReceipt, OperationSummaryResponse } from '@/api/media/mediaTypes'
 import { Button } from '@/shared/ui'
-import { isImportReceipt, type TaskReceipt } from '../model/task'
+import { getTaskProgressCount, isImportReceipt, type TaskReceipt } from '../model/task'
 
 const props = defineProps<{
   selected?: OperationSummaryResponse
@@ -18,14 +21,12 @@ const emit = defineEmits<{
   close: []
   loadMore: []
   refresh: [operation: OperationSummaryResponse]
+  reconcileStorageOperation: [operation: OperationSummaryResponse]
 }>()
 const { t, te } = useI18n({ useScope: 'global' })
-const taskDialog = ref<HTMLDialogElement>()
+const storageResultFields = computed<Record<string, unknown>>(() => isRecord(props.receipt) ? props.receipt : {})
 
-watch(() => props.selected, operation => {
-  if (!operation) taskDialog.value?.close()
-  else if (!taskDialog.value?.open) taskDialog.value?.showModal()
-}, { flush: 'post' })
+const taskCompletedCount = computed(() => props.selected && getTaskProgressCount(props.selected))
 
 function isAppendReceipt(receipt: unknown): receipt is AppendReceipt {
   return !!receipt && typeof receipt === 'object' && 'added_count' in receipt && 'asset_id' in receipt
@@ -35,14 +36,12 @@ function isAppendReceipt(receipt: unknown): receipt is AppendReceipt {
 </script>
 
 <template>
-  <dialog ref="taskDialog" class="task-dialog" :aria-label="selected && t('operation_' + selected.kind) + ' #' + selected.operation_id"
-    @cancel.prevent="!busy && emit('close')">
-    <section v-if="selected" class="task-detail" aria-live="polite">
-      <header class="task-panel-heading">
-        <h2 class="ap-heading">{{ t('operation_' + selected.kind) }} #{{ selected.operation_id }}</h2>
-        <Button type="button" size="icon" variant="muted-textonly" icon="icon-[lucide--x]" :aria-label="t('close')" :disabled="busy" @click="emit('close')" />
-      </header>
-      <p>{{ t('operationStatus_' + selected.status) }}<span v-if="selected.total !== null"> · {{ selected.processed }} / {{ selected.total }}</span></p>
+  <ResourceDialog v-if="selected" open :title="t('operation_' + selected.kind) + ' #' + selected.operation_id"
+    :close-label="t('close')" :is-close-disabled="busy" @close="emit('close')">
+    <section class="task-detail" aria-live="polite">
+      <p>{{ t('operationStatus_' + selected.status) }}<span v-if="selected.total"> · {{ taskCompletedCount }} / {{ selected.total }}</span></p>
+      <ProgressBar v-if="selected.status === 'running' || (selected.status === 'paused' && selected.total)"
+        :progress-label="t('operation_' + selected.kind)" :completed-count="taskCompletedCount" :total-count="selected.total" />
       <p v-if="detailError" role="alert" class="task-error">{{ t(operationMessage(detailError, 'taskReadFailed')) }} <RequestReference :error="detailError" /></p>
       <p v-else-if="selected.error" role="alert">{{ t(operationMessage(selected.error.code, 'taskProblem')) }}</p>
       <p v-if="selected.cleanup_pending" role="status">{{ t('cleanupPending') }}</p>
@@ -67,6 +66,28 @@ function isAppendReceipt(receipt: unknown): receipt is AppendReceipt {
           </p>
         </details>
       </template>
+      <p v-if="selected.kind === 'migration' && Array.isArray(storageResultFields.moved_ids)">
+        {{ t('storageMigrationResult', {
+          moved: storageResultFields.moved_ids.length,
+          remaining: Math.max(0, (selected.total ?? 0) - storageResultFields.moved_ids.length),
+          pending: Array.isArray(storageResultFields.pending_ids) ? storageResultFields.pending_ids.length : 0,
+        }) }}
+      </p>
+      <template v-if="selected.kind === 'archive' && typeof storageResultFields.archived_count === 'number'">
+        <p>{{ t('archiveResult', { completed: storageResultFields.archived_count, remaining: storageResultFields.remaining_count ?? 0 }) }}</p>
+        <p v-if="Array.isArray(storageResultFields.failed_files)">{{ storageResultFields.failed_files.join(', ') }}</p>
+      </template>
+      <p v-if="selected.kind === 'restore' && storageResultFields.verified && typeof storageResultFields.restored_path === 'string'">
+        {{ t('backupDirectoryResult') }} · {{ storageResultFields.restored_path }}
+      </p>
+      <p v-else-if="selected.kind === 'restore' && ['blocked', 'unconfirmed'].includes(selected.status) && typeof storageResultFields.restored_path === 'string'">
+        {{ t('backupRecoveryUnconfirmed') }} · {{ storageResultFields.restored_path }}
+      </p>
+      <Button v-if="selected.kind === 'restore' && selected.status === 'unconfirmed'" type="button" size="sm"
+        variant="secondary" :disabled="busy" @click="emit('reconcileStorageOperation', selected)">{{ t('backupRecoveryVerify') }}</Button>
+      <Button v-if="['migration', 'archive'].includes(selected.kind) && !['running', 'queued'].includes(selected.status)
+        && (selected.cleanup_pending || selected.status === 'unconfirmed')" type="button" size="sm"
+        variant="secondary" :disabled="busy" @click="emit('reconcileStorageOperation', selected)">{{ t('storageRecheckCleanup') }}</Button>
       <slot name="pending" />
       <Button v-if="selected.kind === 'import' && isImportReceipt(receipt) && receipt.next_cursor" type="button" size="sm" variant="secondary" :disabled="busy" @click="emit('loadMore')">{{ t('loadMore') }}</Button>
       <slot name="retry" />
@@ -76,14 +97,11 @@ function isAppendReceipt(receipt: unknown): receipt is AppendReceipt {
         <pre>{{ JSON.stringify({ ...selected, ...receipt, error: selected.error }, null, 2) }}</pre>
       </details>
     </section>
-  </dialog>
+  </ResourceDialog>
 </template>
 
 <style scoped>
-.task-panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
 .task-error { color: var(--destructive); }
-.task-dialog { box-sizing: border-box; width: min(32rem, 100vw - 2rem); max-height: 85dvh; margin: auto; padding: 1rem; border: 1px solid var(--border); border-radius: .75rem; color: inherit; background: var(--background); }
-.task-dialog::backdrop { background: rgb(0 0 0 / .45); }
 .task-detail { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; overflow-wrap: anywhere; }
 .task-detail p { margin: 0; }
 .task-detail summary { cursor: pointer; color: var(--muted-foreground); }

@@ -1,5 +1,6 @@
 """Serve published node-result pixels, member names, and source selection."""
 
+from collections.abc import Callable
 from contextlib import ExitStack
 from functools import partial
 from pathlib import Path
@@ -114,12 +115,14 @@ def _acquire_published_image(
 def _render_node_preview(
     canvas_result_cache: CanvasResultCache,
     node_render_request: NodeResultRenderRequest,
+    check_preview_request:Callable[[],None]|None=None,
 ) -> tuple[PixelFrameBuffer, dict[str, str]]:
     """Render one published node result and build its native pixel metadata headers.
 
     Args:
         canvas_result_cache: Available cache owning node result publications.
         node_render_request: Validated render request selecting source and stretch options.
+        check_preview_request: Cancel stale viewport admission before accessing pixels.
 
     Returns:
         Packed pixel frame and native response metadata headers.
@@ -128,6 +131,19 @@ def _render_node_preview(
         raise AstroPhotoError(ApplicationErrorCode.CACHE_UNAVAILABLE)
     node_result_store = canvas_result_cache.node_result_store
     with ExitStack() as publication_lease_stack:
+        source_node_reference = _build_publication_reference(node_render_request.source_result_reference)
+        try:
+            display_growth_bytes = node_result_store.estimate_result_memory(source_node_reference,is_display_request=True)
+            if node_render_request.baseline_result_reference:
+                baseline_node_reference = _build_publication_reference(node_render_request.baseline_result_reference)
+                if baseline_node_reference!=source_node_reference:
+                    display_growth_bytes+=node_result_store.estimate_result_memory(baseline_node_reference,is_display_request=True)
+            publication_lease_stack.enter_context(node_result_store.open_node_computation(
+                source_node_reference.target_canvas_identifier,source_node_reference.canvas_node_identifier,
+                display_growth_bytes,is_preview_execution=True,execution_interrupt_callback=check_preview_request,
+            ))
+        except (RuntimeError,KeyError,FileNotFoundError) as source_reference_error:
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND) from source_reference_error
         baseline_image_source = None
         baseline_display_value_bounds = None
         # Snapshot metadata and pin both publications before releasing the cache lock.
@@ -226,6 +242,11 @@ async def render_node_preview_pixels(
         body_input_model=NodeResultRenderRequest,
         is_body_required=True,
     )
+    def check_preview_request()->None:
+        """Abandon superseded HTTP readers before decoding or acquiring another grant."""
+        request_transport_handle=incoming_http_request.transport
+        if request_transport_handle is None or request_transport_handle.is_closing():
+            raise InterruptedError("Preview client disconnected")
     preview_pixel_frame, pixel_metadata_headers = await run_blocking_work(
         partial(
             _render_node_preview,
@@ -234,6 +255,7 @@ async def render_node_preview_pixels(
                 NodeResultRenderRequest,
                 validated_http_input.validated_body_input,
             ),
+            check_preview_request,
         ),
         worker_event_source="http",
     )

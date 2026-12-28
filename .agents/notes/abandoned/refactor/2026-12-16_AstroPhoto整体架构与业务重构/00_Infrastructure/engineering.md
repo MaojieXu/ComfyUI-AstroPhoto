@@ -10,7 +10,7 @@
 - 平台仅 Windows。解释器与依赖约束见 [pyproject.toml](../../../../../../pyproject.toml)，默认开发版本见 [.python-version](../../../../../../.python-version)。Pydantic Settings 与 structlog 均为直接运行依赖，已同步 [uv.lock](../../../../../../uv.lock) 和 [requirements.txt](../../../../../../requirements.txt)。
 - 默认 `uv run pytest` 和 [CI](../../../../../../.github/workflows/ci.yml) 的公共后端作业仅收集 `tests/`。旧 `tests_old/`、旧 HTTP 覆盖插件与通用打包测试不在本次公共矩阵内。Software 逐目录独立运行，前端独立验证。
 - 正式入口已切换。运行时、分组测试和发行包按[本次 CI 切换](ci-cutover.md)与[测试规范](../../../../../../docs/testing.md#ci-与验证结果)执行。
-- 发行脚本、基准与业务实现的依赖方向按[工程脚本](../../../../../../docs/development.md#工程脚本)维护。日常测试优先临时目录，开发库、报告、实验与发布验证包分别隔离，按[产物规范](../../../../../../docs/development.md#开发产物管理)处理。
+- 发行脚本、基准与业务实现的依赖方向按[工程脚本](../../../../../../docs/development.md#工程脚本)维护。日常测试优先临时目录，开发库、报告、实验与发布验证包分别隔离，按[产物规范](../../../../../../docs/dev-host.md#开发产物管理)处理。
 
 ## 发布与工程工具的已定规则
 

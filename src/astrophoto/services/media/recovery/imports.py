@@ -39,6 +39,7 @@ def _recover_import_operation(media_runtime_service: MediaLibraryService, media_
             return
         operation_item_snapshots = _load_operation_item_snapshots(media_runtime_service, database_read_session, media_operation_id)
         saved_import_receipt = media_operation_record.media_operation_receipt or {}
+        is_queued_continuation = media_operation_record.media_operation_status == "queued" and bool(saved_import_receipt.get("pause"))
         is_sequence_append = bool(saved_import_receipt.get("append"))
         append_operation_result = saved_import_receipt.get("append_result")
         is_append_committed = isinstance(append_operation_result, dict) and isinstance(append_operation_result.get("added_count"), int)
@@ -65,12 +66,18 @@ def _recover_import_operation(media_runtime_service: MediaLibraryService, media_
                     )
                 )
 
+    if is_queued_continuation:
+        from ..imports.pause import restore_queued_continuation
+
+        restore_queued_continuation(media_runtime_service, media_operation_id)
+        return
     compensated_item_indices: list[int] = []
     if is_sequence_append:
         if is_append_committed:
             recovered_operation_status: OperationStatusKind = "completed"
         else:
-            _recover_append_files(media_runtime_service, media_operation_id, registered_filename_keys, operation_item_snapshots)
+            append_location_id = operation_item_snapshots[0].operation_item_intent["storage_location_id"]
+            _recover_append_files(media_runtime_service.bind_media_location(append_location_id), media_operation_id, registered_filename_keys, operation_item_snapshots)
             recovered_operation_status = "blocked"
     else:
         created_unit_indices: set[int] = set()
@@ -87,7 +94,8 @@ def _recover_import_operation(media_runtime_service: MediaLibraryService, media_
                 continue
             if any(item_recovery_snapshot.media_asset_id is not None for item_recovery_snapshot in operation_unit_items):
                 raise ValueError("Uncommitted import unit already has registered asset IDs")
-            _recover_import_unit(media_runtime_service, media_operation_id, operation_unit_items)
+            import_location_id = operation_unit_items[0].operation_item_intent["storage_location_id"]
+            _recover_import_unit(media_runtime_service.bind_media_location(import_location_id), media_operation_id, operation_unit_items)
             compensated_item_indices.extend(
                 item_recovery_snapshot.operation_item_index
                 for item_recovery_snapshot in operation_unit_items

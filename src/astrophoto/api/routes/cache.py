@@ -3,7 +3,9 @@
 from functools import partial
 from typing import cast
 
+from ...schemas.storage_actions import CacheInventoryQueryModel, CacheUsageResponse
 from ...services.nodes.cache import CanvasCacheSnapshotRecord, CanvasDisplayNameRecord, CanvasResultCacheInventoryRecord, CanvasResultScope
+from ...services.nodes.maintenance import inspect_cache_usage
 from ...services.nodes.resources import sync_canvas_sources
 from ..dependencies import HttpRequestContext, RequestStorageScope, resolve_library_services
 from ..middleware.security import BrowserTargetKind, RequestAccessPolicy
@@ -23,6 +25,19 @@ def _sync_canvas_snapshot(http_request_context: HttpRequestContext, canvas_cache
     )
 
 
+def _read_cache_inventory(http_request_context,validated_http_input):
+    """Query node bytes and leases only when requested by storage settings.
+
+    Args:
+        http_request_context: Bound library.
+        validated_http_input: Optional usage flag.
+    """
+    active_library_services = resolve_library_services(http_request_context)
+    if validated_http_input.validated_query_input.should_include_usage:
+        return inspect_cache_usage(active_library_services.canvas_result_cache,active_library_services.asset_record_service.asset_token_manager)
+    return active_library_services.canvas_result_cache.read_cache_inventory()
+
+
 def build_cache_routes() -> list[JsonHttpRouteDefinition]:
     """Build HTTP route definitions for browser canvas cache operations."""
     canvas_cache_route = partial(
@@ -36,10 +51,9 @@ def build_cache_routes() -> list[JsonHttpRouteDefinition]:
             http_method_name="GET",
             route_path_template="/cache",
             maximum_body_byte_count=0,
-            route_action_callback=lambda http_request_context, validated_http_input: resolve_library_services(
-                http_request_context
-            ).canvas_result_cache.read_cache_inventory(),
-            response_output_model=CanvasResultCacheInventoryRecord,
+            query_input_model=CacheInventoryQueryModel,
+            route_action_callback=_read_cache_inventory,
+            response_output_model=CanvasResultCacheInventoryRecord | CacheUsageResponse,
         ),
         canvas_cache_route(
             http_method_name="POST",

@@ -46,6 +46,16 @@ def recover_startup_operations(media_runtime_service: MediaLibraryService) -> No
             try:
                 if media_operation_kind in ("delete", "delete_frame", "repair"):
                     _recover_management_operation(media_runtime_service, media_operation_id, media_operation_kind)
+                elif media_operation_kind=="archive":
+                    from ...storage.archive import recover_archive_operation
+                    recover_archive_operation(media_runtime_service,media_operation_id)
+                elif media_operation_kind in ("backup","restore"):
+                    from ...storage.backup import recover_backup_operation
+                    recover_backup_operation(media_runtime_service,media_operation_id)
+                elif media_operation_kind == "migration":
+                    from ...storage.migration import recover_storage_migration
+
+                    recover_storage_migration(media_runtime_service,media_operation_id)
                 elif media_operation_kind == "import":
                     _recover_import_operation(media_runtime_service, media_operation_id)
                 else:
@@ -55,6 +65,7 @@ def recover_startup_operations(media_runtime_service: MediaLibraryService) -> No
                     ApplicationErrorCode.REVISION_CONFLICT,
                     ApplicationErrorCode.RESOURCE_NOT_FOUND,
                     ApplicationErrorCode.ASSET_FILE_UNAVAILABLE,
+                    ApplicationErrorCode.STORAGE_LOCATION_UNAVAILABLE,
                 ):
                     # Preserve uncertain commits and database faults for reconciliation on a verified reopen.
                     raise

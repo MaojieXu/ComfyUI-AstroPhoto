@@ -9,6 +9,7 @@ from .projections import AssetFilesPage
 
 _NODE_SOURCE_ASSET_FIELDS = (
     MediaAssetRecord.media_asset_id,
+    MediaAssetRecord.storage_location_id,
     MediaAssetRecord.asset_row_version,
     MediaAssetRecord.asset_media_type,
     MediaAssetRecord.media_asset_name,
@@ -130,7 +131,7 @@ def build_asset_manifest_statement(asset_record_id: int) -> Select[tuple[int, in
     )
 
 
-def load_asset_file_totals(database_read_session: Session, asset_record_id: int) -> tuple[int, int, int, bool]:
+def load_asset_file_totals(database_read_session: Session, asset_record_id: int) -> tuple[int, int, int, bool, int, int]:
     """Read aggregate managed-file facts for one asset.
 
     Args:
@@ -138,17 +139,19 @@ def load_asset_file_totals(database_read_session: Session, asset_record_id: int)
         asset_record_id: Positive asset identifier.
 
     Returns:
-        File count, excluded count, total bytes and matrix-format flag.
+        File count, excluded count, total bytes, matrix-format flag, archived and missing counts.
     """
-    file_total_statement = select(*build_file_total_columns()).where(ManagedFileRecord.media_asset_id == asset_record_id)
-    registered_file_count, excluded_file_count, registered_size_bytes, minimum_file_format = database_read_session.execute(
+    file_total_statement = select(*build_file_total_columns(),
+        func.count().filter(ManagedFileRecord.is_frame_archived),
+        func.count().filter(ManagedFileRecord.is_file_missing)).where(ManagedFileRecord.media_asset_id == asset_record_id)
+    registered_file_count, excluded_file_count, registered_size_bytes, minimum_file_format, archived_frame_count,missing_file_count = database_read_session.execute(
         file_total_statement
     ).one()
     return (
         int(registered_file_count),
         int(excluded_file_count),
         int(registered_size_bytes),
-        minimum_file_format == "zarr",
+        minimum_file_format == "zarr",int(archived_frame_count),int(missing_file_count),
     )
 
 

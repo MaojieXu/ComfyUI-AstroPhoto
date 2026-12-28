@@ -24,7 +24,7 @@ from ...nodes import (
 from ...nodes.declarations.ports import resolve_display_range
 from ...storage.matrices import ZARR_IMAGE_SUFFIX
 from ...storage.media.reading import read_managed_file_identity
-from ...storage.nodes.matrices import NODE_IMAGE_SUFFIX, open_node_image_matrix, write_node_image_matrix
+from ...storage.nodes.matrices import NODE_IMAGE_SUFFIX, measure_matrix_bytes, read_node_image_header, write_node_image_matrix
 from ..media.runtime import MediaLibraryService
 from ..software import SoftwareProgramSnapshot
 from .preview.frames import (
@@ -32,7 +32,7 @@ from .preview.frames import (
     convert_fits_working_file,
     inspect_preview_input,
     open_fits_image,
-    read_working_pixels,
+    open_working_image_pixels,
     should_convert_fits_pixels,
 )
 from .preview.geometry import parse_geometry_selection, validate_rectangle_bounds
@@ -86,6 +86,7 @@ def resolve_managed_member_paths(
             if database_asset_record.asset_media_type == "video" or managed_file_record.is_file_excluded:
                 raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
             registered_member_locations[managed_member_record] = (
+                database_asset_record.storage_location_id,
                 media_runtime_service.managed_media_paths.build_asset_relative_key(
                     database_asset_record.asset_media_type,
                     database_asset_record.media_asset_name,
@@ -95,16 +96,18 @@ def resolve_managed_member_paths(
             )
     resolved_member_paths = {}
     for managed_member_record, (
+        storage_location_id,
         relative_storage_key,
         expected_file_fingerprint,
     ) in registered_member_locations.items():
         try:
+            assigned_media_paths = media_runtime_service.managed_media_paths.bind_storage_location(storage_location_id)
             if (
-                read_managed_file_identity(media_runtime_service.managed_media_paths, relative_storage_key).encode_file_identity()
+                read_managed_file_identity(assigned_media_paths, relative_storage_key).encode_file_identity()
                 != expected_file_fingerprint
             ):
                 raise ValueError("Changed member")
-            resolved_member_paths[managed_member_record] = media_runtime_service.managed_media_paths.resolve_managed_file_path(
+            resolved_member_paths[managed_member_record] = assigned_media_paths.resolve_managed_file_path(
                 relative_storage_key
             )
         except (OSError, ValueError) as member_resolution_error:
@@ -201,11 +204,11 @@ def _inspect_output_dimensions(
         Width and height of the staged FITS image in pixels.
     """
     if output_filesystem_path.suffix == NODE_IMAGE_SUFFIX:
-        with open_node_image_matrix(output_filesystem_path) as mapped_image_pixels:
-            if mapped_image_pixels.dtype != numpy.float32:
-                raise ValueError("Node output must be float32")
-            image_height_pixels, image_width_pixels, _ = mapped_image_pixels.shape
-            return image_width_pixels, image_height_pixels
+        with output_filesystem_path.open("rb") as output_image_stream:
+            image_array_shape, image_sample_dtype, _ = read_node_image_header(output_image_stream)
+        if image_sample_dtype != numpy.float32:
+            raise ValueError("Node output must be float32")
+        return image_array_shape[1], image_array_shape[0]
     if output_filesystem_path.suffix == ZARR_IMAGE_SUFFIX:
         return inspect_preview_input(output_filesystem_path)[0].working_pixel_dimensions
     with open_fits_image(output_filesystem_path) as opened_fits_hdu:
@@ -384,6 +387,18 @@ def run_node_operation(
         if not input_field_references:
             resolved_parameter_values[declared_input_field] = None
     with ExitStack() as resource_context_stack:
+        # Frame adapters consume at most one member of each batch input simultaneously.
+        working_memory_bytes = sum(
+            max((node_result_store.estimate_result_memory(input_member_reference,is_display_request=False)
+                 if isinstance(input_member_reference,PublishedNodeReference) else 128*1024**2
+                 for input_member_reference in input_field_references),default=0)
+            for input_field_references in source_references_by_field.values()
+        )
+        resource_context_stack.enter_context(node_result_store.open_node_computation(
+            target_canvas_identifier,canvas_node_identifier,max(working_memory_bytes,1024**2),
+            is_preview_execution=is_preview_execution,execution_interrupt_callback=execution_interrupt_callback,
+            external_program_definition=external_program_definition,
+        ))
         working_frames_by_reference: dict[
             PublishedNodeReference | ManagedAssetMemberRecord,
             PreparedWorkingImageRecord,
@@ -417,10 +432,28 @@ def run_node_operation(
                         )
                     )
                 working_frames_by_reference[input_member_reference] = inspected_working_frame
-                if is_frame_adapter_enabled and inspected_working_frame.stored_image_bytes is not None:
-                    estimated_stage_bytes += inspected_working_frame.stored_image_bytes
-                else:
+                if not is_frame_adapter_enabled:
                     estimated_stage_bytes += inspected_working_frame.working_filesystem_path.stat().st_size
+        backend_execution_environment = (
+            external_program_definition.program_creation_callback(configured_external_program.executable_file_path)
+            if configured_external_program and external_program_definition
+            else registered_software_bundle.environment_provider_callback()
+        )
+        if is_frame_adapter_enabled:
+            peak_exchange_bytes = 0
+            for selection_position_index in range(len(execution_frame_indices)):
+                frame_input_layouts = []
+                for declared_input_field, input_field_references in source_references_by_field.items():
+                    if not input_field_references:
+                        continue
+                    working_input_record = working_frames_by_reference[input_field_references[selection_position_index if declared_input_field is batch_source_field else 0]]
+                    frame_input_layouts.append((*working_input_record.working_pixel_dimensions,
+                                                working_input_record.working_channel_count,working_input_record.is_direct_float_matrix))
+                output_channel_count, exchange_storage_bytes = backend_execution_environment.estimate_frame_storage(frame_input_layouts)
+                output_width_pixels,output_height_pixels,_,_ = frame_input_layouts[0]
+                estimated_stage_bytes += measure_matrix_bytes((output_height_pixels,output_width_pixels,output_channel_count),numpy.dtype("float32"))
+                peak_exchange_bytes = max(peak_exchange_bytes,exchange_storage_bytes)
+            estimated_stage_bytes += peak_exchange_bytes
         with node_result_store.begin_result_stage(
             target_canvas_identifier,
             canvas_node_identifier,
@@ -437,11 +470,6 @@ def run_node_operation(
                 if execution_interrupt_callback:
                     execution_interrupt_callback()
 
-            backend_execution_environment = (
-                external_program_definition.program_creation_callback(configured_external_program.executable_file_path)
-                if configured_external_program and external_program_definition
-                else registered_software_bundle.environment_provider_callback()
-            )
             for conversion_ordinal_index, conversion_member_record in enumerate(conversion_member_references):
                 validate_execution_checkpoint()
                 source_working_frame = working_frames_by_reference[conversion_member_record]
@@ -572,7 +600,7 @@ def run_node_operation(
                         node_execution_context.get_output_path(target_image_port),
                         validate_execution_checkpoint,
                         (tuple(frame_paths_by_port.values()), frame_input_references),
-                        read_working_pixels,
+                        open_working_image_pixels,
                         write_node_image_matrix,
                     ) as frame_operation_adapter:
                         node_execution_context.software_environment_context = frame_operation_adapter

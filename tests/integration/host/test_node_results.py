@@ -356,13 +356,6 @@ def test_preview_isolation_and_budget(canvas_result_cache):
     """Keep previews isolated from outputs and enforce cache byte budgets."""
     result_node_store = canvas_result_cache.node_result_store
     preview_published_reference = publish_cached_output(canvas_result_cache, result_publication_kind="preview")
-    preview_fingerprint_value = result_node_store.calculate_input_fingerprint(
-        1,
-        "1",
-        "preview",
-        "preview inputs",
-        registered_node_type="Test",
-    )
     assert result_node_store.lookup_published_results(
         1,
         "1",
@@ -386,20 +379,9 @@ def test_preview_isolation_and_budget(canvas_result_cache):
             publish_cached_output(canvas_result_cache, b"1234567")
     with pytest.raises(OSError, match="Insufficient"):
         publish_cached_output(canvas_result_cache, b"1234567890")
-    assert not list(canvas_result_cache.cache_storage_root.rglob("preview/*"))
-    assert (
-        result_node_store.calculate_input_fingerprint(
-            1,
-            "1",
-            "preview",
-            "preview inputs",
-            registered_node_type="Test",
-        )
-        != preview_fingerprint_value
-    )
-    with pytest.raises(RuntimeError, match="Stale"):
-        with result_node_store.acquire_published_image(preview_published_reference):
-            pytest.fail("Replaced preview was observed")
+    assert list(canvas_result_cache.cache_storage_root.rglob("preview/*"))
+    with result_node_store.acquire_result_path(preview_published_reference, is_formal_lease=False) as retained_preview_path:
+        assert retained_preview_path.read_bytes() == b"one"
     assert result_node_store.lookup_published_results(
         1,
         "1",
@@ -407,7 +389,7 @@ def test_preview_isolation_and_budget(canvas_result_cache):
         registered_node_type="Test",
         is_formal_only_lookup=False,
     ) == ("output", (formal_published_reference,))
-    assert result_node_store.used_cache_bytes == 3
+    assert result_node_store.used_cache_bytes == 6
     with pytest.raises(OSError, match="Insufficient"):
         with result_node_store.begin_result_stage(
             1,
@@ -418,7 +400,7 @@ def test_preview_isolation_and_budget(canvas_result_cache):
             registered_node_type="Test",
         ) as result_execution_session:
             result_execution_session.staged_result_store.allocate_output_file_path("image", "data").write_bytes(b"1234567890")
-    assert result_node_store.used_cache_bytes == 3
+    assert result_node_store.used_cache_bytes == 6
 
 
 def test_delete_while_writing(canvas_result_cache):
@@ -802,8 +784,8 @@ def test_working_lease_survives_replacement_and_migration_cleans(canvas_result_c
     assert not (canvas_result_cache.cache_storage_root / "M42").exists()
 
 
-def test_working_budget_evicts_idle_entries_and_rejects_overflow(canvas_result_cache, monkeypatch):
-    """Evict idle working files first and reject conversions above the budget."""
+def test_working_budget_preserves_idle_entries_and_rejects_overflow(canvas_result_cache, monkeypatch):
+    """Keep existing working files intact when another conversion exceeds the cache ceiling."""
     result_node_store = canvas_result_cache.node_result_store
     result_node_store.runtime_cache_settings = RuntimeCacheSettings(cache_limit_bytes=11, minimum_free_bytes=0)
     with result_node_store.begin_result_stage(
@@ -832,13 +814,14 @@ def test_working_budget_evicts_idle_entries_and_rejects_overflow(canvas_result_c
         "astrophoto.services.nodes.results.convert_fits_working_file",
         convert_budgeted_file,
     )
-    with result_node_store.acquire_working_frame(source_output_reference, is_formal_lease=False) as (working_filesystem_path, _, _):
-        assert working_filesystem_path.read_bytes() == b"12345"
+    with result_node_store.acquire_working_frame(source_output_reference, is_formal_lease=False) as retained_working_frame:
+        assert retained_working_frame.working_filesystem_path.read_bytes() == b"12345"
     assert not list(canvas_result_cache.cache_storage_root.rglob("temp"))
     assert result_node_store.used_cache_bytes == 11
     second_output_reference = result_execution_session.create_node_reference("b")
-    with result_node_store.acquire_working_frame(second_output_reference) as (working_filesystem_path, _, _):
-        assert working_filesystem_path.read_bytes() == b"12345"
+    with pytest.raises(OSError, match="Insufficient"):
+        with result_node_store.acquire_working_frame(second_output_reference):
+            pytest.fail("A second conversion would exceed the cache ceiling")
     assert result_node_store.used_cache_bytes == 11
     working_file_paths = list((canvas_result_cache.cache_storage_root / "M31" / "Stretch #1" / "working").rglob("*.fits"))
     assert len(working_file_paths) == 1
@@ -863,10 +846,10 @@ def test_working_budget_evicts_idle_entries_and_rejects_overflow(canvas_result_c
         raise_over_budget_conversion_error,
     )
     with pytest.raises(OSError, match="Insufficient"):
-        with result_node_store.acquire_working_frame(source_output_reference, is_formal_lease=False):
+        with result_node_store.acquire_working_frame(second_output_reference, is_formal_lease=False):
             pytest.fail()
-    assert result_node_store.used_cache_bytes == 6
-    assert not list(canvas_result_cache.cache_storage_root.rglob("working"))
+    assert result_node_store.used_cache_bytes == 11
+    assert working_file_paths[0].read_bytes() == b"12345"
     assert not list(canvas_result_cache.cache_storage_root.rglob("temp"))
 
 

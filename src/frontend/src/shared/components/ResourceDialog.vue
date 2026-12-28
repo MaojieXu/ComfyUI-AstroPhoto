@@ -1,17 +1,22 @@
 <script setup lang="ts">
-import { DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from '@/shared/ui'
+import { Button, DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from '@/shared/ui'
 
-defineProps<{ title: string; open: boolean }>()
+defineProps<{ title: string; open: boolean; closeLabel?: string; isCloseDisabled?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 </script>
 
 <template>
-  <DialogRoot :open @update:open="value => { if (!value) emit('close') }">
+  <DialogRoot :open @update:open="isDialogOpen => { if (!isDialogOpen && !isCloseDisabled) emit('close') }">
     <DialogPortal>
       <DialogOverlay class="resource-backdrop" />
-      <DialogContent class="astrophoto-ui resource-dialog" :aria-describedby="undefined" @interact-outside.prevent>
-        <DialogTitle class="title">{{ title }}</DialogTitle>
+      <DialogContent class="astrophoto-ui astrophoto-scroll-surface resource-dialog" :aria-describedby="undefined" @interact-outside.prevent>
+        <header class="dialog-heading">
+          <DialogTitle class="ap-heading">{{ title }}</DialogTitle>
+          <Button v-if="closeLabel" type="button" size="icon" variant="muted-textonly" icon="icon-[lucide--x]"
+            :aria-label="closeLabel" :disabled="isCloseDisabled" @click="emit('close')" />
+        </header>
         <slot />
+        <footer v-if="$slots.actions" class="dialog-actions"><slot name="actions" /></footer>
       </DialogContent>
     </DialogPortal>
   </DialogRoot>
@@ -24,6 +29,7 @@ const emit = defineEmits<{ close: [] }>()
   inset: 50% auto auto 50%;
   transform: translate(-50%, -50%);
   box-sizing: border-box;
+  height: auto;
   width: min(33rem, calc(100vw - 2rem));
   max-height: 85dvh;
   padding: 1rem;
@@ -33,5 +39,8 @@ const emit = defineEmits<{ close: [] }>()
   border: 1px solid var(--border, #444);
   border-radius: .75rem;
 }
-.title { margin-block: 0 .75rem; font-weight: 600; }
+.dialog-heading, .dialog-actions { display: flex; align-items: center; gap: .5rem; }
+.dialog-heading { justify-content: space-between; margin-bottom: .75rem; }
+.dialog-heading .ap-heading { font-weight: 600; }
+.dialog-actions { justify-content: flex-end; flex-wrap: wrap; margin-top: 1rem; }
 </style>

@@ -41,7 +41,7 @@ def test_upload_writer_streams_and_verifies_content(managed_media_paths):
     assert uploaded_file_identity == reading.read_source_fingerprint(upload_file_path)
     assert upload_file_path.name == f"{browser_upload_id}.upload"
     assert upload_file_path.relative_to(managed_media_paths.library_storage_root).as_posix() == (
-        f"runtime/staging/uploads/{browser_upload_id}.upload"
+        f"staging/uploads/{browser_upload_id}.upload"
     )
     with pytest.raises(ValueError, match="already finished"):
         upload_file_writer.write_upload_chunk(b"after")

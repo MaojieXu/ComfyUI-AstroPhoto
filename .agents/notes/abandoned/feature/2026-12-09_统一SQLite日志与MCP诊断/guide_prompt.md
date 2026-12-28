@@ -5,7 +5,7 @@
 在当前 Windows 工作区完成统一诊断首版的实现、调用方切换和验证。以活动 Feature 的 R1–R6、S1–S5 和已确认的产品决定为准。现有设计已做文档与静态核对，业务入口仍待接入。
 
 1. 确认仓库根和当前工作树，保留已有源码、文档及归档改动。
-2. 阅读 [AGENTS.md](../../../../../AGENTS.md)、[架构总览](../../../../../docs/architecture.md)、[开发指南](../../../../../docs/development.md#新增或修改功能) 和 [Feature 日志](log.md)。完整读取 [SQLite 数据结构](sqlite-schema.md)、[运行与接口契约](runtime-contract.md) 和 [存储、切换与验证](release-verification.md)。
+2. 阅读 [AGENTS.md](../../../../../AGENTS.md)、[架构总览](../../../../../docs/README.md#系统架构)、[开发指南](../../../../../docs/development.md#新增或修改功能) 和 [Feature 日志](log.md)。完整读取 [SQLite 数据结构](sqlite-schema.md)、[运行与接口契约](runtime-contract.md) 和 [存储、切换与验证](release-verification.md)。
 3. 首版按新 Schema 和接口切换。旧开发日志由开发者在部署切换前一次性清理。实现旧目录存在时的安全阻断，使用隔离数据根验证清理与启用。旧 JSONL 和历史 Agent/Pi 联调材料只作历史参照。
 4. 当前 ComfyUI 保持停止。容量、故障注入、重启恢复和产品重置使用隔离的临时数据库与数据根。需用真实 ComfyUI 宿主或真实界面完成的验收，记录启动前提和可复现流程，等待用户另行允许。
 

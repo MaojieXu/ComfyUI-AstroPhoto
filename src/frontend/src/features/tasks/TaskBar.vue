@@ -1,11 +1,15 @@
 <script setup lang="ts">
-import { computed, useId, useTemplateRef } from 'vue'
+import { computed, inject, onUnmounted, ref, useId, useTemplateRef, watch } from 'vue'
+import { confirmKey } from '@/host/types'
+import { createMediaService } from '@/api/media/mediaService'
+import type { OperationSummaryResponse } from '@/api/media/mediaTypes'
 import { useI18n } from 'vue-i18n'
 import { operationMessage } from '@/runtime/feedback'
 import RequestReference from '@/runtime/components/RequestReference.vue'
 import { Button } from '@/shared/ui'
 import RetrySource from './components/RetrySource.vue'
 import RetryStatus from './components/RetryStatus.vue'
+import ResumeImportSources from './components/ResumeImportSources.vue'
 import TaskDetailDialog from './components/TaskDetailDialog.vue'
 import TaskListItem from './components/TaskListItem.vue'
 import { useImportRetry } from './composables/useImportRetry'
@@ -15,10 +19,14 @@ import type { TaskBarProps } from './model/task'
 import { canDismissTask } from './model/taskBarVisibility'
 
 const props = defineProps<TaskBarProps>()
-const emit = defineEmits<{ openImportedAsset: [assetId: number] }>()
+const emit = defineEmits<{ openImportedAsset: [assetId: number]; openStorage: [] }>()
 const { t } = useI18n({ useScope: 'global' })
+const confirmStorageChange = inject(confirmKey, undefined)
+const continuationController = new AbortController()
+onUnmounted(() => continuationController.abort())
 const taskToggle = useTemplateRef('taskToggle')
 const taskPanelId = useId()
+const reselectOperation = ref<OperationSummaryResponse>()
 
 function openImportedAsset(assetId: number) {
   closeDetail()
@@ -26,20 +34,22 @@ function openImportedAsset(assetId: number) {
   emit('openImportedAsset', assetId)
 }
 const taskList = useTaskList(props)
+watch(taskList.taskTarget, () => { reselectOperation.value = undefined })
+watch(taskList.open, isTaskPanelOpen => { if (!isTaskPanelOpen) reselectOperation.value = undefined })
 const {
-  open, busy, taskPage, listError, unavailable, summary, refresh, hasVisibilityError, dismissFinishedTask, clearFinishedTasks,
+  open, busy, taskTarget, taskPage, listError, unavailable, summary, refresh, hasVisibilityError, dismissFinishedTask, dismissFinishedTasks,
 } = taskList
 const detail = useTaskDetail(props, taskList)
 const {
   selected, receipt, detailError, isReselectingSource,
-  showDetail, closeDetail, loadMoreReceipt, cancel,
+  showDetail, closeDetail, loadMoreReceipt, cancel, reconcileStorageOperation,
 } = detail
 const { importTarget, retryPending, retryMessage, retryImport, verifyRetry } = useImportRetry(props, taskList, detail)
-const canClearHistory = computed(() => {
-  const visibleTasks = taskPage.value
-  return !!visibleTasks && (visibleTasks.items.some(operation =>
-    operation.operation_id !== retryPending.value?.originalOperationId && canDismissTask(operation))
-    || (!!visibleTasks.next_cursor && visibleTasks.total > visibleTasks.active_count))
+const canDismissFinishedTasks = computed(() => {
+  const visibleTaskPage = taskPage.value
+  return !!visibleTaskPage && (visibleTaskPage.items.some(taskOperation =>
+    taskOperation.operation_id !== retryPending.value?.originalOperationId && canDismissTask(taskOperation))
+    || (!!visibleTaskPage.next_cursor && visibleTaskPage.total > visibleTaskPage.active_count))
 })
 
 const appendTarget = computed(() => {
@@ -47,6 +57,39 @@ const appendTarget = computed(() => {
   if (!row || !('added_count' in row) || typeof row.asset_id !== 'number' || typeof row.expected_version !== 'number') return
   return { asset_id: row.asset_id, expected_version: row.expected_version }
 })
+
+async function cancelImportTask(importOperation: OperationSummaryResponse) {
+  const importLibrary = taskList.taskTarget.value
+  if (importOperation.status === 'paused' && !await confirmStorageChange?.(t('cancel'), t('storageCancelPause'))) return
+  if (importLibrary === taskList.taskTarget.value) await cancel(importOperation)
+}
+
+/** A lost response is reconciled against the original task rather than submitting a second import. */
+async function submitPausedImport(importOperation: OperationSummaryResponse, replacementPreviewId?: string) {
+  const importLibrary = taskList.taskTarget.value
+  if (!importLibrary || !importOperation.can_resume || !importOperation.pause_version || !importOperation.media_type || busy.value) return
+  if (importOperation.requires_selection && !replacementPreviewId) {
+    reselectOperation.value = importOperation
+    return
+  }
+  busy.value = true
+  detailError.value = undefined
+  const { signal } = continuationController
+  const storageApi = createMediaService(props.owner.client, importLibrary)
+  try {
+    if (taskList.taskTarget.value !== importLibrary || signal.aborted) return
+    const continuedReceipt = await storageApi.continueImport(importOperation.operation_id, importOperation.pause_version, crypto.randomUUID(), replacementPreviewId, signal)
+    if (continuedReceipt.operation_id !== importOperation.operation_id) throw new TypeError('Unexpected import receipt')
+    reselectOperation.value = undefined
+  } catch (continuationError) {
+    if (taskList.taskTarget.value === importLibrary && !signal.aborted) detailError.value = continuationError
+  } finally {
+    if (taskList.taskTarget.value === importLibrary && !signal.aborted) {
+      busy.value = false
+      await refresh()
+    }
+  }
+}
 
 function formatTaskError(taskError: unknown) {
   return t(operationMessage(taskError, 'taskReadFailed'))
@@ -77,7 +120,7 @@ function closeTaskPanelOnEscape(event: KeyboardEvent) {
       <header class="task-panel-heading">
         <span>{{ t('tasks') }}</span>
         <Button type="button" size="sm" variant="muted-textonly" :aria-label="t('taskClearFinished')" :title="t('taskClearHint')"
-          :disabled="busy || !canClearHistory" @click="clearFinishedTasks(retryPending?.originalOperationId)">{{ t('taskClear') }}</Button>
+          :disabled="busy || !canDismissFinishedTasks" @click="dismissFinishedTasks(retryPending?.originalOperationId)">{{ t('taskClear') }}</Button>
         <Button type="button" size="icon" variant="muted-textonly" icon="icon-[lucide--refresh-cw]"
           :aria-label="t('refresh')" :title="t('refresh')" :disabled="busy" @click="refresh()" />
         <Button type="button" size="icon" variant="muted-textonly" icon="icon-[lucide--x]"
@@ -90,9 +133,16 @@ function closeTaskPanelOnEscape(event: KeyboardEvent) {
       <p v-else-if="taskPage && !taskPage.items.length" role="status">{{ t('noTasks') }}</p>
       <RetryStatus v-if="retryPending && !selected" :message="retryMessage" :busy="busy" @verify="verifyRetry" />
       <ul v-if="taskPage?.items.length" class="task-list">
-        <TaskListItem v-for="operation in taskPage.items" :key="operation.operation_id" :operation :busy
-          :can-dismiss="operation.operation_id !== retryPending?.originalOperationId && canDismissTask(operation)"
-          @open="showDetail(operation)" @cancel="cancel(operation)" @dismiss="dismissFinishedTask(operation)" />
+        <template v-for="operation in taskPage.items" :key="operation.operation_id">
+          <TaskListItem :operation :busy
+            :can-dismiss="operation.operation_id !== retryPending?.originalOperationId && canDismissTask(operation)"
+            @open="showDetail(operation)" @cancel="cancelImportTask(operation)" @dismiss="dismissFinishedTask(operation)"
+            @continue-import="submitPausedImport(operation)" @open-storage="closeTaskPanel(); emit('openStorage')" />
+          <li v-if="reselectOperation?.operation_id === operation.operation_id && operation.can_resume && taskTarget && operation.media_type">
+            <ResumeImportSources :api-client="owner.client" :target="taskTarget" :media-type="operation.media_type" :busy
+              @close="reselectOperation = undefined" @resume="submitPausedImport(operation, $event)" />
+          </li>
+        </template>
         <li v-if="taskPage.next_cursor">
           <Button type="button" variant="secondary" size="sm" :disabled="busy" @click="refresh(taskPage.next_cursor)">{{ t('loadMore') }}</Button>
         </li>
@@ -101,6 +151,7 @@ function closeTaskPanelOnEscape(event: KeyboardEvent) {
         :selected :receipt :busy
         :detail-error="detailError"
         @open-imported-asset="openImportedAsset" @close="closeDetail" @refresh="showDetail" @load-more="loadMoreReceipt"
+        @reconcile-storage-operation="reconcileStorageOperation"
       >
         <template #pending>
           <RetryStatus v-if="retryPending" :message="retryMessage" :busy="busy" @verify="verifyRetry" />

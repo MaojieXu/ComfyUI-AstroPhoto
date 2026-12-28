@@ -38,6 +38,7 @@ export interface ImportInput {
   source: ImportSourceInput
   name?: string
   names?: { source_index: number; name: string }[]
+  sequence_names?: { unit_index: number; name: string }[]
   directory_name?: string
   order?: 'natural' | 'explicit'
   keep_duplicates?: boolean
@@ -82,7 +83,16 @@ export interface ImportPlanItemResponse {
   [key: string]: unknown
 }
 
+export interface ImportLocationTarget {
+  unit_index: number
+  storage_location_id: number
+  expected_version: number
+}
+
 export interface ImportPlanResponse {
+  locations?: { id: number; version: number; name: string; online: boolean }[]
+  targets?: ImportLocationTarget[]
+  size_warning?: boolean
   preview_id: string
   state: 'checking' | 'ready' | 'blocked'
   media_type: MediaType
@@ -140,11 +150,17 @@ export interface AcceptedOperationResponse {
 export interface OperationSummaryResponse {
   asset_name?: string | null
   prepared?: number | null
+  wait_reason?: string | null
+  memory_deficit_bytes?: number | null
+  can_resume?: boolean
+  pause_version?: number | null
+  requires_selection?: boolean
+  location_name?: string | null
   media_type?: MediaType | null
   imported?: number | null
   unsuccessful?: number | null
   operation_id: number
-  kind: 'import' | 'export' | 'delete' | 'delete_frame' | 'repair' | 'publish'
+  kind: 'import' | 'export' | 'delete' | 'delete_frame' | 'repair' | 'publish' | 'migration' | 'backup' | 'restore' | 'archive'
   status: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'paused' | 'blocked' | 'cancelled' | 'unconfirmed'
   phase: string
   processed: number

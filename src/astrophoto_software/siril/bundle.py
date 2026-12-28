@@ -28,5 +28,8 @@ SIRIL_SOFTWARE_BUNDLE = SoftwareBundleDefinition(
         program_validation_callback=driver.validate_siril_executable,
         program_creation_callback=driver.SirilCommandDriver,
         program_shutdown_callback=shutdown_siril_program,
+        idle_session_provider=siril_image_exchange_adapter.read_idle_session,
+        startup_memory_bytes=768 * 1024**2,
+        validation_memory_bytes=128 * 1024**2,
     ),
 )

@@ -5,6 +5,7 @@ import RequestReference from '@/runtime/components/RequestReference.vue'
 import AssetImportDetails from './AssetImportDetails.vue'
 import ResourceDetailHeader from '@/shared/components/ResourceDetailHeader.vue'
 import AssetImportSource from './AssetImportSource.vue'
+import AssetImportLocations from './AssetImportLocations.vue'
 import AssetImportReview from './AssetImportReview.vue'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -75,6 +76,7 @@ const tasksAvailable = computed(() => !!props.owner.availableStorageTarget('task
 const supported = computed(() => !!props.sourceOverride || flow.isMediaTypeSupported(flow.mediaType))
 const errorMessage = computed(() => {
   if (!(flow.importError instanceof ApiError)) return t('assetRequestFailed')
+  if (flow.importError.code === 'STORAGE_LOCATION_UNAVAILABLE') return t('storageUnavailable')
   if (flow.importError.details?.reason === 'import_settings_changed') return t('envRecheck')
   if (isCombiningImages && ['RESOURCE_NOT_FOUND', 'REVISION_CONFLICT'].includes(flow.importError.code)) return t('assetSourceChanged')
   return t(operationMessage(flow.importError))
@@ -87,8 +89,11 @@ const suggestion = computed(() => {
 })
 function applySuggestion() {
   if (!suggestion.value) return
-  if (flow.mediaType === 'sequence') flow.name = suggestion.value.name
-  else flow.setItemName(suggestion.value.index, suggestion.value.name)
+  if (flow.mediaType === 'sequence') {
+    const conflictUnit = flow.activeItems.find(importEntry => importEntry.source_index === suggestion.value?.index)?.unit_index
+    if (conflictUnit === undefined || conflictUnit === flow.activeItems[0]?.unit_index) flow.name = suggestion.value.name
+    else flow.setItemName(conflictUnit, suggestion.value.name)
+  } else flow.setItemName(suggestion.value.index, suggestion.value.name)
   flow.importError = undefined
 }
 function formatBytes(bytes: number) {
@@ -113,7 +118,7 @@ async function proceed() {
     await flow.refreshEditedPlan()
     return
   }
-  if (props.appendTarget) return flow.commit()
+  if (props.appendTarget) return flow.commitImportPlan()
   if (!isEditingDetails.value) return flow.editPlanDetails()
   await flow.confirmImport()
 }
@@ -147,7 +152,7 @@ const actionLabel = computed(() => {
       <p v-if="flow.draftExpired && !flow.pendingCommit" role="alert">{{ t('importDraftExpired') }}</p>
       <p v-if="flow.pendingCommit && flow.busy" role="status">{{ t('loading') }}</p>
       <p v-else-if="flow.pendingCommit" role="alert">
-        {{ t('operationResultUnknown') }} <span v-if="!flow.canVerify">{{ t('importReconnectLibrary') }}</span>
+        {{ t('operationResultUnknown') }} <span v-if="!flow.canLookupImportReceipt">{{ t('importReconnectLibrary') }}</span>
       </p>
       <p v-if="!tasksAvailable" role="status">{{ t('mediaTasksUnavailable') }}</p>
       <p v-if="isDraftVisible && flow.otherImportPending" role="alert">{{ t('importPendingElsewhere') }}</p>
@@ -162,6 +167,7 @@ const actionLabel = computed(() => {
           <AssetImportSource :flow :is-appending="!!props.appendTarget" :selected-size="formatBytes(flow.plan?.selected_bytes ?? 0)"
             :disabled="!supported || !tasksAvailable" @select-media-type="flow.mediaType = $event" />
           <template v-if="flow.plan">
+            <AssetImportLocations :flow />
             <p v-for="code in flow.plan.blockers" :key="code" role="alert">{{ formatMediaReason(code) }}</p>
             <p v-for="code in flow.plan.warnings" :key="code" class="hint">{{ formatMediaReason(code) }}</p>
             <p v-if="flow.plan.append_to">{{ t('assetAppendReady', { added: count, total: flow.plan.append_to.before_count + count }) }}</p>
@@ -178,6 +184,7 @@ const actionLabel = computed(() => {
           <p v-if="checking" role="status">{{ t('assetImportChecking') }}</p>
           <AssetImportReview v-else-if="!isEditingDetails" :flow :format-media-reason="formatMediaReason" :format-bytes="formatBytes" :is-combining-images="isCombiningImages" />
           <template v-else>
+            <AssetImportLocations :flow />
             <AssetImportDetails v-if="!props.appendTarget" :flow :equipment-options="equipmentOptions" @request-equipment="equipmentRequested = true"
               :planned-asset-count="flow.plan.planned_asset_count" :checking="checking" />
             <p v-if="isCombiningImages" class="hint">{{ t('assetCopyNotice', { count }) }}</p>
@@ -188,10 +195,10 @@ const actionLabel = computed(() => {
     <FormActions wizard :cancel-label="t(!isDraftVisible ? 'close' : !props.sourceOverride || step === 0 ? 'cancel' : 'back')"
       :cancel-disabled="isDraftVisible && !isSelecting && (flow.busy)"
       @cancel="isSelecting || !isDraftVisible || step === 0 ? flow.cancel() : back()">
-      <Button size="md" type="button" v-if="flow.canDismiss" variant="secondary" @click="flow.dismissCheck()">{{ t('dismissReceipt') }}</Button>
-      <Button size="md" type="button" v-if="flow.pendingCommit" :disabled="!flow.canVerify" @click="flow.verifyCommit()">{{ t('checkOperationStatus') }}</Button>
+      <Button size="md" type="button" v-if="flow.canDismissImportLookup" variant="secondary" @click="flow.dismissImportLookup()">{{ t('dismissReceipt') }}</Button>
+      <Button size="md" type="button" v-if="flow.pendingCommit" :disabled="!flow.canLookupImportReceipt" @click="flow.refreshImportReceipt()">{{ t('checkOperationStatus') }}</Button>
       <Button size="md" type="button" v-else-if="isDraftVisible && !props.sourceOverride" :disabled="!supported || !flow.canCommit"
-        @click="props.appendTarget ? flow.commit() : flow.confirmImport()">{{ props.appendTarget && count ? submitLabel : t('importConfirm') }}</Button>
+        @click="props.appendTarget ? flow.commitImportPlan() : flow.confirmImport()">{{ props.appendTarget && count ? submitLabel : t('importConfirm') }}</Button>
       <Button size="md" type="button" v-else-if="isDraftVisible && isSelecting && !flow.busy" :disabled="!canCheck || !supported" @click="flow.inspect()">
         {{ t(isCombiningImages ? 'retry' : 'importChecking') }}
       </Button>

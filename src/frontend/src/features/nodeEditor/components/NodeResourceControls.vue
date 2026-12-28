@@ -6,13 +6,15 @@ import { isRecord } from '@/api/errors'
 import { createMediaService } from '@/api/media/mediaService'
 import type { ImportOperationReceipt } from '@/api/media/mediaTypes'
 import { Button } from '@/shared/ui'
+import { formatSize } from '@/shared/formatSize'
 import type { useRuntimeStatus } from '@/runtime/composables/useRuntimeStatus'
 import type { useRuntimeSync } from '@/runtime/composables/useRuntimeSync'
 import NodeFileSelection from './NodeFileSelection.vue'
 
 const props = defineProps<{
   fields: Field[]; revision: number; task?: number; upstream?: string
-  sourcePreparation?: 'preparing' | 'ready' | 'disk_full' | 'unavailable'
+  sourcePreparation?: 'preparing' | 'ready' | 'disk_full' | 'cache_limit' | 'unavailable'
+  sourceCapacity?: { requiredBytes: number; availableBytes: number }
   owner: ReturnType<typeof useRuntimeStatus>; sync: ReturnType<typeof useRuntimeSync>
   sourcePicker: Component; importSettings: Component; taskDetail: Component
   loadResourceMembers(inputPort: string, signal: AbortSignal): Promise<string[]>
@@ -70,7 +72,10 @@ onScopeDispose(task.dispose)
       </template>
     </template>
     <small v-if="sourcePreparation === 'preparing'">{{ t('taskPreparing') }}</small>
-    <small v-else-if="sourcePreparation === 'disk_full'" role="alert">{{ t('diskFull') }}</small>
+    <small v-else-if="sourcePreparation === 'disk_full' || sourcePreparation === 'cache_limit'" role="alert">
+      {{ t(sourcePreparation === 'cache_limit' ? 'nodeCacheLimit' : 'diskFull') }}
+      <span v-if="sourceCapacity">{{ t('nodeCacheCapacity', { required: formatSize(sourceCapacity.requiredBytes), available: formatSize(sourceCapacity.availableBytes) }) }}</span>
+    </small>
     <small v-else-if="sourcePreparation === 'unavailable'" role="alert">{{ t('nodeSourceUnavailable') }}</small>
     <Button v-if="props.task" size="sm" variant="secondary" :disabled="!receipt" @click="isTaskDetailOpen = true">
       {{ t('operation_import') }} #{{ props.task }} · {{ receipt ? t('operationStatus_' + receipt.status) : t('loadingTasks') }}

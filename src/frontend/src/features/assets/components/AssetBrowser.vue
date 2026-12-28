@@ -19,6 +19,7 @@ import RuntimeFeedback from '@/runtime/components/RuntimeFeedback.vue'
 import type { AssetFile, AssetSummary, MediaType, Owner, Sync } from '../model/types'
 import type { useAssetLibrary } from '../composables/useAssetLibrary'
 import { assetSource } from '../model/nodeSource'
+import StorageActionDialog from '@/runtime/components/StorageActionDialog.vue'
 
 const props = defineProps<{
   owner: Owner; sync: Sync; library: ReturnType<typeof useAssetLibrary>; active: boolean; importOpen: boolean
@@ -42,10 +43,28 @@ const hasActiveFilters = computed(() => tags.value.length > 0)
 const canEdit = computed(() => !!props.owner.availableStorageTarget('asset_edit') && isAssetStorageAvailable.value)
 const canImport = computed(() => !!props.owner.availableStorageTarget('asset_import') && !!props.owner.availableStorageTarget('tasks'))
 const emptyImages = computed(() => !hasActiveFilters.value && !library.query.value.trim() && library.data('image')?.total === 0)
+const storageAction = ref<'migration' | 'archive'>()
+const selectedStorageIds = ref<number[]>([])
+const isStorageReviewOpen = ref(false)
+function closeStorageSelection() {
+  storageAction.value = undefined
+  selectedStorageIds.value = []
+  isStorageReviewOpen.value = false
+}
+watch(library.instance, closeStorageSelection)
+function toggleStorageSelection(assetId: number) {
+  selectedStorageIds.value = selectedStorageIds.value.includes(assetId)
+    ? selectedStorageIds.value.filter(selectedAssetId => selectedAssetId !== assetId)
+    : [...selectedStorageIds.value, assetId]
+}
 const createItems = computed<MenuItem[]>(() => [
   { label: t('importAssets'), disabled: !canImport.value, command: () => emit('startImport') },
   { label: t(emptyImages.value ? 'assetNoImages' : 'selectImagesToCombine'), disabled: !canCopy.value || emptyImages.value, command: beginSelection },
   { label: t('batchEdit'), disabled: !canEdit.value, command: () => emit('openBatchEditor') },
+  ...(props.owner.availableStorageTarget('storage_management') ? [
+    { label: t('storageMoveSelected'), command: () => { storageAction.value = 'migration' as const } },
+    { label: t('storageArchiveSelected'), command: () => { storageAction.value = 'archive' as const } },
+  ] : []),
 ])
 
 const types: Record<MediaType, string> = {
@@ -96,6 +115,8 @@ const root = computed((): TreeEntry<LibraryRow> => ({
 }))
 
 function openNode(node: TreeEntry<LibraryRow>) {
+  if (storageAction.value && node.data?.asset) return toggleStorageSelection(node.data.asset.id)
+  if (storageAction.value && node.data?.frame) return
   if (!selectingImages.value && (node.data?.frame || node.data?.asset)) returnKey = node.key
   if (node.data?.loadId) return void sequenceTree.load(node.data.loadId)
   if (node.data?.parent && node.data.frame) return sequenceTree.open(node.data.parent, node.data.frame.file.file_id)
@@ -217,7 +238,7 @@ onScopeDispose(disconnectSentinels)
       <template #sort>
         <ResourceSortMenu :fields="['created', 'captured', 'updated', 'name'] as const" v-model:sort="library.sort.value" v-model:direction="library.direction.value" :disabled="!isAssetStorageAvailable" />
       </template>
-      <template v-if="!selectingImages" #add>
+      <template v-if="!selectingImages && !storageAction" #add>
         <Button v-if="canImport && !canCopy && !canEdit" size="icon" variant="secondary" icon="icon-[lucide--plus]" :title="t('importAssets')" :aria-label="t('importAssets')" @click="emit('startImport')" />
         <Menu v-else :items="createItems">
           <template #trigger>
@@ -229,6 +250,13 @@ onScopeDispose(disconnectSentinels)
     <ResourceFilterTags :tags />
   </div>
   <template v-if="!selected">
+    <div v-if="storageAction" class="selection">
+      <span>{{ t('storageAction_' + storageAction) }} · {{ selectedStorageIds.length }}</span>
+      <Button size="sm" variant="muted-textonly" @click="closeStorageSelection">{{ t('cancel') }}</Button>
+      <Button size="sm" :disabled="!selectedStorageIds.length" @click="isStorageReviewOpen = true">{{ t('assetNext') }}</Button>
+      <StorageActionDialog v-if="isStorageReviewOpen" :owner :storage-action="storageAction" :selected-asset-ids="selectedStorageIds"
+        @close="isStorageReviewOpen = false" @operation-accepted="closeStorageSelection" />
+    </div>
     <div v-if="sequenceOperation && !selectingImages" class="selection">
       <span v-if="resultHint" role="status">{{ t('assetSeeTask', { id: sequenceOperation }) }}</span>
       <Button size="sm" variant="secondary" :disabled="resultBusy" @click="showResult">{{ t('assetViewSequence') }}</Button>
@@ -242,12 +270,14 @@ onScopeDispose(disconnectSentinels)
     <p v-if="!isAssetStorageAvailable" class="px-3 py-2 text-muted-foreground">{{ t('assetUnavailable') }}</p>
     <div v-else ref="listElement" class="asset-tree resource-browser" data-tree-scroll>
       <TreeExplorerV2 v-model:expanded-keys="library.expanded.value" :root :aria-label="t('assetLibrary')" @select-tree-node="openNode"
-        :drag-node="selectingImages ? undefined : dragAsset" :can-drag="canDragAsset"
+        :drag-node="selectingImages || storageAction ? undefined : dragAsset" :can-drag="canDragAsset"
         @preview="updatePreview">
         <template #label="{ node }">
           <span :data-asset-key="node.key" :class="{ 'text-muted-foreground': node.data?.frame?.file.excluded }">{{ node.label }}</span>
         </template>
         <template #actions="{ node }">
+          <input v-if="storageAction && node.data?.asset" type="checkbox" :checked="selectedStorageIds.includes(node.data.asset.id)"
+            :aria-label="node.data.asset.name" @click.stop @change="toggleStorageSelection(node.data.asset.id)" />
           <small v-if="node.data?.frame?.file.excluded" class="quantity">{{ t('excluded') }}</small>
           <small v-if="node.data?.count != null && (!node.data.asset || node.data.asset.media_type === 'sequence')" class="quantity">{{ node.data?.count }}</small>
           <input v-if="selectingImages && node.data?.asset?.media_type === 'image'" type="checkbox" :checked="selectedImages.some(item => item.id === node.data?.asset?.id)"

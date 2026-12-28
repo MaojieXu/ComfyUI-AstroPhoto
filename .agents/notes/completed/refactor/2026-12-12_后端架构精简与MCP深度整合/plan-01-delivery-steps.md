@@ -43,7 +43,7 @@
 
 ### 验证基线
 
-- 每步闭环按 [开发指南](../../../../../docs/development.md#常用命令) 核对环境，运行 `uv run pytest`、`uv run ruff check src tests scripts __init__.py`、`pnpm -C src/frontend typecheck`、`pnpm -C src/frontend lint`、`pnpm -C src/frontend test`。根 pytest 应收集项目测试及各软件独立测试树。前端构建、接口清单、HTTP 覆盖和发行检查按实际影响补充。
+- 每步闭环按 [开发指南](../../../../../docs/dev-host.md#常用命令) 核对环境，运行 `uv run pytest`、`uv run ruff check src tests scripts __init__.py`、`pnpm -C src/frontend typecheck`、`pnpm -C src/frontend lint`、`pnpm -C src/frontend test`。根 pytest 应收集项目测试及各软件独立测试树。前端构建、接口清单、HTTP 覆盖和发行检查按实际影响补充。
 - 后端变更按项目要求核对并重启目标 8188，确认加载当前工作树。真实客户端、真实宿主与替身测试分开记录。画布预览由用户操作和确认。默认跳过的 host 测试不构成真实验收。需要的环境不可用时明确阻塞项。
 - 每步记录可复验的证据。提交哈希由 Git 和交付回复提供，下一步从该提交起算，不为回填本步哈希额外提交。
 

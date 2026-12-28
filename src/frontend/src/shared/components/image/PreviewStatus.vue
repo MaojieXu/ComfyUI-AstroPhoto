@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { PreviewActivity } from '@/contracts/nodeEditor'
+import type { PreviewRequestActivity } from '@/contracts/previewResources'
 import { Button, Spinner } from '@/shared/ui'
 
 const props = defineProps<{
-  activity?: PreviewActivity
+  activity?: PreviewRequestActivity
   fallbackText?: string
   hasPreviousImage?: boolean
   compact?: boolean
@@ -20,7 +20,8 @@ const phaseLabels = {
 const phase = computed(() => props.activity?.phase)
 const isPending = computed(() => phase.value === 'waiting' || phase.value === 'queued'
   || phase.value === 'computing' || phase.value === 'loading' || phase.value === 'painting')
-const statusText = computed(() => phase.value ? t(phaseLabels[phase.value]) : props.fallbackText)
+const statusText = computed(() => props.activity?.resourceWaitReason ? t('resourcesWait_' + props.activity.resourceWaitReason)
+  : phase.value ? t(phaseLabels[phase.value]) : props.fallbackText)
 const elapsedMs = ref(0)
 const durationText = computed(() => {
   if (props.compact || !props.activity) return ''

@@ -148,6 +148,12 @@ def render_published_preview(
         Encoded PNG bytes and ordered panel metadata.
     """
     with ExitStack() as resource_lease_stack:
+        first_preview_reference=published_result_references[0]
+        resource_lease_stack.enter_context(node_result_store.open_node_computation(
+            first_preview_reference.target_canvas_identifier,first_preview_reference.canvas_node_identifier,
+            sum(node_result_store.estimate_result_memory(preview_source_reference,is_display_request=True)
+                for preview_source_reference in set(published_result_references)),is_preview_execution=True,
+        ))
         acquired_result_views: list[tuple[Path | PublishedMatrixFrameRecord, NodePublicationKind, PublishedResultMetadata]] = []
         with node_result_store.state_condition_lock:
             for node_result_reference in published_result_references:

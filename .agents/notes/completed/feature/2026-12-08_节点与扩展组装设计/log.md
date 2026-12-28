@@ -15,7 +15,7 @@
 
 ## 方案与决策
 - 与[公共节点系统设计](../../research/2026-12-07_公共节点系统设计/log.md)的 R4 衔接。该记录集中讨论 Node 自身的声明，本 Feature 细化跨层组装。既有 Siril 节点声明迁移见[节点接口单轨迁移](../../refactor/2026-12-06_节点接口单轨迁移/log.md)。
-- 当前源码中，根 `comfy_entrypoint()` 返回一个 `AstroPhotoExtension(SirilBundle())`，`get_node_list()` 聚合通用节点和一个可选处理 Bundle 的节点，前端入口独立传入 `[sirilBundle]`。现有边界见[项目架构](../../../../../docs/architecture.md)。
+- 当前源码中，根 `comfy_entrypoint()` 返回一个 `AstroPhotoExtension(SirilBundle())`，`get_node_list()` 聚合通用节点和一个可选处理 Bundle 的节点，前端入口独立传入 `[sirilBundle]`。现有边界见[项目架构](../../../../../docs/README.md#系统架构)。
 - 显式声明、集中装配：Node → 按能力分组并排序的节点集合 → Siril Extension → 项目 Extensions 集合 → ComfyUI V3 加载入口。宿主注册负责让已有工作流识别节点，Extension 的启停负责使用许可与 AstroPhoto 节点目录的可见性。
 - 连接配置和运行生命周期有独立入口。CLI 路径在首次启用前即可验证并保存，扩展专属目录由首次启用触发初始化。目录使用稳定标识 `siril`。
 - 实施细节：每层声明的类型与命名、通用节点归属、组合冲突及可选扩展缺席的处理、后端路由和前端贡献的接入方式，以宿主契约和现有实现核定。

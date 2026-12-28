@@ -3,11 +3,14 @@
 import numpy
 import pytest
 
+from astrophoto.core.config.preferences import RuntimeResourcePreferences
 from astrophoto.core.config.system import RuntimeCacheSettings
+from astrophoto.core.resource_budget import ExecutionResourceRequest
 from astrophoto.nodes import register_software_bundles
 from astrophoto.services.nodes.execution import run_node_operation
-from astrophoto.services.nodes.preview.frames import read_working_pixels
+from astrophoto.services.nodes.preview.frames import open_working_image_pixels
 from astrophoto.services.nodes.results import NodeResultStore, PublishedResultMetadata
+from astrophoto.services.resources.manager import RuntimeResourceManager
 from astrophoto.services.software import SoftwareProgramSnapshot
 from astrophoto.storage.nodes.matrices import write_node_image_matrix
 from astrophoto_software.siril.adapter import driver
@@ -20,15 +23,24 @@ def installed_siril_driver():
     siril_executable_path = driver.detect_siril_executable()
     if siril_executable_path is None:
         pytest.skip("Siril CLI unavailable; real node outputs not verified")
-    validation_status_name, reported_version_text = driver.validate_siril_executable(siril_executable_path)
+    runtime_resource_manager = RuntimeResourceManager(RuntimeResourcePreferences())
+    runtime_resource_manager.start_resource_monitor()
+    with runtime_resource_manager.open_execution_scope(ExecutionResourceRequest(
+        "test:siril","validation",SIRIL_SOFTWARE_BUNDLE.external_program_definition.validation_memory_bytes,is_process_required=True
+    )):
+        validation_status_name, reported_version_text = driver.validate_siril_executable(siril_executable_path)
     assert validation_status_name == "ready", (
         validation_status_name,
         reported_version_text,
     )
     try:
-        yield driver.SirilCommandDriver(siril_executable_path)
+        with runtime_resource_manager.open_execution_scope(ExecutionResourceRequest(
+            "test:siril","node",SIRIL_SOFTWARE_BUNDLE.external_program_definition.startup_memory_bytes,is_process_required=True
+        )):
+            yield driver.SirilCommandDriver(siril_executable_path)
     finally:
         shutdown_siril_program()
+        runtime_resource_manager.close_resource_manager()
 
 
 def test_public_siril_node_catalog():
@@ -77,10 +89,10 @@ def _run_registered_stretch(test_cache_directory, siril_executable_path, **param
     )
     with node_result_store.acquire_result_path(stretch_execution_result.execution_result_references[0]) as output_frame_path:
         assert output_frame_path.suffix == ".npy"
-        output_frame_pixels = read_working_pixels(output_frame_path)
-        assert output_frame_pixels.shape == input_frame_pixels.shape
-        assert numpy.isfinite(output_frame_pixels).all()
-        assert not numpy.array_equal(input_frame_pixels, output_frame_pixels)
+        with open_working_image_pixels(output_frame_path) as output_frame_pixels:
+            assert output_frame_pixels.shape == input_frame_pixels.shape
+            assert numpy.isfinite(output_frame_pixels).all()
+            assert not numpy.array_equal(input_frame_pixels, output_frame_pixels)
     assert not list(test_cache_directory.rglob("*.fit*"))
 
 
@@ -93,20 +105,23 @@ def test_unlinked_frame_exchange(tmp_path, monkeypatch):
     """Keep zero values and omit the disabled switch during parameter injection."""
 
     def run_mock_exchange(
-        executable_filesystem_path, input_batch_callback, frame_operation_commands, *exchange_runtime_options, channel_reader_callback=None
+        executable_filesystem_path, batch_scope_callback, frame_operation_commands, *exchange_runtime_options, channel_scopes_callback=None, exchange_directory_path
     ):
         """Return synthetic output without launching an external program.
 
         Args:
             executable_filesystem_path: Unused executable.
-            input_batch_callback: Lazy NPY frame reader.
+            batch_scope_callback: Borrow the NPY frame.
             frame_operation_commands: Ordered command arguments.
             exchange_runtime_options: Cancellation, source identity and deadline.
-            channel_reader_callback: Unused for a single input.
+            channel_scopes_callback: Unused for a single input.
+            exchange_directory_path: Per-execution exchange under the target node cache.
         """
-        assert channel_reader_callback is None
+        assert channel_scopes_callback is None
+        assert "temp" in exchange_directory_path.parts
         assert frame_operation_commands == (("autostretch", "-2.8", "0.0"),)
-        return input_batch_callback() * 2
+        with batch_scope_callback() as input_image_pixels:
+            return input_image_pixels * 2
 
     monkeypatch.setattr(driver.siril_image_exchange_adapter, "run_frame_exchange", run_mock_exchange)
     _run_registered_stretch(tmp_path, tmp_path / "siril-cli.exe", linked=False, targetbg=0.0)
@@ -146,5 +161,6 @@ def test_siril_rgb_composition(tmp_path, installed_siril_driver):
     )
     with node_result_store.acquire_result_path(composition_execution_result.execution_result_references[0]) as output_frame_path:
         assert output_frame_path.suffix == ".npy"
-        numpy.testing.assert_array_equal(read_working_pixels(output_frame_path), expected_rgb_pixels)
+        with open_working_image_pixels(output_frame_path) as output_frame_pixels:
+            numpy.testing.assert_array_equal(output_frame_pixels, expected_rgb_pixels)
     assert not list(tmp_path.rglob("*.fit*"))

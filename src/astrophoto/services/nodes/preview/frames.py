@@ -13,7 +13,7 @@ from astropy.io import fits
 from ....core.config.system import RUNTIME_DEFAULT_PREVIEW_LIMITS, RuntimePreviewLimits
 from ....storage.matrices import ZARR_IMAGE_SUFFIX, read_image_array
 from ....storage.media.identity import read_media_file_identity
-from ....storage.nodes.matrices import NODE_IMAGE_SUFFIX, open_node_image_matrix
+from ....storage.nodes.matrices import NODE_IMAGE_SUFFIX, open_node_image_matrix, read_node_image_header
 from ...media.decoding.fits import estimate_fits_output_bytes
 from ..working_fits import (
     FitsHeaderAlias,
@@ -107,6 +107,25 @@ class PreviewDisplayCache:
             rendered_pixel_values.flags.writeable = False
             self.encoded_pixel_entries_by_key[pixel_cache_key] = rendered_pixel_values
             self.used_display_bytes += encoded_size_bytes
+
+    def release_idle_pixels(self,should_release_all:bool=True) -> int:
+        """Drop cache ownership without invalidating any pixel arrays held by readers.
+
+        Args:
+            should_release_all: Clear all on a manual release, otherwise trim one LRU entry.
+        """
+        with self.display_cache_lock:
+            evicted_display_bytes=0
+            while self.encoded_pixel_entries_by_key:
+                evicted_display_bytes+=self.encoded_pixel_entries_by_key.popitem(last=False)[1].nbytes
+                if not should_release_all:
+                    break
+            if should_release_all:
+                self.channel_stretch_curves_by_key.clear()
+            elif self.channel_stretch_curves_by_key:
+                self.channel_stretch_curves_by_key.popitem(last=False)
+            self.used_display_bytes-=evicted_display_bytes
+            return evicted_display_bytes
 
     def remove_generation_pixels(self, result_publication_generation: int) -> None:
         """Discard all cached curves and pixels for one publication generation.
@@ -218,44 +237,53 @@ def open_fits_image(image_frame_or_path: Path | PublishedMatrixFrameRecord) -> I
     if isinstance(image_frame_or_path, PublishedMatrixFrameRecord):
         yield image_frame_or_path
         return
-    if image_frame_or_path.suffix.lower() == NODE_IMAGE_SUFFIX:
-        with open_node_image_matrix(image_frame_or_path) as mapped_image_pixels:
-            if mapped_image_pixels.dtype in (numpy.uint8, numpy.uint16):
-                displayed_image_pixels = mapped_image_pixels.astype(numpy.float32)
-                displayed_image_pixels /= numpy.iinfo(mapped_image_pixels.dtype).max
-            else:
-                displayed_image_pixels = mapped_image_pixels
+    if image_frame_or_path.suffix.lower() in (NODE_IMAGE_SUFFIX, ZARR_IMAGE_SUFFIX):
+        with open_working_image_pixels(image_frame_or_path, should_preserve_precision=True) as displayed_image_pixels:
             yield PublishedMatrixFrameRecord(displayed_image_pixels)
-        return
-    if image_frame_or_path.suffix.lower() == ZARR_IMAGE_SUFFIX:
-        yield PublishedMatrixFrameRecord(read_working_pixels(image_frame_or_path))
         return
     with fits.open(image_frame_or_path, mode="readonly", memmap=True, do_not_scale_image_data=True) as opened_fits_hdus:
         yield select_supported_image_hdu(opened_fits_hdus)
 
 
-def read_working_pixels(image_directory_path: Path) -> numpy.ndarray:
-    """Load one source in the working units of file-based software.
+def _normalize_working_pixels(source_image_pixels: numpy.ndarray) -> numpy.ndarray:
+    """Borrow Float32 samples and convert other formats once in working units.
 
     Args:
-        image_directory_path: Leased Zarr frame or normalized file output.
+        source_image_pixels: HWC image with its original sample type.
     """
-    if image_directory_path.suffix.lower() == NODE_IMAGE_SUFFIX:
-        with open_node_image_matrix(image_directory_path) as mapped_image_pixels:
-            working_pixel_matrix = numpy.array(mapped_image_pixels, dtype=numpy.float32, copy=True)
-            if mapped_image_pixels.dtype in (numpy.uint8, numpy.uint16):
-                working_pixel_matrix /= numpy.iinfo(mapped_image_pixels.dtype).max
-            return working_pixel_matrix
-    if image_directory_path.suffix.lower() != ZARR_IMAGE_SUFFIX:
-        with open_fits_image(image_directory_path) as working_image_hdu:
+    working_image_pixels = numpy.asarray(source_image_pixels, dtype=numpy.float32)
+    if source_image_pixels.dtype in (numpy.uint8, numpy.uint16):
+        working_image_pixels /= numpy.iinfo(source_image_pixels.dtype).max
+    return working_image_pixels
+
+
+@contextmanager
+def open_working_image_pixels(source_image_path: Path, *, should_preserve_precision: bool = False) -> Iterator[numpy.ndarray]:
+    """Borrow working pixels until the consumer finishes reading them.
+
+    Args:
+        source_image_path: Leased node frame or library source.
+        should_preserve_precision: Keep unscaled NPY display samples in their native dtype.
+
+    Yields:
+        HWC pixels. No view of these samples may outlive this scope.
+    """
+    if source_image_path.suffix.lower() == NODE_IMAGE_SUFFIX:
+        with open_node_image_matrix(source_image_path) as mapped_image_pixels:
+            if mapped_image_pixels.dtype == numpy.float32 or (
+                should_preserve_precision and mapped_image_pixels.dtype not in (numpy.uint8, numpy.uint16)
+            ):
+                yield mapped_image_pixels
+                return
+            working_image_pixels = _normalize_working_pixels(mapped_image_pixels)
+        yield working_image_pixels
+    elif source_image_path.suffix.lower() == ZARR_IMAGE_SUFFIX:
+        image_file_identity = read_media_file_identity(source_image_path, is_single_link_required=True)
+        yield _normalize_working_pixels(read_image_array(source_image_path, image_file_identity))
+    else:
+        with open_fits_image(source_image_path) as working_image_hdu:
             working_image_pixels = numpy.asarray(working_image_hdu.data, dtype=numpy.float32)
-            return working_image_pixels[..., None] if working_image_pixels.ndim == 2 else numpy.moveaxis(working_image_pixels, 0, -1)
-    image_file_identity = read_media_file_identity(image_directory_path, is_single_link_required=True)
-    image_pixel_matrix = read_image_array(image_directory_path, image_file_identity)
-    working_pixel_matrix = image_pixel_matrix.astype(numpy.float32, copy=False)
-    if image_pixel_matrix.dtype in (numpy.uint8, numpy.uint16):
-        working_pixel_matrix /= numpy.iinfo(image_pixel_matrix.dtype).max
-    return working_pixel_matrix
+            yield working_image_pixels[..., None] if working_image_pixels.ndim == 2 else numpy.moveaxis(working_image_pixels, 0, -1)
 
 
 def resolve_integer_sample_range(fits_header_values: FitsHeaderAlias) -> tuple[float, float] | None:
@@ -304,6 +332,8 @@ class PreparedWorkingImageRecord(NamedTuple):
     working_pixel_dimensions: tuple[int, int]
     display_value_bounds: tuple[float, float] | None
     stored_image_bytes: int | None = None
+    working_channel_count: int = 1
+    is_direct_float_matrix: bool = False
 
 
 def inspect_preview_input(
@@ -317,30 +347,30 @@ def inspect_preview_input(
     Returns:
         Prepared working frame metadata and estimated staged output bytes.
     """
-    if input_filesystem_path.suffix.lower() == NODE_IMAGE_SUFFIX:
-        with open_node_image_matrix(input_filesystem_path) as mapped_image_pixels:
-            image_height_pixels, image_width_pixels, image_channel_count = mapped_image_pixels.shape
-            display_value_bounds = (0.0, 1.0)
-            if mapped_image_pixels.dtype.kind in "ui" and mapped_image_pixels.dtype not in (numpy.uint8, numpy.uint16):
-                integer_sample_limits = numpy.iinfo(mapped_image_pixels.dtype)
-                display_value_bounds = (float(integer_sample_limits.min), float(integer_sample_limits.max))
-            return (
-                PreparedWorkingImageRecord(input_filesystem_path, (image_width_pixels, image_height_pixels), display_value_bounds),
-                estimate_fits_output_bytes(image_height_pixels * image_width_pixels * image_channel_count * _FLOAT32_SAMPLE_BYTES),
-            )
-    if input_filesystem_path.suffix.lower() == ZARR_IMAGE_SUFFIX:
-        from ....storage.matrices import inspect_image_array
+    source_file_suffix = input_filesystem_path.suffix.lower()
+    if source_file_suffix in (NODE_IMAGE_SUFFIX, ZARR_IMAGE_SUFFIX):
+        stored_image_bytes = None
+        is_direct_float_matrix = False
+        if source_file_suffix == NODE_IMAGE_SUFFIX:
+            with input_filesystem_path.open("rb") as source_image_stream:
+                image_array_shape, image_sample_dtype, is_fortran_ordered = read_node_image_header(source_image_stream)
+            is_direct_float_matrix = image_sample_dtype == numpy.dtype("<f4") and not is_fortran_ordered
+        else:
+            from ....storage.matrices import inspect_image_array
 
-        image_file_identity = read_media_file_identity(input_filesystem_path, is_single_link_required=True)
-        source_image_array = inspect_image_array(input_filesystem_path, image_file_identity)
-        image_height_pixels, image_width_pixels, image_channel_count = source_image_array.shape
+            image_file_identity = read_media_file_identity(input_filesystem_path, is_single_link_required=True)
+            source_image_array = inspect_image_array(input_filesystem_path, image_file_identity)
+            image_array_shape, image_sample_dtype = source_image_array.shape, source_image_array.dtype
+            stored_image_bytes = image_file_identity.media_size_bytes
+        image_height_pixels, image_width_pixels, image_channel_count = image_array_shape
         display_value_bounds = (0.0, 1.0)
-        if source_image_array.dtype.kind in "ui" and source_image_array.dtype not in (numpy.uint8, numpy.uint16):
-            integer_sample_limits = numpy.iinfo(source_image_array.dtype)
+        if image_sample_dtype.kind in "ui" and image_sample_dtype not in (numpy.uint8, numpy.uint16):
+            integer_sample_limits = numpy.iinfo(image_sample_dtype)
             display_value_bounds = (float(integer_sample_limits.min), float(integer_sample_limits.max))
         return (
             PreparedWorkingImageRecord(
-                input_filesystem_path, (image_width_pixels, image_height_pixels), display_value_bounds, image_file_identity.media_size_bytes
+                input_filesystem_path, (image_width_pixels, image_height_pixels), display_value_bounds,
+                stored_image_bytes, image_channel_count, is_direct_float_matrix,
             ),
             estimate_fits_output_bytes(image_height_pixels * image_width_pixels * image_channel_count * _FLOAT32_SAMPLE_BYTES),
         )
@@ -353,6 +383,7 @@ def inspect_preview_input(
         input_filesystem_path,
         (image_width_pixels, image_height_pixels),
         resolve_working_value_bounds(source_image_header),
+        working_channel_count=source_pixel_shape[0] if len(source_pixel_shape)==3 else 1,
     )
     if not is_working_file_required:
         return prepared_working_record, 0
@@ -370,9 +401,9 @@ def convert_fits_working_file(source_filesystem_path: Path, destination_filesyst
     """
     if source_filesystem_path.suffix.lower() in (ZARR_IMAGE_SUFFIX, NODE_IMAGE_SUFFIX):
         # Only external file-based algorithms require this exchange format.
-        working_pixel_matrix = read_working_pixels(source_filesystem_path)
-        image_pixel_planes = numpy.moveaxis(working_pixel_matrix, -1, 0)
-        fits.writeto(destination_filesystem_path, image_pixel_planes[0] if image_pixel_planes.shape[0] == 1 else image_pixel_planes)
+        with open_working_image_pixels(source_filesystem_path) as working_image_pixels:
+            image_pixel_planes = numpy.moveaxis(working_image_pixels, -1, 0)
+            fits.writeto(destination_filesystem_path, image_pixel_planes[0] if image_pixel_planes.shape[0] == 1 else image_pixel_planes)
         return
     with open_fits_image(source_filesystem_path) as opened_fits_hdu:
         fits_header_values = opened_fits_hdu.header.copy()

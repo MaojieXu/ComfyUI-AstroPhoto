@@ -515,7 +515,8 @@ def test_protected_governance_changes_require_maintenance(policy_repository_root
     )
     _write_fixture_file(policy_repository_root, "ruff.toml", "lint.select = []\n")
     _write_fixture_file(policy_repository_root, ".agents/skills/semantic-rename/SKILL.md", "# Naming\n")
-    _write_fixture_file(policy_repository_root, "scripts/check_semantic_rename.ps1", "# Local checks\n")
+    _write_fixture_file(policy_repository_root, ".agents/skills/standards-maintenance/SKILL.md", "# Maintenance\n")
+    _write_fixture_file(policy_repository_root, ".agents/skills/semantic-rename/scripts/check_semantic_rename.ps1", "# Local checks\n")
     _write_fixture_file(policy_repository_root, "src/frontend/tests/integration/namingRules.test.ts", "// Naming\n")
     _write_fixture_file(policy_repository_root, "pytest.ini", "[pytest]\naddopts = -k nothing\n")
 
@@ -526,7 +527,8 @@ def test_protected_governance_changes_require_maintenance(policy_repository_root
 
     expected_protected_paths = {
         ".agents/skills/semantic-rename/SKILL.md",
-        "scripts/check_semantic_rename.ps1",
+        ".agents/skills/standards-maintenance/SKILL.md",
+        ".agents/skills/semantic-rename/scripts/check_semantic_rename.ps1",
         "src/frontend/tests/integration/namingRules.test.ts",
         ".github/workflows/ci.yml",
         "pyproject.toml",

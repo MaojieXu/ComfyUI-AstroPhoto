@@ -75,7 +75,9 @@ def test_file_totals_match_file_page_counts(
             asset_excluded_count,
             asset_size_bytes,
             asset_has_matrix_format,
+            archived_frame_count,missing_file_count,
         ) = load_asset_file_totals(database_read_session, 1)
+    assert archived_frame_count==missing_file_count==0
     assert asset_file_count == file_page_result.matched_record_count == 3
     assert asset_excluded_count == file_page_result.excluded_file_count == 1
     assert asset_size_bytes == 600

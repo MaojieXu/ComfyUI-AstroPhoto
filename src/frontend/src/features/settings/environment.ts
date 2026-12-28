@@ -7,19 +7,24 @@ export const previewKeys = ['hover_delay_ms', 'cache_bytes'] as const
 const assetPreviewKeys = ['max_edge'] as const
 const numeric = [...performanceKeys, ...previewKeys, ...assetPreviewKeys] as const
 type Numeric = typeof numeric[number]
-const allKeys = [...numeric, 'hover_enabled', 'node_auto_preview', 'data_home', 'mcp_port'] as const
-export const keys = [...performanceKeys, ...previewKeys, 'hover_enabled', 'node_auto_preview', 'data_home', 'mcp_port'] as const
+export const resourceKeys = ['memory_limit_bytes','minimum_system_free_bytes','cpu_limit_percent'] as const
+const allKeys = [...numeric, ...resourceKeys, 'automatic_reclamation', 'hover_enabled', 'node_auto_preview', 'data_home', 'mcp_port'] as const
+export const keys = [...performanceKeys, ...previewKeys, ...resourceKeys, 'automatic_reclamation', 'hover_enabled', 'node_auto_preview', 'data_home', 'mcp_port'] as const
 export type Key = typeof keys[number]
-export type Values = Record<Numeric, number> & {
+export type EnvironmentPreferenceInput = Record<Numeric | typeof resourceKeys[number], number> & {
+  automatic_reclamation: boolean
   hover_enabled: boolean
   node_auto_preview: boolean
   data_home: string
   mcp_port: number
 }
 
-function validValues(v: unknown): v is Values {
+function validValues(v: unknown): v is EnvironmentPreferenceInput {
   return isRecord(v) && typeof v.hover_enabled === 'boolean' && typeof v.node_auto_preview === 'boolean' && typeof v.data_home === 'string'
     && typeof v.mcp_port === 'number' && numeric.every(k => Number.isSafeInteger(v[k]))
+    && typeof v.automatic_reclamation === 'boolean' && resourceKeys.every(resourceKey => Number.isSafeInteger(v[resourceKey]))
+    && Number(v.memory_limit_bytes) > 0 && Number(v.minimum_system_free_bytes) >= 0
+    && Number(v.cpu_limit_percent) >= 1 && Number(v.cpu_limit_percent) <= 100
 }
 
 function validChoices(v: unknown): v is Record<Numeric, number[]> {

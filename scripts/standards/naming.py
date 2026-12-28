@@ -6,18 +6,17 @@ from pathlib import Path
 
 from .inference import RESOURCES
 
-ACTIONS = frozenset(
+VOCABULARY = json.loads(Path(__file__).with_name("vocabulary.json").read_text(encoding="utf-8"))
+PYTHON_ACTIONS = frozenset(
     """
-acquire activate add allocate append apply archive assert attach await begin bind build cache calculate cancel capture change check choose classify
-clear close collect commit compare complete compute configure connect construct convert copy create crop decode delete denoise describe detach detect
-dispatch download drop emit encode ensure enter estimate evaluate expand export extract fetch filter finalize find finish flush format generate get
-group import initialize inspect install join launch link list load locate lock log lookup make map mark measure merge migrate move normalize notify
-invoke open parse plan prepare probe process project prune publish query raise read receive record recover register release remove rename render replace report
-request reset resolve restore retain retry return rollback rotate run sanitize save scan schedule select send serialize set shutdown sort split stage
-start stop store stream stretch submit subscribe sync translate try unpack update validate verify wait watch wrap write
+acquire allocate archive assert await cache capture classify configure crop denoise describe
+drop enter estimate finalize invoke launch link locate log make mark migrate
+plan process prune raise receive record rename report retain rotate shutdown stage
+stream stretch sync translate try unpack wrap
 """.split()
 )
-PREDICATES = frozenset("is has can should".split())
+ACTIONS = frozenset(VOCABULARY["actions"]) | PYTHON_ACTIONS
+PREDICATES = frozenset(VOCABULARY["predicates"])
 PLACEHOLDERS = frozenset(
     "stuff something anything misc general common helper helpers utils util blah foo bar baz xxx abc tmp temp obj flag dummy whatever some logic thing".split()
 )
@@ -36,7 +35,6 @@ value version viewer worker wrapper writer
 ABBREVIATIONS = frozenset(
     "mgr cfg ctx req resp res db tmp str num cnt btn val params dirent fn func arg obj exc err idx src dst msg".split()
 )
-VOCABULARY = json.loads(Path(__file__).with_name("vocabulary.json").read_text(encoding="utf-8"))
 SNAKE = re.compile(r"_?[a-z][a-z0-9]*(?:_[a-z0-9]+)*")
 UPPER = re.compile(r"_?[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*")
 PASCAL = re.compile(r"_?[A-Z][A-Za-z0-9]*")
@@ -88,7 +86,8 @@ def check_callable_name(name: str, *, method: bool = False, test: bool = False, 
     if action in AMBIGUOUS and words[-1] in GENERIC:
         return "NAM025", "Use a concrete action and a business object"
     if action not in ACTIONS and not predicate:
-        return ("NAM021" if action in ROLES else "NAM024"), "Expected a registered action or predicate"
+        rule = "NAM021" if action in ROLES else "NAM024"
+        return rule, f"Unknown action '{action}'. Use a precise verb from vocabulary.json or PYTHON_ACTIONS, or a predicate"
     if len(words) < 3:
         return ("NAM028" if name.startswith("_") else "NAM023" if len(words) == 1 else "NAM022"), "Use action + qualifier + object"
     if words[1] in GENERIC and words[-1] in GENERIC or words[-1] in {"stuff", "logic", "something"}:
@@ -198,6 +197,9 @@ def check_binding_name(name: str, kind: str, hint: str = ""):
         return "NAM041", "Specify constraint, subject and unit"
     if len(words) < 3:
         return rule, "Missing subject, purpose or object for " + kind
+    roles = words[-2:]
+    if "identity" in roles and "_".join(roles) in VOCABULARY["conflictingRoles"] and hint in {"int", "float", "number", "str"}:
+        return "NAM025", "Distinguish a lookup identifier from evidence of physical identity"
     if tuple(words[:2]) in DIRECTIONS or tuple(reversed(words[:2])) in DIRECTIONS:
         return "NAM043", "Disambiguate the direction of this binding"
     if words[-1] in GENERIC and words[-2] in GENERIC:

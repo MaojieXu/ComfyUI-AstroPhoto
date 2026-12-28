@@ -26,7 +26,7 @@ from ...domain.assets import (
     FrameTypeKind,
     PixelRepresentationKind,
 )
-from .base import DatabaseMappingBase, RecordTimestampMixin
+from .base import DatabaseMappingBase, RecordTimestampMixin, generate_record_timestamp_utc
 
 
 class MediaAssetRecord(RecordTimestampMixin, DatabaseMappingBase):
@@ -35,6 +35,7 @@ class MediaAssetRecord(RecordTimestampMixin, DatabaseMappingBase):
     __tablename__ = "assets"
     __table_args__ = (
         UniqueConstraint("asset_media_type", "asset_name_key", name="uq_assets_media_type_name_key"),
+        Index("ix_assets_storage_location", "storage_location_id"),
         CheckConstraint("media_asset_id BETWEEN 1 AND 9007199254740991", name="ck_assets_safe_id"),
         CheckConstraint("trim(media_asset_name) <> '' AND trim(asset_name_key) <> ''", name="ck_assets_nonempty_name"),
         CheckConstraint(column("asset_media_type").in_(ASSET_MEDIA_TYPES), name="ck_assets_media_type"),
@@ -88,6 +89,7 @@ class MediaAssetRecord(RecordTimestampMixin, DatabaseMappingBase):
     )
 
     media_asset_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    storage_location_id: Mapped[int] = mapped_column(ForeignKey("storage_locations.storage_location_id", name="fk_assets_storage_location"), default=1)
     asset_media_type: Mapped[AssetMediaType] = mapped_column(Text)
     media_asset_origin: Mapped[AssetOriginKind] = mapped_column(Text)
     media_asset_name: Mapped[str] = mapped_column(Text)
@@ -113,6 +115,7 @@ class MediaAssetRecord(RecordTimestampMixin, DatabaseMappingBase):
     media_asset_equipment_snapshot: Mapped[dict[str, object] | None] = mapped_column(JSONB(none_as_null=True))
     media_asset_result_reference: Mapped[str | None] = mapped_column(Text)
     asset_row_version: Mapped[int] = mapped_column(BigInteger, server_default="1")
+    asset_last_used_at_utc: Mapped[str] = mapped_column(Text, default=generate_record_timestamp_utc)
 
 
 class ManagedFileRecord(RecordTimestampMixin, DatabaseMappingBase):
@@ -135,6 +138,7 @@ class ManagedFileRecord(RecordTimestampMixin, DatabaseMappingBase):
         CheckConstraint("trim(stored_name_key) <> ''", name="ck_managed_files_stored_name_key"),
         CheckConstraint("trim(managed_file_format) <> ''", name="ck_managed_files_file_format"),
         CheckConstraint("managed_file_size_bytes > 0", name="ck_managed_files_size"),
+        CheckConstraint("managed_file_generation > 0 AND pixel_content_generation > 0",name="ck_managed_files_generations"),
         CheckConstraint("image_width_pixels IS NULL OR (image_width_pixels > 0)", name="ck_managed_files_width"),
         CheckConstraint("image_height_pixels IS NULL OR (image_height_pixels > 0)", name="ck_managed_files_height"),
         CheckConstraint("image_channel_count IS NULL OR (image_channel_count > 0)", name="ck_managed_files_channels"),
@@ -152,6 +156,10 @@ class ManagedFileRecord(RecordTimestampMixin, DatabaseMappingBase):
     )
 
     managed_file_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    managed_file_generation: Mapped[int] = mapped_column(server_default="1")
+    pixel_content_generation: Mapped[int] = mapped_column(server_default="1")
+    is_file_missing: Mapped[bool] = mapped_column(server_default="false")
+    is_frame_archived: Mapped[bool] = mapped_column(server_default="false")
     media_asset_id: Mapped[int] = mapped_column(ForeignKey("assets.media_asset_id", ondelete="CASCADE"))
     managed_file_position: Mapped[int] = mapped_column(BigInteger)
     managed_file_original_filename: Mapped[str] = mapped_column(Text)

@@ -4,11 +4,11 @@ from sqlalchemy import Connection, Engine, inspect, select
 
 from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError, OperationFailureEvidence
-from ..models import DatabaseMappingBase, LibraryIdentityRecord
+from ..models import DatabaseMappingBase, LibraryIdentityRecord, StorageLocationPolicyRecord, StorageLocationRecord
 from .engine import PostgresConnectionSettings, create_database_engine
 from .errors import translate_database_errors
 
-DATABASE_CATALOG_REVISION = 1
+DATABASE_CATALOG_REVISION = 2
 DATABASE_CATALOG_SNAPSHOT_QUERY = """
 SELECT c.relname, a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull::text,
        pg_get_expr(d.adbin,d.adrelid)
@@ -130,6 +130,22 @@ def initialize_database_schema(schema_admin_settings: PostgresConnectionSettings
                     library_instance_id=library_instance_id,
                     library_identity_structure=_read_catalog_snapshot(database_schema_connection),
                 )
+            )
+            # Bind the first location to the published root only after database creation.
+            database_schema_connection.execute(
+                StorageLocationRecord.__table__.insert().values(
+                    storage_location_name="AstroPhoto",
+                    location_directory_path="",
+                    location_directory_key="",
+                    location_directory_identity={},
+                    location_binding_state="pending",
+                    asset_priority_order=0,
+                    cache_priority_order=0,
+                )
+            )
+            database_schema_connection.execute(
+                StorageLocationPolicyRecord.__table__.insert(),
+                [{"storage_location_purpose": "assets"}, {"storage_location_purpose": "cache"}],
             )
             apply_application_permissions(database_schema_connection)
     finally:

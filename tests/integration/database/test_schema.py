@@ -72,7 +72,7 @@ def test_preview_uniqueness_is_scoped_to_caller_and_non_null_identifiers(applica
         "ALTER TABLE equipment DROP COLUMN equipment_profile_notes",
         "DROP INDEX ix_assets_filter",
         "ALTER INDEX ux_asset_operations_preview RENAME TO unexpected_preview_index",
-        "UPDATE storage_identity SET library_identity_structure = jsonb_set(library_identity_structure, '{revision}', '2')",
+        "UPDATE storage_identity SET library_identity_structure = jsonb_set(library_identity_structure, '{revision}', '0')",
         "ALTER TABLE assets ALTER COLUMN media_asset_gain TYPE real",
         "ALTER TABLE assets ALTER COLUMN media_asset_name DROP NOT NULL",
     ],

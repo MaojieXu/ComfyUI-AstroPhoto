@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, nullcontext
 from multiprocessing.connection import Client
 from pathlib import Path
 from time import perf_counter_ns
@@ -106,6 +107,31 @@ class SirilImageExchangeAdapter:
         if self.siril_pipe_session is not None:
             self.siril_pipe_session.close_pipe_resources()
             self.siril_pipe_session = None
+
+    def read_idle_session(self) -> tuple[int, Callable[[int], bool]] | None:
+        """Advertise the current managed worker without blocking a request."""
+        active_pipe_session = self.siril_pipe_session
+        active_child_process = active_pipe_session._child_siril_process if active_pipe_session else None
+        return (active_child_process.process_execution_generation, self.try_close_idle_session) if active_child_process else None
+
+    def try_close_idle_session(self, expected_session_generation: int) -> bool:
+        """Close an unborrowed worker only if its exact generation still owns the channel.
+
+        Args:
+            expected_session_generation: Generation captured by the resource manager.
+        """
+        if not self.worker_request_lock.acquire(blocking=False):
+            return False
+        try:
+            current_session_snapshot = self.read_idle_session()
+            if not current_session_snapshot or current_session_snapshot[0] != expected_session_generation or self.worker_idle_timer is None:
+                return False
+            self.worker_idle_timer.cancel()
+            self.worker_idle_timer = None
+            self._close_worker_resources()
+            return True
+        finally:
+            self.worker_request_lock.release()
 
     def close_image_exchange_worker(self) -> None:
         """Close the worker after any in-flight request leaves the lock."""
@@ -242,7 +268,7 @@ class SirilImageExchangeAdapter:
         stretch_command_tokens = ("autostretch",) + (("-linked",) if is_linked_channels else ())
         return self.run_frame_exchange(
             executable_filesystem_path,
-            lambda: input_image_pixels,
+            lambda: nullcontext(input_image_pixels),
             (stretch_command_tokens + (repr(float(shadows_clipping_value)), repr(target_background_value)),)
             if target_background_value is not None
             else (),
@@ -254,24 +280,26 @@ class SirilImageExchangeAdapter:
     def run_frame_exchange(
         self,
         executable_filesystem_path: Path,
-        input_batch_callback: Callable[[], numpy.ndarray],
+        batch_scope_callback: Callable[[], AbstractContextManager[numpy.ndarray]],
         frame_operation_commands: tuple[tuple[str, ...], ...],
         operation_cancellation_callback: Callable[[], None],
         input_source_generation_key: object | None,
         operation_timeout_seconds: float,
         *,
-        channel_reader_callback: Callable[[], Iterator[numpy.ndarray]] | None = None,
+        channel_scopes_callback: Callable[[], Iterator[AbstractContextManager[numpy.ndarray]]] | None = None,
+        exchange_directory_path: Path | None = None,
     ) -> numpy.ndarray:
         """Reuse the leased input across edits and return detached FITS pixels.
 
         Args:
             executable_filesystem_path: Configured Siril CLI.
-            input_batch_callback: Lazy reader of one Float32 BHWC frame.
+            batch_scope_callback: Borrow one Float32 BHWC frame on a cache miss.
             frame_operation_commands: Commands assembled by the trusted node.
             operation_cancellation_callback: Interrupt checkpoint.
             input_source_generation_key: Immutable publication or None.
             operation_timeout_seconds: Exchange deadline.
-            channel_reader_callback: Ordered monochrome inputs for a file composition.
+            channel_scopes_callback: Ordered monochrome input scopes for composition.
+            exchange_directory_path: Private per-execution directory supplied by a file-backed node.
         """
         operation_timeout_seconds = session._validate_finite_timeout_seconds(operation_timeout_seconds)
         remaining_time_callback = session.create_remaining_time_callback(operation_cancellation_callback, operation_timeout_seconds)
@@ -299,28 +327,32 @@ class SirilImageExchangeAdapter:
                 )
             self.worker_request_sequence += 1
             self.execution_trace_events.update(
-                pid=self.siril_pipe_session._child_siril_process.pid,
+                pid=self.siril_pipe_session._child_siril_process.managed_process_id,
                 seq=self.worker_request_sequence,
                 worker=self.worker_process_identity,
                 prepare=perf_counter_ns(),
             )
-            worker_directory_path = self.siril_pipe_session.workspace_directory_path
+            worker_directory_path = exchange_directory_path or self.siril_pipe_session.workspace_directory_path
+            if exchange_directory_path:
+                self.cached_input_generation_key = None
+                input_source_generation_key = None
             self.execution_trace_events["mapped"] = perf_counter_ns()
             has_cached_input = input_source_generation_key is not None and self.cached_input_generation_key == input_source_generation_key
-            if channel_reader_callback is not None:
+            if channel_scopes_callback is not None:
                 channel_file_paths = tuple(
                     worker_directory_path / f"channel{channel_position_index}.fit" for channel_position_index in range(RGB_CHANNEL_COUNT)
                 )
                 if not has_cached_input:
                     self.cached_input_generation_key = None
                     expected_channel_shape = None
-                    for channel_file_path, channel_image_pixels in zip(channel_file_paths, channel_reader_callback(), strict=True):
-                        if channel_image_pixels.shape[-1] != GRAYSCALE_CHANNEL_COUNT:
-                            raise ValueError("RGB composition requires three monochrome images")
-                        if expected_channel_shape is not None and expected_channel_shape != channel_image_pixels.shape:
-                            raise ValueError("RGB channel dimensions differ")
-                        expected_channel_shape = channel_image_pixels.shape
-                        _write_fits_input(channel_file_path, channel_image_pixels)
+                    for channel_file_path, channel_pixel_scope in zip(channel_file_paths, channel_scopes_callback(), strict=True):
+                        with channel_pixel_scope as channel_image_pixels:
+                            if channel_image_pixels.shape[-1] != GRAYSCALE_CHANNEL_COUNT:
+                                raise ValueError("RGB composition requires three monochrome images")
+                            if expected_channel_shape is not None and expected_channel_shape != channel_image_pixels.shape:
+                                raise ValueError("RGB channel dimensions differ")
+                            expected_channel_shape = channel_image_pixels.shape
+                            _write_fits_input(channel_file_path, channel_image_pixels)
                         del channel_image_pixels
                         remaining_time_callback()
                     self.cached_input_image_shape = (1, *expected_channel_shape[:2], RGB_CHANNEL_COUNT)
@@ -331,7 +363,9 @@ class SirilImageExchangeAdapter:
             else:
                 input_fits_filesystem_path = worker_directory_path / "input.fit"
                 if not has_cached_input:
-                    self._prepare_fits_image_input(input_fits_filesystem_path, input_batch_callback(), input_source_generation_key)
+                    with batch_scope_callback() as input_image_pixels:
+                        self._prepare_fits_image_input(input_fits_filesystem_path, input_image_pixels, input_source_generation_key)
+                    del input_image_pixels
                 self.execution_trace_events["input_bytes"] = input_fits_filesystem_path.stat().st_size
             self.execution_trace_events["cache_hit"] = has_cached_input
             remaining_time_callback()
@@ -341,7 +375,8 @@ class SirilImageExchangeAdapter:
                     [
                         self.worker_request_sequence,
                         frame_operation_commands,
-                        channel_reader_callback is not None,
+                        channel_scopes_callback is not None,
+                        exchange_directory_path.as_posix() if exchange_directory_path else None,
                     ],
                     allow_nan=False,
                 ).encode()
@@ -350,7 +385,7 @@ class SirilImageExchangeAdapter:
             self.execution_trace_events.update(received=perf_counter_ns(), stages=worker_stage_timestamps_ns)
             if response_sequence_number != self.worker_request_sequence or not isinstance(worker_stage_timestamps_ns, list):
                 raise RuntimeError(f"Siril worker failed: {worker_stage_timestamps_ns}")
-            result_fits_filesystem_path = self.siril_pipe_session.workspace_directory_path / f"result{self.worker_request_sequence}.fit"
+            result_fits_filesystem_path = worker_directory_path / f"result{self.worker_request_sequence}.fit"
             self.execution_trace_events["output_bytes"] = result_fits_filesystem_path.stat().st_size
             self.execution_trace_events["map_start"] = perf_counter_ns()
             decoded_result_pixels = _read_fits_output(result_fits_filesystem_path, self.cached_input_image_shape)

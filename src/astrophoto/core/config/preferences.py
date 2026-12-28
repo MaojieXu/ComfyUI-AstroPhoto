@@ -199,7 +199,20 @@ class RuntimeSoftwarePreferences(RuntimeSettingsBase, extra="allow"):
         return self
 
 
-class RuntimePreferenceSettings(RuntimePreviewPreferences, RuntimeMediaPreferences, RuntimeApplicationPreferences):
+class RuntimeResourcePreferences(RuntimeSettingsBase):
+    """Apply one shared compute budget to the entire AstroPhoto application."""
+
+    managed_memory_limit_bytes: int = Field(default=8*1024**3,gt=0,le=2**53-1,alias="memory_limit_bytes",
+                                           description="Shared memory limit for AstroPhoto operations and managed processes, in bytes.")
+    minimum_system_free_bytes: int = Field(default=1024**3,ge=0,le=2**53-1,
+                                           description="Keep at least this many physical and commit bytes free for other applications.")
+    managed_cpu_limit_percent: int = Field(default=75,ge=1,le=100,alias="cpu_limit_percent",
+                                           description="Maximum percentage of CPU time available to all managed processes.")
+    is_automatic_reclamation_enabled: bool = Field(default=True,alias="automatic_reclamation",
+                                                   description="Release idle memory and owned software sessions under pressure.")
+
+
+class RuntimePreferenceSettings(RuntimePreviewPreferences, RuntimeMediaPreferences, RuntimeApplicationPreferences,RuntimeResourcePreferences):
     """Validate the fields exposed through the environment endpoint."""
 
     mcp_listener_port: int = Field(
@@ -222,6 +235,7 @@ class RuntimePreferenceFile(RuntimeSettingsBase):
     )
     runtime_preview_preferences: RuntimePreviewPreferences = Field(default=RuntimePreviewPreferences(), alias="preview")
     runtime_media_preferences: RuntimeMediaPreferences = Field(default=RuntimeMediaPreferences(), alias="media")
+    runtime_resource_preferences: RuntimeResourcePreferences = Field(default=RuntimeResourcePreferences(),alias="resources")
     runtime_mcp_preferences: RuntimeMcpPreferences = Field(default=RuntimeMcpPreferences(), alias="mcp")
     software_preferences_by_identifier: Mapping[str, RuntimeSoftwarePreferences] = Field(default_factory=dict, alias="software")
 
@@ -249,6 +263,7 @@ class RuntimePreferenceFile(RuntimeSettingsBase):
             **self.runtime_application_preferences.model_dump(),
             **self.runtime_preview_preferences.model_dump(),
             **self.runtime_media_preferences.model_dump(),
+            **self.runtime_resource_preferences.model_dump(),
             mcp_listener_port=self.runtime_mcp_preferences.mcp_listener_port,
         )
 
@@ -321,6 +336,7 @@ class RuntimePreferenceFile(RuntimeSettingsBase):
             "runtime_application_preferences",
             "runtime_preview_preferences",
             "runtime_media_preferences",
+            "runtime_resource_preferences",
         ):
             saved_preference_section = getattr(self, preference_section_name)
             preference_section_type = type(saved_preference_section)

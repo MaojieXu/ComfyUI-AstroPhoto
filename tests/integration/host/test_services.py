@@ -267,7 +267,7 @@ def test_startup_isolates_unreadable_recovery_directory(
         await initial_host_application.start_application_lifecycle()
         await initial_host_application.close_application_lifecycle()
         recovery_staging_directory = (
-            initial_host_application.effective_runtime_settings.library_root_path / "runtime" / "staging" / stage_directory_name
+            initial_host_application.effective_runtime_settings.library_root_path / "staging" / stage_directory_name
         )
         recovery_staging_directory.mkdir(parents=True, exist_ok=True)
         monkeypatch.setattr(Path, "iterdir", list_staging_entries)

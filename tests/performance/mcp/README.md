@@ -1,5 +1,7 @@
 # MCP 协议基准
 
+仅供已明确要求的 [MCP 性能专项](../README.md)使用。真实数据库与外部调用分别核对授权，遵守[专项预算](../../../docs/testing.md#行为测试预算与停止)。
+
 [按模块运行](../README.md#按模块运行)时选择 `mcp.business` 或 `mcp.management`。业务模块计量连接、发现、业务调用与响应编码；管理模块按 import、export-cleanup、repair、delete 独立流程运行真实临时库和 Streamable HTTP 请求，核对公开状态、导出目录文件数量与清理结果。
 
 ## 本地节点预览微基准

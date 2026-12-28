@@ -56,7 +56,15 @@ export function useAssetImportDetails(
       ...(importSource.kind === 'plan' && typeof isCalibrated.value === 'boolean' ? { is_calibrated: isCalibrated.value } : {}),
     }
     if (isHistoricalCapture.value) importInput.historical = true
-    if (shouldIncludeNames && mediaType.value === 'sequence' && name.value.trim()) importInput.name = name.value.trim()
+    if (shouldIncludeNames && mediaType.value === 'sequence' && importSource.kind === 'plan') {
+      const sequenceUnits = [...new Map(plan.value?.items.map(importItem => [importItem.unit_index, importItem])).values()]
+      if (sequenceUnits.length > 1) {
+        importInput.sequence_names = sequenceUnits.map((sequenceUnit, unitPosition) => ({
+          unit_index: sequenceUnit.unit_index,
+          name: (unitPosition === 0 ? name.value : itemNames.value[sequenceUnit.unit_index])?.trim() || sequenceUnit.asset_name,
+        }))
+      } else if (name.value.trim()) importInput.name = name.value.trim()
+    }
     if (shouldIncludeNames && mediaType.value !== 'sequence' && importSource.kind === 'plan') {
       const names = importSource.indices.flatMap(sourceIndex => {
         const text = itemNames.value[sourceIndex]?.trim()

@@ -20,7 +20,7 @@ def test_operation_id_rejects_invalid_values(invalid_operation_id):
 
 @pytest.mark.parametrize("operation_id_text", ["01", "+1", "-1", "0", "3.5", " 1"])
 def test_stage_key_rejects_noncanonical_identifiers(operation_id_text):
-    stage_key_components = parse_storage_key(f"runtime/staging/operations/{operation_id_text}/file.part")
+    stage_key_components = parse_storage_key(f"staging/operations/{operation_id_text}/file.part")
 
     with pytest.raises(ValueError):
         validate_operation_stage_parts(stage_key_components)

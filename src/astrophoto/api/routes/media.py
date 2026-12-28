@@ -23,6 +23,7 @@ from ...schemas.media import (
     ImportPickerRequest,
     ImportPickerResponse,
     ImportPreviewId,
+    ImportResumeRequest,
     MediaConversionCapabilityCatalog,
     MediaImportInput,
     MediaOperationDetailRecord,
@@ -37,6 +38,7 @@ from ...schemas.media import (
 from ...schemas.schema_models import EmptyInputModel, IdentifierPathInput, ProtocolInputModel
 from ...services.media.access import list_media_capabilities
 from ...services.media.imports.commit import commit_import_plan
+from ...services.media.imports.pause import submit_paused_import
 from ...services.media.imports.preview import (
     build_import_preview,
     cancel_import_plan,
@@ -137,6 +139,7 @@ def _select_import_sources(http_request_context: HttpRequestContext, import_sele
         media_import_request,
         should_defer_probe=True,
         base_import_preview_id=import_selection_request.base_import_preview_id,
+        should_start_new_sequence=import_selection_request.should_start_new_sequence,
     )
     return ImportPickerResponse(status="selected", label=source_display_label, plan=import_selection_plan)
 
@@ -343,6 +346,7 @@ def build_import_routes() -> list[JsonHttpRouteDefinition | NativeHttpRouteDefin
                 validated_http_input.validated_body_input.import_preview_identifier,
                 validated_http_input.validated_body_input.operation_idempotency_key,
                 confirmed_import_request=validated_http_input.validated_body_input.confirmed_import_request,
+                confirmed_location_targets=validated_http_input.validated_body_input.confirmed_location_targets,
                 operation_caller_scope=WORKBENCH_CALLER_SCOPE,
             ),
         ),
@@ -359,6 +363,18 @@ def build_import_routes() -> list[JsonHttpRouteDefinition | NativeHttpRouteDefin
                 after_page_cursor=validated_http_input.validated_query_input.after_page_cursor,
                 maximum_item_count=validated_http_input.validated_query_input.maximum_item_count,
                 operation_caller_scope=WORKBENCH_CALLER_SCOPE,
+            ),
+        ),
+        library_media_route_factory(
+            http_method_name="POST",
+            route_path_template="/asset-imports/{id}/resume",
+            caller_access_kind=CallerAccessKind.BROWSER,
+            path_input_model=IdentifierPathInput,body_input_model=ImportResumeRequest,
+            is_body_required=True,response_output_model=AcceptedMediaOperation,success_status_code=202,
+            route_action_callback=lambda http_request_context, validated_http_input: submit_paused_import(
+                resolve_library_services(http_request_context).library_media_runtime,
+                validated_http_input.validated_path_input.path_resource_identifier,
+                validated_http_input.validated_body_input,
             ),
         ),
         library_media_route_factory(

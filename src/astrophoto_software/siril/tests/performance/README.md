@@ -1,5 +1,7 @@
 # Siril 性能实验
 
+本页是独立实机性能实验。仅在用户明确要求相应实机测量和次数时使用，遵守[行为测试预算](../../../../../docs/testing.md#行为测试预算与停止)。普通开发不启动外部程序或自动运行对照。
+
 先按[性能分析](../../../../../.agents/skills/performance-analysis/SKILL.md)确认范围，遵循[测量口径](../../../../../tests/performance/README.md#测量口径)。以下命令从仓库根运行，按问题选一条路径。使用 Windows、可自动发现的 [Siril CLI](../../../../../docs/modules/software.md) 和宿主的 uv 环境，记录实际版本，冷热对照使用同一程序。跳过用例没有耗时结论。
 
 ## 驱动对照
@@ -31,7 +33,7 @@ $flow = 'src/astrophoto_software/siril/tests/performance/import_flow.py'
 
 状态与每轮报告在 `.artifact/performance/<实验名>/`，同级 `image-<实验名>-epoch-xxx/` 保留隔离副本和核验材料。此场景按延迟选点。选中未覆盖的分支时，先补 [import_probes.py](import_probes.py) 或浏览器探针和 preflight。
 
-本地直读的所有命令加 `--direct`。从点击直读按钮前开始计时，核对预检为 `host_paths` 且无上传。选择与输入路径单列为自动化。直读与上传的起点不同，分开对照。以下为[继承与对照](../../../../../.agents/skills/performance-analysis/references/workflow.md#继承与对照)示例，只有 compare-run 会实际导入一次。
+本地直读的所有命令加 `--direct`。从点击直读按钮前开始计时，核对预检为 `host_paths` 且无上传。选择与输入路径单列为自动化。直读与上传的起点不同，分开对照。以下为[继承与对照](../../../../../.agents/skills/performance-analysis/SKILL.md#继承与对照)示例，只有 compare-run 会实际导入一次。
 
 ```powershell
 ..\..\.venv\Scripts\python.exe $flow extend --direct --experiment fits-next --from fits-local-1222 --expansions 3

@@ -1,9 +1,9 @@
 """Compare transient IMAGE computations against the exact published input and output."""
 
 from collections.abc import Callable
+from contextlib import ExitStack, nullcontext
 from math import ceil, sqrt
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import numpy
 from PIL import Image, ImageDraw, ImageFont
@@ -21,7 +21,7 @@ from .display import (
     _render_box_overview,
     _resolve_display_sample_scale,
 )
-from .frames import PublishedMatrixFrameRecord, read_working_pixels
+from .frames import PublishedMatrixFrameRecord, open_working_image_pixels
 from .observation import compute_fitted_pixel_size, encode_preview_png
 from .search import generate_parameter_candidates
 from .stretch import LINEAR_CHANNEL_STRETCH, ChannelStretchParameters, PixelArrayAlias, calculate_channel_statistics, render_preview_panel
@@ -113,6 +113,8 @@ def _validate_parameter_variants(
 
 
 def _compute_frame_variant(
+    node_result_store: NodeResultStore,
+    published_image_reference: PublishedNodeReference,
     image_trial_record: ImageParameterTrialRecord,
     frame_input_path: Path,
     source_image_pixels: numpy.ndarray,
@@ -122,6 +124,8 @@ def _compute_frame_variant(
     """Run the registered frame adapter with an unpublished in-memory output.
 
     Args:
+        node_result_store: Cache holding the leased result.
+        published_image_reference: Baseline frame on the bound cache volume.
         image_trial_record: Recipe retained by the selected frame.
         frame_input_path: Leased source location.
         source_image_pixels: Original normalized HWC samples.
@@ -142,14 +146,18 @@ def _compute_frame_variant(
     (target_image_port,) = declared_node_definition.declared_output_ports
     frame_execution_environment = external_program_definition.program_creation_callback(configured_external_program.executable_file_path)
     frame_output_arrays: list[numpy.ndarray] = []
-    with TemporaryDirectory() as trial_directory_path:
-        trial_output_path = Path(trial_directory_path) / ("candidate" + NODE_IMAGE_SUFFIX)
+    source_height_pixels,source_width_pixels,source_channel_count = source_image_pixels.shape
+    _,exchange_storage_bytes = frame_execution_environment.estimate_frame_storage(
+        [(source_width_pixels,source_height_pixels,source_channel_count,False)]
+    )
+    with node_result_store.open_trial_workspace(published_image_reference,exchange_storage_bytes) as trial_directory_path:
+        trial_output_path = trial_directory_path / ("candidate" + NODE_IMAGE_SUFFIX)
         with frame_execution_environment.open_image_frame(
             {source_image_port.node_port_identifier: frame_input_path},
             trial_output_path,
             execution_checkpoint_callback,
             (frame_input_path, image_trial_record.source_node_reference),
-            lambda _: source_image_pixels,
+            lambda _: nullcontext(source_image_pixels),
             lambda _, output_image_pixels: frame_output_arrays.append(output_image_pixels),
         ) as frame_operation_adapter:
             frame_execution_callback(
@@ -233,21 +241,27 @@ def compare_node_parameters(
             raise RuntimeError("Preview changed")
 
     with (
+        node_result_store.open_node_computation(
+            published_image_reference.target_canvas_identifier,published_image_reference.canvas_node_identifier,
+            node_result_store.estimate_result_memory(image_trial_record.source_node_reference,is_display_request=False),
+            is_preview_execution=True,execution_interrupt_callback=validate_preview_comparison_state,
+            external_program_definition=registered_software_bundle.external_program_definition,
+        ),
         node_result_store.acquire_published_image(image_trial_record.source_node_reference) as (
             original_matrix_frame,
             _,
             source_published_metadata,
         ),
         node_result_store.acquire_published_image(published_image_reference) as (current_matrix_frame, _, current_published_metadata),
+        ExitStack() as trial_source_resources,
     ):
         frame_input_path = None
         if image_backend_callback is None:
             if not isinstance(original_matrix_frame, Path) or not isinstance(current_matrix_frame, Path):
                 raise ValueError("PREVIEW_UNSUPPORTED")
             frame_input_path = original_matrix_frame
-            original_matrix_frame = PublishedMatrixFrameRecord(read_working_pixels(frame_input_path))
-            current_matrix_frame = PublishedMatrixFrameRecord(read_working_pixels(current_matrix_frame))
-        if not isinstance(original_matrix_frame, PublishedMatrixFrameRecord) or not isinstance(
+            original_matrix_frame = PublishedMatrixFrameRecord(trial_source_resources.enter_context(open_working_image_pixels(frame_input_path)))
+        elif not isinstance(original_matrix_frame, PublishedMatrixFrameRecord) or not isinstance(
             current_matrix_frame, PublishedMatrixFrameRecord
         ):
             raise ValueError("PREVIEW_UNSUPPORTED")
@@ -324,6 +338,8 @@ def compare_node_parameters(
                 raise RuntimeError("Software changed")
             variant_output_pixels = (
                 _compute_frame_variant(
+                    node_result_store,
+                    published_image_reference,
                     image_trial_record,
                     frame_input_path,
                     source_batch_pixels[0],
@@ -353,14 +369,18 @@ def compare_node_parameters(
         # Keep only display tiles. A mapped full-size result can be released before the next run.
         displayed_panel_tiles = [render_trial_panel(source_pixel_planes, source_published_metadata.display_value_bounds)]
         # Replay the selected reference from the same upstream pixels, never from the last output.
-        displayed_panel_tiles.append(
-            compute_variant_preview(baseline_parameter_values)
-            if winning_variant_index
-            else render_trial_panel(
-                _read_pixel_planes(current_matrix_frame),
-                current_published_metadata.display_value_bounds,
-            )
-        )
+        if winning_variant_index:
+            displayed_panel_tiles.append(compute_variant_preview(baseline_parameter_values))
+        elif isinstance(current_matrix_frame, Path):
+            with open_working_image_pixels(current_matrix_frame) as current_image_pixels:
+                displayed_panel_tiles.append(render_trial_panel(
+                    current_image_pixels.transpose(2, 0, 1), current_published_metadata.display_value_bounds,
+                ))
+            del current_image_pixels
+        else:
+            displayed_panel_tiles.append(render_trial_panel(
+                _read_pixel_planes(current_matrix_frame), current_published_metadata.display_value_bounds,
+            ))
         rendered_panels_by_parameter_key = {tuple(sorted(baseline_parameter_values.items())): displayed_panel_tiles[1]}
         for variant_parameter_values in validated_parameter_variants:
             variant_parameter_key = tuple(sorted(variant_parameter_values.items()))
@@ -369,6 +389,8 @@ def compare_node_parameters(
             displayed_panel_tiles.append(rendered_panels_by_parameter_key[variant_parameter_key])
         validate_preview_comparison_state()
 
+    source_batch_pixels = None
+    del source_pixel_planes, original_matrix_frame, current_matrix_frame
     changed_parameter_names = [
         changed_parameter_name
         for changed_parameter_name in image_trial_record.selected_parameter_values

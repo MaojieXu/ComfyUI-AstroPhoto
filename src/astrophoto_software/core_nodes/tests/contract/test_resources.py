@@ -10,7 +10,7 @@ from astrophoto.core.config.system import RUNTIME_DEFAULT_ZARR_SETTINGS, Runtime
 from astrophoto.host.nodes.localization import build_node_locale_entry
 from astrophoto.host.nodes.views import build_view_schema
 from astrophoto.nodes import ImageSourceContext, register_software_bundles
-from astrophoto.services.nodes.preview.frames import read_working_pixels
+from astrophoto.services.nodes.preview.frames import open_working_image_pixels
 from astrophoto.services.nodes.resources import run_resource_operation
 from astrophoto.services.nodes.results import NodeResultStore, PublishedNodeReference, PublishedResultMetadata
 from astrophoto_software.core_nodes.bundle import (
@@ -262,7 +262,8 @@ def test_to_astrophoto_image_caches_single_tensor(tmp_path):
     conversion_execution_result = _run_independent_resource("AstroPhotoFromComfyImage", fixture_result_store, {"image": input_image_tensor})
     with fixture_result_store.acquire_result_path(conversion_execution_result.execution_result_references[0]) as cached_frame_path:
         assert cached_frame_path.suffix == ".npy"
-        numpy.testing.assert_array_equal(read_working_pixels(cached_frame_path), input_image_tensor.numpy()[0])
+        with open_working_image_pixels(cached_frame_path) as cached_image_pixels:
+            numpy.testing.assert_array_equal(cached_image_pixels, input_image_tensor.numpy()[0])
 
 
 def test_to_comfy_image_reads_selected_frame(tmp_path):

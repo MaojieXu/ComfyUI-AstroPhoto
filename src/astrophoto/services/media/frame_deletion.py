@@ -243,6 +243,7 @@ def delete_managed_frame(
                         file_record_id=managed_file_id,
                         operation_stage_name="missing" if is_frame_missing else "queued",
                         operation_intent_record={
+                            "storage_location_id": media_asset_record.storage_location_id,
                             "asset_name": asset_deletion_state.media_asset_name,
                             "media_type": asset_deletion_state.asset_media_type,
                             "relative_key": media_runtime_service.managed_media_paths.build_asset_relative_key(
@@ -379,6 +380,7 @@ def _run_frame_delete(
                 if frame_deletion_item is None:
                     raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
                 frame_deletion_intent = frame_deletion_item.media_operation_item_intent or {}
+                media_runtime_service = media_runtime_service.bind_media_location(media_asset_record.storage_location_id)
                 if bool(frame_deletion_intent.get("missing")) != is_frame_originally_missing:
                     raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "frame_presence_changed"})
                 saved_stage_key = frame_deletion_intent.get("stage_key")

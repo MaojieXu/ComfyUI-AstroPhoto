@@ -54,6 +54,7 @@ def resolve_media_files(
     with media_runtime_service.database_transaction_manager.open_read_session() as database_read_session:
         media_asset_record = load_required_asset(database_read_session, media_asset_identifier)
         asset_row_version = media_asset_record.asset_row_version
+        storage_location_id = media_asset_record.storage_location_id
         asset_media_type = media_asset_record.asset_media_type
         asset_directory_name = media_asset_record.media_asset_name
         managed_file_query = build_file_identity_statement(media_asset_identifier, managed_file_identifier)
@@ -70,6 +71,7 @@ def resolve_media_files(
                 managed_file_query
             )
         ]
+    media_runtime_service = media_runtime_service.bind_media_location(storage_location_id)
     if not registered_file_entries:
         raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
     for registered_file_entry, registered_file_fingerprint in registered_file_entries:
@@ -136,6 +138,8 @@ def open_asset_folder(
         media_asset_record = load_required_asset(database_read_session, media_asset_identifier)
         asset_media_type = media_asset_record.asset_media_type
         asset_directory_name = media_asset_record.media_asset_name
+        storage_location_id = media_asset_record.storage_location_id
+    media_runtime_service = media_runtime_service.bind_media_location(storage_location_id)
     directory_file_entries = media_file_reading.inspect_asset_entries(
         media_runtime_service.managed_media_paths,
         asset_media_type,

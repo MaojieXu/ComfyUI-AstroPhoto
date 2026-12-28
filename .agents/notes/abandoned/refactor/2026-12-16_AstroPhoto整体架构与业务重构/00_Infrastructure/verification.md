@@ -204,7 +204,7 @@ A～F 各轮相关类型检查与 lint 已通过。B 的局部证据对应 A02�
 
 ## 最近活动
 
-Phase 0 归档后，BE-0.5.3 的在途快照已由[最近活动契约](../../../../../../docs/api/README.md#新版-mcp-最近活动)取代。活动、关闭及 HTTP 状态契约专项共 17 项，首轮 16 项通过，修正测试时间戳与 JSON 序列化比较后，仅复测失败项通过。8188 实例调用 usage_guide 后，详情仍返回 codex-mcp-client 和 active=false。未重跑全量。
+Phase 0 归档后，BE-0.5.3 的在途快照已由[最近活动契约](../../../../../../docs/backend/http.md#新版-mcp-最近活动)取代。活动、关闭及 HTTP 状态契约专项共 17 项，首轮 16 项通过，修正测试时间戳与 JSON 序列化比较后，仅复测失败项通过。8188 实例调用 usage_guide 后，详情仍返回 codex-mcp-client 和 active=false。未重跑全量。
 
 ## 核心与数据库补证
 

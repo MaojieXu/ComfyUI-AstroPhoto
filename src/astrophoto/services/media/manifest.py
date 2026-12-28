@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from sqlalchemy.orm import Session
 
+from ...core.errors.exceptions import AstroPhotoError
 from ...database.models.assets import MediaAssetRecord
 from ...database.repositories.assets import list_asset_references
 from ...database.repositories.assets.files import build_asset_manifest_statement
@@ -108,11 +109,11 @@ def _read_asset_manifest_state(
     changed_file_ids: list[int] = []
     try:
         asset_file_entries = media_file_reading.inspect_asset_entries(
-            media_runtime_service.managed_media_paths, media_asset_record.asset_media_type, media_asset_record.media_asset_name
+            media_runtime_service.managed_media_paths.bind_storage_location(media_asset_record.storage_location_id), media_asset_record.asset_media_type, media_asset_record.media_asset_name
         )
         has_asset_directory = asset_file_entries is not None
         observed_identities_by_name = dict(asset_file_entries or ())
-    except (OSError, ValueError):
+    except (OSError, ValueError, AstroPhotoError):
         asset_manifest_blockers.append("storage_unavailable")
     else:
         for asset_file_state in asset_file_states:

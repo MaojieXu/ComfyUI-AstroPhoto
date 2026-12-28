@@ -11,6 +11,7 @@ from ...core.constants import DEFAULT_PAGE_ITEM_COUNT
 from ...domain.assets import AssetMediaType
 from ...domain.equipment import normalize_search_name_key
 from ...domain.operations import (
+    STORAGE_OPERATION_KINDS,
     MediaOperationKind,
     OperationCallerScope,
     OperationPhaseKind,
@@ -126,7 +127,7 @@ def find_reserved_asset_names(
         .join(MediaOperationRecord, MediaOperationRecord.media_operation_id == MediaOperationItemRecord.media_operation_id)
         .where(
             MediaOperationRecord.media_operation_kind == "import",
-            MediaOperationRecord.media_operation_status.in_(_ACTIVE_OPERATION_STATUSES),
+            MediaOperationRecord.media_operation_status.in_((*_ACTIVE_OPERATION_STATUSES, "paused")),
             queued_import_intent["media_type"].astext == selected_media_type,
             queued_import_intent["asset_name"].astext.is_not(None),
         )
@@ -288,7 +289,7 @@ def list_recovery_operations(
                 and_(MediaOperationRecord.is_cleanup_pending.is_(True), MediaOperationRecord.media_operation_kind != "export"),
                 and_(
                     MediaOperationRecord.media_operation_status == "unconfirmed",
-                    MediaOperationRecord.media_operation_kind.in_(("import", "delete", "delete_frame", "repair")),
+                    MediaOperationRecord.media_operation_kind.in_(("import", "delete", "delete_frame", "repair",*STORAGE_OPERATION_KINDS)),
                 ),
             ),
         )
@@ -349,6 +350,7 @@ def list_media_operations(
     operation_view_kind: MediaOperationViewKind = "all",
     after_operation_cursor: tuple[str, int] | None = None,
     maximum_item_count: int = DEFAULT_PAGE_ITEM_COUNT,
+    should_include_storage: bool = True,
 ) -> MediaOperationPage:
     """List filtered media operations with total and active counts.
 
@@ -358,11 +360,14 @@ def list_media_operations(
         operation_view_kind: Active, attention or all operation view.
         after_operation_cursor: Exclusive created-time and identifier cursor.
         maximum_item_count: Maximum operations returned in one page.
+        should_include_storage: Only the workbench can inspect storage management operations.
 
     Returns:
         One operation page with full filtered and active counts.
     """
     operation_kind_filters = () if media_operation_kind is None else (MediaOperationRecord.media_operation_kind == media_operation_kind,)
+    if not should_include_storage:
+        operation_kind_filters += (MediaOperationRecord.media_operation_kind.not_in(STORAGE_OPERATION_KINDS),)
     active_operation_filters = (*operation_kind_filters, MediaOperationRecord.media_operation_status.in_(_ACTIVE_OPERATION_STATUSES))
     if operation_view_kind == "active":
         operation_filter_predicates = active_operation_filters

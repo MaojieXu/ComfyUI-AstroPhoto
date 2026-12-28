@@ -26,8 +26,6 @@ uv pip install --python ..\..\.venv\Scripts\python.exe -r requirements.txt
 
 如果 ComfyUI 使用其他 Python 环境，将 `--python` 后的路径替换为该环境的 Python 可执行文件路径。
 
-参与开发时，Windows 本地运行和测试共用 ComfyUI 的 uv 环境。按[环境初始化](docs/development.md#环境初始化)补齐开发工具，扩展目录无需创建虚拟环境。
-
 ## 快速开始
 
 1. 按平时的方式重启 ComfyUI，刷新页面，打开 **AstroPhoto** 侧栏。沿用宿主原有的计算设备和启动参数。
@@ -38,13 +36,7 @@ uv pip install --python ..\..\.venv\Scripts\python.exe -r requirements.txt
 
 AstroPhoto 默认将数据库、配置和缓存保存在运行 ComfyUI 的用户主目录下的 `.astrophoto` 中。需要为不同实例隔离数据时，可在启动前为各实例设置不同的 `ASTROPHOTO_DATA_HOME` 绝对路径。
 
-## 文档与开发
-
-- [节点开发指南](docs/modules/software.md)与[当前宿主接入范围](docs/architecture.md#开发宿主边界)
-- [MCP 接入指南](docs/modules/mcp.md)
-- [开发与验证指南](docs/development.md)涵盖开发环境、前端构建和测试。开发基准用于复现环境，不限定用户必须安装的宿主版本。
-- [本地测试入口](docs/testing/execution.md#本地分级入口)支持指定用例或文件、按模块选择及获准的双进程回归。`quick` 和 `targeted` 都需要明确目标，加 `--plan` 可只预览范围。性能、压力和实机测试单独运行。
-- [完整文档索引](docs/README.md)
+[MCP 连接与排障](docs/modules/mcp.md) · [开发环境](docs/dev-host.md#环境初始化) · [完整文档](docs/README.md)
 
 ## 许可证
 

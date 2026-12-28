@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -16,12 +17,31 @@ if TYPE_CHECKING:
 ZARR_IMAGE_SUFFIX = ".zarr"
 
 
-def encode_image_array(source_pixel_array: numpy.ndarray, runtime_zarr_settings: RuntimeZarrSettings) -> dict[str, memoryview]:
-    """Produce a standard array descriptor and one lossless Blosc chunk.
+@cache
+def is_archive_available() -> bool:
+    """Register the standard Pcodec serializer once in every reading or writing process."""
+    try:
+        from imagecodecs import PCODEC
+        from imagecodecs.zarr import Pcodec, register_codecs
+        from zarr.registry import get_codec_class
+
+        if PCODEC.available:
+            register_codecs(["pcodec"])
+            return get_codec_class("imagecodecs_pcodec") is Pcodec
+    except (ImportError, AttributeError, KeyError, ValueError, OSError):
+        return False
+    return False
+
+
+def encode_image_array(
+    source_pixel_array: numpy.ndarray, runtime_zarr_settings: RuntimeZarrSettings, *, is_archive_frame: bool = False
+) -> dict[str, memoryview]:
+    """Produce a standard array descriptor and one independently readable lossless chunk.
 
     Args:
         source_pixel_array: Native grayscale or plane-first RGB samples.
         runtime_zarr_settings: Compression policy for this new array.
+        is_archive_frame: Select Pco instead of the import codec.
     """
     import zarr
     from zarr.codecs import BloscCodec
@@ -31,6 +51,13 @@ def encode_image_array(source_pixel_array: numpy.ndarray, runtime_zarr_settings:
     image_pixel_matrix = source_pixel_array[..., None] if source_pixel_array.ndim == 2 else numpy.moveaxis(source_pixel_array, 0, -1)
     if image_pixel_matrix.ndim != 3 or not image_pixel_matrix.size or image_pixel_matrix.dtype.kind not in "uif":
         raise ValueError("Expected a nonempty numeric image")
+    image_serializer_codec = "auto"
+    if is_archive_frame:
+        if not is_archive_available():
+            raise ValueError("Pco serializer unavailable")
+        from imagecodecs.zarr import Pcodec
+
+        image_serializer_codec = Pcodec(level=runtime_zarr_settings.runtime_archive_settings.compression_level_value)
     encoded_image_parts = {}
     zarr.create_array(
         store=MemoryStore(encoded_image_parts),
@@ -38,7 +65,10 @@ def encode_image_array(source_pixel_array: numpy.ndarray, runtime_zarr_settings:
         zarr_format=3,
         chunks=image_pixel_matrix.shape,
         chunk_key_encoding=DefaultChunkKeyEncoding(separator="."),
-        compressors=[
+        serializer=image_serializer_codec,
+        compressors=[]
+        if is_archive_frame
+        else [
             BloscCodec(
                 cname=runtime_zarr_settings.compression_codec_name,
                 clevel=runtime_zarr_settings.compression_level_value,
@@ -68,6 +98,7 @@ def inspect_image_array(image_directory_path: Path, expected_file_identity: Medi
     if not expected_file_identity.image_part_identities:
         raise ValueError("Missing image member identities")
     assert_file_identity(image_directory_path, expected_file_identity)
+    is_archive_available()
     stored_image_array = zarr.open_array(store=image_directory_path, mode="r", zarr_format=3, config={"read_missing_chunks": False})
     if (
         stored_image_array.ndim != 3
@@ -91,9 +122,7 @@ def read_image_array(image_directory_path: Path, expected_file_identity: MediaFi
     return image_pixel_matrix
 
 
-def write_staged_frame(
-    target_image_path: Path, frame_pixel_matrix: numpy.ndarray, *, runtime_zarr_settings: RuntimeZarrSettings
-) -> None:
+def write_staged_frame(target_image_path: Path, frame_pixel_matrix: numpy.ndarray, *, runtime_zarr_settings: RuntimeZarrSettings) -> None:
     """Encode a private HWC result in a new stage directory.
 
     Args:

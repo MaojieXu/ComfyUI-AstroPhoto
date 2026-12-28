@@ -8,7 +8,7 @@
 
 逐项说明实现覆盖了什么、哪些结果可以复现、还有哪些环境没有验证。交付更新后的测试与夹具、全量检查结果、真实宿主与软件证据、用户确认记录、独立审查及复核结论。
 
-[验收原文](../log.md#验收场景) · [测试分层](../../../../../../docs/development.md#测试分层与验证责任) · [Siril 测试说明](../../../../../../src/astrophoto_software/siril/tests/README.md) · [前端测试说明](../../../../../../src/frontend/tests/README.md)
+[验收原文](../log.md#验收场景) · [测试分层](../../../../../../docs/dev-host.md#测试分层与验证责任) · [Siril 测试说明](../../../../../../src/astrophoto_software/siril/tests/README.md) · [前端测试说明](../../../../../../src/frontend/tests/README.md)
 
 ## 开发步骤
 

@@ -5,7 +5,10 @@ from unittest.mock import Mock
 import numpy
 import pytest
 
+from astrophoto.core.config.preferences import RuntimeResourcePreferences
+from astrophoto.core.resource_budget import ExecutionResourceRequest
 from astrophoto.nodes import NodeExecutionContext
+from astrophoto.services.resources.manager import RuntimeResourceManager
 from astrophoto_software.pixinsight.adapter import driver, session
 from astrophoto_software.pixinsight.bundle import PIXINSIGHT_SOFTWARE_BUNDLE
 
@@ -30,8 +33,12 @@ def test_lrgb_default_execution_writes_color_matrix(tmp_path):
         numpy.save(channel_input_path, source_pixel_generator.random((137, 149, 1), dtype=numpy.float32), allow_pickle=False)
         frame_paths_by_port[channel_port_identifier] = channel_input_path
     combined_image_path = tmp_path / "combined.npy"
+    runtime_resource_manager=RuntimeResourceManager(RuntimeResourcePreferences())
+    runtime_resource_manager.start_resource_monitor()
     try:
-        with frame_execution_environment.open_image_frame(
+        with runtime_resource_manager.open_execution_scope(ExecutionResourceRequest(
+            "test:lrgb","node",external_program_definition.startup_memory_bytes,is_process_required=True
+        )),frame_execution_environment.open_image_frame(
             frame_paths_by_port,
             combined_image_path,
             lambda: None,
@@ -58,3 +65,4 @@ def test_lrgb_default_execution_writes_color_matrix(tmp_path):
         assert not numpy.array_equal(combined_rgb_pixels[..., 0], combined_rgb_pixels[..., 1])
     finally:
         session.pixinsight_session_manager.shutdown_pixinsight_session()
+        runtime_resource_manager.close_resource_manager()

@@ -20,6 +20,7 @@ from .services.environment.service import EnvironmentSettingsService
 from .services.media.recovery.startup import recover_startup_operations
 from .services.media.runner import AssetOperationRunner
 from .services.nodes.cache import CanvasResultCache
+from .services.resources.manager import RuntimeResourceManager
 from .services.software import SoftwareRegistryService
 from .services.workflow import WorkflowClientRouterService
 from .storage.library.layout import LibraryStorageLayout
@@ -60,12 +61,21 @@ class AstroPhotoApplication[T]:
         if self.is_image_demo_enabled and not is_trusted_local_host:
             raise ValueError("Image demo requires a trusted local host")
         self.environment_settings_service = environment_settings_service
-        self.software_registry_service = SoftwareRegistryService(environment_settings_service)
+        self.runtime_resource_manager = RuntimeResourceManager(
+            runtime_application_settings.runtime_preference_document.runtime_resource_preferences
+        )
+        if environment_settings_service:
+            environment_settings_service.runtime_settings_manager.resource_settings_listener = (
+                self.runtime_resource_manager.apply_resource_preferences
+            )
+        self.software_registry_service = SoftwareRegistryService(environment_settings_service, self.runtime_resource_manager)
         self.mcp_listener_controller = mcp_listener_instance
         self.workflow_router_service: WorkflowClientRouterService | None = None
         self.is_production_services_enabled = library_services_factory is None
         application_runtime_identifier = str(uuid4())
-        self.media_operation_runner = AssetOperationRunner(runtime_application_settings.effective_media_settings)
+        self.media_operation_runner = AssetOperationRunner(
+            runtime_application_settings.effective_media_settings, self.runtime_resource_manager
+        )
         self.library_storage_manager = LibraryStorageLifecycleManager(
             runtime_application_settings.library_root_path,
             library_services_factory
@@ -84,6 +94,14 @@ class AstroPhotoApplication[T]:
             else None,
         )
         self.media_operation_runner.bind_library_storage(self.library_storage_manager)
+        from .services.storage.offline import OfflineRecoveryService
+
+        self.offline_recovery_service = OfflineRecoveryService(
+            application_runtime_identifier,
+            self.library_storage_manager,
+            self.media_operation_runner,
+            runtime_application_settings.runtime_system_settings.runtime_cache_settings,
+        )
         self.application_runtime_context = ApplicationRuntimeContext(
             application_runtime_identifier,
             is_trusted_local_host,
@@ -96,6 +114,8 @@ class AstroPhotoApplication[T]:
         self.host_node_types: tuple[type, ...] = ()
         self.registered_node_types: frozenset[str] = frozenset()
         self._is_application_started = False
+        self._archive_shutdown_event = asyncio.Event()
+        self._archive_monitor_task: asyncio.Task[None] | None = None
         self._application_lifecycle_lock = asyncio.Lock()
         self._is_stopping_requests = False
         self._application_close_task: asyncio.Task[None] | None = None
@@ -143,6 +163,13 @@ class AstroPhotoApplication[T]:
                     return
                 if prepared_library_binding is not None:
                     self.library_storage_manager.publish_library_services(prepared_library_binding)
+                self.runtime_resource_manager.start_resource_monitor()
+                if prepared_library_binding is not None and self.is_production_services_enabled:
+                    from .services.storage.archival_policy import watch_archive_candidates
+
+                    self._archive_monitor_task = asyncio.create_task(
+                        watch_archive_candidates(prepared_library_binding.active_library_services, self._archive_shutdown_event)
+                    )
                 self._is_application_started = True
                 if self.mcp_listener_controller:
                     self.mcp_listener_controller.start_listener_task()
@@ -226,7 +253,9 @@ class AstroPhotoApplication[T]:
         self._is_stopping_requests = True
         if self.workflow_router_service:
             self.workflow_router_service.close_workflow_bridge()
+        self._archive_shutdown_event.set()
         self.media_operation_runner.stop_media_admission()
+        self.runtime_resource_manager.stop_resource_admission()
         if self.mcp_listener_controller:
             self.mcp_listener_controller.stop_listener_admission()
         if self._is_application_started:
@@ -256,6 +285,8 @@ class AstroPhotoApplication[T]:
                     if self.mcp_listener_controller:
                         await self.mcp_listener_controller.close_listener_controller()
                     await self._idle_activity_event.wait()
+                    if self._archive_monitor_task:
+                        await self._archive_monitor_task
                     await self.media_operation_runner.wait_for_workers()
                     await self.library_storage_manager.wait_for_active_library_leases()
                     self._is_application_drained = True
@@ -288,6 +319,9 @@ class AstroPhotoApplication[T]:
         if self._canvas_result_cache is not None:
             self._release_owned_resource("close_canvas_cache", self._canvas_result_cache.close_canvas_cache)
             self._canvas_result_cache = None
+        self._release_owned_resource("close_resource_manager", self.runtime_resource_manager.close_resource_manager)
+        if self.environment_settings_service:
+            self.environment_settings_service.runtime_settings_manager.resource_settings_listener = None
         self._release_storage_resources()
 
     def _release_storage_resources(self) -> None:

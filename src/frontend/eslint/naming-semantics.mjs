@@ -63,35 +63,24 @@ const VAGUE_ACTION_WORDS = new Set([
 ])
 
 const ACTION_WORDS = new Set([
-  'upload', 'download', 'revoke', 'return', 'recheck', 'extract', 'exclude', 'combine', 'lock',
-  'repair', 'expand', 'collapse', 'generate', 'prepare', 'activate', 'deactivate', 'list', 'end', 'take',
-  'get', 'set', 'read', 'write', 'load', 'save', 'parse', 'validate', 'verify',
-  'format', 'normalize', 'ensure', 'resolve', 'create', 'build', 'construct', 'open',
-  'close', 'start', 'stop', 'mount', 'unmount', 'bind', 'unbind', 'subscribe',
-  'unsubscribe', 'register', 'unregister', 'provide', 'inject', 'use', 'watch',
-  'observe', 'select', 'choose', 'add', 'append', 'prepend', 'insert', 'replace',
-  'remove', 'delete', 'clear', 'update', 'apply', 'reset', 'refresh', 'reload',
-  'retry', 'cancel', 'abort', 'finish', 'complete', 'submit', 'commit', 'rollback',
-  'restore', 'collect', 'flush', 'find', 'search', 'filter', 'sort', 'group', 'split',
-  'join', 'merge', 'copy', 'move', 'count', 'compute', 'calculate', 'measure', 'clamp',
-  'fit', 'scale', 'resize', 'focus', 'blur', 'navigate', 'back', 'emit', 'notify',
-  'invalidate', 'accept', 'reject', 'request', 'dispatch', 'run', 'execute', 'setup',
-  'initialize', 'install', 'dispose', 'connect', 'disconnect', 'expose', 'define',
-  'produce', 'detect', 'probe', 'check', 'confirm', 'dismiss', 'enable', 'disable',
-  'toggle', 'change', 'changed', 'saved', 'deleted', 'accepted', 'reloaded', 'created',
-  'updated', 'removed', 'selected', 'failed', 'passed', 'opened', 'closed', 'mounted',
-  'unmounted', 'shown', 'hidden', 'published', 'render', 'draw', 'place', 'position',
-  'zoom', 'pan', 'highlight', 'scroll', 'preview', 'deduplicate', 'summarize',
-  'compare', 'reconcile', 'recover', 'persist', 'discard', 'release', 'claim', 'import',
-  'export', 'encode', 'decode', 'serialize', 'deserialize', 'transform', 'convert',
-  'map', 'reduce', 'pick', 'omit', 'assign', 'clone', 'wait', 'listen', 'edit', 'show',
-  'hide', 'remember', 'forget', 'attach', 'detach', 'wire', 'unwire', 'fetch', 'send',
-  'publish', 'schedule', 'resume', 'reconnect', 'inspect', 'display', 'scan', 'visit',
-  'browse', 'switch', 'wake', 'ask', 'begin', 'proceed', 'continue', 'click', 'wheel',
-  'undo', 'redo', 'revalidate', 'hydrate', 'sanitize', 'evaluate', 'derive', 'infer',
-  'project', 'gather', 'enrich', 'retrieve', 'lookup', 'query', 'store', 'pause', 'guard',
-  'allow', 'block', 'prevent', 'round', 'ceil', 'floor', 'sum', 'average', 'partition',
-  'dedupe', 'truncate', 'limit', 'duplicate', 'drag', 'paint', 'iterate', 'walk',
+  ...Object.keys(vocabulary.actions),
+  'upload', 'revoke', 'recheck', 'exclude', 'combine', 'repair', 'collapse', 'deactivate',
+  'end', 'take', 'mount', 'unmount', 'unbind', 'unsubscribe', 'unregister', 'provide',
+  'inject', 'use', 'observe', 'prepend', 'insert', 'refresh', 'reload', 'abort',
+  'search', 'count', 'clamp', 'fit', 'scale', 'resize', 'focus', 'blur',
+  'navigate', 'back', 'invalidate', 'accept', 'reject', 'execute', 'setup', 'dispose',
+  'disconnect', 'expose', 'define', 'produce', 'confirm', 'dismiss', 'enable', 'disable',
+  'toggle', 'changed', 'saved', 'deleted', 'accepted', 'reloaded', 'created', 'updated',
+  'removed', 'selected', 'failed', 'passed', 'opened', 'closed', 'mounted', 'unmounted',
+  'shown', 'hidden', 'published', 'draw', 'place', 'position', 'zoom', 'pan',
+  'highlight', 'scroll', 'preview', 'deduplicate', 'summarize', 'persist', 'discard', 'claim',
+  'deserialize', 'transform', 'reduce', 'pick', 'omit', 'assign', 'clone', 'listen',
+  'edit', 'show', 'hide', 'remember', 'forget', 'wire', 'unwire', 'reconnect',
+  'display', 'visit', 'browse', 'switch', 'wake', 'ask', 'proceed', 'continue',
+  'click', 'wheel', 'undo', 'redo', 'revalidate', 'hydrate', 'derive', 'infer',
+  'gather', 'enrich', 'retrieve', 'pause', 'guard', 'allow', 'block', 'prevent',
+  'round', 'ceil', 'floor', 'sum', 'average', 'partition', 'dedupe', 'truncate',
+  'limit', 'duplicate', 'drag', 'paint', 'iterate', 'walk',
 ])
 
 const EVENT_ACTION_WORDS = new Set([
@@ -107,7 +96,7 @@ const EVENT_PARTICIPLE_WORDS = new Set([
 ])
 
 const PREDICATE_PREFIXES = new Set([
-  'is', 'has', 'can', 'should', 'will', 'did', 'was', 'were', 'needs', 'allows',
+  ...vocabulary.predicates, 'will', 'did', 'was', 'were', 'needs', 'allows',
   'requires', 'supports', 'must', 'may', 'contains', 'matches', 'valid', 'known',
 ])
 
@@ -133,7 +122,7 @@ const CALLBACK_ROLE_WORDS = new Set([
 
 const TIME_UNIT_WORDS = new Set([
   ...vocabulary.units.seconds, ...vocabulary.units.ms, ...vocabulary.units.ns,
-  'ms', 'millisecond', 'milliseconds', 's', 'sec', 'secs', 'second', 'seconds',
+  's', 'sec', 'secs',
   'minute', 'minutes', 'min', 'mins', 'hour', 'hours', 'tick', 'ticks',
 ])
 
@@ -149,7 +138,7 @@ const CAPACITY_WORDS = new Set([
 
 const BYTE_UNIT_WORDS = new Set([
   ...vocabulary.units.bytes, ...vocabulary.units.mib, ...vocabulary.units.gib,
-  'byte', 'bytes', 'kb', 'kib', 'mb', 'mib', 'gb', 'gib', 'tb', 'tib',
+  'kb', 'kib', 'mb', 'gb', 'tb', 'tib',
 ])
 
 const COLLECTION_TERMS = new Set([
@@ -296,6 +285,13 @@ function semanticWordViolation(tokens) {
   return null
 }
 
+const functionNamingMessages = {
+  'vague-action': 'Name the domain action instead of handle/process/manage controls.',
+  'missing-action': 'Use a precise verb from vocabulary.json or the frontend action set, or a predicate with its subject.',
+  'opaque-object': 'Replace generic object words with the domain object being handled.',
+  'generic-name': 'Qualify the role with a meaningful domain object.',
+}
+
 function checkFunctionTokens(tokens, context) {
   if (tokens.length === 0)
     return 'missing-action'
@@ -413,15 +409,8 @@ export function checkIdentifierName(identifier, kind, options = {}) {
 
   if (kind === 'function' || facets.declaredFunction) {
     const actionViolation = checkFunctionTokens(tokens, context)
-    if (actionViolation) {
-      const messages = {
-        'vague-action': 'Name the domain action instead of handle/process/manage controls.',
-        'missing-action': 'Begin function names with the action they perform or an event predicate.',
-        'opaque-object': 'Replace generic object words with the domain object being handled.',
-        'generic-name': 'Qualify the role with a meaningful domain object.',
-      }
-      return { code: actionViolation, message: messages[actionViolation] }
-    }
+    if (actionViolation)
+      return { code: actionViolation, message: functionNamingMessages[actionViolation] }
     if (facets.predicate && ['get', 'read', 'find', 'check', 'lookup', 'load'].includes(tokens[0]))
       return { code: 'predicate-function', message: 'Boolean predicates start with is/has/can/should/valid or another explicit predicate.' }
     return null
@@ -431,15 +420,8 @@ export function checkIdentifierName(identifier, kind, options = {}) {
     const first = tokens[0]
     if (first === 'on' || first === 'use' || PREDICATE_PREFIXES.has(first) || ACTION_WORDS.has(first)) {
       const actionViolation = checkFunctionTokens(tokens, context)
-      if (actionViolation) {
-        const messages = {
-          'vague-action': 'Name the domain action instead of handle/process/manage controls.',
-          'missing-action': 'Begin function names with the action they perform or an event predicate.',
-          'opaque-object': 'Replace generic object words with the domain object being handled.',
-          'generic-name': 'Qualify the role with a meaningful domain object.',
-        }
-        return { code: actionViolation, message: messages[actionViolation] }
-      }
+      if (actionViolation)
+        return { code: actionViolation, message: functionNamingMessages[actionViolation] }
       if (facets.predicate && !tokens.some(token => PREDICATE_PREFIXES.has(token)))
         return { code: 'predicate-function', message: 'Boolean predicates start with is/has/can/should/valid or another explicit predicate.' }
       return null
@@ -448,14 +430,14 @@ export function checkIdentifierName(identifier, kind, options = {}) {
 
   const last = tokens.at(-1)
   const roles = tokens.slice(-2).join('_')
-  if (vocabulary.conflictingRoles.includes(roles) && ['identity_identifier', 'identifier_identity'].includes(roles)
+  if (vocabulary.conflictingRoles.includes(roles) && tokens.slice(-2).includes('identity')
     && (facets.numeric || facets.nonBoolean) && !facets.collection)
     return { code: 'role-conflict', message: 'Distinguish a lookup identifier from evidence of physical identity.' }
   if (facets.boolean && vocabulary.lifecycle.includes(last) && tokens.length === 1)
     return { code: 'boolean-semantics', message: 'Identify which object has reached this lifecycle stage.' }
   if (facets.resource && !facets.resource.includes(last))
     return { code: 'resource-role', message: 'Identify the resource as ' + facets.resource.join(' or ') + '.' }
-  if (facets.nonBoolean && (['is', 'has', 'can', 'should'].includes(tokens[0]) || ['busy', 'ready'].includes(last)))
+  if (facets.nonBoolean && (vocabulary.predicates.includes(tokens[0]) || ['busy', 'ready'].includes(last)))
     return { code: 'boolean-conflict', message: 'This value holds a non-boolean result. Name the stored object or selection.' }
   if (facets.unit && units.has(last) && units.get(last) !== facets.unit)
     return { code: 'unit-conflict', message: 'The measured unit is ' + facets.unit + '.' }

@@ -1,6 +1,6 @@
 ---
 name: semantic-rename
-description: AstroPhoto 存量命名整改的临时流程。支持 Serial 单人和 Parallel 并行，逐文件理解业务、手工修订名称、魔法值与 Docstring，统一验收。
+description: 用户明确指定的存量语义改名专项。逐文件理解业务并手工修订名称、魔法值与 Docstring，按批次统一静态检查。
 ---
 
 # 逐文件业务命名整改
@@ -9,7 +9,7 @@ description: AstroPhoto 存量命名整改的临时流程。支持 Serial 单人
 
 ## 执行模式
 
-仅用于本轮存量治理。任务结束后由用户决定移除时间。移除时同步删除根规则中的临时入口，长期命名规范、检查器和 CI 独立保留。
+仅用于用户明确指定的存量语义改名专项。日常业务开发按[渐进式存量治理](../../../docs/development.md#渐进式存量治理)处理，不启动本专项的清单、环境预检或全量盘点。单独改名时发现重复查询、缓存或校验，只报告影响，不改变业务逻辑。
 
 | 模式 | 调度与写入 |
 |---|---|
@@ -21,17 +21,25 @@ description: AstroPhoto 存量命名整改的临时流程。支持 Serial 单人
 ## 一、锁定范围
 
 1. 记录用户指定的目录、排除项、能否改调用方、验证权限、Git 根与 HEAD。查暂存、未暂存及未跟踪文件。已有人修改的文件先识别其意图，每次写入前再核对。无法区分并发改动，标记阻塞并继续独立文件。
-2. 每名执行者按[Windows 专用入口](../../../docs/development.md#命名任务的-windows-入口)确认环境。发现非原生 PowerShell、解释器或依赖异常时停止相关操作并报告，禁止切换环境规避。
+2. 涉及 Python 时按下方[环境预检](#环境预检)核实该执行者的终端。前端单独整改只需核实本工作树前端入口。
 3. 主 Chat 按授权路径列出清单，包含零诊断文件。Python 用 `Inventory`，前端按[目录规则](../../../src/frontend/AGENTS.md)枚举实际目标。工程脚本、参考工程和发行产物不计作业务源码。
-4. 按路径稳定排序，每次只选一个主文件。同步调用方只改与当前符号直接相关的引用。被动同步调用方仍须完成自身的完整阅读。
+4. 先核实声明、例外与基线，再按依赖检查共享类型、动作和资源，最后核对组件契约、协议与动态消费者。每个选区按路径稳定排序，每次只选一个主文件。在授权范围内按[直接调用方与引用同步规则](../../../docs/development.md#渐进式存量治理)核对调用方自身的命名。仅同步引用的文件仍须完整阅读。
 5. 按同一清单核实初始诊断和解析失败。Python 用 `Standards`。前端由主 Chat 统一取得[无抵扣报告](../../../docs/standards/naming.md#前端检查)，按路径分发相关结果。报告覆盖全部前端检查目标，按授权范围核销，区分范围内违规、范围外存量和解析失败。常规 lint 通过不能证明原始诊断为零。
 
+### 环境预检
+
+仅在用户指定存量命名整改时，在原生 PowerShell、扩展根目录使用 [check_semantic_rename.ps1](scripts/check_semantic_rename.ps1)。每名执行者首次执行、更换终端或工作目录、环境变化或无法确认时，先运行 `-Check Environment`，核对根目录、独立 uv、解释器及依赖结果。仅恢复上下文且环境可确认未变时沿用本人的成功结果。不要根据工具名或 PATH 首项猜测运行环境。
+
+脚本检查扩展配置、宿主的 `main.py` 与 `.venv`，用 `$HOME\.local\bin\uv.exe` 核对宿主包依赖，直接用宿主 Python 3.12 集中运行 Ruff 和命名检查。纯改名只做 C0，脚本内的 pytest 入口同样遵守[执行边界](../../../docs/testing.md#行为测试预算与停止)。预检拒绝 WSL、MSYS、外部虚拟环境、解释器覆盖及缺失的环境文件。pytest、Ruff 仍从扩展根读取项目配置。检查参数见[脚本入口](scripts/check_semantic_rename.ps1)，协作按[契约与分工](../implementation/SKILL.md#契约与分工)执行。
+
+`ENV_BLOCKED` 时记录失败命令、退出码及缺失项，停止本次环境相关验证，不尝试修复。脚本只约束经它调用的命令，无法保护从其他终端直接执行的命令。依赖恢复仍按[环境初始化](../../../docs/dev-host.md#环境初始化)另行授权。
+
 ```powershell
-.\scripts\check_semantic_rename.ps1 -Check Environment
+.\.agents\skills\semantic-rename\scripts\check_semantic_rename.ps1 -Check Environment
 git status --short
 git rev-parse HEAD
-.\scripts\check_semantic_rename.ps1 -Check Inventory -Path src/astrophoto/core,tests/unit/core
-.\scripts\check_semantic_rename.ps1 -Check Standards -Path src/astrophoto/core,tests/unit/core
+.\.agents\skills\semantic-rename\scripts\check_semantic_rename.ps1 -Check Inventory -Path src/astrophoto/core,tests/unit/core
+.\.agents\skills\semantic-rename\scripts\check_semantic_rename.ps1 -Check Standards -Path src/astrophoto/core,tests/unit/core
 ```
 
 前端清单示例，按授权目录缩小范围。逐项确认报告包含目标文件，缺失文件不能算作零诊断。
@@ -42,10 +50,10 @@ rg --files src/frontend/src src/frontend/tests -g '*.ts' -g '*.tsx' -g '*.vue' -
 
 ### Parallel 派工与同步
 
-1. 主 Chat 按[契约与分工](../../../docs/development.md#契约与分工)确定公共名称、声明方和实际消费者。按[派工模板](../../../docs/development.md#实施派工模板)分配实现和配套测试，附所属文件的初始诊断。按耦合度与文件量划分，软件自带测试随软件。
+1. 主 Chat 按[契约与分工](../implementation/SKILL.md#契约与分工)确定公共名称、声明方和实际消费者。按[派工模板](../implementation/SKILL.md#实施派工模板)分配实现和配套测试，附所属文件的初始诊断。按耦合度与文件量划分，软件自带测试随软件。
 2. 对照清单核实各写入集合互斥，连同主 Chat 保留项恰好覆盖授权范围。未分配文件只读。启动失败或失联时先核实停写与差异，再接管或重派。
-3. 在自己文件内可闭合的改名直接处理。跨负责人或跨模块时，先报声明路径、旧名、新名、业务依据、静态和动态消费者及验证点。由主 Chat 按[协作通信](../../../docs/development.md#协作通信)统一协调。未获确认前保留原名，继续独立项。范围外引用需要改动时暂停该符号，不留下半套改名。
-4. 子代理只对所领文件定向检查，不运行全库报告、项目级类型检查或共享测试。按路径回报已改、已读无需改及依据、阻塞、引用同步状态、检查结果和未测项。交付 `DONE` 后停写。
+3. 在自己文件内可闭合的改名直接处理。跨负责人或跨模块时，先报声明路径、旧名、新名、业务依据、静态和动态消费者及验证点。由主 Chat 按[协作通信](../implementation/SKILL.md#协作通信)统一协调。未获确认前保留原名，继续独立项。范围外引用需要改动时暂停该符号，不留下半套改名。
+4. 子代理核对所领源码和实际调用方，不运行项目级检查或测试。按路径回报已改、已读无需改及依据、阻塞与同步情况，交付 `DONE` 后停写。
 
 ## 二、每个文件严格依次执行
 
@@ -70,7 +78,7 @@ rg --files src/frontend/src src/frontend/tests -g '*.ts' -g '*.tsx' -g '*.vue' -
 ### 3. 对照检查器并手工修改
 
 1. 对照当前文件的初始诊断。对外部方法查实际导入、基类和固定签名，继续检查项目自定义形参和方法体。区分外部传输键与内部属性。无法证明外部约束时保留诊断，报告真实消费者。规则维护与业务改名分离，禁止将豁免移入代码或另建清单。
-2. 用[共享术语](../../../scripts/standards/vocabulary.json)对照证据。检查新名能否区分同一作用域的另一个对象。替换掉限定词后含义毫无变化时重新选择。禁止用 `record_value`、`data_object`、序号或同义反复凑齐结构。不要凭 `size` 猜测像素数，也不要凭 `timeout` 猜秒或毫秒。
+2. 按[命名优先级](../../../docs/standards/naming.md#命名优先级)从需求推导英文词根，核实旧声明属于固定映射、职责差异还是历史异名。只改会误导定位或判断的部分，模块或类型已说明的对象不机械重复。禁止用 `record_value`、`data_object`、序号或同义反复凑齐结构。不要凭 `size` 猜测像素数，也不要凭 `timeout` 猜秒或毫秒。
 3. 对字面量查声明者、单位、作用域和变动原因。优先复用已有同义定义。确属同一策略且范围允许时提取具名常量，保持原类型、数值、精度和求值时机。独立策略不可因同值合并。遇到业务行为缺陷单列，禁止借改名修算法、调阈值或重排副作用。
 4. 手工改声明和逐处核实过的使用点。核对同名遮蔽、关键字传参、导出、覆盖方法、回调、fixture 注入、mock 路径、文档与断言。维持 HTTP、MCP、数据库、TOML、节点 ID、工作流和第三方接口的外部拼写。若改名会改变持久化或外部行为，缺少明确授权就保留并记录，禁止自行加豁免、别名或兼容层。
 5. 英文 Google Style Docstring 写真实职责、参数的来源或影响、返回表示、关键副作用及失败条件。只写能从代码和契约证实的内容。不要抄函数名、逐词展开参数或用同一句模板替换全部说明。
@@ -88,27 +96,21 @@ rg --files src/frontend/src src/frontend/tests -g '*.ts' -g '*.tsx' -g '*.vue' -
 
 ### 5. 文件验收
 
-- 搜索旧符号及字符串引用，解释每处保留。核对实际差异、未跟踪文件和同名无关对象。按[改名验证](../../../docs/testing/execution.md#执行与复测)确认是否属于 C0。纯内部改名只做静态检查，不扩充业务用例或削弱断言。
-- 逐文件复查命名，覆盖改过的调用方。同一负责人可合并已完成文件的定向检查。前端对具体路径执行 ESLint，类型和跨文件验证由主 Chat 集中处理。下列命令以单个 Python 文件为例。
-
-```powershell
-.\scripts\check_semantic_rename.ps1 -Check Standards -Path src/astrophoto/core/config/toml.py
-.\scripts\check_semantic_rename.ps1 -Check Ruff -Path src/astrophoto/core/config/toml.py
-git diff -- src/astrophoto/core/config/toml.py
-git diff --check -- src/astrophoto/core/config/toml.py
-```
-
+- 用未依赖旧名的英文业务对象与动作反查新声明、使用点和跨端映射，确认能区分相邻概念。搜索旧符号及字符串引用，解释每处保留。核对实际差异、未跟踪文件和同名无关对象。按[改名验证](../../../docs/testing.md#执行与复测)确认是否属于 C0。纯内部改名只做静态检查，不扩充业务用例或削弱断言。
+- 逐文件理解与人工复查，覆盖改动的调用方。按[交付流程](../../../docs/development.md#交付流程)在整批收尾时合并定向静态检查，由主 Chat 统一核对类型和跨文件引用。下列命令仅示范参数写法，不逐文件重复启动。
 - 已读且无需修改，记录一条业务依据。存在未解释候选、残留阻断、未覆盖的动态调用、范围外改动需求或验证失败，不能标为完成。不得把测试未执行写成通过。
 
 ## 三、恢复与验收
 
 进度和验收结论直接在会话中说明，不创建专用目录或记录文件。按[恢复规则](../../../AGENTS.md#沟通与协作)对照清单接续。补齐中断或无法确认已读的文件，变更文件核对最新差异及关联引用，保证全文已覆盖。
 
-两种模式均由主 Chat 最终验收。并行时先确认所有负责人停写。重新枚举文件，逐项核对初始清单、改名或移动、未跟踪文件和实际差异，排查漏项、越界和覆盖。按第 4 步复核无需修改的文件。逐个跨模块符号核对声明、导出、调用、动态引用和测试，解释旧名残留。发现缺口时指定唯一负责人返修，再复验受影响链路。
+两种模式均由主 Chat 最终验收。并行时先确认所有负责人停写。重新枚举文件，逐项核对初始清单、改名或移动、未跟踪文件和实际差异，排查漏项、越界和覆盖。按第 4 步复核无需修改的文件。逐个跨模块符号核对声明、导出、调用、动态引用和测试，解释旧名残留。发现缺口时指定唯一负责人返修，只复核变更后的引用。
 
-主 Chat 汇总授权范围内的检查。Python 核对 `Standards` 和 Ruff，全仓任务另核对根入口。前端在关联修改合并后统一核对无抵扣报告，输入未变时复用已有报告。按[执行与复测](../../../docs/testing/execution.md#执行与复测)合并其余检查。报告文件覆盖、命名、Docstring、人工发现、跨模块同步、实际验证和阻塞。不能用子代理汇报代替实测。未核销文件、未同步引用、范围内违规或必要验证缺失均不得宣告完成。
+主 Chat 汇总授权范围内的检查。Python 核对 `Standards` 和 Ruff，全仓任务另核对根入口。前端在关联修改合并后统一核对无抵扣报告，输入未变时复用已有报告。按[执行与复测](../../../docs/testing.md#执行与复测)合并其余检查。报告文件覆盖、命名、Docstring、人工发现、跨模块同步、实际验证和阻塞。纯内部改名按 C0 收尾，不要求业务实测。未核销文件、未同步引用、范围内违规或必要验证缺失均不得宣告完成。
 
 ```powershell
-.\scripts\check_semantic_rename.ps1 -Check Standards -Path src/astrophoto/core,tests/unit/core
-.\scripts\check_semantic_rename.ps1 -Check Ruff -Path src/astrophoto/core,tests/unit/core
+.\.agents\skills\semantic-rename\scripts\check_semantic_rename.ps1 -Check Standards -Path src/astrophoto/core,tests/unit/core
+.\.agents\skills\semantic-rename\scripts\check_semantic_rename.ps1 -Check Ruff -Path src/astrophoto/core,tests/unit/core
 ```
+
+交接保留模式、负责人、HEAD、清单总数、已改、已读无需改及依据、未读、阻塞、待同步符号、检查前后统计与下一文件。可按连续路径合并并列例外。核对 `git diff --check`，不以 Git 差异推断阅读覆盖。

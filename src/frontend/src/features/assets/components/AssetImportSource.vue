@@ -47,6 +47,16 @@ function choose(sourceKind: 'files' | 'folder') {
         <i class="icon-[lucide--folder-open] size-4" aria-hidden="true" />{{ t(flow.plan ? 'importAddFolder' : 'importChooseFolder') }}
       </Button>
     </div>
+    <div v-if="flow.plan && flow.mediaType === 'sequence' && !isAppending" class="pickers">
+      <Button size="sm" variant="secondary" :disabled="disabled || flow.busy"
+        @click="flow.pickImportSources('files', locale.startsWith('zh') ? 'zh' : 'en', true)">
+        {{ t('importAddSequenceFiles') }}
+      </Button>
+      <Button size="sm" variant="secondary" :disabled="disabled || flow.busy"
+        @click="flow.pickImportSources('folder', locale.startsWith('zh') ? 'zh' : 'en', true)">
+        {{ t('importAddSequenceFolder') }}
+      </Button>
+    </div>
     <small v-if="flow.busy && !flow.pendingCommit" role="status">{{ t('importPickerWaiting') }}</small>
     <p v-else-if="flow.pickerIssue" role="alert">{{ t(flow.pickerIssue === 'busy' ? 'importPickerBusy' : 'importPickerUnavailable') }}</p>
     <div v-if="flow.plan" :key="flow.plan.preview_id" class="selection">

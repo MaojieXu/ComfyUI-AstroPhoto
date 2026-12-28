@@ -193,11 +193,12 @@ def delete_managed_asset(
                 deletion_confirmation_scope,
                 operation_request_payload.deletion_confirmation_token,
             )
-            managed_media_paths = media_runtime_service.managed_media_paths
+            managed_media_paths = media_runtime_service.managed_media_paths.bind_storage_location(media_asset_record.storage_location_id)
             asset_directory_path = managed_media_paths.resolve_asset_directory(
                 media_asset_record.asset_media_type, media_asset_record.media_asset_name
             )
             deletion_intent_fields = {
+                "storage_location_id": media_asset_record.storage_location_id,
                 "asset_name": media_asset_record.media_asset_name,
                 "media_type": media_asset_record.asset_media_type,
                 "directory_key": managed_media_paths.build_storage_relative_key(asset_directory_path),
@@ -361,6 +362,7 @@ def _run_asset_delete(
                 asset_deletion_state = _load_unblocked_deletion_state(
                     media_runtime_service, database_access_session, media_asset_record, exclude_operation_id=media_operation_id
                 )
+                media_runtime_service = media_runtime_service.bind_media_location(media_asset_record.storage_location_id)
                 confirmed_scope_digest = (media_operation_record.media_operation_receipt or {}).get("confirmed_scope")
                 if confirmed_scope_digest != _compute_request_digest(
                     {"scope": (operation_caller_scope, *_build_asset_deletion_scope(asset_deletion_state))}

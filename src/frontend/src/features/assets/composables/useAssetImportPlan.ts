@@ -21,6 +21,18 @@ export function useAssetImportPlan(
   const pickerIssue = ref<'busy' | 'unavailable'>()
   const plan = shallowRef<ImportPlanResponse>()
   const planItems = ref<ImportPlanItemResponse[]>([])
+  const locationOverrides = ref<Record<number, number>>({})
+  watch(plan, () => { locationOverrides.value = {} }, { flush: 'sync' })
+  const importDestinations = computed(() => plan.value?.targets?.map(importDestination => {
+    const selectedLocation = plan.value?.locations?.find(storageLocation => storageLocation.id === locationOverrides.value[importDestination.unit_index])
+    return selectedLocation ? { unit_index: importDestination.unit_index, storage_location_id: selectedLocation.id,
+      expected_version: selectedLocation.version } : importDestination
+  }))
+  function selectImportLocation(locationId: number, unitIndex?: number) {
+    if (unitIndex === undefined) {
+      locationOverrides.value = Object.fromEntries((plan.value?.targets ?? []).map(importDestination => [importDestination.unit_index, locationId]))
+    } else locationOverrides.value[unitIndex] = locationId
+  }
   const removedSourceIndices = ref<number[]>([])
   const phase = ref<'selecting' | 'review' | 'details' | 'accepted'>('selecting')
   let previewId: string | undefined
@@ -58,7 +70,7 @@ export function useAssetImportPlan(
     phase.value = 'selecting'
   }, { flush: 'sync' })
 
-  async function pickImportSources(sourceKind: 'files' | 'folder', language: 'zh' | 'en') {
+  async function pickImportSources(sourceKind: 'files' | 'folder', language: 'zh' | 'en', shouldStartNewSequence = false) {
     const importService = api.value
     if (!importService || sourceOverride || busy.value || !enabled.value || phase.value === 'accepted') return
     const selectedType = mediaType.value
@@ -66,7 +78,7 @@ export function useAssetImportPlan(
     pickerIssue.value = undefined
     await runImportRequest(async signal => {
       const pickerResponse = await importService.pickImportSources(
-        sourceKind, selectedType, language, signal, appendTarget, basePlan?.preview_id,
+        sourceKind, selectedType, language, signal, appendTarget, basePlan?.preview_id, shouldStartNewSequence,
       )
       signal.throwIfAborted()
       if (pickerResponse.status !== 'selected') {
@@ -85,6 +97,10 @@ export function useAssetImportPlan(
       planItems.value = selectedFiles
       if (selectedType === 'sequence') {
         if (!basePlan?.items.length) fields.name.value = selectedFiles[0]?.asset_name ?? ''
+        for (const sourceFile of selectedFiles) {
+          if (sourceFile.unit_index !== selectedFiles[0]?.unit_index && fields.itemNames.value[sourceFile.unit_index] === undefined)
+            fields.itemNames.value[sourceFile.unit_index] = sourceFile.asset_name
+        }
       } else {
         fields.itemNames.value = Object.fromEntries(selectedFiles.map(sourceFile => [
           sourceFile.source_index, fields.itemNames.value[sourceFile.source_index] ?? sourceFile.asset_name,
@@ -107,6 +123,7 @@ export function useAssetImportPlan(
 
   async function loadAllPlanPages(api: MediaApi, first: ImportPlanResponse, signal: AbortSignal) {
     const planPageItems = [...first.items]
+    const targetEntriesByUnit = new Map(first.targets?.map(importDestination => [importDestination.unit_index, importDestination]))
     let cursor = first.next_cursor
     const seenCursors = new Set<string>()
     while (cursor) {
@@ -115,9 +132,23 @@ export function useAssetImportPlan(
       if (signal.aborted) throw new DOMException('Request cancelled', 'AbortError')
       const next = await api.readPlan(first.preview_id, cursor, signal)
       planPageItems.push(...next.items)
+      for (const importDestination of next.targets ?? []) targetEntriesByUnit.set(importDestination.unit_index, importDestination)
       cursor = next.next_cursor
     }
+    if (targetEntriesByUnit.size) first.targets = [...targetEntriesByUnit.values()]
     return planPageItems
+  }
+
+  async function refreshImportLocations() {
+    const currentPlan = plan.value
+    const importService = api.value
+    if (!importService || !currentPlan || busy.value) return
+    await runImportRequest(async signal => {
+      const updatedPlan = await importService.readPlan(currentPlan.preview_id, undefined, signal)
+      await loadAllPlanPages(importService, updatedPlan, signal)
+      signal.throwIfAborted()
+      if (plan.value === currentPlan) plan.value = { ...currentPlan, locations: updatedPlan.locations, targets: updatedPlan.targets, size_warning: updatedPlan.size_warning }
+    })
   }
 
   async function check(checkMode: 'initial' | 'recheck' | 'refresh') {
@@ -214,6 +245,7 @@ export function useAssetImportPlan(
     draft: {
       ...fields, mediaType, pickImportSources, clearImportSelection, sourceLabel, pickerIssue, buildImportSelection,
       plan, activeItems, phase, canInspect, canCommit, canReview, needsRecheck, selectionEdited,
+      importDestinations, selectImportLocation, refreshImportLocations,
       inspect: () => check('initial'), refreshPlan: () => check('refresh'), refreshEditedPlan: () => check('recheck'),
       removeImportFile, moveImportFile, sortImportFiles, editPlanDetails, returnToSelection,
     },

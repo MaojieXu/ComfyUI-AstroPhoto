@@ -73,6 +73,9 @@ export function useRuntimeStatus(
         if (route === 'GET /status' && !target) return
         if (!target) throw new InvalidTargetError()
         if (route === 'GET /mcp' || route === 'POST /mcp/retry'
+          || route === 'GET /resources/status' || route === 'POST /resources/release-idle'
+          || /^POST \/storage\/recovery\/(select|history|impact|restore|lookup|\d+\/cancel)$/.test(route)
+          || /^GET \/storage\/recovery\/\d+$/.test(route)
           || route === 'POST /workflow/register' || route === 'POST /workflow/reply'
           || route === 'GET /software' || /^PUT \/software\/[^/]+\/(enabled|program)$/.test(route)
           || /^POST \/software\/[^/]+\/(detect|validate)$/.test(route)

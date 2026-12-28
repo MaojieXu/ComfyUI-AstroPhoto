@@ -18,6 +18,7 @@ from ..errors.exceptions import AstroPhotoError, OperationFailureEvidence, Start
 from .preferences import (
     RuntimePreferenceFile,
     RuntimePreferenceSettings,
+    RuntimeResourcePreferences,
     RuntimeSoftwarePreferences,
     resolve_preference_field_name,
     resolve_runtime_home_path,
@@ -280,6 +281,7 @@ class RuntimeSettingsManager:
         """
         self._replacement_home_validator = replacement_home_validator
         self._media_settings_listeners: list[Callable[[RuntimeMediaSettings], None]] = []
+        self.resource_settings_listener: Callable[[RuntimeResourcePreferences],None] | None = None
         self.preference_document_path = runtime_app_settings.library_root_path / RUNTIME_PREFERENCES_FILENAME
         self._preference_state_lock = threading.Lock()
         self.http_listener_port = http_listener_port
@@ -542,6 +544,8 @@ class RuntimeSettingsManager:
                 failure_diagnostic_evidence=OperationFailureEvidence("environment", "write_failed")
             ) from preference_write_error
         self._current_settings_state = next_runtime_settings
+        if self.resource_settings_listener and previous_preference_document.runtime_resource_preferences!=next_preference_document.runtime_resource_preferences:
+            self.resource_settings_listener(next_preference_document.runtime_resource_preferences)
         if previous_preference_document.runtime_media_preferences != next_preference_document.runtime_media_preferences:
             for media_settings_listener in self._media_settings_listeners:
                 try:

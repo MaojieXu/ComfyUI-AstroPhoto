@@ -10,6 +10,7 @@ from .declarations.components import NodeComponentDescriptor
 from .declarations.definition import HostNodeDefinition, resolve_node_components
 from .declarations.locales import LocalizedTextValue
 from .declarations.ports import NodeInputPort, NodeOutputPort
+from .processes import IdleSessionProvider
 
 type SoftwareSettingValue = bool | int
 
@@ -103,6 +104,9 @@ class ExternalProgramDefinition:
     program_validation_callback: Callable[[Path], tuple[str, str | None]]
     program_creation_callback: Callable[[Path], object]
     program_shutdown_callback: Callable[[], None] | None = None
+    idle_session_provider: IdleSessionProvider | None = None
+    startup_memory_bytes: int = 0
+    validation_memory_bytes: int = 0
     runtime_setting_definitions: tuple[SoftwareSettingDefinition, ...] = ()
     apply_settings_callback: Callable[[Mapping[str, SoftwareSettingValue]], None] | None = None
 

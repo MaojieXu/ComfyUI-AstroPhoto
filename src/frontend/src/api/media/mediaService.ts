@@ -40,10 +40,11 @@ export function createMediaService(mediaClient: ApiClient, storageTarget: Storag
     },
 
     pickImportSources(sourceKind: 'files' | 'folder', mediaType: ImportInput['media_type'], language: 'zh' | 'en',
-      signal: AbortSignal, appendTarget?: ImportInput['append_to'], basePreviewId?: string) {
+      signal: AbortSignal, appendTarget?: ImportInput['append_to'], basePreviewId?: string, shouldStartNewSequence = false) {
       return mediaClient.json(importsPath + '/select', {
         target: storageTarget, signal, method: 'POST', timeoutMs: null,
-        body: { kind: sourceKind, media_type: mediaType, language, append_to: appendTarget, preview_id: basePreviewId },
+        body: { kind: sourceKind, media_type: mediaType, language, append_to: appendTarget, preview_id: basePreviewId,
+          new_sequence: shouldStartNewSequence },
         parse(pickerResponse) {
           if (!pickerResponse || typeof pickerResponse !== 'object') throw new TypeError('Invalid selection')
           const { status: pickerStatus, label, plan } = pickerResponse as Record<string, unknown>
@@ -69,12 +70,12 @@ export function createMediaService(mediaClient: ApiClient, storageTarget: Storag
       return mediaClient.json(importsPath + '/preview/' + encodeURIComponent(previewId), { target: storageTarget, signal, method: 'DELETE' })
     },
 
-    commit(previewId: string, idempotencyKey: string, signal?: AbortSignal, selection?: ImportInput): Promise<AcceptedOperationResponse> {
+    commit(previewId: string, idempotencyKey: string, signal?: AbortSignal, selection?: ImportInput, targets?: ImportPlanResponse['targets']): Promise<AcceptedOperationResponse> {
       return mediaClient.json(importsPath, {
         target: storageTarget,
         signal,
         method: 'POST',
-        body: { preview_id: previewId, idempotency_key: idempotencyKey, ...(selection && { selection }) },
+        body: { preview_id: previewId, idempotency_key: idempotencyKey, ...(selection && { selection }), ...(targets?.length && { targets }) },
         parse: parseAcceptedOperation,
       })
     },
@@ -84,6 +85,13 @@ export function createMediaService(mediaClient: ApiClient, storageTarget: Storag
       return mediaClient.json(`${importsPath}/${operationId}${query}`, { target: storageTarget, signal, parse: parseImportOperationReceipt })
     },
 
+    continueImport(operationId: number, pauseVersion: number, idempotencyKey: string, previewId: string | undefined, signal: AbortSignal) {
+      return mediaClient.json(importsPath + '/' + operationId + '/resume', {
+        target: storageTarget, signal, method: 'POST',
+        body: { expected_version: pauseVersion, idempotency_key: idempotencyKey, preview_id: previewId },
+        parse: parseAcceptedOperation,
+      })
+    },
     retryImport(operationId: number, unitIndices: number[], idempotencyKey: string, previewId?: string, signal?: AbortSignal): Promise<AcceptedOperationResponse> {
       return mediaClient.json(`${importsPath}/${operationId}/retry`, {
         target: storageTarget,
@@ -101,6 +109,18 @@ export function createMediaService(mediaClient: ApiClient, storageTarget: Storag
         method: 'POST',
         body: {},
         parse: parseCancelReceipt,
+      })
+    },
+
+    cancelStorageOperation(operationId: number, signal?: AbortSignal) {
+      return mediaClient.json(operationsPath + '/' + operationId + '/cancel', {
+        target: storageTarget, signal, method: 'POST', body: {}, parse: parseCancelReceipt,
+      })
+    },
+
+    reconcileStorageOperation(operationId: number, signal?: AbortSignal): Promise<OperationDetailResponse> {
+      return mediaClient.json(operationsPath + '/' + operationId + '/reconcile', {
+        target: storageTarget, signal, method: 'POST', body: {}, parse: parseOperationDetail,
       })
     },
 

@@ -21,6 +21,7 @@ from ...schemas.media import (
     ExportVerificationRequestInput,
     HostDirectorySource,
     HostPathsSource,
+    ImportLocationTarget,
     ImportPreviewId,
     ImportRetryTarget,
     LibraryAssetInput,
@@ -39,6 +40,7 @@ from ...schemas.media import (
     SequenceAppendReceiptRecord,
     SequenceAppendTarget,
     SequenceFrameSource,
+    SequenceImportGroupInput,
     SourcePathValue,
 )
 from ...schemas.schema_models import EmptyInputModel, ProtocolInputModel, ResourceIdentifierValue
@@ -100,6 +102,9 @@ class MediaImportRetryInput(RetryImportInput):
 class AssetImportCommitInput(ProtocolInputModel):
     """MCP arguments for committing one ready import preview."""
 
+    is_split_confirmed: bool = Field(default=False,alias="confirm_split")
+    confirmed_location_targets: list[ImportLocationTarget] | None = Field(default=None, alias="targets", min_length=1)
+
     import_preview_identifier: ImportPreviewId = Field(alias="preview_id")
 
 
@@ -143,6 +148,7 @@ class FlatMediaImportInput(ProtocolInputModel):
     selected_plan_indices: list[NonNegativeInt] | None = Field(default=None, alias="indices")
     requested_display_name: DisplayNameValue | None = Field(default=None, alias="name")
     named_source_items: list[NamedSourceItem] | None = Field(default=None, alias="names")
+    sequence_import_groups: list[SequenceImportGroupInput] | None = Field(default=None, alias="sequence_groups")
     target_directory_name: DisplayNameValue | None = Field(default=None, alias="directory_name")
     source_order_mode: Literal["natural", "explicit"] = Field(default="explicit", alias="order")
     should_keep_duplicates: bool = Field(default=False, alias="keep_duplicates")
@@ -318,7 +324,10 @@ def build_media_operations(
         ),
         construct_domain_operation(
             storage_operation_name="asset_import_commit",
-            storage_operation_description="Submit a ready import preview.",
+            storage_operation_description=(
+                "Submit a ready import preview. Review per-unit targets with the user and pass targets, "
+                "or confirm suggested split destinations with confirm_split."
+            ),
             storage_operation_model=AssetImportCommitInput,
             operation_output_model=AcceptedMediaOperation,
             storage_domain_action=lambda library_service_registry, validated_operation_input: commit_import_plan(
@@ -326,6 +335,8 @@ def build_media_operations(
                 validated_operation_input.import_preview_identifier,
                 str(uuid4()),
                 operation_caller_scope="agent",
+                confirmed_location_targets=validated_operation_input.confirmed_location_targets,
+                is_split_confirmed=validated_operation_input.is_split_confirmed,
             ),
             is_read_only=False,
         ),

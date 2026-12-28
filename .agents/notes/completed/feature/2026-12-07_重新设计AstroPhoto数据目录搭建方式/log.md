@@ -21,7 +21,7 @@
 - 实施方案：[implementation-plan.md](implementation-plan.md)；用户已确认声明式设计，所有验收场景未执行。
 - 声明式目录和生命周期组合方案已获用户确认并实施；当前补验状态见 report-03-reacceptance.md。
 - 现行数据根固定于用户目录 ~/.astrophoto，面板触发开库；开发和测试通过隔离用户目录验证。ASTROPHOTO_HOME 可指定数据根为历史描述。
-- 参考：[存储模块](../../../../../docs/modules/storage.md)、[架构总览](../../../../../docs/architecture.md)、[空数据根首建](../2026-11-22_空数据根首建四个目录与两份配置/log.md)。
+- 参考：[存储模块](../../../../../docs/modules/storage.md)、[架构总览](../../../../../docs/README.md#系统架构)、[空数据根首建](../2026-11-22_空数据根首建四个目录与两份配置/log.md)。
 - 2026-12-07 用户确认保留 `config/manifest.json` 和 `config/settings.json`，放弃[合并为单一配置的提案](../../../abandoned/refactor/2026-12-04_目标数据根合并为单一config/log.md)。
 
 ## 验收场景

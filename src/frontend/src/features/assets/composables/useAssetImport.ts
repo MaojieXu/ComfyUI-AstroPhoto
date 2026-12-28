@@ -33,8 +33,8 @@ export function useAssetImport(
     return !draftExpired.value && current && current.instanceId === original?.instanceId
       && current.runtimeId === original.runtimeId ? current : undefined
   })
-  const { taskTarget, pendingCommit, otherImportPending, creatingSequence, submit, lookup, forgetCommit } =
-    useAssetImportReceipt(owner, instanceId, sourceOverride?.kind === 'images', finish)
+  const { taskTarget, pendingCommit, otherImportPending, creatingSequence, submitImportPlan, lookupImportReceipt, forgetPendingImport } =
+    useAssetImportReceipt(owner, instanceId, sourceOverride?.kind === 'images', finishAcceptedImport)
   const draftApi = computed(() => importTarget.value && createMediaService(owner.client, importTarget.value))
   const enabled = computed(() => !pendingCommit.value && !!importTarget.value && !!taskTarget.value)
   const { draft, releaseDraft } = useAssetImportPlan(
@@ -42,8 +42,8 @@ export function useAssetImport(
   )
   const { phase, plan } = draft
   const canCommit = computed(() => draft.canCommit.value && !otherImportPending.value)
-  const canVerify = computed(() => pendingCommit.value && !!taskTarget.value && !busy.value)
-  const canDismiss = computed(() => canVerify.value && importError.value instanceof ApiError && importError.value.status === 404)
+  const canLookupImportReceipt = computed(() => pendingCommit.value && !!taskTarget.value && !busy.value)
+  const canDismissImportLookup = computed(() => canLookupImportReceipt.value && importError.value instanceof ApiError && importError.value.status === 404)
 
   function abortRequests() {
     capabilityController?.abort()
@@ -116,24 +116,25 @@ export function useAssetImport(
     if (phase.value === 'details' && !busy.value && !pendingCommit.value) phase.value = 'review'
   }
 
-  function finish(operationId: number) {
+  function finishAcceptedImport(operationId: number) {
     phase.value = 'accepted'
-    forgetCommit()
+    forgetPendingImport()
     if (plan.value && draft.mediaType.value === 'image') sync.invalidateScope('library', 'image')
     else sync.invalidateScope('library')
     accepted(operationId)
     close()
   }
 
-  async function commit() {
-    const current = importTarget.value
-    const preview = plan.value
-    if (!canCommit.value || !preview || !current) return
+  async function commitImportPlan() {
+    const targetLibrary = importTarget.value
+    const reviewedPlan = plan.value
+    if (!canCommit.value || !reviewedPlan || !targetLibrary) return
     if (!sourceOverride && !appendTarget) {
-      await runImportRequest(signal => submit(current, preview.preview_id, signal, draft.buildImportSelection(preview.preview_id)))
+      await runImportRequest(signal => submitImportPlan(targetLibrary, reviewedPlan.preview_id, signal,
+        draft.buildImportSelection(reviewedPlan.preview_id), draft.importDestinations.value))
       return
     }
-    await runImportRequest(signal => submit(current, preview.preview_id, signal))
+    await runImportRequest(signal => submitImportPlan(targetLibrary, reviewedPlan.preview_id, signal, undefined, draft.importDestinations.value))
     if (importError.value instanceof ApiError && importError.value.details?.reason === 'import_settings_changed') {
       const conflict = importError.value
       returnToPlan()
@@ -145,10 +146,11 @@ export function useAssetImport(
   const changedPlan = ref(false)
   async function confirmImport() {
     if (!draft.canReview.value || phase.value !== 'details' || otherImportPending.value || !plan.value) return
-    if (!sourceOverride) return commit()
+    if (!sourceOverride) return commitImportPlan()
     changedPlan.value = false
     if (draft.needsRecheck.value) {
       const before = plan.value
+      const reviewedDestinations = draft.importDestinations.value
       const selectedPlanItems = draft.activeItems.value.map(planItem => ({
         planItem, requested: (draft.mediaType.value === 'sequence' ? draft.name.value : draft.itemNames.value[planItem.source_index])?.trim(),
       }))
@@ -157,6 +159,7 @@ export function useAssetImport(
       if (importError.value || !next || next === before || !draft.canReview.value || draft.needsRecheck.value) return
       // A user edit authorizes its exact value, never a server-selected alternative.
       if (!next.allowed || next.next_cursor || next.media_type !== before.media_type
+        || JSON.stringify(reviewedDestinations) !== JSON.stringify(next.targets)
         || next.planned_asset_count !== before.planned_asset_count
         || next.append_to?.asset_id !== before.append_to?.asset_id || next.append_to?.expected_version !== before.append_to?.expected_version
         || next.items.length !== selectedPlanItems.length || next.warnings.some(w => !before.warnings.includes(w))
@@ -172,18 +175,18 @@ export function useAssetImport(
         return
       }
     }
-    await commit()
+    await commitImportPlan()
   }
 
-  async function verifyCommit() {
-    if (canVerify.value) await runImportRequest(lookup)
+  async function refreshImportReceipt() {
+    if (canLookupImportReceipt.value) await runImportRequest(lookupImportReceipt)
   }
 
-  function dismissCheck() {
-    if (!canDismiss.value) return
+  function dismissImportLookup() {
+    if (!canDismissImportLookup.value) return
     // A lookup miss does not prove rejection. Never release uploads or replay the write.
     isClosingImport = true
-    forgetCommit()
+    forgetPendingImport()
     close()
   }
 
@@ -207,7 +210,7 @@ export function useAssetImport(
 
   return {
     ...draft, busy, importError, capabilities, loadCapabilities, getMediaTypeCapabilities, isMediaTypeSupported,
-    returnToPlan, pendingCommit, otherImportPending, canCommit, verifyCommit, canVerify, draftExpired,
-    creatingSequence, commit, confirmImport, changedPlan, cancel, canDismiss, dismissCheck,
+    returnToPlan, pendingCommit, otherImportPending, canCommit, refreshImportReceipt, canLookupImportReceipt, draftExpired,
+    creatingSequence, commitImportPlan, confirmImport, changedPlan, cancel, canDismissImportLookup, dismissImportLookup,
   }
 }

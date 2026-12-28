@@ -9,13 +9,14 @@ import stat
 import subprocess
 import tempfile
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Literal
 
 import numpy
 from astropy.io import fits
 
+from astrophoto.nodes.processes import ManagedProcessOptions, start_managed_process
 from astrophoto_software.windows_version import read_windows_product_info
 
 from . import session
@@ -154,25 +155,23 @@ def validate_siril_executable(
     with tempfile.TemporaryDirectory(prefix="astrophoto-siril-version-") as version_check_directory:
         version_workspace_path = Path(version_check_directory)
         try:
-            version_process_result = subprocess.run(
-                [str(resolved_executable_path), "--version"],
-                cwd=version_workspace_path,
-                env=session.build_isolated_siril_environment(version_workspace_path),
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=VERSION_PROBE_TIMEOUT_SECONDS,
-                check=False,
-                shell=False,
-                creationflags=session.WINDOWS_PROCESS_CREATION_FLAGS,
-            )
+            version_probe_process = start_managed_process(ManagedProcessOptions(
+                [str(resolved_executable_path), "--version"],version_workspace_path,
+                session.build_isolated_siril_environment(version_workspace_path),has_output_pipe=True,should_merge_errors=True
+            ))
+            try:
+                version_exit_code = version_probe_process.wait_for_exit(VERSION_PROBE_TIMEOUT_SECONDS)
+                version_output_text = version_probe_process.process_output_stream.read().decode("utf-8",errors="replace")
+            finally:
+                if version_probe_process.read_exit_status() is None:
+                    version_probe_process.stop_process_tree()
+                    version_probe_process.wait_for_exit()
+                version_probe_process.close_process_session()
         except (OSError, subprocess.TimeoutExpired):
             return "invalid", None
-    if version_process_result.returncode != 0:
+    if version_exit_code != 0:
         return "invalid", None
-    version_pattern_match = SIRIL_VERSION_LINE_PATTERN.search(f"{version_process_result.stdout}\n{version_process_result.stderr}")
+    version_pattern_match = SIRIL_VERSION_LINE_PATTERN.search(version_output_text)
     if version_pattern_match is None:
         return "invalid", None
     reported_version_numbers = tuple(map(int, version_pattern_match.groups()))
@@ -555,6 +554,32 @@ class SirilCommandDriver:
         """
         self.executable_filesystem_path = executable_filesystem_path
 
+    @staticmethod
+    def estimate_frame_storage(frame_layout_entries: list[tuple[int,int,int,bool]]) -> tuple[int,int]:
+        """Budget simultaneous Float32 FITS inputs and result before node execution.
+
+        Args:
+            frame_layout_entries: Width, height, channels and direct NPY eligibility per input.
+
+        Returns:
+            Result channel count and private FITS exchange footprint.
+        """
+        block_size_bytes = 2880
+
+        def calculate_fits_bytes(sample_element_count: int) -> int:
+            """Include a structural header and full FITS data blocks.
+
+            Args:
+                sample_element_count: Count of Float32 values to store.
+            """
+            return block_size_bytes*(1+(sample_element_count*4+block_size_bytes-1)//block_size_bytes)
+
+        output_width_pixels,output_height_pixels,input_channel_count,_ = frame_layout_entries[0]
+        output_channel_count = 3 if len(frame_layout_entries)>1 else input_channel_count
+        input_storage_bytes = sum(calculate_fits_bytes(frame_width_pixels*frame_height_pixels*frame_channel_count)
+                                  for frame_width_pixels,frame_height_pixels,frame_channel_count,_ in frame_layout_entries)
+        return output_channel_count, input_storage_bytes+calculate_fits_bytes(output_width_pixels*output_height_pixels*output_channel_count)
+
     @contextmanager
     def open_image_frame(
         self,
@@ -562,7 +587,7 @@ class SirilCommandDriver:
         target_filesystem_path: Path,
         operation_cancellation_callback: Callable[[], None],
         input_generation_key: object,
-        frame_reader_callback: Callable[[Path], numpy.ndarray],
+        frame_scope_callback: Callable[[Path], AbstractContextManager[numpy.ndarray]],
         frame_writer_callback: Callable[[Path, numpy.ndarray], None],
     ) -> Iterator[SirilFrameAdapter]:
         """Exchange a single frame through the resident FITS worker.
@@ -572,35 +597,40 @@ class SirilCommandDriver:
             target_filesystem_path: Unpublished result.
             operation_cancellation_callback: Interrupt checkpoint.
             input_generation_key: Immutable input reference used for hot edits.
-            frame_reader_callback: SDK reader returning HWC float32.
+            frame_scope_callback: Borrow HWC Float32 samples for one input write.
             frame_writer_callback: SDK writer accepting HWC float32.
         """
         frame_command_adapter = SirilFrameAdapter()
         yield frame_command_adapter
         operation_cancellation_callback()
 
-        def read_input_batch() -> numpy.ndarray:
+        @contextmanager
+        def open_input_batch() -> Iterator[numpy.ndarray]:
             """Decode the current input only on a cache miss."""
             (source_filesystem_path,) = frame_paths_by_port.values()
-            return frame_reader_callback(source_filesystem_path)[None]
+            with frame_scope_callback(source_filesystem_path) as input_image_pixels:
+                yield input_image_pixels[None]
 
-        def read_channel_planes() -> Iterator[numpy.ndarray]:
+        def build_channel_scopes() -> Iterator[AbstractContextManager[numpy.ndarray]]:
             """Decode aligned monochrome planes one at a time."""
             for channel_port_identifier in frame_command_adapter.file_input_identifiers:
                 operation_cancellation_callback()
-                yield frame_reader_callback(frame_paths_by_port[channel_port_identifier])
+                yield frame_scope_callback(frame_paths_by_port[channel_port_identifier])
 
-        decoded_result_pixels = siril_image_exchange_adapter.run_frame_exchange(
-            self.executable_filesystem_path,
-            read_input_batch,
-            tuple(frame_command_adapter.frame_operation_commands),
-            operation_cancellation_callback,
-            input_generation_key,
-            IMAGE_OPERATION_TIMEOUT_SECONDS,
-            channel_reader_callback=read_channel_planes if frame_command_adapter.file_input_identifiers else None,
-        )
+        with tempfile.TemporaryDirectory(prefix="exchange-",dir=target_filesystem_path.parent) as frame_exchange_directory:
+            decoded_result_pixels = siril_image_exchange_adapter.run_frame_exchange(
+                self.executable_filesystem_path,
+                open_input_batch,
+                tuple(frame_command_adapter.frame_operation_commands),
+                operation_cancellation_callback,
+                input_generation_key,
+                IMAGE_OPERATION_TIMEOUT_SECONDS,
+                channel_scopes_callback=build_channel_scopes if frame_command_adapter.file_input_identifiers else None,
+                exchange_directory_path=Path(frame_exchange_directory),
+            )
         operation_cancellation_callback()
         frame_writer_callback(target_filesystem_path, decoded_result_pixels[0])
+        del decoded_result_pixels
 
     def is_rgb_image(self, source_filesystem_path: Path) -> bool:
         """Identify a channel-first RGB image without scaling stored samples.

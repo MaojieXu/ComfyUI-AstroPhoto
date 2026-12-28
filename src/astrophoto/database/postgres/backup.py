@@ -1,5 +1,6 @@
 """Trusted PostgreSQL metadata archives. Media remains in managed storage."""
 
+from collections.abc import Callable
 from pathlib import Path
 from uuid import uuid4
 
@@ -14,6 +15,8 @@ def _run_postgres_tool(
     postgres_tool_name: str,
     database_connection_settings: PostgresConnectionSettings,
     archive_file_path: Path,
+    database_snapshot_id: str | None = None,
+    archive_write_callback: Callable[[int], None] | None = None,
 ) -> None:
     """Use a child-only credential and never run SQL received from a client.
 
@@ -21,6 +24,8 @@ def _run_postgres_tool(
         postgres_tool_name: Packaged PostgreSQL archive utility to execute.
         database_connection_settings: Verified server listener and login settings.
         archive_file_path: Archive source or destination path for the utility.
+        database_snapshot_id: Exported snapshot for the manifest reader.
+        archive_write_callback: Admission before writing each actual output chunk.
     """
     postgres_command_parts = [
         resolve_postgres_tools((postgres_tool_name,))[postgres_tool_name],
@@ -37,7 +42,11 @@ def _run_postgres_tool(
         "--no-privileges",
     ]
     if postgres_tool_name == "pg_dump":
-        postgres_command_parts.extend(["-Fc", "-f", str(archive_file_path)])
+        if database_snapshot_id:
+            postgres_command_parts.append("--snapshot=" + database_snapshot_id)
+        postgres_command_parts.append("-Fc")
+        if archive_write_callback is None:
+            postgres_command_parts.extend(["-f", str(archive_file_path)])
     else:
         postgres_command_parts.extend(["--single-transaction", "--exit-on-error", str(archive_file_path)])
     run_postgres_command(
@@ -50,6 +59,8 @@ def _run_postgres_tool(
         },
         is_error_output_captured=True,
         should_raise_on_error=True,
+        streamed_output_path=archive_file_path if archive_write_callback else None,
+        output_admission_callback=archive_write_callback,
     )
 
 
@@ -58,6 +69,8 @@ def create_postgres_backup(
     backup_destination_path: Path,
     *,
     library_instance_id: str,
+    database_snapshot_id: str | None = None,
+    archive_write_callback: Callable[[int], None] | None = None,
 ) -> None:
     """Validate the source and publish the finished archive without overwriting.
 
@@ -65,6 +78,8 @@ def create_postgres_backup(
         source_connection_settings: Application-role connection to the live source database.
         backup_destination_path: Final archive path that must not already exist.
         library_instance_id: Expected identity of the source library.
+        database_snapshot_id: Server snapshot that produced the file manifest.
+        archive_write_callback: Capacity gate for metadata chunks.
 
     Raises:
         FileExistsError: The destination path already exists.
@@ -79,7 +94,7 @@ def create_postgres_backup(
         backup_stage_directory.mkdir()
         archive_file_path = backup_stage_directory / "metadata.dump"
         try:
-            _run_postgres_tool("pg_dump", source_connection_settings, archive_file_path)
+            _run_postgres_tool("pg_dump", source_connection_settings, archive_file_path, database_snapshot_id, archive_write_callback)
             rename_without_replacement(archive_file_path, backup_destination_path)
         finally:
             archive_file_path.unlink(missing_ok=True)

@@ -22,7 +22,7 @@
 | 幂等与恢复 · P2-07、17～19 | 两端交叉核对任务，受理失联、重试失联、取消竞争、同库重开及换库同号不重复写入。故障注入只用隔离根 |
 | 文件与能力 · SK13、MC01～14 | 对照[交付矩阵](plan.md#能力交付矩阵)逐项补缺。服务测试中的探测替身不能证明真实相机、视频或色彩保真 |
 
-[阶段计划](plan.md) · [协议模型](contracts.md) · [HTTP](http.md) · [MCP](mcp.md) · [UI](ui.md) · [媒体样本 MC01～MC14](../../../../../../docs/backend/media.md#当前格式边界)
+[阶段计划](plan.md) · [协议模型](contracts.md) · [HTTP](http.md) · [MCP](mcp.md) · [UI](ui.md) · [媒体样本 MC01～MC14](../../../../../../docs/backend/storage.md#当前格式边界)
 
 ## 媒体导入实际使用验收
 

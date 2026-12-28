@@ -59,6 +59,7 @@ def _check_environment_response(environment_http_response, temporary_home_path):
     assert environment_http_response["storage"]["registered"] == 0 and environment_http_response["sources"]["mcp_port"] == "external"
     assert environment_http_response["effective"]["mcp_port"] == 9001
     expected_preference_keys = {
+        "memory_limit_bytes","minimum_system_free_bytes","cpu_limit_percent","automatic_reclamation",
         "data_home",
         "mcp_port",
         "hover_enabled",

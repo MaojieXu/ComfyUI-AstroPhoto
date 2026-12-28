@@ -484,7 +484,7 @@ def test_batch_preparation_failure_discards_all_owned_stages(media_runtime_facto
     """Verify that batch preparation failure discards all owned stages."""
     media_runtime_service, media_operation_id, import_operation_job = schedule_import_operation(media_runtime_factory, tmp_path, "image", 2)
     operation_staging_root = media_runtime_service.managed_media_paths.resolve_library_path(
-        "runtime", "staging", "operations", str(media_operation_id)
+        "staging", "operations", str(media_operation_id)
     )
     observed_stage_counts = []
     if failure_scenario_kind == "stage_identity":
@@ -680,9 +680,9 @@ def test_interruption_after_directory_rename_reconciles_from_checkpoints(media_r
         assert not published_directory_path.exists()
 
 
-@pytest.mark.parametrize(("windows_error_code", "expected_error_code"), [(None, "import_failed"), (112, "insufficient_space")])
+@pytest.mark.parametrize(("windows_error_code", "expected_task_status"), [(None, "failed"), (112, "paused")])
 def test_write_failure_drains_siblings_and_discards_only_owned_files(
-    media_runtime_factory, tmp_path, monkeypatch, windows_error_code, expected_error_code
+    media_runtime_factory, tmp_path, monkeypatch, windows_error_code, expected_task_status
 ):
     """Preserve the failure code when clearing a failed array stage and its siblings."""
     media_runtime_service, media_operation_id, import_operation_job = schedule_import_operation(media_runtime_factory, tmp_path)
@@ -706,7 +706,11 @@ def test_write_failure_drains_siblings_and_discards_only_owned_files(
     monkeypatch.setattr(staging, "_write_stage_stream", raise_chunk_write_error)
     import_operation_job(MediaOperationControlState(Event(), Event()))
     import_receipt_record = read_import_receipt(media_runtime_service, media_operation_id)
-    assert import_receipt_record.operation_status_kind == "failed" and not import_receipt_record.is_cleanup_pending
-    assert import_receipt_record.failed_unit_results[0].application_error_code == expected_error_code
+    assert import_receipt_record.operation_status_kind == expected_task_status and not import_receipt_record.is_cleanup_pending
+    if expected_task_status == "paused":
+        assert import_receipt_record.can_resume_import and not import_receipt_record.failed_unit_results
+        assert import_receipt_record.operation_error_record.application_error_code == "insufficient_space"
+    else:
+        assert import_receipt_record.failed_unit_results[0].application_error_code == "import_failed"
     assert not list(media_runtime_service.managed_media_paths.library_storage_root.rglob("*.zarr"))
     assert len(list((tmp_path / "sky").glob("*.fit"))) == 5

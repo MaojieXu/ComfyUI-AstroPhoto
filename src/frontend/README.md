@@ -1,6 +1,6 @@
 # AstroPhoto 前端工程操作手册
 
-首次运行按第 1～3 节操作。已有开发环境可直接查看[命令速查](#4-命令速查)。从[前端开发指南](../../docs/frontend/README.md)按任务进入[架构](../../docs/frontend/architecture.md)、[功能接入](../../docs/frontend/development.md)、[视觉规范](../../docs/frontend/design.md)、[组件选型](../../docs/frontend/components.md)或[测试设计](../../docs/frontend/development.md#测试设计)。
+首次运行按第 1～3 节操作。已有开发环境可直接查看[命令速查](#4-命令速查)。从[前端开发指南](../../docs/frontend/architecture.md#astrophoto-前端开发指南)按任务进入[架构](../../docs/frontend/architecture.md)、[功能接入](../../docs/frontend/architecture.md#前端功能接入与-vue-开发)、[视觉规范](../../docs/frontend/design.md)、[组件选型](../../docs/frontend/components.md)或[测试设计](../../docs/frontend/architecture.md#测试设计)。
 
 ## 1. 环境准备
 
@@ -12,7 +12,7 @@ node --version
 pnpm --version
 ```
 
-使用 [package.json](package.json) 中 `packageManager` 指定的 pnpm。预览需要已安装 AstroPhoto 运行依赖的 ComfyUI 宿主，准备方法见[环境初始化](../../docs/development.md#环境初始化)。
+使用 [package.json](package.json) 中 `packageManager` 指定的 pnpm。预览需要已安装 AstroPhoto 运行依赖的 ComfyUI 宿主，准备方法见[环境初始化](../../docs/dev-host.md#环境初始化)。
 
 ## 2. 安装依赖
 
@@ -26,7 +26,7 @@ pnpm install --frozen-lockfile
 
 ## 3. 日常开发
 
-首次启动按[依赖与启动说明](../../docs/development.md#日常开发启动)准备环境。在 src/frontend 目录执行以下命令即可启动或复用原宿主和前端监听，无需另开终端。
+首次启动按[依赖与启动说明](../../docs/dev-host.md#日常开发启动)准备环境。在 src/frontend 目录执行以下命令即可启动或复用原宿主和前端监听，无需另开终端。
 
 ```powershell
 ..\..\scripts\start_astrophoto_dev_host.ps1 -Cpu
@@ -49,36 +49,16 @@ pnpm install --frozen-lockfile
 | `pnpm typecheck` | 检查生产源码类型 |
 | `pnpm typecheck:test` | 检查包含测试与工程配置的类型 |
 | `pnpm lint` | 运行 ESLint，不允许警告 |
-| `pnpm test` | 运行常规 Vitest 项目，按需用 `--project` 选择环境 |
-| `pnpm test:watch` | 监听变更并重新运行相关测试 |
+| `pnpm test` | 包含集成和 Chromium，仅在明确授权覆盖相应范围时使用 |
+| `pnpm test:watch` | 自动重跑测试，日常开发不启动。与 `pnpm watch` 的构建监听分开 |
 
 ## 5. 测试与验证
 
-按[前端验证矩阵](../../docs/frontend/development.md#前端验证矩阵)选择范围，在本目录按 [Vitest 配置](vitest.config.mts) 选择环境、文件和用例。下列命令是示例，不是整组执行清单。全量另需授权。
+日常先连续完成控件、请求和结果展示，再按[前端验证矩阵](../../docs/frontend/architecture.md#前端验证矩阵)集中收尾。需要行为测试时从 [Vitest 配置](vitest.config.mts) 选轻量项目、具体文件和唯一用例，遵守[行为测试预算与停止](../../docs/testing.md#行为测试预算与停止)。完整命令选择示例见[验证命令](../../docs/testing.md#验证命令)。
 
-```powershell
-pnpm exec vitest run --project node
-pnpm exec vitest run --project component
-pnpm exec vitest run --project browser
-pnpm exec vitest run src/api
-pnpm exec vitest run src/api/client.test.ts
-pnpm exec vitest run --project browser AssetImportPage.browser.test.ts -t "uses the saved session"
-pnpm exec eslint src/features/assets/components/AssetImportPage.vue --max-warnings 0
-pnpm exec vitest run -t "createApiClient"
-pnpm test --reporter=verbose
-```
-
-按变更风险选用下列命令。涉及提交或阶段交付时，复用仍有效的检查结果。`watch` 已成功生成当前源码对应的产物时跳过 `pnpm build`。需要独立重建时，先停止写入同一目录的监听，避免两个进程同时写入 `js/`。
-
-```powershell
-pnpm typecheck
-pnpm typecheck:test
-pnpm lint
-pnpm test
-pnpm build
-```
-
-`pnpm test` 不会构建发行产物、启动真实 ComfyUI 或运行独立 Software 测试。涉及宿主交互时，另行核对真实页面和操作结果。
+- 优先用 Node 测单一映射。只有独立组件需要 DOM 时才选 happy-dom。`--project node` 仍可能收集集成用例，不能单独用作范围限制。
+- 用户明确要求集成、浏览器或 E2E 后才执行相应范围。测试文件位置不代表实际依赖，先检查顶层导入及共享初始化。
+- 定向 ESLint 与受影响的类型检查在[整批收尾](../../docs/development.md#交付流程)时合并。已有 `watch` 产物与当前修订一致时不另跑 `pnpm build`。避免两个进程同时写入 `js/`。
 
 ## 6. 构建与宿主加载
 
@@ -88,7 +68,7 @@ pnpm build
 
 ### 隔离测试
 
-测试宿主必须使用独立端口与数据根。测试专属构建只用于自动化和 Probe 联调，不能覆盖常规 js 产物。核对目标脚本和真实服务地址后再执行，见[宿主验证](../../docs/testing/host.md#真实宿主验证)。
+仅在获准真实宿主专项时搭建测试宿主，必须使用独立端口与数据根。测试专属构建只用于自动化和 Probe 联调，不能覆盖常规 js 产物。核对目标脚本和真实服务地址后再执行，见[宿主验证](../../docs/testing-special.md#真实宿主验证)。
 
 ## 7. 常见问题
 
@@ -101,8 +81,8 @@ pnpm build
 | 修改后页面没有变化 | 查看 `watch` 的最后一次构建结果，确认访问的实例和输出目录，再刷新页面 |
 | 仍加载原版界面 | 核对开发启动脚本、宿主进程、实际后端及 js 资源，确认当前工作树的扩展已被加载 |
 | 左侧没有天文入口 | 检查宿主扩展导入日志、浏览器控制台以及扩展 `main.js` 的网络请求 |
-| Chromium 无法启动 | 在本目录执行第 2 节的浏览器安装命令 |
-| Chromium 首次运行意外重载 | 查看首条 Vite 依赖优化日志，核对 `vitest.config.mts` 的 `optimizeDeps.entries` 和 `include`。修复后冷启动复测受影响用例，不能仅凭第二次通过判断已解决。 |
+| Chromium 无法启动 | 核实授权、依赖与环境，确认缺失且安装获准后再按第 2 节处理 |
+| Chromium 首次运行意外重载 | 查首条 Vite 依赖优化日志和 `vitest.config.mts` 中的 `optimizeDeps`。不自动重跑或提高超时，按已有证据记录问题 |
 | 控件样式缺失 | 检查 `assets/main.css` 是否成功加载，再核对宿主实际提供的样式和主题变量 |
 | 宿主提示依赖版本不匹配 | 对照宿主 `requirements.txt` 检查启动实例使用的 Python 环境 |
 | 素材或设备数据不符 | 从启动环境核对 `ASTROPHOTO_DATA_HOME`。通过 `/astrophoto/v1/status` 检查 `storage.status`，就绪时将 `storage.instance_id` 与目标根 `database/identity.json` 的 `instance_id` 比对。状态接口不公开数据根路径。 |

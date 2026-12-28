@@ -12,9 +12,9 @@ from ...nodes import NodeRegistrationRecord
 from ...services import LibraryServiceRegistry
 from ...services.media.runtime import MediaLibraryService
 from ...services.nodes.execution import PublishedNodeExecutionResult
-from ...services.nodes.resources import convert_native_image_pixels, resolve_matrix_source_record, run_resource_operation
+from ...services.nodes.resources import build_comfy_image_batch, resolve_matrix_source_record, run_resource_operation
 from ...services.nodes.results import AuthorizedSourceFile, ImageParameterTrialRecord, PublishedResultMetadata
-from ...storage.matrices import read_image_array
+from ...storage.matrices import inspect_image_array, read_image_array
 from .identifiers import convert_execution_to_cache_node_identifier
 from .views import build_execution_receipt, resolve_node_parameter_values
 
@@ -103,14 +103,18 @@ def run_native_image_operation(
                 active_library_services.library_media_runtime, working_parameter_values["source"],
             )
             authorized_source_file = source_file_signature[-1]
-            raw_matrix_pixels = read_image_array(
-                authorized_source_file.source_filesystem_path, authorized_source_file.tracked_file_identity,
-            )
+            source_image_array=inspect_image_array(authorized_source_file.source_filesystem_path,authorized_source_file.tracked_file_identity)
+            image_height_pixels,image_width_pixels,_=source_image_array.shape
+            with node_result_store.open_node_computation(target_canvas_identifier,cache_node_identifier,
+                int(source_image_array.nbytes)+image_height_pixels*image_width_pixels*3*4*2,
+                is_preview_execution=is_preview_execution,execution_interrupt_callback=check_execution_cancellation):
+                computed_output_pixels = build_comfy_image_batch(
+                    read_image_array(authorized_source_file.source_filesystem_path, authorized_source_file.tracked_file_identity)
+                )
             if resolve_source_signature(
                 active_library_services.library_media_runtime, working_parameter_values["source"],
             ) != source_file_signature:
                 raise RuntimeError("Source changed")
-            computed_output_pixels = convert_native_image_pixels(raw_matrix_pixels)
         else:
             input_image_tensor = working_parameter_values["image"]
             if (
@@ -143,13 +147,17 @@ def run_native_image_operation(
                     parent_result_reference,
                     selected_parameter_values_by_identifier,
                 )
-            computed_output_pixels = declared_node_definition.image_backend_callback(
-                configured_software_program.executable_file_path,
-                input_image_tensor.detach().to(device="cpu", dtype=torch.float32).numpy(),
-                source_key=parent_result_reference,
-                cancel=check_execution_cancellation,
-                **selected_parameter_values_by_identifier,
-            )
+            with node_result_store.open_node_computation(target_canvas_identifier,cache_node_identifier,
+                input_image_tensor.numel()*4*3,is_preview_execution=is_preview_execution,
+                external_program_definition=node_registration_entry.software_bundle_definition.external_program_definition,
+                execution_interrupt_callback=check_execution_cancellation):
+                computed_output_pixels = declared_node_definition.image_backend_callback(
+                    configured_software_program.executable_file_path,
+                    input_image_tensor.detach().to(device="cpu", dtype=torch.float32).numpy(),
+                    source_key=parent_result_reference,
+                    cancel=check_execution_cancellation,
+                    **selected_parameter_values_by_identifier,
+                )
             if (
                 not configured_software_program.is_program_current()
                 or computed_output_pixels.shape != tuple(input_image_tensor.shape)

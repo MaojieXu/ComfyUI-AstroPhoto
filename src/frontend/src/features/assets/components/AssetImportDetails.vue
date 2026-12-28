@@ -25,6 +25,7 @@ const props = defineProps<{
   nodeRoles?: readonly string[]
 }>()
 const flow = computed(() => props.flow)
+const sequenceUnits = computed(() => [...new Map(flow.value.activeItems.map(item => [item.unit_index, item])).values()])
 const emit = defineEmits<{ requestEquipment: [] }>()
 const mountedGroups = ref({ equipment: false, capture: false, advanced: false })
 function openGroup(event: Event, group: keyof typeof mountedGroups.value) {
@@ -82,7 +83,17 @@ function setEquipmentId(equipmentField: typeof equipmentFields.value[number][0],
   <fieldset class="fields" :disabled="flow.busy || flow.pendingCommit || checking" :inert="flow.busy">
     <FormLayout>
       <SettingGroup responsive :title="t('basicInfo')">
-        <FormItem size="text" v-if="nodeRoles || flow.mediaType === 'sequence'" :id="prefix + '-name'" v-slot="{ control: nameControl }"
+        <template v-if="flow.mediaType === 'sequence' && sequenceUnits.length > 1 && !nodeRoles">
+          <FormItem v-for="(sequenceUnit, sequenceIndex) in sequenceUnits" :key="sequenceUnit.unit_index"
+            :id="prefix + '-sequence-' + sequenceUnit.unit_index" v-slot="{ control: nameControl }"
+            :label="t('assetSequenceName')">
+            <Input v-bind="nameControl" :maxlength="256"
+              :model-value="sequenceIndex === 0 ? flow.name : flow.itemNames[sequenceUnit.unit_index] ?? ''"
+              :placeholder="sequenceUnit.asset_name"
+              @update:model-value="sequenceIndex === 0 ? flow.name = String($event ?? '') : flow.setItemName(sequenceUnit.unit_index, $event)" />
+          </FormItem>
+        </template>
+        <FormItem size="text" v-else-if="nodeRoles || flow.mediaType === 'sequence'" :id="prefix + '-name'" v-slot="{ control: nameControl }"
           :required="!!nodeRoles" :label="t(flow.mediaType === 'sequence' ? 'assetSequenceName' : 'assetName')">
           <Input v-bind="nameControl" v-model="flow.name" :maxlength="256" :placeholder="flow.activeItems[0]?.asset_name || t('optionalSequenceName')" />
         </FormItem>

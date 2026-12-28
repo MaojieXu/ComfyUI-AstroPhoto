@@ -62,6 +62,11 @@ def _recover_management_operation(
                         managed_file_record.managed_file_size_bytes,
                     )
 
+    if operation_item_snapshots:
+        target_location_id = (operation_item_snapshots[0].operation_item_intent or {}).get("storage_location_id")
+        if target_location_id is None:
+            raise ValueError("Missing storage assignment")
+        media_runtime_service = media_runtime_service.bind_media_location(target_location_id)
     if media_operation_kind == "delete":
         _recover_asset_delete(
             media_runtime_service, media_operation_id, recovery_asset_snapshot, operation_item_snapshots, saved_operation_receipt

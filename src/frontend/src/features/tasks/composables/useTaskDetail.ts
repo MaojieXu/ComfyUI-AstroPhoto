@@ -91,13 +91,30 @@ export function useTaskDetail(taskBarProps: TaskBarProps, taskList: ReturnType<t
 
   async function cancel(operation: OperationSummaryResponse) {
     const current = taskTarget.value
-    if (!current || busy.value || !operation.cancellable || operation.kind !== 'import') return
+    if (!current || busy.value || !operation.cancellable || operation.kind === 'export') return
     const api = createMediaService(taskBarProps.owner.client, current)
     detailError.value = undefined
     busy.value = true
     try {
-      await api.cancelImport(operation.operation_id)
+      if (operation.kind === 'import') await api.cancelImport(operation.operation_id)
+      else await api.cancelStorageOperation(operation.operation_id)
       await reloadOperation(current, operation)
+    } catch (cause) {
+      if (current === taskTarget.value) detailError.value = cause
+    } finally {
+      if (current === taskTarget.value) busy.value = false
+    }
+  }
+
+  async function reconcileStorageOperation(operation: OperationSummaryResponse) {
+    const current = taskTarget.value
+    if (!current || busy.value || !['restore', 'migration', 'archive'].includes(operation.kind)) return
+    busy.value = true
+    detailError.value = undefined
+    try {
+      const reconciledOperation = await createMediaService(taskBarProps.owner.client, current).reconcileStorageOperation(operation.operation_id)
+      if (current === taskTarget.value && selected.value?.operation_id === operation.operation_id)
+        await reloadOperation(current, reconciledOperation)
     } catch (cause) {
       if (current === taskTarget.value) detailError.value = cause
     } finally {
@@ -107,6 +124,6 @@ export function useTaskDetail(taskBarProps: TaskBarProps, taskList: ReturnType<t
 
   return {
     selected, receipt, detailError, isReselectingSource,
-    showDetail, closeDetail, reloadOperation, loadMoreReceipt, cancel,
+    showDetail, closeDetail, reloadOperation, loadMoreReceipt, cancel, reconcileStorageOperation,
   }
 }

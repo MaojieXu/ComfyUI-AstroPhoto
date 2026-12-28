@@ -208,7 +208,7 @@ def test_startup_and_shutdown_only_clear_owned_cache(tmp_path):
             async with open_test_application(tmp_path) as blocked_application_instance:
                 assert blocked_application_instance.library_storage_manager.library_lifecycle_status != "ready"
             assert (cache_root_directory / "active").is_dir()
-        assert preserved_storage_file.exists() and not cache_root_directory.exists()
+        assert preserved_storage_file.exists() and (cache_root_directory / "active").is_dir()
 
     asyncio.run(verify_owned_cache_cleanup())
 
