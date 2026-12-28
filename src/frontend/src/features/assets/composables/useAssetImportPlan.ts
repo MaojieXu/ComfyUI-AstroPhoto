@@ -70,11 +70,11 @@ export function useAssetImportPlan(
     phase.value = 'selecting'
   }, { flush: 'sync' })
 
-  async function pickImportSources(sourceKind: 'files' | 'folder', language: 'zh' | 'en', shouldStartNewSequence = false) {
+  async function pickImportSources(sourceKind: 'files' | 'folder', language: 'zh' | 'en', shouldStartNewSequence = false, shouldReplaceFiles = false) {
     const importService = api.value
     if (!importService || sourceOverride || busy.value || !enabled.value || phase.value === 'accepted') return
     const selectedType = mediaType.value
-    const basePlan = plan.value
+    const basePlan = shouldReplaceFiles ? undefined : plan.value
     pickerIssue.value = undefined
     await runImportRequest(async signal => {
       const pickerResponse = await importService.pickImportSources(
@@ -93,6 +93,7 @@ export function useAssetImportPlan(
       signal.throwIfAborted()
       previewId = next.preview_id
       sourceLabel.value = basePlan ? '' : pickerResponse.label
+      if (shouldReplaceFiles) fields.itemNames.value = {}
       plan.value = { ...next, items: selectedFiles, next_cursor: null }
       planItems.value = selectedFiles
       if (selectedType === 'sequence') {

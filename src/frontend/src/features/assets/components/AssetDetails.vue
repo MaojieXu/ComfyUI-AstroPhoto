@@ -130,9 +130,9 @@ const relations = computed(() => !!props.owner.availableStorageTarget('asset_rel
       <strong>{{ label(group.relation) }}<template v-if="group.page"> ({{ group.page.total }})</template></strong>
       <template v-if="group.page">
         <template v-for="relatedAsset in group.page.items" :key="relatedAsset.id">
-          <button type="button" class="link" @click="$emit('navigate', relatedAsset.id)">
+          <Button variant="muted-textonly" type="button" class="link" @click="$emit('navigate', relatedAsset.id)">
             <span>{{ relatedAsset.name }}</span><i class="icon-[lucide--chevron-right] size-4 shrink-0" />
-          </button>
+          </Button>
         </template>
         <Button v-if="group.page.next_cursor" size="sm" variant="secondary" :disabled="!!pendingRelation" @click="moreRelations(group.kind)">{{ t(failedRelation === group.kind ? 'retry' : 'loadMore') }}</Button>
       </template>
@@ -145,9 +145,9 @@ const relations = computed(() => !!props.owner.availableStorageTarget('asset_rel
       <p v-if="!currentProvenance.total">{{ t(asset.origin === 'imported' ? 'assetDirectImport' : 'assetNoSource') }}</p>
       <template v-for="sourceRecord in currentProvenance.items" :key="sourceRecord.position">
         <p v-if="sourceRecord.source_deleted || !sourceRecord.source_asset_id">{{ sourceRecord.name }} · {{ t(sourceRecord.source_deleted ? 'sourceDeleted' : 'assetNoSource') }}</p>
-        <button v-else type="button" class="link" @click="$emit('navigate', sourceRecord.source_asset_id)">
+        <Button variant="muted-textonly" v-else type="button" class="link" @click="$emit('navigate', sourceRecord.source_asset_id)">
           <span>{{ sourceRecord.name }}</span><i class="icon-[lucide--chevron-right] size-4 shrink-0" />
-        </button>
+        </Button>
       </template>
       <Button v-if="currentProvenance.next_cursor" size="sm" variant="secondary" :disabled="!!pendingRelation" @click="moreRelations('provenance')">{{ t(failedRelation === 'provenance' ? 'retry' : 'loadMore') }}</Button>
     </template>
@@ -160,8 +160,7 @@ const relations = computed(() => !!props.owner.availableStorageTarget('asset_rel
 <style scoped>
 .detail-placeholder { max-height: 180px; margin: 0 auto 1rem; }
 .detail-placeholder :deep(i) { width: 32px; height: 32px; }
-.link { display: flex; align-items: center; justify-content: space-between; gap: .5rem; width: 100%; min-height: 2rem; padding: .375rem; border-radius: .5rem; text-align: start; cursor: pointer; }
-.link:hover, .link:focus-visible { background: var(--secondary); }
+.link { width: 100%; height: auto; white-space: normal; justify-content: space-between; text-align: start; }
 .link span, p { overflow-wrap: anywhere; }
 p { margin: 0; color: var(--muted-foreground); }
 .notes { white-space: pre-wrap; color: var(--foreground); }

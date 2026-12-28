@@ -1,0 +1,1 @@
+"""Native PixInsight masks nodes."""

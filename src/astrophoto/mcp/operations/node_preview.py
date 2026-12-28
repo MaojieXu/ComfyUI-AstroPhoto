@@ -19,6 +19,7 @@ from ...schemas.schema_models import ProtocolInputModel
 from ...services.nodes.preview.observation import render_published_preview
 from ...services.nodes.preview.trials import InvalidVariantParameterError, compare_node_parameters
 from ...services.nodes.results import PublishedNodeReference
+from ..comparisons import register_parameter_comparison, resolve_parameter_comparison
 from ..discovery import PublicOperationDefinition, ToolImageResponse
 from . import is_live_workflow_available
 
@@ -65,12 +66,42 @@ def build_domain_operations(
         if not application_runtime_owner.is_cache_available:
             return PreviewRenderResult(is_call_successful=False, failure_message_text="CACHE_UNAVAILABLE")
         workflow_operation_name = public_operation_name
+        prior_comparison_record = None
+        if isinstance(validated_operation_input, ParameterComparisonRequest) and validated_operation_input.parameter_comparison_identifier:
+            prior_comparison_record = resolve_parameter_comparison(application_runtime_owner, validated_operation_input)
+            selected_candidate_ids = validated_operation_input.selected_candidate_identifiers or []
+            if not prior_comparison_record or any(
+                selected_candidate_id not in prior_comparison_record.candidate_patches_by_id for selected_candidate_id in selected_candidate_ids
+            ):
+                return PreviewRenderResult(ok=False, error="PREVIEW_STALE")
+            original_comparison_request = prior_comparison_record.original_comparison_request
+            if any(
+                getattr(validated_operation_input, comparison_field_name) != getattr(original_comparison_request, comparison_field_name)
+                for comparison_field_name in validated_operation_input.model_fields_set
+                if comparison_field_name not in {"parameter_comparison_identifier", "selected_candidate_identifiers",
+                                                 "selected_preview_regions", "is_region_only", "should_include_region_statistics"}
+            ):
+                return PreviewRenderResult(ok=False, error="PREVIEW_STALE")
+            if validated_operation_input.is_region_only and not (
+                validated_operation_input.selected_preview_regions or original_comparison_request.selected_preview_regions
+            ):
+                return PreviewRenderResult(ok=False, error="INVALID_REQUEST")
+            validated_operation_input = original_comparison_request.model_copy(update={
+                "parameter_variant_changes": [
+                    prior_comparison_record.candidate_patches_by_id[selected_candidate_id] for selected_candidate_id in selected_candidate_ids
+                ],
+                "parameter_search_options": None,
+                "selected_preview_regions": validated_operation_input.selected_preview_regions or original_comparison_request.selected_preview_regions,
+                "is_region_only": validated_operation_input.is_region_only if "is_region_only" in validated_operation_input.model_fields_set
+                else original_comparison_request.is_region_only,
+                "should_include_region_statistics": validated_operation_input.should_include_region_statistics or original_comparison_request.should_include_region_statistics,
+            })
         lookup_preview_request = validated_operation_input
         if isinstance(validated_operation_input, ParameterComparisonRequest):
             lookup_preview_request = FullPreviewRequest(
                 **validated_operation_input.model_dump(
                     by_alias=True,
-                    exclude={"parameter_variant_changes", "parameter_search_options"},
+                    include=set(FullPreviewRequest.model_fields),
                 )
             )
             workflow_operation_name = "get_preview"
@@ -126,6 +157,19 @@ def build_domain_operations(
         display_preview_input = cast(FullPreviewRequest | ComparisonPreviewRequest, validated_operation_input)
         try:
             if isinstance(validated_operation_input, ParameterComparisonRequest):
+                baseline_canvas_version = resolved_workflow_result.result_payload_mapping.get("version")
+                if prior_comparison_record:
+                    if baseline_canvas_version != prior_comparison_record.baseline_canvas_version or published_node_references[0] != prior_comparison_record.published_image_reference:
+                        return PreviewRenderResult(ok=False, error="PREVIEW_STALE")
+                    if (
+                        prior_comparison_record.rendered_comparison_sheet and selected_candidate_ids == list(prior_comparison_record.candidate_patches_by_id)
+                        and all(getattr(validated_operation_input, display_field_name) == getattr(prior_comparison_record.original_comparison_request, display_field_name)
+                                for display_field_name in ("selected_preview_regions", "is_region_only", "should_include_region_statistics"))
+                    ):
+                        return ToolImageResponse(prior_comparison_record.rendered_comparison_sheet, PreviewRenderResult(
+                            ok=True, data={**prior_comparison_record.rendered_comparison_metadata, "reused": True, "computations": 0},
+                            stretch=validated_operation_input.stretch_correction_mode, stretch_scope=validated_operation_input.stretch_pairing_scope,
+                        ))
                 try:
                     encoded_preview_png, preview_comparison_metadata = compare_node_parameters(
                         application_runtime_owner.canvas_result_cache.node_result_store,
@@ -142,10 +186,26 @@ def build_domain_operations(
                     workflow_operation_name,
                     lookup_preview_request,
                 )
-                if not latest_workflow_result.is_call_successful or latest_workflow_result.result_payload_mapping.get(
-                    "sources"
-                ) != resolved_workflow_result.result_payload_mapping.get("sources"):
-                    return PreviewRenderResult(is_call_successful=False, failure_message_text="PREVIEW_STALE")
+                if (
+                    not latest_workflow_result.is_call_successful
+                    or latest_workflow_result.result_payload_mapping.get("version") != baseline_canvas_version
+                    or latest_workflow_result.result_payload_mapping.get("sources") != resolved_workflow_result.result_payload_mapping.get("sources")
+                ):
+                    return PreviewRenderResult(ok=False, error="PREVIEW_STALE")
+                if type(baseline_canvas_version) is int:
+                    published_image_reference = published_node_references[0]
+                    node_result_store = application_runtime_owner.canvas_result_cache.node_result_store
+                    parameter_trial_record = node_result_store.resolve_image_trial_record(published_image_reference)
+                    pinned_preview_request = validated_operation_input.model_copy(update={
+                        "expected_result_generation": published_image_reference.result_publication_generation,
+                        "target_output_port_name": published_image_reference.output_port_identifier.split(".")[0],
+                    })
+                    if prior_comparison_record:
+                        preview_comparison_metadata.update(original_candidate_ids=selected_candidate_ids, reused=False)
+                    register_parameter_comparison(
+                        pinned_preview_request, published_image_reference, baseline_canvas_version, preview_comparison_metadata,
+                        encoded_preview_png, parameter_trial_record.selected_parameter_values, id(node_result_store),
+                    )
                 return ToolImageResponse(
                     encoded_preview_png,
                     PreviewRenderResult(
@@ -224,7 +284,7 @@ def build_domain_operations(
             (
                 "inspect_preview",
                 TiledPreviewRequest,
-                "Inspect center and corners or a 3×3 grid from the same cached output.",
+                "Inspect center and corners, a 3×3 grid or up to nine regions with normalized centers and source pixel sizes.",
             ),
             (
                 "compare_preview",
@@ -239,7 +299,7 @@ def build_domain_operations(
             (
                 "compare_parameters",
                 ParameterComparisonRequest,
-                "Compare 1–10 parameter sets on a supported single-input frame or native IMAGE result. Returns one labelled PNG grid "
+                "Compare 1–10 variants with pinned inputs. Reinspect comparison_id and candidate_ids with regions. Returns one labelled PNG grid "
                 "with original input, current output and trials. Use variants or Auto Stretch search={} "
                 "then pass ranked leaders and finalists with expected_generation. Does not edit the canvas.",
             ),

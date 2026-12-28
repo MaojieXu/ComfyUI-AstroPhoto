@@ -16,7 +16,7 @@
 
 ## 独立测量与离线报告
 
-[图像交换](image_exchange.py)单独对照 Siril 输入输出格式。[预览报告](report_latency.py)、[图像报告](image_report.py)、[分段报告](image_atom_report.py)、[调参记录](tune_flow.py)与[架构对照](architecture_flow.py)只用于读取已有记录，不再自动搭建或执行跨节点工作流。
+[预览报告](report_latency.py)、[图像报告](image_report.py)、[分段报告](image_atom_report.py)、[调参记录](tune_flow.py)与[架构对照](architecture_flow.py)只用于读取已有记录，不再自动搭建或执行跨节点工作流。
 
 ## 单张 FITS 逐轮探查
 

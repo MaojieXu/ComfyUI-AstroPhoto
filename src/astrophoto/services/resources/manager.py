@@ -5,10 +5,13 @@ from __future__ import annotations
 import os
 import threading
 import time
-from collections.abc import Callable,Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass,replace
+from dataclasses import dataclass, replace
+from functools import partial
 from itertools import count
+from pathlib import Path
+from uuid import uuid4
 
 import psutil
 
@@ -22,10 +25,17 @@ from ...core.resource_budget import (
     ResourceBudgetSnapshot,
     evaluate_resource_request,
 )
-from ...nodes.processes import IdleSessionProvider,ManagedProcessOptions,ManagedProcessSession,bind_process_launcher
-from ...schemas.resources import ResourceReleaseReceipt,ResourceUsageSnapshot,ResourceWaitRecord
-from .pressure import RESOURCE_SAMPLE_INTERVAL_SECONDS,WORKER_EXIT_TIMEOUT_SECONDS,RESUME_THRESHOLD_PERCENT,ResourcePressureState
-from .windows_jobs import WindowsJobController,read_system_capacity
+from ...core.resource_lifecycle import bind_resource_observer
+from ...nodes.processes import IdleSessionProvider, ManagedProcessOptions, ManagedProcessSession, bind_process_launcher
+from ...schemas.resources import ResourceReleaseReceipt, ResourceUsageSnapshot, ResourceWaitRecord
+from ...storage.workers.pool import StorageWorkerPool
+from .pressure import RESOURCE_SAMPLE_INTERVAL_SECONDS, RESUME_THRESHOLD_PERCENT, WORKER_EXIT_TIMEOUT_SECONDS, ResourcePressureState
+from .registry import RuntimeResourceRegistry
+from .windows_jobs import WindowsJobController, read_system_capacity
+
+_RESOURCE_DISPATCH_PRIORITY = {"inspector":0,"preview":1,"node":2,"validation":2,"import":3,"storage":3,"archive":4}
+_BACKGROUND_WORKLOAD_KINDS = frozenset(("import","storage","archive"))
+_AGING_INTERVAL_SECONDS = 5.0
 
 
 @dataclass(slots=True)
@@ -64,13 +74,17 @@ class ReclaimableWorkerState:
 class RuntimeResourceManager:
     """Publish measurements and serialize all budget decisions for one AstroPhoto instance."""
 
-    def __init__(self,runtime_resource_preferences: RuntimeResourcePreferences,*,is_sampling_enabled: bool=True) -> None:
+    def __init__(self,runtime_resource_preferences: RuntimeResourcePreferences,*,application_runtime_id: str | None = None,is_sampling_enabled: bool=True) -> None:
         """Create one independent set of counters and a parent process group.
 
         Args:
             runtime_resource_preferences: Validated startup budget.
+            application_runtime_id: Shared application instance identity.
             is_sampling_enabled: Whether to sample the host or accept injected observations.
         """
+        self.runtime_resource_registry = RuntimeResourceRegistry(application_runtime_id or str(uuid4()))
+        self._waiting_since_by_id: dict[int,float] = {}
+        self._last_interactive_time = float("-inf")
         self.runtime_resource_preferences=runtime_resource_preferences
         self.resource_budget_lock=threading.Condition(threading.RLock())
         self._sample_access_lock=threading.Lock()
@@ -85,6 +99,8 @@ class RuntimeResourceManager:
         self._reclaimable_workers_by_generation:dict[int,ReclaimableWorkerState]={}
         self._last_recovery_sample_time:float|None=None
         self._session_providers_by_key: dict[str,IdleSessionProvider]={}
+        self.compute_worker_pool = StorageWorkerPool(0,max(1,os.cpu_count() or 1))
+        self.register_idle_session("compute",self.compute_worker_pool.read_idle_session)
         self._private_bytes_by_generation: dict[int,int]={}
         self._resource_release_receipt: ResourceReleaseReceipt|None=None
         self._measured_memory_bytes: int | None=None
@@ -104,6 +120,8 @@ class RuntimeResourceManager:
             try:
                 self._logical_processor_count=max(1,len(psutil.Process().cpu_affinity()))
                 self._process_group_controller=WindowsJobController()
+                self._process_group_controller.process_exit_callback = partial(self.runtime_resource_registry.update_process_state,
+                    execution_owner_key="", resource_execution_id=0, managed_process_state="exit")
             except (OSError,psutil.Error) as group_creation_error:
                 write_fallback_message(f"stage=resource_group exception={type(group_creation_error).__name__}")
         if is_sampling_enabled:
@@ -121,6 +139,7 @@ class RuntimeResourceManager:
         while not self._resource_shutdown_event.wait(RESOURCE_SAMPLE_INTERVAL_SECONDS):
             try:
                 self.measure_resource_usage()
+                self.compute_worker_pool.close_expired_workers(10)
                 if self.runtime_resource_preferences.is_automatic_reclamation_enabled and self._has_resource_pressure():
                     self.release_idle_resources(is_manual_request=False)
             except Exception as pressure_monitor_error:
@@ -171,7 +190,7 @@ class RuntimeResourceManager:
             try:
                 physical_free_bytes,commit_free_bytes=read_system_capacity()
                 process_usage_snapshot=self._process_group_controller.read_process_usage() if self._process_group_controller else None
-                host_cache_bytes=sum(cache_owner_binding.cache_usage_callback() for cache_owner_binding in reclaimable_cache_bindings)
+                host_preview_cache_bytes=sum(cache_owner_binding.cache_usage_callback() for cache_owner_binding in reclaimable_cache_bindings)
                 current_sample_time=time.monotonic()
                 if process_usage_snapshot and self._previous_cpu_sample:
                     previous_sample_time,previous_cpu_seconds=self._previous_cpu_sample
@@ -184,14 +203,14 @@ class RuntimeResourceManager:
                     self._previous_cpu_sample=(current_sample_time,process_usage_snapshot.group_cpu_seconds)
                 self.record_usage_snapshot(
                     physical_free_bytes,commit_free_bytes,process_usage_snapshot.private_bytes_by_generation if process_usage_snapshot else {},
-                    host_cache_bytes,
+                    host_preview_cache_bytes,
                 )
             except (OSError,psutil.Error,AttributeError):
                 self.record_usage_snapshot(None,None,{},None)
 
     def record_usage_snapshot(
         self,available_physical_bytes: int|None,available_commit_bytes: int|None,
-        private_bytes_by_generation: dict[int,int],host_cache_bytes: int|None,
+        private_bytes_by_generation: dict[int,int],host_preview_cache_bytes: int|None,
     ) -> None:
         """Apply one sample and account for allocations that have become visible.
 
@@ -199,18 +218,25 @@ class RuntimeResourceManager:
             available_physical_bytes: Physical memory still available to processes.
             available_commit_bytes: System commit headroom.
             private_bytes_by_generation: Current child usage, deduplicated by native job membership.
-            host_cache_bytes: Attributable cache memory still owned by the application.
+            host_preview_cache_bytes: Attributable cache memory still owned by the application.
         """
         with self.resource_budget_lock:
             self._available_physical_bytes=available_physical_bytes
             self._available_commit_bytes=available_commit_bytes
-            self._is_sample_valid=available_physical_bytes is not None and available_commit_bytes is not None and host_cache_bytes is not None
-            self._measured_memory_bytes=sum(private_bytes_by_generation.values())+host_cache_bytes if host_cache_bytes is not None else None
+            self._is_sample_valid=available_physical_bytes is not None and available_commit_bytes is not None and host_preview_cache_bytes is not None
+            self._measured_memory_bytes=sum(private_bytes_by_generation.values())+host_preview_cache_bytes if host_preview_cache_bytes is not None else None
             self._private_bytes_by_generation=private_bytes_by_generation
+            self.runtime_resource_registry.update_process_samples(private_bytes_by_generation)
+            attributed_bytes_by_generation: dict[int,int] = {}
             for execution_lease_token in self._resource_leases_by_id.values():
-                if execution_lease_token.process_execution_generation is not None:
-                    observed_private_bytes=private_bytes_by_generation.get(execution_lease_token.process_execution_generation,0)
-                    execution_lease_token.consumed_growth_bytes=max(0,observed_private_bytes-execution_lease_token.baseline_private_bytes)
+                process_execution_generation = execution_lease_token.process_execution_generation
+                if process_execution_generation is not None:
+                    observed_private_bytes = private_bytes_by_generation.get(process_execution_generation,0)
+                    attributed_growth_bytes = attributed_bytes_by_generation.get(process_execution_generation,0)
+                    execution_lease_token.consumed_growth_bytes = min(
+                        execution_lease_token.execution_resource_request.requested_growth_bytes,
+                        max(0, observed_private_bytes - execution_lease_token.baseline_private_bytes - attributed_growth_bytes))
+                    attributed_bytes_by_generation[process_execution_generation] = attributed_growth_bytes + execution_lease_token.consumed_growth_bytes
             if not self._is_sample_valid:
                 self._managed_cpu_percent=None
             has_system_headroom=self._is_sample_valid and min(available_physical_bytes,available_commit_bytes)>self.runtime_resource_preferences.minimum_system_free_bytes
@@ -242,18 +268,64 @@ class RuntimeResourceManager:
         """Read one coherent snapshot without invoking the operating system or storage."""
         with self.resource_budget_lock:
             resource_budget_snapshot=self._build_budget_snapshot()
+            wait_records_by_owner: dict[str, ResourceWaitRecord] = {}
+            for waiting_resource_request, resource_admission_result in self._waiting_requests_by_id.values():
+                execution_owner_key = waiting_resource_request.execution_owner_key
+                previous_wait_record = wait_records_by_owner.get(execution_owner_key)
+                if previous_wait_record and (previous_wait_record.memory_deficit_bytes or 0) >= (resource_admission_result.memory_deficit_bytes or 0):
+                    continue
+                wait_records_by_owner[execution_owner_key] = ResourceWaitRecord(
+                    owner=execution_owner_key,
+                    wait_reason=resource_admission_result.admission_reason_code,
+                    memory_deficit_bytes=resource_admission_result.memory_deficit_bytes,
+                )
             return ResourceUsageSnapshot(
                 managed_memory_bytes=self._measured_memory_bytes,reserved_growth_bytes=resource_budget_snapshot.reserved_growth_bytes,
                 available_physical_bytes=self._available_physical_bytes,available_commit_bytes=self._available_commit_bytes,
-                managed_cpu_percent=self._managed_cpu_percent,waiting_task_count=len(self._waiting_requests_by_id),
+                managed_cpu_percent=self._managed_cpu_percent, waiting_task_count=len(wait_records_by_owner),
                 pressure_level=self._runtime_pressure_state.current_pressure_level,
                 memory_limit_enforced=self._active_memory_limit_bytes==self.runtime_resource_preferences.managed_memory_limit_bytes,
                 cpu_limit_enforced=self._active_cpu_limit_percent==self.runtime_resource_preferences.managed_cpu_limit_percent,
                 active_cpu_limit_percent=self._active_cpu_limit_percent,active_memory_limit_bytes=self._active_memory_limit_bytes,
-                waiting=[ResourceWaitRecord(owner=waiting_resource_request.execution_owner_key,wait_reason=resource_admission_result.admission_reason_code,
-                                            memory_deficit_bytes=resource_admission_result.memory_deficit_bytes)
-                         for waiting_resource_request,resource_admission_result in self._waiting_requests_by_id.values()],
+                waiting=list(wait_records_by_owner.values()),
             )
+
+    def _should_defer_dispatch(self, resource_request_id: int, execution_resource_request: ExecutionResourceRequest,
+                               resource_budget_snapshot: ResourceBudgetSnapshot) -> bool:
+        """Order eligible requests without preempting active work.
+
+        Args:
+            resource_request_id: Monotonic arrival order.
+            execution_resource_request: New work after hard admission checks.
+            resource_budget_snapshot: Same budget used for admission.
+        """
+        if execution_resource_request.is_continuation_request:
+            return False
+        dispatch_check_time = time.monotonic()
+
+        def calculate_dispatch_order(waiting_request_id: int, waiting_resource_request: ExecutionResourceRequest) -> tuple[int,int]:
+            """Promote eligible work by age and break ties by arrival.
+
+            Args:
+                waiting_request_id: Original request sequence.
+                waiting_resource_request: Candidate workload.
+            """
+            elapsed_wait_seconds = dispatch_check_time-self._waiting_since_by_id.get(waiting_request_id,dispatch_check_time)
+            workload_priority_rank = _RESOURCE_DISPATCH_PRIORITY[waiting_resource_request.resource_workload_kind]
+            return max(0,workload_priority_rank-int(elapsed_wait_seconds/_AGING_INTERVAL_SECONDS)),waiting_request_id
+
+        request_dispatch_order = calculate_dispatch_order(resource_request_id,execution_resource_request)
+        if execution_resource_request.resource_workload_kind in _BACKGROUND_WORKLOAD_KINDS and request_dispatch_order[0] > 0:
+            active_background_count = sum(active_lease_token.execution_resource_request.resource_workload_kind in _BACKGROUND_WORKLOAD_KINDS
+                                          for active_lease_token in self._resource_leases_by_id.values())
+            if any(active_lease_token.execution_resource_request.resource_workload_kind in ("inspector","preview","node")
+                   for active_lease_token in self._resource_leases_by_id.values()):
+                self._last_interactive_time = dispatch_check_time
+            if active_background_count >= 1 + (dispatch_check_time-self._last_interactive_time)/RESOURCE_SAMPLE_INTERVAL_SECONDS:
+                return True
+        return any(calculate_dispatch_order(waiting_request_id,waiting_resource_request)<request_dispatch_order
+                   and evaluate_resource_request(resource_budget_snapshot,waiting_resource_request).admission_action_kind=="admit"
+                   for waiting_request_id,(waiting_resource_request,_) in self._waiting_requests_by_id.items())
 
     def acquire_execution_resources(
         self,execution_resource_request: ExecutionResourceRequest,cancellation_check_callback: Callable[[],None]|None=None,
@@ -268,6 +340,8 @@ class RuntimeResourceManager:
         """
         with self.resource_budget_lock:
             resource_lease_id=next(self._resource_sequence_counter)
+            if execution_resource_request.resource_workload_kind in ("inspector","preview","node"):
+                self._last_interactive_time=time.monotonic()
         try:
             while True:
                 if cancellation_check_callback:
@@ -278,6 +352,8 @@ class RuntimeResourceManager:
                     resource_budget_snapshot=self._build_budget_snapshot()
                     resource_admission_result=evaluate_resource_request(resource_budget_snapshot,execution_resource_request)
                     if resource_admission_result.admission_action_kind=="reject":
+                        self.runtime_resource_registry.record_resource_event("resource.budget.reject",execution_id=resource_lease_id,
+                            reason=resource_admission_result.admission_reason_code,requested_growth_bytes=execution_resource_request.requested_growth_bytes)
                         raise AstroPhotoError(
                             ApplicationErrorCode.RESOURCE_CONTROL_UNAVAILABLE if resource_admission_result.admission_reason_code=="limits_unavailable"
                             else ApplicationErrorCode.RESOURCE_LIMIT_EXCEEDED,
@@ -286,28 +362,32 @@ class RuntimeResourceManager:
                                 "limit_bytes":resource_budget_snapshot.managed_memory_limit_bytes,
                                 "deficit_bytes":resource_admission_result.memory_deficit_bytes},
                         )
-                    has_prior_request=any(
-                        (waiting_resource_request.resource_workload_kind==execution_resource_request.resource_workload_kind
-                         and waiting_request_id<resource_lease_id)
-                        or (execution_resource_request.resource_workload_kind=="archive" and waiting_resource_request.resource_workload_kind!="archive")
-                        for waiting_request_id,(waiting_resource_request,_) in self._waiting_requests_by_id.items()
-                    )
-                    if resource_admission_result.admission_action_kind=="admit" and not has_prior_request:
+                    if resource_admission_result.admission_action_kind=="admit" and not self._should_defer_dispatch(
+                            resource_lease_id,execution_resource_request,resource_budget_snapshot):
                         granted_lease_token=ExecutionResourceLeaseToken(
                             resource_lease_id,execution_resource_request,process_execution_generation,
                             self._private_bytes_by_generation.get(process_execution_generation,0) if process_execution_generation else 0,
                         )
                         self._resource_leases_by_id[resource_lease_id]=granted_lease_token
+                        self.runtime_resource_registry.record_resource_event("resource.budget.reserve",execution_id=resource_lease_id,
+                            resource_lease_id=resource_lease_id,requested_growth_bytes=execution_resource_request.requested_growth_bytes)
+                        if process_execution_generation is not None:
+                            self.runtime_resource_registry.update_process_state(process_execution_generation,execution_resource_request.execution_owner_key,
+                                                                        resource_lease_id,"busy")
                         return granted_lease_token
                     if resource_admission_result.admission_action_kind=="admit":
                         resource_admission_result=ResourceAdmissionResult("wait","foreground_busy")
                     if resource_lease_id not in self._waiting_requests_by_id:
+                        self._waiting_since_by_id[resource_lease_id]=time.monotonic()
+                        self.runtime_resource_registry.record_resource_event("resource.budget.wait",execution_id=resource_lease_id,
+                            reason=resource_admission_result.admission_reason_code,memory_deficit_bytes=resource_admission_result.memory_deficit_bytes)
                         self.resource_budget_lock.notify_all()
                     self._waiting_requests_by_id[resource_lease_id]=(execution_resource_request,resource_admission_result)
                     self.resource_budget_lock.wait(timeout=RESOURCE_SAMPLE_INTERVAL_SECONDS)
         finally:
             with self.resource_budget_lock:
                 self._waiting_requests_by_id.pop(resource_lease_id,None)
+                self._waiting_since_by_id.pop(resource_lease_id,None)
                 self.resource_budget_lock.notify_all()
 
     def update_execution_reservation(self, execution_lease_token: ExecutionResourceLeaseToken,
@@ -333,6 +413,8 @@ class RuntimeResourceManager:
             )
             if growth_admission_result.admission_action_kind=="admit":
                 execution_lease_token.execution_resource_request=replace(previous_resource_request,requested_growth_bytes=requested_growth_bytes)
+                self.runtime_resource_registry.record_resource_event("resource.budget.adjust",execution_id=execution_lease_token.resource_lease_id,
+                                                            requested_growth_bytes=requested_growth_bytes)
             return growth_admission_result
 
     def release_execution_resources(self,execution_lease_token: ExecutionResourceLeaseToken) -> None:
@@ -344,6 +426,10 @@ class RuntimeResourceManager:
         with self.resource_budget_lock:
             if self._resource_leases_by_id.get(execution_lease_token.resource_lease_id) is execution_lease_token:
                 del self._resource_leases_by_id[execution_lease_token.resource_lease_id]
+                self.runtime_resource_registry.record_resource_event("resource.budget.release",execution_id=execution_lease_token.resource_lease_id)
+                if execution_lease_token.process_execution_generation is not None:
+                    self.runtime_resource_registry.update_process_state(execution_lease_token.process_execution_generation,
+                        execution_lease_token.execution_resource_request.execution_owner_key,execution_lease_token.resource_lease_id,"idle")
                 self.resource_budget_lock.notify_all()
 
     @contextmanager
@@ -364,12 +450,16 @@ class RuntimeResourceManager:
         execution_lease_token=self.acquire_execution_resources(execution_resource_request,cancellation_check_callback,
                                                                process_execution_generation=process_execution_generation)
         try:
-            with bind_process_launcher(lambda managed_process_options:self.start_managed_process(execution_lease_token,managed_process_options)):
+            with bind_resource_observer(partial(self.runtime_resource_registry.record_resource_change,execution_resource_request.execution_owner_key,
+                                                execution_lease_token.resource_lease_id)), bind_process_launcher(
+                    lambda managed_process_options:self.start_managed_process(execution_lease_token,managed_process_options)):
                 yield execution_lease_token
         finally:
-            if execution_lease_token.process_execution_generation is not None:
-                self.measure_resource_usage()
-            self.release_execution_resources(execution_lease_token)
+            try:
+                if execution_lease_token.process_execution_generation is not None:
+                    self.measure_resource_usage()
+            finally:
+                self.release_execution_resources(execution_lease_token)
 
     def start_managed_process(self,execution_lease_token: ExecutionResourceLeaseToken,managed_process_options: ManagedProcessOptions) -> ManagedProcessSession:
         """Start an authorized process only with verified group limits and an active grant.
@@ -395,7 +485,15 @@ class RuntimeResourceManager:
             execution_lease_token.process_execution_generation=process_execution_generation
             execution_lease_token.baseline_private_bytes=0
         try:
-            return self._process_group_controller.start_managed_process(process_execution_generation,managed_process_options)
+            managed_process_session = self._process_group_controller.start_managed_process(process_execution_generation,managed_process_options)
+            execution_owner_key = execution_lease_token.execution_resource_request.execution_owner_key
+            program_file_stem = Path(managed_process_options.program_command_arguments[0]).stem.casefold()
+            software_display_name = {"siril-cli": "Siril", "siril": "Siril", "pixinsight": "PixInsight", "rc-astro": "RC Astro"}.get(program_file_stem)
+            self.runtime_resource_registry.record_resource_change(execution_owner_key,execution_lease_token.resource_lease_id,"create",
+                {"resource_kind":"process","allocated_bytes":None,"process_execution_generation":process_execution_generation,
+                 "software":software_display_name, "workload":execution_lease_token.execution_resource_request.resource_workload_kind})
+            self.runtime_resource_registry.update_process_state(process_execution_generation,execution_owner_key,execution_lease_token.resource_lease_id,"busy")
+            return managed_process_session
         except OSError as process_creation_error:
             raise AstroPhotoError(ApplicationErrorCode.RESOURCE_CONTROL_UNAVAILABLE) from process_creation_error
 
@@ -562,8 +660,10 @@ class RuntimeResourceManager:
         self.stop_resource_admission()
         if self._resource_monitor_thread:
             self._resource_monitor_thread.join()
+        self.compute_worker_pool.close_storage_workers()
         if self._process_group_controller:
             self._process_group_controller.close_resource_groups()
         with self.resource_budget_lock:
             self._cache_owners_by_key.clear()
             self._session_providers_by_key.clear()
+        self.runtime_resource_registry.close_resource_registry()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import shutil
@@ -16,6 +17,8 @@ from typing import Literal
 import numpy
 from astropy.io import fits
 
+from astrophoto.nodes import HostNodeDefinition
+from astrophoto.nodes.exchange import open_exchange_workspace
 from astrophoto.nodes.processes import ManagedProcessOptions, start_managed_process
 from astrophoto_software.windows_version import read_windows_product_info
 
@@ -509,20 +512,17 @@ class SirilFrameAdapter:
     def __init__(self) -> None:
         """Start with no commands for this frame."""
         self.frame_operation_commands: list[tuple[str, ...]] = []
-        self.file_input_identifiers: tuple[str, ...] = ()
+        self.bayer_pattern_name: str | None = None
 
-    def run_file_command(self, operation_command_name: str, *input_port_identifiers: str) -> None:
-        """Bind ordered input ports to a command that writes its own output.
+    def set_bayer_pattern(self, bayer_pattern_name: str) -> None:
+        """Select a temporary sensor pattern for this operation.
 
         Args:
-            operation_command_name: Trusted file command.
-            input_port_identifiers: Input ports in command order.
+            bayer_pattern_name: Explicit two-by-two sensor layout.
         """
-        self.file_input_identifiers = input_port_identifiers
-        self.run_frame_command(
-            operation_command_name,
-            *(f"channel{channel_position_index}.fit" for channel_position_index in range(len(input_port_identifiers))),
-        )
+        if bayer_pattern_name not in {"RGGB","BGGR","GRBG","GBRG"}:
+            raise ValueError("Invalid Bayer pattern")
+        self.bayer_pattern_name = bayer_pattern_name
 
     def run_frame_command(self, operation_command_name: str, *operation_argument_values: str | float | None) -> None:
         """Append a validated operation, retaining numeric zero.
@@ -556,47 +556,75 @@ class SirilCommandDriver:
 
     @staticmethod
     def estimate_frame_storage(frame_layout_entries: list[tuple[int,int,int,bool]]) -> tuple[int,int]:
-        """Budget simultaneous Float32 FITS inputs and result before node execution.
+        """Budget an unchanged single-frame trial.
 
         Args:
-            frame_layout_entries: Width, height, channels and direct NPY eligibility per input.
-
-        Returns:
-            Result channel count and private FITS exchange footprint.
+            frame_layout_entries: Input width, height, channels and direct NPY eligibility.
         """
-        block_size_bytes = 2880
+        result_channel_count = frame_layout_entries[0][2]
+        exchange_storage_bytes = sum(
+            5760 + frame_width_pixels * frame_height_pixels * frame_channel_count * 4
+            for frame_width_pixels,frame_height_pixels,frame_channel_count,_ in [*frame_layout_entries,frame_layout_entries[0]]
+        )
+        return result_channel_count, exchange_storage_bytes
 
-        def calculate_fits_bytes(sample_element_count: int) -> int:
-            """Include a structural header and full FITS data blocks.
+    @staticmethod
+    def estimate_operation_storage(
+        frame_layout_entries: list[tuple[int,int,int,bool]], registered_node_definition: HostNodeDefinition,
+        resolved_parameter_values: dict, sequence_input_count: int,
+    ) -> tuple[int,int]:
+        """Reserve ordered inputs, temporary CLI outputs and published matrices.
 
-            Args:
-                sample_element_count: Count of Float32 values to store.
-            """
-            return block_size_bytes*(1+(sample_element_count*4+block_size_bytes-1)//block_size_bytes)
-
-        output_width_pixels,output_height_pixels,input_channel_count,_ = frame_layout_entries[0]
-        output_channel_count = 3 if len(frame_layout_entries)>1 else input_channel_count
-        input_storage_bytes = sum(calculate_fits_bytes(frame_width_pixels*frame_height_pixels*frame_channel_count)
-                                  for frame_width_pixels,frame_height_pixels,frame_channel_count,_ in frame_layout_entries)
-        return output_channel_count, input_storage_bytes+calculate_fits_bytes(output_width_pixels*output_height_pixels*output_channel_count)
+        Args:
+            frame_layout_entries: One layout per populated port.
+            registered_node_definition: Port declarations and registered operation.
+            resolved_parameter_values: Settings keyed by descriptor.
+            sequence_input_count: Whole-sequence size, zero for frame operations.
+        """
+        parameter_values_by_identifier = {
+            parameter_descriptor_record.declared_parameter_identifier:resolved_parameter_values[parameter_descriptor_record]
+            for parameter_descriptor_record in registered_node_definition.declared_parameter_descriptors
+        }
+        source_width_pixels, source_height_pixels, input_channel_count, _ = frame_layout_entries[0]
+        output_pixel_count = source_width_pixels * source_height_pixels
+        output_channel_count = input_channel_count
+        operation_type_identifier = registered_node_definition.node_type_identifier.removesuffix("Batch")
+        if operation_type_identifier.endswith("RGBComposition") or parameter_values_by_identifier.get("debayer"):
+            output_channel_count = 3
+        if operation_type_identifier.endswith("CfaMerge"):
+            output_pixel_count *= 4
+        elif operation_type_identifier.endswith("Rotation") and parameter_values_by_identifier.get("expand"):
+            output_pixel_count = math.ceil(math.hypot(source_width_pixels, source_height_pixels)) ** 2
+        elif operation_type_identifier.endswith(("Registration","Resampling")):
+            output_scale_factor = float(parameter_values_by_identifier.get("scale",parameter_values_by_identifier.get("factor",1)))
+            output_pixel_count = math.ceil(source_width_pixels*output_scale_factor)*math.ceil(source_height_pixels*output_scale_factor)
+        output_member_count = sum(sequence_input_count if declared_output_port.port_media_kind=="sequence" else 1
+                                  for declared_output_port in registered_node_definition.declared_output_ports)
+        input_storage_bytes = sum(
+            (5760+frame_width_pixels*frame_height_pixels*frame_channel_count*4) *
+            (sequence_input_count * 2 if input_port_index == 0 and sequence_input_count else 1)
+            for input_port_index,(frame_width_pixels,frame_height_pixels,frame_channel_count,_) in enumerate(frame_layout_entries)
+        )
+        result_pixel_bytes = output_pixel_count*output_channel_count*4
+        return (result_pixel_bytes+256)*output_member_count, input_storage_bytes+(result_pixel_bytes+5760)*output_member_count
 
     @contextmanager
     def open_image_frame(
         self,
-        frame_paths_by_port: dict[str, Path],
-        target_filesystem_path: Path,
+        frame_paths_by_port: dict[str, Path | tuple[Path,...]],
+        target_filesystem_path: Path | dict[str,tuple[Path,...]],
         operation_cancellation_callback: Callable[[], None],
         input_generation_key: object,
         frame_scope_callback: Callable[[Path], AbstractContextManager[numpy.ndarray]],
         frame_writer_callback: Callable[[Path, numpy.ndarray], None],
     ) -> Iterator[SirilFrameAdapter]:
-        """Exchange a single frame through the resident FITS worker.
+        """Exchange a frame or ordered sequence through the resident CLI session.
 
         Args:
             frame_paths_by_port: Leased paths keyed by input port.
             target_filesystem_path: Unpublished result.
             operation_cancellation_callback: Interrupt checkpoint.
-            input_generation_key: Immutable input reference used for hot edits.
+            input_generation_key: Input identity supplied by the SDK.
             frame_scope_callback: Borrow HWC Float32 samples for one input write.
             frame_writer_callback: SDK writer accepting HWC float32.
         """
@@ -604,33 +632,17 @@ class SirilCommandDriver:
         yield frame_command_adapter
         operation_cancellation_callback()
 
-        @contextmanager
-        def open_input_batch() -> Iterator[numpy.ndarray]:
-            """Decode the current input only on a cache miss."""
-            (source_filesystem_path,) = frame_paths_by_port.values()
-            with frame_scope_callback(source_filesystem_path) as input_image_pixels:
-                yield input_image_pixels[None]
-
-        def build_channel_scopes() -> Iterator[AbstractContextManager[numpy.ndarray]]:
-            """Decode aligned monochrome planes one at a time."""
-            for channel_port_identifier in frame_command_adapter.file_input_identifiers:
-                operation_cancellation_callback()
-                yield frame_scope_callback(frame_paths_by_port[channel_port_identifier])
-
-        with tempfile.TemporaryDirectory(prefix="exchange-",dir=target_filesystem_path.parent) as frame_exchange_directory:
-            decoded_result_pixels = siril_image_exchange_adapter.run_frame_exchange(
-                self.executable_filesystem_path,
-                open_input_batch,
-                tuple(frame_command_adapter.frame_operation_commands),
-                operation_cancellation_callback,
-                input_generation_key,
-                IMAGE_OPERATION_TIMEOUT_SECONDS,
-                channel_scopes_callback=build_channel_scopes if frame_command_adapter.file_input_identifiers else None,
-                exchange_directory_path=Path(frame_exchange_directory),
+        target_paths_by_port = (
+            {"image": (target_filesystem_path,)} if isinstance(target_filesystem_path,Path) else target_filesystem_path
+        )
+        exchange_parent_path = next(iter(target_paths_by_port.values()))[0].parent
+        with open_exchange_workspace(exchange_parent_path) as frame_exchange_directory:
+            siril_image_exchange_adapter.run_frame_exchange(
+                self.executable_filesystem_path, frame_paths_by_port, target_paths_by_port,
+                tuple(frame_command_adapter.frame_operation_commands), operation_cancellation_callback,
+                IMAGE_OPERATION_TIMEOUT_SECONDS * max(1, len(frame_paths_by_port.get("sequence", ()))),
+                frame_exchange_directory, frame_scope_callback, frame_writer_callback, frame_command_adapter.bayer_pattern_name,
             )
-        operation_cancellation_callback()
-        frame_writer_callback(target_filesystem_path, decoded_result_pixels[0])
-        del decoded_result_pixels
 
     def is_rgb_image(self, source_filesystem_path: Path) -> bool:
         """Identify a channel-first RGB image without scaling stored samples.

@@ -1,8 +1,6 @@
 """Dry install only, without any ComfyUI execution."""
 
-import ast
 import json
-import shutil
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -13,39 +11,6 @@ import zarr
 from astropy.io import fits
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from tune_probes import install_tune_probes
-
-performance_test_directory_path = Path(__file__).resolve().parent
-
-
-def test_image_probe_matches_current_callable_names_and_worker(tmp_path):
-    """Check trace selectors and startup stamps on an isolated worker copy."""
-    import image_atoms
-
-    assert {
-        "run_native_image_operation", "run_siril_autostretch_exchange", "close_image_exchange_worker",
-        "render_preview_pixels", "render_preview_panel", "render_published_preview",
-    } <= image_atoms.HOST_TRACED_FUNCTION_NAMES
-    assert "run_worker_request" in image_atoms.SDK_TRACED_FUNCTION_NAMES
-    measurement_directory_path = tmp_path / "image-atom-test"
-    plugin_directory_path = measurement_directory_path / "custom_nodes" / "test-extension"
-    worker_relative_path = Path("src/astrophoto_software/siril/adapter/image_worker.py")
-    original_worker_path = performance_test_directory_path.parents[4] / worker_relative_path
-    copied_worker_path = plugin_directory_path / worker_relative_path
-    copied_worker_path.parent.mkdir(parents=True)
-    shutil.copy(original_worker_path, copied_worker_path)
-    with pytest.raises(ValueError):
-        image_atoms.install_worker_probe(plugin_directory_path, tmp_path / "image-another-test")
-    assert copied_worker_path.read_bytes() == original_worker_path.read_bytes()
-    image_atoms.install_worker_probe(plugin_directory_path, measurement_directory_path)
-    instrumented_worker_source = copied_worker_path.read_text(encoding="utf8")
-    compile(instrumented_worker_source, str(copied_worker_path), "exec")
-    assert instrumented_worker_source.count("_stamps.append(") == 5
-    assert instrumented_worker_source.index("connected_siril_interface.connect()") < instrumented_worker_source.index("boot.json")
-    assert instrumented_worker_source.index("boot.json") < instrumented_worker_source.index("authenticated_worker_pipe.send_bytes")
-    with pytest.raises(ValueError):
-        image_atoms.install_worker_probe(plugin_directory_path, measurement_directory_path)
-    assert copied_worker_path.read_text(encoding="utf8") == instrumented_worker_source
 
 
 def test_image_trace_preserves_both_report_layouts():
@@ -71,10 +36,9 @@ def test_image_trace_preserves_both_report_layouts():
     assert image_atoms.read_image_trace_metadata("run_native_image_operation", frame_local_variables, is_line_trace=False) == [
         "7", "float32", [1, 3, 5, 1], [0, 4, 10, 14, 7],
     ]
-    bridge_adapter_mock = MagicMock(execution_trace_events={"seq": 5})
     assert image_atoms.read_image_trace_metadata(
-        image_atoms.IMAGE_BRIDGE_QUALIFIED_NAME, {"self": bridge_adapter_mock}, is_line_trace=True
-    ) == {"seq": 5}
+        image_atoms.IMAGE_BRIDGE_QUALIFIED_NAME, {}, is_line_trace=True
+    ) == {}
 
 
 def test_image_difference_counts_samples_across_row_blocks():
@@ -270,78 +234,3 @@ def test_offline_tuning_and_architecture_share_browser_window(tmp_path, monkeypa
     assert tuning_events_by_identifier["paint.put"]["start"] == 43_000_000
     assert tuning_events_by_identifier["render.server.panel.map"]["end"] == 32_000_000
     assert tuning_events_by_identifier["render.server.pack"]["start"] == 32_250_000
-
-
-def test_live_probe_keeps_native_exchange(tmp_path, monkeypatch):
-    """Install the live probe and verify native exchange calls remain intact."""
-    selected_architecture_variant = "EX-ref"
-    for source_relative_path in (
-        "astrophoto_software/siril/adapter/image_bridge.py",
-        "astrophoto_software/siril/adapter/image_worker.py",
-        "astrophoto/host/nodes/image.py",
-        "astrophoto/services/nodes/preview/display.py",
-        "astrophoto/services/nodes/preview/stretch.py",
-    ):
-        copied_source_path = tmp_path / "src" / source_relative_path
-        copied_source_path.parent.mkdir(exist_ok=True, parents=True)
-        shutil.copy(
-            performance_test_directory_path.parents[4] / "src" / source_relative_path,
-            copied_source_path,
-        )
-    tuning_plan_path = tmp_path / "plan.json"
-    tuning_plan_path.write_text(
-        json.dumps(
-            dict(
-                architecture=selected_architecture_variant,
-                expanded=[
-                    "compute",
-                    "compute.after",
-                    "render",
-                    "render.server",
-                    "render.server.panel",
-                ],
-            )
-        )
-    )
-    monkeypatch.setenv("ASTROPHOTO_TUNE_PLAN", str(tuning_plan_path))
-    install_tune_probes(tmp_path, tmp_path)
-    instrumented_panel_path = tmp_path / "src/astrophoto/services/nodes/preview/stretch.py"
-    instrumented_panel_source = instrumented_panel_path.read_text(encoding="utf8")
-    panel_timing_lines = [
-        source_line_index
-        for source_line_index, source_line_text in enumerate(instrumented_panel_source.splitlines(), 1)
-        if "tune_probes.parallel_timing_records.append(" in source_line_text
-    ]
-    pool_start_line, dispatch_start_line, dispatch_end_line, pool_end_line = panel_timing_lines
-    (executor_context_node,) = [
-        panel_syntax_node
-        for panel_syntax_node in ast.walk(ast.parse(instrumented_panel_source))
-        if isinstance(panel_syntax_node, ast.With) and "ThreadPoolExecutor" in ast.unparse(panel_syntax_node.items[0].context_expr)
-    ]
-    assert pool_start_line < executor_context_node.lineno < dispatch_start_line
-    assert dispatch_start_line == executor_context_node.body[0].lineno < dispatch_end_line
-    assert dispatch_end_line == executor_context_node.end_lineno < pool_end_line
-    assert "display_sample_scale.sample_zero_offset" in instrumented_panel_source
-    copied_adapter_directory = tmp_path / "src/astrophoto_software/siril/adapter"
-    instrumented_bridge_source = (copied_adapter_directory / "image_bridge.py").read_text(encoding="utf8")
-    assert "capture_bridge_result(self.execution_trace_events, target_background_value, mapped_result_pixels)" in instrumented_bridge_source
-    assert "[self.siril_pipe_session._child_siril_process.pid, self.worker_process_identity[0]]" in instrumented_bridge_source
-    copied_worker_path = copied_adapter_directory / "image_worker.py"
-    worker_command_calls = [
-        call_expression_node
-        for call_expression_node in ast.walk(ast.parse(copied_worker_path.read_bytes()))
-        if isinstance(call_expression_node, ast.Call)
-        and isinstance(call_expression_node.func, ast.Attribute)
-        and call_expression_node.func.attr == "cmd"
-    ]
-    worker_command_calls.sort(key=lambda call_expression_node: call_expression_node.lineno)
-    assert [ast.literal_eval(command_call_node.args[0]) for command_call_node in worker_command_calls] == [
-        "load",
-        "autostretch",
-        "savetif32",
-    ]
-    assert ast.literal_eval(worker_command_calls[0].args[1]) == "input.xisf"
-    assert (
-        copied_worker_path.read_bytes()
-        == (performance_test_directory_path.parents[4] / "src/astrophoto_software/siril/adapter/image_worker.py").read_bytes()
-    )

@@ -11,12 +11,10 @@ import types
 import uuid
 from functools import partial
 from pathlib import Path
-from unittest.mock import Mock
 
-import numpy
 import pytest
 
-from astrophoto_software.siril.adapter import image_bridge, session
+from astrophoto_software.siril.adapter import session
 
 SIMULATED_OUTPUT_DESCRIPTOR = 30
 SIMULATED_INPUT_DESCRIPTOR = 31
@@ -301,7 +299,7 @@ def siril_session_lifecycle_fixture():
     session.shutdown_siril_session()
 
 
-def test_isolated_environment_sets_session_paths_and_preserves_runtime(
+def test_isolated_environment_redirects_siril_data_and_settings(
     monkeypatch, tmp_path
 ):
     """Redirect user and cache paths while keeping unrelated environment values."""
@@ -327,10 +325,8 @@ def test_isolated_environment_sets_session_paths_and_preserves_runtime(
             == str(workspace_directory_path)
         )
     assert isolated_environment_values["KEEP_ME"] == "preserved"
-    if os.name == "nt":
-        assert isolated_environment_values["XDG_DATA_HOME"] == str(
-            local_app_data_path
-        )
+    assert isolated_environment_values["XDG_DATA_HOME"] == str(workspace_directory_path)
+    assert isolated_environment_values["LOCALAPPDATA"] == str(workspace_directory_path)
 
 
 def test_run_uses_one_isolated_pipe_process_and_confirms_each_command(
@@ -425,45 +421,6 @@ def test_run_uses_one_isolated_pipe_process_and_confirms_each_command(
     assert sorted(recording_pipe_pair.closed_pipe_descriptors) == [SIMULATED_OUTPUT_DESCRIPTOR, SIMULATED_INPUT_DESCRIPTOR]
     assert removed_workspace_paths == [session_directory_path]
     assert not session_directory_path.exists()
-
-
-def test_image_worker_releases_session_on_failed_exchange(monkeypatch, tmp_path):
-    """Start the worker over a simulated command pipe and release it on an error reply."""
-    siril_executable_path = tmp_path / "siril-cli.exe"
-    siril_executable_path.touch()
-    recording_pipe_pair, siril_process_double, recorded_popen_calls, recorded_windows_jobs, removed_workspace_paths = (
-        _install_recording_pipe(monkeypatch, tmp_path)
-    )
-    recording_pipe_pair.write_response_callback = _build_success_response_callback(recording_pipe_pair)
-    worker_connection_mock = Mock()
-    worker_connection_mock.recv_bytes.side_effect = [b'[123, "python", "prefix", "sirilpy"]', b'[1, "ValueError"]']
-    connect_worker_mock = Mock(return_value=worker_connection_mock)
-    monkeypatch.setattr(image_bridge, "Client", connect_worker_mock)
-    monkeypatch.setattr(image_bridge, "tempfile", session.tempfile)
-    monkeypatch.setenv("PYTHONPATH", "host-only")
-    siril_process_double.managed_process_id = 456
-    image_exchange_adapter = image_bridge.SirilImageExchangeAdapter()
-    with pytest.raises(RuntimeError, match="Siril worker failed: ValueError"):
-        image_exchange_adapter.run_siril_autostretch_exchange(
-            siril_executable_path,
-            numpy.zeros((1, 5, 7, 1), dtype=numpy.float32),
-            shadows_clipping_value=-2.8,
-            target_background_value=0.25,
-            is_linked_channels=True,
-            operation_cancellation_callback=lambda: None,
-        )
-    ((_, process_launch_options),) = recorded_popen_calls
-    siril_process_environment = process_launch_options["env"]
-    assert "PYTHONPATH" not in siril_process_environment
-    assert connect_worker_mock.call_args.kwargs["authkey"].hex() == siril_process_environment["ASTROPHOTO_WORKER_KEY"]
-    assert recording_pipe_pair.written_pipe_chunks[0] == b"load blank.fit\n"
-    assert recording_pipe_pair.written_pipe_chunks[1].startswith(b'pyscript -async "')
-    worker_connection_mock.close.assert_called_once_with()
-    assert siril_process_double.is_process_waited
-    assert recorded_windows_jobs[0].is_job_handle_closed
-    assert removed_workspace_paths == [process_launch_options["cwd"]]
-    assert not removed_workspace_paths[0].exists()
-    assert not image_exchange_adapter.worker_request_lock.locked()
 
 
 @pytest.mark.parametrize(

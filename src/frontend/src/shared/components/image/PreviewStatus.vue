@@ -3,6 +3,8 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { PreviewRequestActivity } from '@/contracts/previewResources'
 import { Button, Spinner } from '@/shared/ui'
+import ProgressBar from '../ProgressBar.vue'
+import { formatSize } from '@/shared/formatSize'
 
 const props = defineProps<{
   activity?: PreviewRequestActivity
@@ -18,10 +20,15 @@ const phaseLabels = {
   failed: 'previewUpdateFailed', manual: 'previewManual',
 } as const
 const phase = computed(() => props.activity?.phase)
-const isPending = computed(() => phase.value === 'waiting' || phase.value === 'queued'
-  || phase.value === 'computing' || phase.value === 'loading' || phase.value === 'painting')
-const statusText = computed(() => props.activity?.resourceWaitReason ? t('resourcesWait_' + props.activity.resourceWaitReason)
-  : phase.value ? t(phaseLabels[phase.value]) : props.fallbackText)
+const isPreviewRunning = computed(() => !props.activity?.resourceWaitStatus
+  && (phase.value === 'computing' || phase.value === 'loading' || phase.value === 'painting'))
+const statusText = computed(() => {
+  const waitStatus = props.activity?.resourceWaitStatus
+  if (!waitStatus) return phase.value ? t(phaseLabels[phase.value]) : props.fallbackText
+  const waitLabel = t('resourcesWait_' + waitStatus.waitReason)
+  return waitStatus.memoryDeficitBytes && !props.compact
+    ? [waitLabel, t('resourcesShortfall', { size: formatSize(waitStatus.memoryDeficitBytes) })].join(' · ') : waitLabel
+})
 const elapsedMs = ref(0)
 const durationText = computed(() => {
   if (props.compact || !props.activity) return ''
@@ -42,7 +49,7 @@ watch([phase, () => props.activity?.startedAtMs], ([currentPhase, startedAtMs], 
 <template>
   <div v-if="statusText" class="preview-status" :class="{ compact }" :data-phase="phase"
     :title="phase === 'failed' ? fallbackText : statusText">
-    <Spinner v-if="isPending" class="preview-spinner" aria-hidden="true" />
+    <Spinner v-if="isPreviewRunning" class="preview-spinner" aria-hidden="true" />
     <span class="status-text" role="status">{{ statusText }}</span>
     <span v-if="durationText" class="duration">{{ durationText }}</span>
     <span v-if="!compact && hasPreviousImage && phase && phase !== 'updated' && phase !== 'painting'"
@@ -50,7 +57,8 @@ watch([phase, () => props.activity?.startedAtMs], ([currentPhase, startedAtMs], 
     <Button v-if="phase === 'failed' && !compact" type="button" size="sm" variant="secondary"
       @click="$emit('retry')">{{ t('retry') }}</Button>
   </div>
-  <div v-if="!compact && isPending" class="preview-progress" role="progressbar" :aria-label="statusText" />
+  <ProgressBar v-if="!compact && isPreviewRunning"
+    class="preview-progress" is-compact :progress-label="statusText ?? t('previewComputing')" />
 </template>
 
 <style scoped>
@@ -80,23 +88,10 @@ watch([phase, () => props.activity?.startedAtMs], ([currentPhase, startedAtMs], 
 .preview-progress {
   position: absolute;
   inset: auto 0 -1px;
-  height: 2px;
-  overflow: hidden;
-  pointer-events: none;
-}
-.preview-progress::after {
-  display: block;
-  height: 100%;
-  width: 36%;
-  content: '';
-  background: var(--primary, #4299eb);
-  animation: preview-travel 1.4s ease-in-out infinite;
 }
 @keyframes preview-spin { to { transform: rotate(360deg); } }
-@keyframes preview-travel { from { transform: translateX(-100%); } to { transform: translateX(280%); } }
 @media (prefers-reduced-motion: reduce) {
-  .preview-spinner, .preview-progress::after { animation: none; }
-  .preview-progress::after { width: 100%; opacity: .65; }
+  .preview-spinner { animation: none; }
 }
 @media (max-width: 680px) {
   .previous { display: none; }

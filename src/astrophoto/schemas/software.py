@@ -14,6 +14,40 @@ class SoftwareIdentifierInput(ProtocolInputModel):
     registered_software_identifier: str = Field(alias="id")
 
 
+class SoftwareProductRequest(ProtocolInputModel):
+    """Target a fixed operation on the saved executable only."""
+
+    product_action_name: Literal["inspect", "refresh", "download", "activate", "progress"] = Field(alias="action")
+    activation_code_text: str | None = Field(default=None, alias="code", pattern="^[a-zA-Z]{8}$", repr=False)
+
+
+class SoftwareProductStatus(ProtocolOutputModel):
+    """Expose product status without account identifiers."""
+
+    product_display_name: str = Field(alias="name")
+    product_status_name: str = Field(alias="status")
+    installed_model_version: str | None = Field(default=None, alias="installed")
+    latest_model_version: str | None = Field(default=None, alias="latest")
+    remaining_trial_days: int | None = Field(default=None,alias="days")
+    licensed_model_versions: list[float] = Field(default_factory=list,alias="versions")
+
+
+class SoftwareDeviceRecord(ProtocolOutputModel):
+    """Describe a detected device and its persisted selection."""
+
+    device_selection_index: int = Field(alias="index")
+    device_display_name: str = Field(alias="name")
+
+
+class SoftwareProductResponse(ProtocolOutputModel):
+    """Return public product information or current download counters."""
+
+    software_product_records: list[SoftwareProductStatus] = Field(default_factory=list,alias="products")
+    compute_device_records: list[SoftwareDeviceRecord] = Field(default_factory=list,alias="devices")
+    downloaded_model_bytes: int | None = Field(default=None,alias="received")
+    expected_model_bytes: int | None = Field(default=None,alias="total")
+
+
 class SoftwareEnablementChange(ProtocolInputModel):
     """Enable or disable one software package with revision protection."""
 
@@ -50,6 +84,7 @@ class ExternalProgramInfo(ProtocolOutputModel):
     program_version_text: str | None = Field(alias="version")
     program_availability_status: Literal["ready", "not_found", "invalid", "unsupported"] = Field(alias="status")
     download_location_url: str = Field(alias="download_url")
+    product_management_kind: Literal["licenses", "plugins", "models"] | None = Field(default=None, alias="product_management")
 
 
 class SoftwareNodeGroupRecord(ProtocolOutputModel):

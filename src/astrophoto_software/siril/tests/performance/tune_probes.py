@@ -101,6 +101,10 @@ def install_tune_probes(plugin_directory_path: Path, workspace_directory_path: P
     """
     tuning_plan_payload = json.loads(Path(os.environ["ASTROPHOTO_TUNE_PLAN"]).read_text())
     expanded_plan_entries = tuning_plan_payload["expanded"]
+    if tuning_plan_payload.get("architecture") or any(
+        probe_entry_name.startswith("compute.bridge") for probe_entry_name in expanded_plan_entries
+    ):
+        raise ValueError("Historical worker traces support offline analysis only")
     display_module_path = (
         plugin_directory_path / "src/astrophoto/services/nodes/preview/display.py"
     )
@@ -132,9 +136,6 @@ def install_tune_probes(plugin_directory_path: Path, workspace_directory_path: P
             "        tune_probes.frame_byte_records.append(rendered_display_frame.packed_pixel_bytes)\n"
             "    return rendered_display_frame, is_baseline_independent",
         )
-    image_bridge_module_path = (
-        plugin_directory_path / "src/astrophoto_software/siril/adapter/image_bridge.py"
-    )
     if "compute.after" in expanded_plan_entries:
         image_node_module_path = (
             plugin_directory_path / "src/astrophoto/host/nodes/image.py"
@@ -194,19 +195,4 @@ def install_tune_probes(plugin_directory_path: Path, workspace_directory_path: P
             + "\n    tune_probes.layout_measurement_records.append([time.time_ns(), "
             + "display_channel_stretches == (LINEAR_CHANNEL_STRETCH,), "
             + "display_sample_scale.sample_scale_factor, display_sample_scale.sample_zero_offset])",
-        )
-    replace_source_text(
-        image_bridge_module_path,
-        "            return mapped_result_pixels",
-        "            from tune_probes import capture_bridge_result\n"
-        "            capture_bridge_result(self.execution_trace_events, target_background_value, mapped_result_pixels)\n"
-        "            return mapped_result_pixels",
-    )
-    if selected_architecture_variant := tuning_plan_payload.get("architecture"):
-        from architecture_probe import configure_architecture_probe
-
-        configure_architecture_probe(
-            image_bridge_module_path,
-            workspace_directory_path,
-            selected_architecture_variant,
         )

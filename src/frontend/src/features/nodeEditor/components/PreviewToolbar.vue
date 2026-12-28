@@ -60,8 +60,8 @@ function setLinked(value: boolean) {
         <ToggleGroup v-if="sources.length === 2" class="source-toggle" type="single" :allow-empty="false" :disabled
           :aria-label="zh ? '预览来源' : 'Preview source'" :model-value="String(state.selected)"
           @update:model-value="selectSource">
-          <ToggleGroupItem v-for="option in sources" :key="option.value" :value="String(option.value)">
-            {{ option.name }}
+          <ToggleGroupItem v-for="sourceOption in sources" :key="sourceOption.value" :value="String(sourceOption.value)">
+            {{ sourceOption.name }}
           </ToggleGroupItem>
         </ToggleGroup>
         <SingleSelect v-else-if="sources.length > 2" :accessible-label="zh ? '预览来源' : 'Preview source'"
@@ -85,8 +85,8 @@ function setLinked(value: boolean) {
               <ToggleGroup class="mode-toggle" type="single" :allow-empty="false" :disabled="disabled"
                 :aria-label="zh ? '显示拉伸' : 'Display stretch'" :model-value="state.mode"
                 @update:model-value="selectDisplay">
-                <ToggleGroupItem v-for="mode in modes" :key="mode.id" :value="mode.id">
-                  {{ zh ? mode.zh : mode.en }}
+                <ToggleGroupItem v-for="stretchMode in modes" :key="stretchMode.id" :value="stretchMode.id">
+                  {{ zh ? stretchMode.zh : stretchMode.en }}
                 </ToggleGroupItem>
               </ToggleGroup>
             </div>
@@ -187,7 +187,8 @@ function setLinked(value: boolean) {
   display: grid;
   gap: .5rem;
   padding: .625rem .75rem;
-  font: 400 var(--text-sm, .875rem)/1.25rem Inter, Arial, sans-serif;
+  font-size: var(--text-sm, .875rem);
+  line-height: 1.25rem;
 }
 .display-field {
   display: flex;

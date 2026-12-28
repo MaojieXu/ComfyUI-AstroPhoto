@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Button } from '@/shared/ui'
+import GeometryNumberField from './GeometryNumberField.vue'
 import ParameterGroup from './ParameterGroup.vue'
 import type { Field, Picture, Rect, ViewerActions } from '@/contracts/nodeEditor'
 import {
@@ -164,34 +165,22 @@ function commitPoint(index: number, next: Point) {
   props.write(props.field.id, values)
 }
 
-function changeNumber(event: Event, column: number, row?: number) {
-  const input = event.currentTarget as HTMLInputElement
+function updateGeometryCoordinate(coordinate: number, column: number, row?: number) {
   if (row === undefined) {
     const previous = box.value ?? fullBox.value
     const next: Rect = [...previous]
-    next[column] = input.valueAsNumber
+    next[column] = coordinate
     invalid.value = !fits(next, size.value)
-    if (invalid.value) input.value = String(previous[column])
-    else if (next[column] !== previous[column]) commitBox(next)
+    if (!invalid.value && next[column] !== previous[column]) commitBox(next)
   } else {
     const previous = points.value[row]
     const next: Point = [...previous]
-    next[column] = input.valueAsNumber
+    next[column] = coordinate
     invalid.value = !fits(next, size.value)
-    if (invalid.value) input.value = String(previous[column])
-    else commitPoint(row, next)
+    if (!invalid.value) commitPoint(row, next)
   }
 }
 
-function numberKey(event: KeyboardEvent, value: number) {
-  const input = event.currentTarget as HTMLInputElement
-  if (event.key === 'Escape') {
-    input.value = String(value)
-    invalid.value = false
-    input.blur()
-  }
-  if (event.key === 'Enter') input.blur()
-}
 
 function addPoint() {
   invalid.value = false
@@ -227,9 +216,8 @@ const boxRadius = computed<Point>(() => {
     <div v-if="rect" class="geometry-row">
       <label v-for="(name, index) in labels" :key="name">
         {{ name }}
-        <input type="number" :min="index < 2 ? 0 : 1" step="1" :value="boxValues[index]"
-          :aria-label="`${field.label} ${name}`"
-          @change="changeNumber($event, index)" @keydown="numberKey($event, boxValues[index])">
+        <GeometryNumberField :minimum="index < 2 ? 0 : 1" :coordinate="boxValues[index]" :disabled="field.disabled"
+          :label="`${field.label} ${name}`" @commit="updateGeometryCoordinate($event, index)" @cancel="invalid = false" />
       </label>
     </div>
     <template v-else>
@@ -238,9 +226,8 @@ const boxRadius = computed<Point>(() => {
         <span>{{ formatPointLabel(row) }}</span>
         <label v-for="(name, index) in labels.slice(0, 2)" :key="name">
           {{ name }}
-          <input type="number" min="0" step="1" :value="point[index]"
-            :aria-label="`${field.label} ${formatPointLabel(row)} ${name}`"
-            @change="changeNumber($event, index, row)" @keydown="numberKey($event, point[index])">
+          <GeometryNumberField :minimum="0" :coordinate="point[index]" :disabled="field.disabled"
+            :label="`${field.label} ${formatPointLabel(row)} ${name}`" @commit="updateGeometryCoordinate($event, index, row)" @cancel="invalid = false" />
         </label>
         <Button size="sm" variant="secondary" type="button" :aria-label="t('nodePreviewRemovePoint', { number: row + 1 })"
           @click="removePoint(row)">{{ zh ? '删除' : 'Remove' }}</Button>
@@ -285,7 +272,7 @@ const boxRadius = computed<Point>(() => {
 .geometry-fields { display: grid; gap: 0.375rem; min-width: 0; }
 .geometry-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
 .geometry-row label { display: flex; align-items: center; gap: 0.25rem; }
-.geometry-row input { width: 5em; background: var(--secondary); padding: .25rem; border-radius: .25rem; }
+.geometry-row input { width: 5em; }
 .geometry-overlay { display: block; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
 .geometry-overlay.inactive { pointer-events: none; }
 .geometry-overlay :is(rect, ellipse, text) { stroke: #111; vector-effect: non-scaling-stroke; }

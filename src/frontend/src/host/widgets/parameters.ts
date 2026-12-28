@@ -1,5 +1,6 @@
 import type { LGraphNode } from '@comfyorg/comfyui-frontend-types'
 import { isResettable, type Control } from '@/contracts/nodeEditor'
+import type { bindNodeWidgets } from './bindings'
 
 type Widget = NonNullable<LGraphNode['widgets']>[number]
 
@@ -20,7 +21,14 @@ export function parameterValue(field: Control, value: unknown): unknown {
   try { return JSON.parse(value) } catch { return null }
 }
 
-export function parameterActions(node: LGraphNode, controls: { field: Control; widget: Widget }[], locked: () => boolean) {
+export function serializeControlValue(controlField: Control, parameterValue: unknown) {
+  return geometry(controlField) || (controlField.kind === 'members' && Array.isArray(parameterValue))
+    ? JSON.stringify(parameterValue) : parameterValue
+}
+
+type ParameterBindings = NonNullable<ReturnType<typeof bindNodeWidgets>>['controls']
+
+export function parameterActions(node: LGraphNode, controls: ParameterBindings, locked: () => boolean) {
   let sliding = false
   let editing: LGraphNode['graph'] = null
   function endSlider() {
@@ -38,7 +46,7 @@ export function parameterActions(node: LGraphNode, controls: { field: Control; w
         if ((id && id !== field.id) || widget.disabled) continue
         if (!id && (!isResettable(field) || (ids && !ids.includes(field.id)))) continue
         const next = id ? value : field.default
-        const serialized = geometry(field) ? JSON.stringify(next) : next
+        const serialized = serializeControlValue(field, next)
         if (serialized === undefined || Object.is(widget.value, serialized)) continue
         if (sliding && id) {
           if (!editing) { graph.beforeChange(node); editing = graph }

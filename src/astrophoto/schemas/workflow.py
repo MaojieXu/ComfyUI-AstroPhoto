@@ -57,6 +57,40 @@ class WorkflowCanvasMutationCommand(WorkflowCanvasReference):
     should_require_active_canvas: bool = Field(default=False, alias="require_active")
 
 
+type WorkflowSubmissionKey = Annotated[str, Field(min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_.-]+$")]
+
+
+class RunWorkflowCommand(WorkflowCanvasMutationCommand):
+    """Submit the authorized active canvas version once."""
+
+    operation_idempotency_key: WorkflowSubmissionKey = Field(alias="idempotency_key")
+    is_library_write_allowed: bool = Field(False, alias="allow_library_write")
+
+
+class WorkflowJobLookupRequest(WorkflowPageSelector):
+    """Recover one job using the original operation key or short ID."""
+
+    operation_idempotency_key: WorkflowSubmissionKey | None = Field(None, alias="idempotency_key")
+    workflow_job_identifier: ResourceIdentifierValue | None = Field(None, alias="job_id")
+
+    @model_validator(mode="after")
+    def validate_job_selector(self) -> "WorkflowJobLookupRequest":
+        """Require one unambiguous selector."""
+        if bool(self.operation_idempotency_key) == bool(self.workflow_job_identifier):
+            raise ValueError("Provide either job_id or idempotency_key")
+        return self
+
+
+class HostJobRequest(WorkflowPageSelector):
+    """Internal request bound to the recorded prompt ID."""
+
+    host_prompt_identifier: str = Field(alias="prompt_id")
+    selected_canvas_identifier: ResourceIdentifierValue | None = Field(None, alias="canvas_id")
+    expected_canvas_version: ResourceIdentifierValue | None = Field(None, alias="expected_version")
+    should_require_active_canvas: bool = Field(True, alias="require_active")
+    is_library_write_allowed: bool = Field(False, alias="allow_library_write")
+
+
 class ListWorkflowCanvasesCommand(WorkflowPageSelector):
     """Select optional node and link summaries for open canvases."""
 
@@ -143,6 +177,7 @@ class WorkflowNodeTarget(WorkflowCanvasReference):
     """Address one node on a canvas."""
 
     workflow_node_identifier: WorkflowNodeId = Field(alias="node_id")
+    should_include_members: bool = Field(False, alias="include_members", description="Read cached sequence member names and generation for selection.")
 
 
 class WorkflowNodeMutationCommand(WorkflowCanvasMutationCommand):
@@ -161,6 +196,7 @@ class WorkflowNodeFieldPatch(ProtocolInputModel):
         alias="size",
     )
     node_parameters_by_name: dict[str, JsonValue] = Field(default_factory=dict, alias="parameters")
+    expected_member_generation: ResourceIdentifierValue | None = Field(None, alias="member_generation", description="Required for member selection. Read get_node with include_members first.")
 
 
 class WorkflowPreviewSettings(ProtocolInputModel):
@@ -203,6 +239,17 @@ class ChangeWorkflowNodeCommand(WorkflowNodeMutationCommand, WorkflowNodeFieldPa
     """Change optional fields on one canvas node."""
 
     requested_preview_settings: WorkflowPreviewSettings | None = Field(default=None, alias="preview")
+    parameter_comparison_identifier: ResourceIdentifierValue | None = Field(default=None, alias="comparison_id")
+    selected_candidate_identifier: ResourceIdentifierValue | None = Field(default=None, alias="candidate_id")
+
+    @model_validator(mode="after")
+    def validate_candidate_selection(self) -> "ChangeWorkflowNodeCommand":
+        """Apply one complete selection without mixing edits."""
+        if (self.parameter_comparison_identifier is None) != (self.selected_candidate_identifier is None):
+            raise ValueError("Provide comparison_id and candidate_id together")
+        if self.parameter_comparison_identifier and self.model_fields_set.intersection(WorkflowNodeFieldPatch.model_fields):
+            raise ValueError("A candidate cannot include other edits")
+        return self
 
 
 class ConnectWorkflowNodesCommand(WorkflowCanvasMutationCommand):
@@ -257,12 +304,23 @@ class UnwireWorkflowNodesOperation(ProtocolInputModel):
     workflow_link_identifier: ResourceIdentifierValue = Field(alias="link_id")
 
 
+class InsertWorkflowAssetOperation(ProtocolInputModel):
+    """Resolve a library selection before sending a native node edit."""
+
+    batch_operation_name: Literal["add_asset_node"] = Field(alias="op")
+    target_asset_identifier: ResourceIdentifierValue = Field(alias="asset_id")
+    target_file_identifier: ResourceIdentifierValue | None = Field(None, alias="file_id")
+    canvas_position_point: CanvasCoordinatePair | None = Field(None, alias="position")
+    node_reference_key: DisplayTextValue | None = Field(None, alias="ref")
+
+
 class BatchWorkflowOperationsCommand(WorkflowCanvasMutationCommand):
     """Apply an ordered list of node mutations to a canvas."""
 
     workflow_mutation_operations: list[
         Annotated[
             InsertWorkflowNodeOperation
+            | InsertWorkflowAssetOperation
             | ModifyWorkflowNodeOperation
             | RemoveWorkflowNodeOperation
             | WireWorkflowNodesOperation

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Button, Input, menuItemClass, DropdownMenuItem } from '@/shared/ui'
+import { Button, Input, SearchInput, menuItemClass, DropdownMenuItem } from '@/shared/ui'
+import InlineFeedback from '@/shared/components/InlineFeedback.vue'
 import AssetCaptureNumber from './AssetCaptureNumber.vue'
 import ResourceFilterMenu from '@/shared/components/ResourceFilterMenu.vue'
 import type { useAssetLibrary } from '../composables/useAssetLibrary'
@@ -14,7 +15,7 @@ const media = defineModel<MediaType[]>('media', { required: true })
 const { t, locale } = useI18n()
 const library = props.library
 const section = ref('')
-const search = ref('')
+const deviceSearchText = ref('')
 const dateFrom = ref('')
 const dateBefore = ref('')
 const custom = ref(false)
@@ -75,7 +76,7 @@ const sections = computed(() => keys.filter(key => !props.selecting || key !== '
   ...groups.value.find(group => group.key === key),
 })))
 const devices = computed(() => {
-  const term = search.value.trim().toLowerCase()
+  const term = deviceSearchText.value.trim().toLowerCase()
   return deviceGroups.value.filter(group => (group.key === 'filter') === (section.value === 'filter')).map(group => ({
     ...group,
     matches: group.items?.filter(row => [row.name, row.id, 'product_name' in row ? row.product_name : row.summary.camera]
@@ -153,7 +154,7 @@ function stopInputKeys(event: KeyboardEvent) {
 function switchSection(key: string) {
   section.value = key
   for (const field of parameterKeys) draft.value[field] = String(library.parameters.value[numeric[field]] ?? '')
-  search.value = ''
+  deviceSearchText.value = ''
   custom.value = false
   dateFrom.value = local(library.capturedFrom.value)
   dateBefore.value = local(library.capturedBefore.value)
@@ -165,7 +166,7 @@ defineExpose({ tags })
   <ResourceFilterMenu v-model:open="open" :disabled :sections :tags :label="t('filterAssets')" @section="switchSection" @reset="reset">
     <template #default="{ sectionKey: key }">
     <form v-if="key === 'captureParameters'" class="time-fields" @submit.prevent="applyParameters()" @keydown="stopInputKeys">
-      <AssetCaptureNumber v-for="field in parameterKeys" :key="field" v-model="draft[field]" :field />
+      <AssetCaptureNumber should-show-help v-for="captureFieldKey in parameterKeys" :key="captureFieldKey" v-model="draft[captureFieldKey]" :field="captureFieldKey" />
       <div class="flex justify-end gap-2">
         <Button type="button" size="sm" variant="secondary" @click="applyParameters(true)">{{ t('clear') }}</Button>
         <Button type="submit" size="sm" :disabled="draft.exposure !== '' && Number(draft.exposure) <= 0">{{ t('assetApply') }}</Button>
@@ -185,16 +186,17 @@ defineExpose({ tags })
       </form>
     </template>
     <template v-else>
-      <Input v-model="search" type="search" :aria-label="t('assetDeviceSearch')" :placeholder="t('assetDeviceSearch')" @keydown="stopInputKeys" />
-      <p v-if="equipment.equipment.value.phase === 'failed' || (key !== 'filter' && equipment.setups.value.phase === 'failed')" role="alert">
-        {{ t('equipmentFilterUnavailable') }} <Button size="sm" @click="equipment.retry">{{ t('retry') }}</Button>
-      </p>
+      <SearchInput v-model="deviceSearchText" size="md" :accessible-label="t('assetDeviceSearch')" :placeholder="t('assetDeviceSearch')" :clear-label="t('clear')" @keydown="stopInputKeys" />
+      <InlineFeedback v-if="equipment.equipment.value.phase === 'failed' || (key !== 'filter' && equipment.setups.value.phase === 'failed')"
+        severity="error" :message="t('equipmentFilterUnavailable')">
+        <Button size="sm" @click="equipment.retry">{{ t('retry') }}</Button>
+      </InlineFeedback>
       <template v-for="group in devices" :key="group.key">
         <div class="group-title">{{ t(group.key) }}</div>
-        <DropdownMenuItem v-for="item in group.matches"
-          :key="item.id" :class="menuItemClass" @select.prevent="toggleDevice(group, item.id)">
-          <span>{{ item.name }} · {{ 'product_name' in item ? item.product_name : item.summary.camera }} {{ item.status === 'inactive' ? t('inactive') : '' }}</span>
-          <i v-if="ids(group.field).includes(item.id)" class="check icon-[lucide--check]" />
+        <DropdownMenuItem v-for="equipmentOption in group.matches"
+          :key="equipmentOption.id" :class="menuItemClass" @select.prevent="toggleDevice(group, equipmentOption.id)">
+          <span>{{ equipmentOption.name }} · {{ 'product_name' in equipmentOption ? equipmentOption.product_name : equipmentOption.summary.camera }} {{ equipmentOption.status === 'inactive' ? t('inactive') : '' }}</span>
+          <i v-if="ids(group.field).includes(equipmentOption.id)" class="check icon-[lucide--check]" />
         </DropdownMenuItem>
         <p v-if="group.matches && !group.matches.length" class="group-title">{{ t('assetNoDevices') }}</p>
       </template>

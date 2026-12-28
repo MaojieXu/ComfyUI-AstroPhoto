@@ -25,7 +25,7 @@ type TabId = typeof tabs[number]
 const active = ref<TabId>('nodes')
 const taskRefreshKey = ref(0)
 const settingsPage = useTemplateRef('settingsPage')
-const settingsPageName = ref<'environment' | 'settings' | 'storage' | 'software' | null>(null)
+const settingsPageName = ref<InstanceType<typeof SettingsPage>['$props']['settingsPageName'] | null>(null)
 const assetsPage = useTemplateRef('assetsPage')
 async function openImportedAsset(assetId: number) {
   const storageTarget = connection.availableStorageTarget('assets')
@@ -62,12 +62,16 @@ async function navigate(destination: string) {
 async function back(shouldCloseSettings = false) {
   if (settingsPage.value && !await settingsPage.value.canLeave()) return
   if (!shouldCloseSettings && settingsPageName.value && settingsPageName.value !== 'settings') {
-    settingsPageName.value = 'settings'
+    returnToSettingsParent()
     return
   }
   settingsPageName.value = null
   await nextTick()
   trigger?.focus({ preventScroll: true })
+}
+
+function returnToSettingsParent() {
+  settingsPageName.value = settingsPageName.value === 'library' ? 'storage' : 'settings'
 }
 
 function scrollToTop() {
@@ -123,8 +127,9 @@ function refreshAcceptedOperations() {
         </KeepAlive>
       </div>
       <SettingsPage v-if="settingsPageName" :key="settingsPageName" ref="settingsPage" :owner="connection" :settings-page-name="settingsPageName"
-        @open-storage="settingsPageName = 'storage'" @open-environment="settingsPageName = 'environment'"
-        @cancel="settingsPageName = 'settings'" @back="back()" @open-software="settingsPageName = 'software'" />
+        @open-page="settingsPageName = $event" @cancel="returnToSettingsParent" @back="back()">
+        <template #connection><McpConnectionPopover is-inline :owner="connection" :events="props.events" /></template>
+      </SettingsPage>
       <template #footer><TaskBar @open-imported-asset="openImportedAsset" @open-storage="openStorageSettings" :owner="connection" :sync :refresh-key="taskRefreshKey" /></template>
     </SidebarLayout>
   </TooltipProvider>

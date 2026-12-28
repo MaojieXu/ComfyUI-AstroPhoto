@@ -17,7 +17,7 @@ from astrophoto.nodes.processes import ManagedProcessOptions, start_managed_proc
 
 WORKER_STOP_TIMEOUT_SECONDS = 2.0
 WORKER_POLL_INTERVAL_SECONDS = 0.01
-WORKER_SCRIPT_FILES = ("request_worker.js", "image_exchange.jsh")
+WORKER_SCRIPT_FILES = ("request_worker.js", "image_exchange.jsh", "native_processes.jsh")
 
 
 @dataclass(frozen=True)
@@ -86,7 +86,7 @@ class PixInsightProcessSession:
                 "ready", worker_runtime_settings.startup_timeout_seconds, operation_cancellation_callback
             )
             if worker_startup_receipt.get("available") is not True:
-                raise RuntimeError("PixInsight LRGBCombination is unavailable")
+                raise RuntimeError("PixInsight worker initialization failed")
         except BaseException:
             self.close_worker_session()
             raise
@@ -157,7 +157,8 @@ class PixInsightProcessSession:
         if worker_result_receipt.get("ok") is not True:
             raise RuntimeError(
                 f"PixInsight failed during {worker_result_receipt.get('stage')} "
-                f"({worker_result_receipt.get('error')}, line {worker_result_receipt.get('line')})"
+                f"({worker_result_receipt.get('error')}, line {worker_result_receipt.get('line')}): "
+                f"{worker_result_receipt.get('message', '')}"
             )
         request_file_path.unlink()
 

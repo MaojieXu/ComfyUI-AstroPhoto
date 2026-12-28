@@ -7,10 +7,13 @@ from time import monotonic, sleep
 from typing import TYPE_CHECKING, Any
 
 from ...schemas import workflow as workflow_schema_module
-from ...schemas.node_preview import FullPreviewRequest, RefreshPreviewRequest
+from ...schemas.node_preview import FullPreviewRequest, PublishedResultReference, RefreshPreviewRequest
 from ...schemas.schema_models import ProtocolInputModel
 from ...services.nodes.resources import resolve_asset_node_source
+from ...services.nodes.results import PublishedNodeReference
 from ...services.workflow import build_unconfirmed_workflow_result
+from ...services.workflow_jobs import dispatch_workflow_job
+from ..comparisons import resolve_parameter_comparison
 from ..discovery import PublicOperationDefinition, ToolImageResponse
 from . import is_live_workflow_available
 
@@ -19,7 +22,7 @@ if TYPE_CHECKING:
     from ...services import LibraryServiceRegistry
 
 OPERATION_CATEGORY_NAME = "workflow"
-OPERATION_DESCRIPTION_TEXT = "Inspect, edit and save live ComfyUI tabs. Start with list_canvas. No formal execution."
+OPERATION_DESCRIPTION_TEXT = "Inspect, edit, save and explicitly run live ComfyUI tabs. Start with list_canvas."
 PREVIEW_WAIT_SECONDS = 3.0
 PREVIEW_POLL_INTERVAL_SECONDS = 0.2
 WORKFLOW_OPERATION_LOGGER = getLogger(__name__)
@@ -42,6 +45,33 @@ def build_domain_operations(
 
     workflow_access_predicate = partial(is_live_workflow_available, application_runtime_owner)
 
+    def read_workflow_node(workflow_node_target: workflow_schema_module.WorkflowNodeTarget) -> workflow_schema_module.WorkflowCallResult:
+        """Check the current preview recipe without opening pixel data.
+
+        Args:
+            workflow_node_target: Selected page, canvas and live node.
+        """
+        workflow_node_result = workflow_router_service.dispatch_workflow_request("get_node", workflow_node_target)
+        trial_status_record = workflow_node_result.result_payload_mapping.get("trial")
+        if not isinstance(trial_status_record, dict) or "publication" not in trial_status_record:
+            return workflow_node_result
+        published_result_payload = trial_status_record.pop("publication")
+        if not application_runtime_owner.is_cache_available:
+            trial_status_record.update(ready=False, reason="CACHE_UNAVAILABLE")
+            return workflow_node_result
+        try:
+            preview_source_reference = PublishedResultReference.model_validate(published_result_payload)
+            if preview_source_reference.canvas_node_identifier != str(workflow_node_target.workflow_node_identifier):
+                raise ValueError("PREVIEW_STALE")
+            application_runtime_owner.canvas_result_cache.node_result_store.resolve_image_trial_record(PublishedNodeReference(
+                preview_source_reference.target_canvas_identifier, preview_source_reference.canvas_node_identifier,
+                preview_source_reference.result_generation_identifier, preview_source_reference.target_output_port_name,
+            ))
+            trial_status_record.update(ready=True)
+        except (KeyError, ValueError, RuntimeError, OSError):
+            trial_status_record.update(ready=False, reason="PREVIEW_UNAVAILABLE")
+        return workflow_node_result
+
     def apply_workflow_edit_with_preview(
         public_operation_name: str,
         workflow_edit_input: workflow_schema_module.ChangeWorkflowNodeCommand | workflow_schema_module.BatchWorkflowOperationsCommand,
@@ -55,7 +85,43 @@ def build_domain_operations(
         Returns:
             The edit receipt, optionally accompanied by a rendered image.
         """
-        workflow_edit_result = workflow_router_service.dispatch_workflow_request(public_operation_name, workflow_edit_input)
+        if isinstance(workflow_edit_input, workflow_schema_module.ChangeWorkflowNodeCommand) and workflow_edit_input.parameter_comparison_identifier:
+            parameter_comparison_record = resolve_parameter_comparison(application_runtime_owner, workflow_edit_input)
+            if not parameter_comparison_record or parameter_comparison_record.baseline_canvas_version != workflow_edit_input.expected_canvas_version or (
+                workflow_edit_input.selected_candidate_identifier not in parameter_comparison_record.candidate_patches_by_id
+            ):
+                return workflow_schema_module.WorkflowCallResult(ok=False, error="PREVIEW_STALE")
+            current_preview_result = workflow_router_service.dispatch_workflow_request("get_preview", parameter_comparison_record.original_comparison_request)
+            if not current_preview_result.is_call_successful or current_preview_result.result_payload_mapping.get("version") != parameter_comparison_record.baseline_canvas_version:
+                return workflow_schema_module.WorkflowCallResult(ok=False, error="PREVIEW_STALE")
+            workflow_edit_input = workflow_edit_input.model_copy(update={
+                "node_parameters_by_name": parameter_comparison_record.candidate_patches_by_id[workflow_edit_input.selected_candidate_identifier],
+            })
+        if isinstance(workflow_edit_input, workflow_schema_module.BatchWorkflowOperationsCommand) and any(
+            isinstance(workflow_batch_operation, workflow_schema_module.InsertWorkflowAssetOperation)
+            for workflow_batch_operation in workflow_edit_input.workflow_mutation_operations
+        ):
+            with application_runtime_owner.library_storage_manager.acquire_library_service_binding() as library_service_binding:
+                resolved_batch_operations = []
+                asset_sources_by_selection = {}
+                for workflow_batch_operation in workflow_edit_input.workflow_mutation_operations:
+                    if isinstance(workflow_batch_operation, workflow_schema_module.InsertWorkflowAssetOperation):
+                        asset_selection_key = (workflow_batch_operation.target_asset_identifier, workflow_batch_operation.target_file_identifier)
+                        if asset_selection_key not in asset_sources_by_selection:
+                            asset_sources_by_selection[asset_selection_key] = resolve_asset_node_source(
+                                library_service_binding.active_library_services.library_media_runtime, *asset_selection_key
+                            )
+                        resolved_asset_source = asset_sources_by_selection[asset_selection_key]
+                        workflow_batch_operation = workflow_schema_module.InsertWorkflowNodeOperation(
+                            op="add_node", ref=workflow_batch_operation.node_reference_key, position=workflow_batch_operation.canvas_position_point,
+                            type=resolved_asset_source.registered_node_type, title=resolved_asset_source.source_display_title,
+                            parameters={"source": resolved_asset_source.source_input_locator},
+                        )
+                    resolved_batch_operations.append(workflow_batch_operation)
+                workflow_edit_input = workflow_edit_input.model_copy(update={"workflow_mutation_operations": resolved_batch_operations})
+                workflow_edit_result = workflow_router_service.dispatch_workflow_request(public_operation_name, workflow_edit_input)
+        else:
+            workflow_edit_result = workflow_router_service.dispatch_workflow_request(public_operation_name, workflow_edit_input)
         requested_preview_settings = workflow_edit_input.requested_preview_settings
         if not workflow_edit_result.is_call_successful or requested_preview_settings is None:
             return workflow_edit_result
@@ -253,6 +319,21 @@ def build_domain_operations(
 
     return [
         construct_workflow_operation(
+            "run_workflow", workflow_schema_module.RunWorkflowCommand,
+            "Only with explicit execution authorization. Submit the active version once. Authorize library sinks separately. Keep idempotency_key.",
+            operation_execution_callback=partial(dispatch_workflow_job, application_runtime_owner, "run_workflow"),
+        ),
+        construct_workflow_operation(
+            "get_workflow_job", workflow_schema_module.WorkflowJobLookupRequest,
+            "Read the original job by job_id or idempotency_key. Check imports separately from completion.",
+            is_read_only=True, operation_execution_callback=partial(dispatch_workflow_job, application_runtime_owner, "get_workflow_job"),
+        ),
+        construct_workflow_operation(
+            "cancel_workflow_job", workflow_schema_module.WorkflowJobLookupRequest,
+            "Request cancellation of one authorized job only. Recheck final status.",
+            operation_execution_callback=partial(dispatch_workflow_job, application_runtime_owner, "cancel_workflow_job"),
+        ),
+        construct_workflow_operation(
             "list_canvas",
             workflow_schema_module.ListWorkflowCanvasesCommand,
             "List open tabs by short canvas_id. On SELECT_CLIENT retry with a returned integer client_id.",
@@ -315,7 +396,8 @@ def build_domain_operations(
         construct_workflow_operation(
             "get_node",
             workflow_schema_module.WorkflowNodeTarget,
-            "Read a node, named live widgets, connections and current canvas version.",
+            "Read live controls, input sources and canvas version. Use include_members to obtain names and member_generation for selection.",
+            operation_execution_callback=read_workflow_node,
             is_read_only=True,
         ),
         construct_workflow_operation(
@@ -332,7 +414,7 @@ def build_domain_operations(
         construct_workflow_operation(
             "update_node",
             workflow_schema_module.ChangeWorkflowNodeCommand,
-            "Change specified fields on an unchanged canvas. Optionally request a preview.",
+            "Change fields or apply one approved comparison_id and candidate_id together on an unchanged canvas. Optionally request a preview.",
             operation_execution_callback=partial(apply_workflow_edit_with_preview, "update_node"),
         ),
         construct_workflow_operation(
@@ -359,7 +441,7 @@ def build_domain_operations(
         construct_workflow_operation(
             "edit_workflow",
             workflow_schema_module.BatchWorkflowOperationsCommand,
-            "Edit an unchanged canvas in order. Stops on error, retains completed edits. Preview is optional.",
+            "Preflight ordered edits including add_asset_node. Runtime failure retains completed edits. Check failed_index before retrying.",
             operation_execution_callback=partial(apply_workflow_edit_with_preview, "edit_workflow"),
         ),
         construct_workflow_operation("undo", workflow_schema_module.WorkflowCanvasMutationCommand, "Undo the last host edit."),

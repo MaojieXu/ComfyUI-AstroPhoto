@@ -30,8 +30,9 @@ export function useAssetSelection(
     isSelectingImages.value = true
   }
 
-  function toggleImageSelection(asset: AssetSummary) {
+  function toggleImageSelection(asset: AssetSummary, checked?: boolean | 'indeterminate') {
     const selectedImagesById = new Map(selectedImages.value.map(image => [image.id, image]))
+    if (checked === 'indeterminate' || checked === selectedImagesById.has(asset.id)) return
     if (selectedImagesById.has(asset.id)) selectedImagesById.delete(asset.id)
     else selectedImagesById.set(asset.id, asset)
     selectedImages.value = [...selectedImagesById.values()]

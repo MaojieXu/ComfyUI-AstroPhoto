@@ -23,7 +23,7 @@ async function setup() {
   }
   const nodes = [node]
   const graph = {
-    nodes, setDirtyCanvas: vi.fn(), serialize: () => ({ nodes: nodes.map(n => n.serialize()) }),
+    nodes, links: new Map(), setDirtyCanvas: vi.fn(), serialize: () => ({ nodes: nodes.map(n => n.serialize()) }),
     getNodeById: (id: string) => nodes.find(n => n.id === id),
     add: (item: typeof node) => nodes.push(item),
     remove: (item: typeof node) => nodes.splice(nodes.indexOf(item), 1),
@@ -205,13 +205,14 @@ it('requires a fresh confirmation for the exact closed destination before overwr
   expect(confirmedCopy.save).toHaveBeenCalledExactlyOnceWith({ overwrite: true })
 })
 
-it('groups edits in one undo entry and stops at the first failure', async () => {
+it('rejects a missing batch target before changing any widget', async () => {
   const { run, tracker, canvas_id, widget, version } = await setup()
   const update = { op: 'update_node', node_id: 7, parameters: { value: 'first' } }
   const operations = [update, { ...update, node_id: 99 }, { ...update, parameters: { value: 'last' } }]
   const result = await run('edit_workflow', { canvas_id, expected_version: version, operations })
   expect(result).toMatchObject({ ok: false, data: { failed_index: 1 }, error: 'NODE_NOT_FOUND' })
-  expect(widget.value).toBe('first')
+  expect(widget.value).toBe('old')
+  expect(widget.callback).not.toHaveBeenCalled()
   expect(tracker.beforeChange).toHaveBeenCalledOnce()
   expect(tracker.afterChange).toHaveBeenCalledOnce()
 })

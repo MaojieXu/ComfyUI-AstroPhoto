@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InlineFeedback from '@/shared/components/InlineFeedback.vue'
 import { useI18n } from 'vue-i18n'
 import { computed } from 'vue'
 import RequestReference from '@/runtime/components/RequestReference.vue'
@@ -37,11 +38,10 @@ const fields = computed(() => {
     <template v-if="isSequence" #actions>
       <Button size="md" variant="secondary" icon="icon-[lucide--plus]" :disabled="!owner.availableStorageTarget('asset_append') || !owner.availableStorageTarget('tasks')" @click="$emit('append')">{{ t('appendFrames') }}</Button>
     </template>
-    <div v-if="filesFailure" role="alert">
-      {{ t('assetFileFailure') }}
+    <InlineFeedback v-if="filesFailure" severity="error" :message="t('assetFileFailure')">
       <Button variant="secondary" size="sm" @click="library.retryFiles()">{{ t('retry') }}</Button>
       <RequestReference :error="filesFailure" />
-    </div>
+    </InlineFeedback>
     <p v-else-if="!assetFilePage" role="status">{{ t('loadingAssets') }}</p>
     <ResourceDetailFields v-else-if="single" :items="fields" />
     <template v-else-if="isSequence">

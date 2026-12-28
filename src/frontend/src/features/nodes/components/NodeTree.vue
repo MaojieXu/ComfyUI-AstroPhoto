@@ -73,18 +73,18 @@ function preventEmptyContextMenu(event: Event) {
         @contextmenu="preventEmptyContextMenu"
         @pointerdown="$event.pointerType !== 'mouse' && preventEmptyContextMenu($event)"
       >
-        <template #actions="{ node: { data } }">
-          <div v-if="data" class="flex shrink-0 items-center gap-0.5">
+        <template #actions="{ node: { data: nodeDefinition } }">
+          <div v-if="nodeDefinition" class="flex shrink-0 items-center gap-0.5">
             <Button
               variant="muted-textonly"
               size="icon-sm"
               class="bookmark opacity-0 group-hover/tree-node:opacity-100"
-              :aria-label="t(isBookmarked(data) ? 'removeFavorite' : 'addFavorite')"
-              :aria-pressed="isBookmarked(data)"
+              :aria-label="t(isBookmarked(nodeDefinition) ? 'removeFavorite' : 'addFavorite')"
+              :aria-pressed="isBookmarked(nodeDefinition)"
               @keydown.stop
-              @click.stop="toggleBookmark(data)"
+              @click.stop="toggleBookmark(nodeDefinition)"
             >
-              <i :class="isBookmarked(data) ? 'pi pi-bookmark-fill' : 'pi pi-bookmark'" />
+              <i class="icon-[lucide--bookmark] size-4" :class="{ 'text-primary': isBookmarked(nodeDefinition) }" aria-hidden="true" />
             </Button>
           </div>
         </template>

@@ -140,6 +140,7 @@ class NodeResultStageStore:
         """
         self.node_cache_directory, self.stage_directory_path = resolve_owned_cache_paths(node_cache_directory, stage_directory_path)
         self.relative_file_keys_by_port: dict[str, str] = {}
+        self.output_bytes_by_port: dict[str,int] = {}
 
     def _inspect_staged_output(self, relative_file_key: str) -> tuple[Path, os.stat_result | None]:
         """Check the output and every ancestor on each allocation or measurement.
@@ -180,13 +181,15 @@ class NodeResultStageStore:
         if not self.relative_file_keys_by_port:
             raise ValueError("No result ports")
         measured_output_bytes = 0
-        for relative_file_key in self.relative_file_keys_by_port.values():
+        for output_port_name,relative_file_key in self.relative_file_keys_by_port.items():
             output_file_path, output_file_stat = self._inspect_staged_output(relative_file_key)
             if output_file_path.suffix == ZARR_IMAGE_SUFFIX:
-                measured_output_bytes += read_media_file_identity(output_file_path, is_single_link_required=True).media_size_bytes
+                self.output_bytes_by_port[output_port_name] = read_media_file_identity(output_file_path, is_single_link_required=True).media_size_bytes
+                measured_output_bytes += self.output_bytes_by_port[output_port_name]
                 continue
             if output_file_stat is None or not stat.S_ISREG(output_file_stat.st_mode):
                 raise ValueError("Missing result file")
+            self.output_bytes_by_port[output_port_name] = output_file_stat.st_size
             measured_output_bytes += output_file_stat.st_size
         return measured_output_bytes
 

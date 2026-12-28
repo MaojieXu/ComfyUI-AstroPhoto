@@ -1801,5 +1801,287 @@
         "name": "RGB 图像"
       }
     }
+  },
+  "AstroPhotoGraXpertAIBackgroundExtraction": {
+    "display_name": "GraXpert AI 背景提取",
+    "description": "使用已安装的 AI 模型校正背景梯度，同时输出背景模型。",
+    "inputs": {
+      "image": {
+        "name": "输入图像路径"
+      },
+      "correction": {
+        "name": "校正方式",
+        "tooltip": "光污染梯度使用减法，乘性亮度不均可尝试除法。"
+      },
+      "smoothing": {
+        "name": "平滑强度",
+        "tooltip": "调高可平滑背景模型。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "校正图像路径"
+      },
+      "1": {
+        "name": "背景模型路径"
+      }
+    }
+  },
+  "AstroPhotoGraXpertAIBackgroundExtractionBatch": {
+    "display_name": "批量GraXpert AI 背景提取",
+    "description": "使用已安装的 AI 模型校正背景梯度，同时输出背景模型。",
+    "inputs": {
+      "image": {
+        "name": "输入图像路径"
+      },
+      "correction": {
+        "name": "校正方式",
+        "tooltip": "光污染梯度使用减法，乘性亮度不均可尝试除法。"
+      },
+      "smoothing": {
+        "name": "平滑强度",
+        "tooltip": "调高可平滑背景模型。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "校正图像路径"
+      },
+      "1": {
+        "name": "背景模型路径"
+      }
+    }
+  },
+  "AstroPhotoGraXpertSampleFreeBackgroundExtraction": {
+    "display_name": "GraXpert 无采样背景提取",
+    "description": "使用软件自带的模型估算背景，无需手动选择采样点。",
+    "inputs": {
+      "image": {
+        "name": "输入图像路径"
+      },
+      "correction": {
+        "name": "校正方式",
+        "tooltip": "光污染梯度使用减法，乘性亮度不均可尝试除法。"
+      },
+      "scale": {
+        "name": "模型尺度",
+        "tooltip": "调整背景估计的空间尺度。"
+      },
+      "smoothness": {
+        "name": "背景平滑度",
+        "tooltip": "控制背景模型的平滑程度。"
+      },
+      "protect": {
+        "name": "保护天体结构",
+        "tooltip": "减少天体结构对背景模型的影响。"
+      },
+      "protect_threshold": {
+        "name": "保护阈值",
+        "tooltip": "决定哪些结构需要保护。"
+      },
+      "protect_amount": {
+        "name": "保护强度",
+        "tooltip": "调整对已识别结构的保护程度。"
+      },
+      "simplified": {
+        "name": "简化模式",
+        "tooltip": "使用 GraXpert 的简化模型。"
+      },
+      "degree": {
+        "name": "拟合阶数",
+        "tooltip": "设置背景拟合多项式的阶数。"
+      },
+      "downsample": {
+        "name": "降采样倍数",
+        "tooltip": "降低背景估计的工作分辨率，输出尺寸保持不变。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "校正图像路径"
+      },
+      "1": {
+        "name": "背景模型路径"
+      }
+    }
+  },
+  "AstroPhotoGraXpertSampleFreeBackgroundExtractionBatch": {
+    "display_name": "批量GraXpert 无采样背景提取",
+    "description": "使用软件自带的模型估算背景，无需手动选择采样点。",
+    "inputs": {
+      "image": {
+        "name": "输入图像路径"
+      },
+      "correction": {
+        "name": "校正方式",
+        "tooltip": "光污染梯度使用减法，乘性亮度不均可尝试除法。"
+      },
+      "scale": {
+        "name": "模型尺度",
+        "tooltip": "调整背景估计的空间尺度。"
+      },
+      "smoothness": {
+        "name": "背景平滑度",
+        "tooltip": "控制背景模型的平滑程度。"
+      },
+      "protect": {
+        "name": "保护天体结构",
+        "tooltip": "减少天体结构对背景模型的影响。"
+      },
+      "protect_threshold": {
+        "name": "保护阈值",
+        "tooltip": "决定哪些结构需要保护。"
+      },
+      "protect_amount": {
+        "name": "保护强度",
+        "tooltip": "调整对已识别结构的保护程度。"
+      },
+      "simplified": {
+        "name": "简化模式",
+        "tooltip": "使用 GraXpert 的简化模型。"
+      },
+      "degree": {
+        "name": "拟合阶数",
+        "tooltip": "设置背景拟合多项式的阶数。"
+      },
+      "downsample": {
+        "name": "降采样倍数",
+        "tooltip": "降低背景估计的工作分辨率，输出尺寸保持不变。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "校正图像路径"
+      },
+      "1": {
+        "name": "背景模型路径"
+      }
+    }
+  },
+  "AstroPhotoGraXpertSampledBackgroundExtraction": {
+    "display_name": "GraXpert 采样点背景提取",
+    "description": "在输入图像的空白天空处选择采样点。批量处理时请使用同尺寸且已对齐的图像。",
+    "inputs": {
+      "image": {
+        "name": "输入图像路径"
+      },
+      "interpolation": {
+        "name": "插值算法",
+        "tooltip": "选择径向基函数、克里金或样条插值拟合背景。"
+      },
+      "correction": {
+        "name": "校正方式",
+        "tooltip": "光污染梯度使用减法，乘性亮度不均可尝试除法。"
+      },
+      "smoothing": {
+        "name": "平滑强度",
+        "tooltip": "调高可平滑背景模型。"
+      },
+      "background_points": {
+        "name": "背景采样点",
+        "tooltip": "选择没有星点和星云的天空区域。"
+      },
+      "sample_size": {
+        "name": "采样区域大小",
+        "tooltip": "每个采样区域的大小，单位为像素。"
+      },
+      "rbf_kernel": {
+        "name": "径向基函数",
+        "tooltip": "选择径向基函数的拟合核。"
+      },
+      "spline_order": {
+        "name": "样条阶数",
+        "tooltip": "阶数越高，需要的采样点越多。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "校正图像路径"
+      },
+      "1": {
+        "name": "背景模型路径"
+      }
+    }
+  },
+  "AstroPhotoGraXpertSampledBackgroundExtractionBatch": {
+    "display_name": "批量GraXpert 采样点背景提取",
+    "description": "在输入图像的空白天空处选择采样点。批量处理时请使用同尺寸且已对齐的图像。",
+    "inputs": {
+      "image": {
+        "name": "输入图像路径"
+      },
+      "interpolation": {
+        "name": "插值算法",
+        "tooltip": "选择径向基函数、克里金或样条插值拟合背景。"
+      },
+      "correction": {
+        "name": "校正方式",
+        "tooltip": "光污染梯度使用减法，乘性亮度不均可尝试除法。"
+      },
+      "smoothing": {
+        "name": "平滑强度",
+        "tooltip": "调高可平滑背景模型。"
+      },
+      "background_points": {
+        "name": "背景采样点",
+        "tooltip": "选择没有星点和星云的天空区域。"
+      },
+      "sample_size": {
+        "name": "采样区域大小",
+        "tooltip": "每个采样区域的大小，单位为像素。"
+      },
+      "rbf_kernel": {
+        "name": "径向基函数",
+        "tooltip": "选择径向基函数的拟合核。"
+      },
+      "spline_order": {
+        "name": "样条阶数",
+        "tooltip": "阶数越高，需要的采样点越多。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "校正图像路径"
+      },
+      "1": {
+        "name": "背景模型路径"
+      }
+    }
+  },
+  "AstroPhotoGraXpertAIDenoising": {
+    "display_name": "GraXpert AI 降噪",
+    "description": "使用已安装的 GraXpert 降噪模型抑制图像噪声。",
+    "inputs": {
+      "image": {
+        "name": "输入图像路径"
+      },
+      "denoise_strength": {
+        "name": "降噪强度",
+        "tooltip": "调高可增强降噪效果。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "降噪图像路径"
+      }
+    }
+  },
+  "AstroPhotoGraXpertAIDenoisingBatch": {
+    "display_name": "批量GraXpert AI 降噪",
+    "description": "使用已安装的 GraXpert 降噪模型抑制图像噪声。",
+    "inputs": {
+      "image": {
+        "name": "输入图像路径"
+      },
+      "denoise_strength": {
+        "name": "降噪强度",
+        "tooltip": "调高可增强降噪效果。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "降噪图像路径"
+      }
+    }
   }
 }

@@ -4,9 +4,11 @@
 
 [文件归属](architecture.md#feature-内部结构) · [交互标准](design.md) · [共享状态](runtime.md#工作台与共享状态)
 
-## 环境配置
+## 设置导航
 
-从 SettingsPage 组合 EnvironmentPage，统一走 Sidebar 的返回与关闭检查。沿用设备页 ResourceDetailHeader、FormLayout、SettingGroup、FormItem 和 FormActions，容量显示复用 shared/formatSize.ts。恢复默认仅改草稿，外部管理的启动项锁定；取消直接丢弃，返回或关闭时确认未保存修改。当前根与下次目录分别显示。复制和打开目录在同一操作组。正文独立滚动，表单行填满所在列。目录、导入参数、预览参数和 MCP 端口的说明随字段呈现。
+SettingsPage 提供性能管理、图像预览、存储管理、软件管理与 AI 连接五个入口。EnvironmentPage 按当前分区组合 ResourceDetailHeader、FormLayout、SettingGroup、FormItem 和 FormActions。修改后显示保存与取消，恢复默认只重置本页可编辑草稿。返回或关闭时由 Sidebar 确认未保存修改。外部管理的启动项锁定。正文独立滚动。
+
+性能页用 UsageMeter 展示当前内存与 CPU，内存统一按 GiB 与生效上限对照，未保存草稿不影响读数。系统预留及导入参数放在高级设置。图像预览按素材库和工作流分组，关闭悬停时隐藏延迟。启动库在存储管理的高级设置中，当前目录支持复制和打开，切换前确认。AI 连接复用 McpConnectionPanel，高级设置管理 MCP 端口。
 
 预览偏好随 runtimeStatus 到达，保存后按 revision 更新当前实例。关闭悬停仍允许素材详情预览。设备和分组卡片不沿用此开关。
 
@@ -15,7 +17,7 @@
 - 需要解释含义、单位、生效时机或禁用原因时，给公共 `FormItem` 传可选的本地化 `tooltip`。沿用 ComfyUI 的 `SettingItem → FormItem` 方式，在名称后紧邻显示 `pi pi-info-circle`，不传时不占位。分组标题的 actions 插槽只放实际操作。
 - 普通字段直接使用 [FormItem](../../src/frontend/src/shared/components/FormItem.vue)。原生 legend、文件清单等无法套用表单行的地方，在文字旁放同一个 [FieldHelp](../../src/frontend/src/shared/components/FieldHelp.vue)，传入本地化 label、text。按钮放在 label 外面，避免点击帮助切换选项。名称与控件区分，例如「Gain 说明」。
 - FieldHelp 使用 shared/ui 导出的官方 Tooltip、TooltipTrigger、TooltipContent 和侧栏已有的 TooltipProvider。按钮不提交，支持悬停、键盘聚焦和点击。提示打开时先用 Esc 关闭说明，保留当前页面和草稿。
-- 拍摄数值由 AssetCaptureNumber 统一解释，导入、编辑、筛选使用相同文案。校正状态由 AssetCalibrationField 说明，只有导入提供默认选项。历史设备使用 AssetHistorySwitch，停用设备的判定仍归现有业务流程。
+- 拍摄数值由 AssetCaptureNumber 统一处理。录入直接输入并在数值旁显示单位，筛选保留帮助说明。校正状态由 AssetCalibrationField 说明，只有导入提供默认选项。历史设备使用 AssetHistorySwitch，停用设备的判定仍归现有业务流程。
 - 只对容易误解的字段增加说明。名称、备注等自解释项保持简洁。文件取舍、批量影响、数据丢失、不可逆操作与错误继续直接展示。长格式清单保留展开入口。
 - 每条提示只解释当前字段。校验错误和必须立即看到的反馈保留在字段下方。获准浏览器专项时再按多宽度检查名称至图标间距、控件对齐和实际提示内容。
 
@@ -40,7 +42,7 @@
 | --- | --- | --- |
 | 容器 | FormLayout、正文宽度和滚动归属 | 内嵌快速创建保留父草稿与滚动位置 |
 | 标题 | ResourceDetailHeader、返回、初始焦点 | 忙碌时是否允许离开 |
-| 分组 | SettingGroup、分隔与折叠标题 | 只读详情与可编辑表单的分列条件 |
+| 分组 | SettingGroup、分隔与 DisclosureRow | 只读详情与可编辑表单的分列条件 |
 | 字段 | FormItem、控件和输入事件 | 清空、0、禁用、标签与错误关联 |
 | 操作栏 | FormActions、主次动作与吸底 | 向导返回、取消和原生提交分别验证 |
 | 响应式 | [分组宽度](design.md#侧栏响应式表单)、换行、长文本 | 窄栏与宽栏都看实际边界和焦点 |
@@ -115,30 +117,33 @@
 | 侧栏 | [SidebarLayout](../../src/frontend/src/features/sidebar/SidebarLayout.vue) | 标题与操作、导航、滚动正文、可选底部 |
 | 表单内容、操作栏 | [FormLayout](../../src/frontend/src/shared/components/FormLayout.vue)、[FormActions](../../src/frontend/src/shared/components/FormActions.vue) | [响应式表单](design.md#侧栏响应式表单)统一宽度、间距、吸底、取消键和窄栏换行，页面保留提交及滚动归属 |
 | 设置分组、字段 | `SettingGroup`、`FormItem` | 将插槽的 `control` 绑定到实际可交互控件 |
+| 折叠标题 | [DisclosureRow](../../src/frontend/src/shared/components/DisclosureRow.vue) | 置于 details 首位，默认插槽放标题，count 或 extra 放摘要。按需加载与默认开合由页面负责。带独立重置操作的 ParameterGroup 保留专用交互 |
+| 目录显示与复制 | StorageDirectoryPath | 缩略显示、完整路径提示和复制反馈共用。打开文件夹由调用页处理 |
 | 操作按钮 | `Button` | 按主要、次要、危险操作选变体，图标按钮提供可访问名称 |
 | 单行、多行文本 | `Input`、`Textarea` | 名称、路径、备注等文本 |
 | 精确数值 | `NumberField` 及输入、增减子组件 | 明确范围、步长和单位 |
+| 矩形、控制点与区域坐标 | [GeometryNumberField](../../src/frontend/src/features/nodeEditor/components/GeometryNumberField.vue) | 用 Input 保留编辑中间态，Esc 撤销，Enter 或失焦提交。父编辑器校验整组边界，拒绝时恢复原值 |
 | 连续调节并精确输入 | [InputSlider](../../src/frontend/src/shared/components/InputSlider.vue) | 有明确范围与步长。用 Reka UI 的 `SliderThumb` 承载字段名，拖动、键盘和官方数值框同步 |
 | 数值范围、旋转调节 | `Slider` 双滑块、`Knob` | 范围手柄要能区分上下限和参数含义，旋钮旁提供明确数值反馈 |
-| 即时开关、待提交勾选 | `Switch`、`Checkbox` | 区分即时生效和随表单提交 |
+| 即时开关、集合勾选 | Switch、Checkbox | 素材树和文件选择按选中值更新，忽略半选。子操作隔离父行事件，搜索保留隐藏项的选择 |
 | 单选、多选 | `SingleSelect`、`MultiSelect` | 核对搜索、空值、单项禁用以及异步加载、改名后的选中项身份和显示 |
 | 少量互斥选项、通道切换 | `RadioGroup`、`ToggleGroup` | 选项需要同时可见 |
 | 页签导航 | `TabList`、`Tab` | 关联对应面板，支持键盘切换与独占激活 |
-| 搜索、目录、标签 | `SearchInput`、`Tree`、`TagsInput` | 支持清空、展开、选择或编辑 |
+| 搜索、目录、标签 | `SearchInput`、`Tree`、`TagsInput` | 搜索提供 accessibleLabel 与 clearLabel，保留键盘操作和原有选择 |
 | 数据列表、分页 | `Table`、`Pagination` | 筛选改变时处理失效页码 |
 | 操作菜单、补充说明 | `Menu`、`TextTooltip` | 必要信息不能只在悬停时显示 |
 | 按钮旁的辅助操作 | 官方 `PopoverContent` 配合 Reka UI 触发器 | 参考连接 AI，按需折叠正文，点击外部或 Esc 收起，保留画布交互 |
 | 确认与编辑 | 宿主 Confirm、[ResourceDialog](../../src/frontend/src/shared/components/ResourceDialog.vue) 或页内详情 | 简单确认走宿主。需要展示影响、阻塞项或选择目标时用公共弹窗，按内容定高，持续编辑留在业务页 |
-| 局部反馈 | `InlineFeedback`、`Message` | 持续错误放在受影响区域，避免打断其他功能 |
+| 局部反馈 | InlineFeedback、RuntimeFeedback | 页面失败用前者，错误引用与重试放插槽。能力不可用用后者。字段校验和阻塞清单就地展示，同一错误只播报一次 |
 | 全局临时反馈 | [宿主 Toast](../../src/frontend/src/host/notifications.ts) · [宿主 Dialog](../../src/frontend/src/app/registerExtension.ts) | [操作反馈](design.md#工作台通知与操作反馈)区分短暂消息、确认与持续恢复 |
-| 加载与任务进度 | `Spinner`、`Skeleton`、[ProgressBar](../../src/frontend/src/shared/components/ProgressBar.vue) | 运行中按已处理量和总量展示，未知总量使用不定进度。排队、暂停和最终结果分别显示实际状态 |
+| 加载与任务进度 | `Spinner`、`Skeleton`、[ProgressBar](../../src/frontend/src/shared/components/ProgressBar.vue) | 运行中按已处理量和总量展示，未知总量使用不定进度。排队、暂停和最终结果分别显示实际状态。检查器用 isCompact 显示 2px 进度条，资源等待时停止动画。CPU 和内存读数使用 UsageMeter |
 | 磁盘与缓存用量 | [CapacityBar](../../src/frontend/src/shared/components/CapacityBar.vue) | 按已用比例填色，磁盘显示剩余量，缓存显示上限。未知总量不画比例条。预留空间不计入已用量 |
 | 图像缩放与对比 | `ZoomPane`、`SplitterGroup` | 核对分栏最小宽度、窄屏布局、拖动捕获、缩放与侧栏滚动的事件边界 |
 
 ## 素材与任务的状态归属
 
 - AssetLibrary 协调列表、详情与导入页，切换时保留来源视图。useAssetBrowse 维护查询、展开与续页，useAssetDetail 管理详情回读，useAssetEdit 与 useAssetEquipmentEdit 管理草稿，useAssetSelection 管理选择及建序列。折叠组保留首屏计数，不在后台逐页加载。搜索结束恢复手动展开状态。
-- AssetImportPage 复用 ResourceDetailHeader，在同一侧栏内显示步骤、正文和操作区。AssetImportSource 只处理来源选择与进度；AssetImportReview 展示影响和异常；AssetImportFiles 在选择和整理两步复用 TreeExplorerV2、ResourceToolbar 和 Menu；AssetImportDetails 与 AssetEditForm 共用 [AssetCalibrationField](../../src/frontend/src/features/assets/components/AssetCalibrationField.vue) 和 [AssetCaptureNumber](../../src/frontend/src/features/assets/components/AssetCaptureNumber.vue)。仅导入提供“默认”，编辑保留三态。数值清空需核对实际提交，区分 0、未填和清除原值。设备选择需要逐项禁用时保留原生 select。详见[导入页](design.md#侧栏导入页)。
+- AssetImportPage 复用 ResourceDetailHeader，在同一侧栏内显示步骤、正文和操作区。AssetImportSource 只处理来源选择与进度；AssetImportReview 展示影响和异常；AssetImportFiles 在选择和整理两步复用 TreeExplorerV2、ResourceToolbar 和 Menu；AssetImportDetails 与 AssetEditForm 与节点入库共用 AssetMetadataPages 和 ResourceNavigationRow。使用 [AssetCalibrationField](../../src/frontend/src/features/assets/components/AssetCalibrationField.vue) 和 [AssetCaptureNumber](../../src/frontend/src/features/assets/components/AssetCaptureNumber.vue)。仅入库提供“默认”并显示用途对应的状态，编辑保留三态。数值清空需核对实际提交，区分 0、未填和清除原值。设备选择需要逐项禁用时保留原生 select。详见[导入页](design.md#侧栏导入页)。
 - useAssetImportPlan 维护清单，useAssetImportDetails 维护资料，useAssetImportReceipt 保留同库未确认提交的原键和来源动作。关闭界面不等于取消已提交任务。
 - TaskBar 通过 useTaskList、useTaskDetail、useImportRetry 分别管理轮询、回执分页与重试。按调用方能力开放操作，切库后不得使用新目标核对旧请求。重启选源使用原任务的失败单元，不能重放成功单元。
 

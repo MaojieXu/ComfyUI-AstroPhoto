@@ -1,6 +1,7 @@
 """Render globally aligned byte overviews and tiles of a leased result."""
 
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
 from math import isfinite
 from pathlib import Path
 
@@ -489,9 +490,22 @@ def _render_matrix_display_view(
     )
     rendered_pixel_values = display_pixel_cache.read_cached_pixels(pixel_cache_key) if display_pixel_cache else None
     if rendered_pixel_values is None:
-        rendered_pixel_values = _render_display_region(
-            source_pixel_planes, resolved_channel_curves, display_sample_scale, level_pixel_dimensions, requested_pixel_bounds
-        )
+        if display_matrix_frame.render_region_callback:
+            display_worker_receipt = display_matrix_frame.render_region_callback({
+                "action":"render_region","source":str(display_matrix_frame.render_source_path),
+                "curves":[asdict(display_channel_curve) for display_channel_curve in resolved_channel_curves],
+                "scale":asdict(display_sample_scale),"dimensions":level_pixel_dimensions,"bounds":requested_pixel_bounds})
+            output_pixel_shape = (viewport_height_pixels,viewport_width_pixels)
+            if source_pixel_planes.shape[0] > 1:
+                output_pixel_shape += (source_pixel_planes.shape[0],)
+            rendered_pixel_values = numpy.frombuffer(display_worker_receipt["pixels"],dtype=numpy.uint8).reshape(output_pixel_shape)
+        else:
+            rendered_pixel_values = _render_display_region(
+                source_pixel_planes, resolved_channel_curves, display_sample_scale, level_pixel_dimensions, requested_pixel_bounds
+            )
         if display_pixel_cache:
             display_pixel_cache.store_cached_pixels(pixel_cache_key, rendered_pixel_values)
+            borrowed_display_pixels = display_pixel_cache.read_cached_pixels(pixel_cache_key)
+            if borrowed_display_pixels is not None:
+                return borrowed_display_pixels
     return rendered_pixel_values

@@ -6,6 +6,7 @@ import { computed } from 'vue'
 import { ProgressIndicator, ProgressRoot } from '@/shared/ui'
 
 const props = defineProps<{
+  isCompact?: boolean
   completedCount?: number
   totalCount?: number | null
   progressLabel: string
@@ -19,7 +20,7 @@ const fillScale = computed(() => progressValue.value != null && progressMaximum.
 </script>
 
 <template>
-  <ProgressRoot class="progress-track" :max="progressMaximum" :model-value="progressValue"
+  <ProgressRoot class="progress-track" :class="{ compact: isCompact }" :max="progressMaximum" :model-value="progressValue"
     :get-value-label="() => progressLabel" :get-value-text="() => progressText">
     <ProgressIndicator class="progress-fill" :style="{ scale: fillScale }" />
   </ProgressRoot>
@@ -27,6 +28,7 @@ const fillScale = computed(() => progressValue.value != null && progressMaximum.
 
 <style scoped>
 .progress-track { height: 6px; overflow: hidden; border-radius: 999px; background: var(--border); pointer-events: none; }
+.progress-track.compact { height: 2px; border-radius: 0; background: transparent; }
 .progress-fill { width: 100%; height: 100%; transform-origin: left; background: var(--primary); }
 .progress-track[data-state="indeterminate"] .progress-fill { width: 36%; animation: progress-travel 1.4s ease-in-out infinite; }
 @keyframes progress-travel { from { transform: translateX(-100%); } to { transform: translateX(280%); } }

@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import FieldHelp from '@/shared/components/FieldHelp.vue'
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Button, ToggleGroup, ToggleGroupItem } from '@/shared/ui'
-import AssetSummaryRow from './AssetSummaryRow.vue'
+import { Button, Menu, type MenuItem, ToggleGroup, ToggleGroupItem } from '@/shared/ui'
+import DisclosureRow from '@/shared/components/DisclosureRow.vue'
 import type { AssetImportFlow } from '../composables/useAssetImport'
 
 const { flow, isAppending, selectedSize, disabled } = defineProps<{
@@ -20,18 +19,31 @@ const emit = defineEmits<{ selectMediaType: [mediaType: AssetImportFlow['mediaTy
 const filePageSize = 50
 const shownCount = ref(filePageSize)
 watch(() => flow.plan, () => { shownCount.value = filePageSize })
-function choose(sourceKind: 'files' | 'folder') {
-  return flow.pickImportSources(sourceKind, locale.value.startsWith('zh') ? 'zh' : 'en')
+function choose(sourceKind: 'files' | 'folder', selectionMode: 'add' | 'sequence' | 'replace' = 'add') {
+  return flow.pickImportSources(sourceKind, locale.value.startsWith('zh') ? 'zh' : 'en', selectionMode === 'sequence', selectionMode === 'replace')
 }
+const sourceActions = computed<MenuItem[]>(() => {
+  const fileActions: MenuItem[] = [
+    { label: t('importAddFiles'), command: () => choose('files') },
+    { label: t('importAddFolder'), command: () => choose('folder') },
+  ]
+  if (flow.mediaType === 'sequence' && !isAppending) {
+    fileActions.push(
+      { label: t('importAddSequenceFiles'), command: () => choose('files', 'sequence') },
+      { label: t('importAddSequenceFolder'), command: () => choose('folder', 'sequence') },
+    )
+  }
+  fileActions.push(
+    { label: t('replaceSourceFiles'), command: () => choose('files', 'replace') },
+    { label: t('importClearSelection'), command: () => flow.clearImportSelection() },
+  )
+  return fileActions
+})
 </script>
 
 <template>
   <section class="source">
     <div v-if="!isAppending" class="modes" :inert="flow.busy">
-      <span class="text-muted-foreground">
-        {{ t('importAs') }}
-        <FieldHelp :label="t('importAs')" :text="t('helpImportAs')" />
-      </span>
       <ToggleGroup class="options" type="single" :allow-empty="false" :aria-label="t('importAs')" :model-value="flow.mediaType"
         @update:model-value="selectedType => emit('selectMediaType', mediaOptions.find(([type]) => type === selectedType)?.[0] ?? flow.mediaType)">
         <ToggleGroupItem v-for="[mediaTypeName, label, icon] in mediaOptions" :key="mediaTypeName" :value="mediaTypeName">
@@ -39,38 +51,36 @@ function choose(sourceKind: 'files' | 'folder') {
         </ToggleGroupItem>
       </ToggleGroup>
     </div>
-    <div class="pickers">
+    <div v-if="!flow.plan" class="pickers">
       <Button size="md" variant="secondary" :disabled="disabled || flow.busy" @click="choose('files')">
-        <i class="icon-[lucide--files] size-4" aria-hidden="true" />{{ flow.plan ? t('importAddFiles') : t('importSelect') }}
+        <i class="icon-[lucide--file-plus] size-4" aria-hidden="true" />{{ t('importSelect') }}
       </Button>
       <Button size="md" variant="secondary" :disabled="disabled || flow.busy" @click="choose('folder')">
-        <i class="icon-[lucide--folder-open] size-4" aria-hidden="true" />{{ t(flow.plan ? 'importAddFolder' : 'importChooseFolder') }}
-      </Button>
-    </div>
-    <div v-if="flow.plan && flow.mediaType === 'sequence' && !isAppending" class="pickers">
-      <Button size="sm" variant="secondary" :disabled="disabled || flow.busy"
-        @click="flow.pickImportSources('files', locale.startsWith('zh') ? 'zh' : 'en', true)">
-        {{ t('importAddSequenceFiles') }}
-      </Button>
-      <Button size="sm" variant="secondary" :disabled="disabled || flow.busy"
-        @click="flow.pickImportSources('folder', locale.startsWith('zh') ? 'zh' : 'en', true)">
-        {{ t('importAddSequenceFolder') }}
+        <i class="icon-[lucide--folder-open] size-4" aria-hidden="true" />{{ t('importChooseFolder') }}
       </Button>
     </div>
     <small v-if="flow.busy && !flow.pendingCommit" role="status">{{ t('importPickerWaiting') }}</small>
     <p v-else-if="flow.pickerIssue" role="alert">{{ t(flow.pickerIssue === 'busy' ? 'importPickerBusy' : 'importPickerUnavailable') }}</p>
     <div v-if="flow.plan" :key="flow.plan.preview_id" class="selection">
       <div class="selection-heading">
-        <strong>{{ flow.sourceLabel || t('importSelectionTitle') }}</strong>
-        <Button size="sm" variant="muted-textonly" :disabled="disabled || flow.busy" @click="flow.clearImportSelection()">{{ t('importClearSelection') }}</Button>
+        <div v-if="flow.activeItems.length === 1" class="source-file">
+          <span>{{ flow.activeItems[0]!.name }}</span>
+          <small>{{ selectedSize }}</small>
+        </div>
+        <span v-else>{{ flow.sourceLabel || t('importSelectionTitle') }}</span>
+        <Menu :items="sourceActions">
+          <template #trigger>
+            <Button size="icon" variant="muted-textonly" :disabled="disabled || flow.busy" icon="icon-[lucide--ellipsis]" :aria-label="t('importFileActions')" />
+          </template>
+        </Menu>
       </div>
-      <details>
-        <AssetSummaryRow>{{ t('sourceFileCount', { count: flow.activeItems.length }) }} · {{ selectedSize }}</AssetSummaryRow>
+      <details v-if="flow.activeItems.length !== 1">
+        <DisclosureRow>{{ t('sourceFileCount', { count: flow.activeItems.length }) }} · {{ selectedSize }}</DisclosureRow>
         <p v-for="sourceFile in flow.activeItems.slice(0, shownCount)" :key="sourceFile.source_index">{{ sourceFile.name }}</p>
         <Button v-if="shownCount < flow.activeItems.length" size="sm" variant="secondary" @click="shownCount += filePageSize">{{ t('loadMore') }}</Button>
       </details>
       <details v-if="flow.plan.ignored_count">
-        <AssetSummaryRow :count="flow.plan.ignored_count">{{ t('importIgnoredLabel') }}</AssetSummaryRow>
+        <DisclosureRow :count="flow.plan.ignored_count">{{ t('importIgnoredLabel') }}</DisclosureRow>
         <p v-for="(name, index) in flow.plan.ignored_names?.slice(0, shownCount)" :key="index">{{ name }}</p>
         <Button v-if="shownCount < flow.plan.ignored_count" size="sm" variant="secondary" @click="shownCount += filePageSize">{{ t('loadMore') }}</Button>
       </details>
@@ -87,9 +97,10 @@ function choose(sourceKind: 'files' | 'folder') {
 .options :deep([data-state="on"]) { background: var(--background); color: var(--foreground); border-radius: .375rem; }
 .pickers { display: flex; flex-wrap: wrap; gap: .5rem; }
 .pickers > button { flex: 1 1 auto; }
-.selection { padding: .75rem; border-radius: .5rem; border: 1px solid var(--border); }
+.selection { padding-block: .25rem .75rem; border-bottom: 1px solid var(--border); }
 .selection-heading { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
 .selection-heading > button { flex: none; }
-.selection-heading strong, .selection p { overflow-wrap: anywhere; }
-.selection p, small { font-size: .875rem; color: var(--muted-foreground); }
+.source-file { display: grid; gap: .25rem; }
+.selection-heading, .selection p { overflow-wrap: anywhere; font-size: .875rem; line-height: 1.25rem; }
+.selection p, small { font-size: .75rem; line-height: 1rem; color: var(--muted-foreground); }
 </style>

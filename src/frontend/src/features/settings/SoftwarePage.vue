@@ -11,6 +11,8 @@ import ResourceDetailFields from '@/shared/components/ResourceDetailFields.vue'
 import ResourceDetailHeader from '@/shared/components/ResourceDetailHeader.vue'
 import SettingGroup from '@/shared/components/SettingGroup.vue'
 import { Button, Switch } from '@/shared/ui'
+import InlineFeedback from '@/shared/components/InlineFeedback.vue'
+import ResourceNavigationRow from '@/shared/components/ResourceNavigationRow.vue'
 import ExternalProgramSettings from './components/ExternalProgramSettings.vue'
 
 type ExternalSoftwareItem = SoftwareItem & { external: SoftwareExternal }
@@ -127,10 +129,9 @@ onBeforeUnmount(() => {
     <ResourceDetailHeader :title="detail?.name[language] ?? t('software')"
       :back-disabled="programState.saving" @back="back" />
     <div class="ap-scroll-body">
-      <div v-if="catalogFailed" class="catalog-alert" role="alert">
-        {{ t('softwareFailed') }}
+      <InlineFeedback v-if="catalogFailed" class="catalog-alert" severity="error" :message="t('softwareFailed')">
         <Button variant="muted-textonly" @click="refresh()">{{ t('retry') }}</Button>
-      </div>
+      </InlineFeedback>
       <p v-if="!software && !catalogFailed" role="status">{{ t('loading') }}</p>
       <p v-else-if="software && !software.packages.length">{{ t('softwareEmpty') }}</p>
       <template v-if="detail">
@@ -164,15 +165,14 @@ onBeforeUnmount(() => {
       <template v-else-if="software">
         <div class="software-list">
           <article v-for="bundle in software.packages" :key="bundle.id">
-            <button type="button" class="software-open" @click="openDetail(bundle.id)">
-              <strong>{{ bundle.name[language] }}</strong>
-              <small>{{ bundle.description[language] }}</small>
-              <small class="status-line" role="status">
-                <i class="status-dot" :class="statusTone(bundle)" aria-hidden="true" />
-                <span>{{ displayStatus(bundle) }}{{ statusMeta(bundle) }}</span>
-                <span class="chevron" aria-hidden="true">›</span>
-              </small>
-            </button>
+            <ResourceNavigationRow class="software-open" :title="bundle.name[language]" :description="bundle.description[language]" @click="openDetail(bundle.id)">
+              <template #status>
+                <small class="status-line" role="status">
+                  <i class="status-dot" :class="statusTone(bundle)" aria-hidden="true" />
+                  <span>{{ displayStatus(bundle) }}{{ statusMeta(bundle) }}</span>
+                </small>
+              </template>
+            </ResourceNavigationRow>
             <Switch :aria-label="bundle.name[language]" :model-value="bundle.enabled" :disabled="catalogBusy || catalogFailed"
               @update:model-value="enabled => refresh({ id: bundle.id, enabled })" />
           </article>
@@ -193,22 +193,17 @@ onBeforeUnmount(() => {
 .ap-scroll-body { flex: 1; min-width: 0; padding-block-end: 1rem; }
 .catalog-alert { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; margin-bottom: .75rem; }
 .software-list { display: grid; gap: .5rem; }
-article {
-  display: flex; align-items: center; gap: .75rem; min-width: 0; padding: .9rem;
-  border: 1px solid var(--border); border-radius: .5rem;
-}
-.software-open { flex: 1; min-width: 0; text-align: start; color: inherit; background: transparent; padding: 0; border: none; cursor: pointer; }
-.software-open:hover strong { text-decoration: underline; }
-.software-open strong, small { overflow-wrap: anywhere; }
+article { display: flex; align-items: center; gap: .75rem; min-width: 0; }
+.software-open { flex: 1; min-width: 0; }
+small { overflow-wrap: anywhere; }
 small, .description { color: var(--muted-foreground); }
 small { display: block; margin-top: .45rem; }
 .status-line { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .35rem; min-width: 0; }
 .status-dot { display: inline-block; width: .5rem; height: .5rem; flex: none; border-radius: 50%; background: var(--muted-foreground); }
 .status-dot.ready { background: var(--success, #39ba80); }
-.status-dot.warning { background: #d99b2b; }
+.status-dot.warning { background: var(--warning, var(--destructive)); }
 .status-dot.error { background: var(--destructive); }
 .status-dot.idle { background: var(--muted-foreground); }
-.chevron { margin-inline-start: auto; }
 .detail-copy { max-width: 47.5rem; }
 .description { margin: 0 0 .75rem; overflow-wrap: anywhere; }
 .group-list, .group-titles { list-style: none; padding: 0; margin: 0; }

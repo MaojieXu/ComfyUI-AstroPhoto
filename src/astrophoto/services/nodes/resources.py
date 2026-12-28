@@ -16,6 +16,8 @@ from sqlalchemy.orm import Session
 from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError
 from ...core.filesystem.paths import validate_storage_filename
+from ...core.resource_budget import ExecutionResourceRequest
+from ...core.resource_lifecycle import register_image_batch
 from ...database.models.assets import ManagedFileRecord, MediaAssetRecord
 from ...database.repositories.assets.files import build_file_identity_statement, get_node_source_asset, load_node_file_members
 from ...nodes import ImageSourceContext, NodeRegistrationRecord
@@ -48,6 +50,7 @@ from .results import (
     PublishedNodeReference,
     PublishedResultMetadata,
 )
+from .worker import run_node_compute_request
 
 _ASSET_LOCATOR_PREFIX = "asset:"
 _EXTRACT_IMAGE_SUFFIXES = frozenset({NODE_IMAGE_SUFFIX, ".fit", ".fits", ".fts"})
@@ -546,25 +549,23 @@ def _cache_selected_pixels(
     if cached_source_result:
         return PublishedNodeExecutionResult(*cached_source_result)
     total_stage_bytes = 0
-    largest_frame_bytes = 0
-    source_frame_dimensions=[]
+    source_frame_layouts = []
     for source_member_record in source_member_records:
         authorized_source_file = source_member_record.node_result_reference
         source_image_array = inspect_image_array(
             authorized_source_file.source_filesystem_path, authorized_source_file.tracked_file_identity
         )
         current_matrix_bytes = measure_matrix_bytes(source_image_array.shape, source_image_array.dtype)
-        source_frame_dimensions.append((source_image_array.shape[1],source_image_array.shape[0]))
+        source_frame_layouts.append((source_image_array.shape,source_image_array.dtype.itemsize,current_matrix_bytes))
         total_stage_bytes += current_matrix_bytes
-        largest_frame_bytes = max(largest_frame_bytes, current_matrix_bytes)
     with (
         node_result_store.open_node_computation(
             target_canvas_identifier,
             canvas_node_identifier,
-            largest_frame_bytes * 3,
+            0, requested_cpu_slots=0,
             is_preview_execution=False,
             execution_interrupt_callback=copy_checkpoint_callback,
-        ),
+        ) as check_source_cancellation,
         node_result_store.begin_result_stage(
             target_canvas_identifier,
             canvas_node_identifier,
@@ -586,13 +587,20 @@ def _cache_selected_pixels(
                 output_port_id,
                 cached_member_filename,
             )
-            write_node_image_from_zarr(
-                target_output_path,
-                authorized_source_file.source_filesystem_path,
-                authorized_source_file.tracked_file_identity,
-            )
+            source_frame_shape,sample_width_bytes,source_frame_bytes = source_frame_layouts[source_member_index]
+            if node_result_store.runtime_resource_manager:
+                run_node_compute_request(node_result_store.runtime_resource_manager,ExecutionResourceRequest(
+                    f"node:{target_canvas_identifier}:{canvas_node_identifier}","node",source_frame_bytes*3),
+                    {"action":"decode_source","source":str(authorized_source_file.source_filesystem_path),
+                     "fingerprint":authorized_source_file.tracked_file_identity.encode_file_identity(),
+                     "destination":str(target_output_path)},check_source_cancellation)
+            else:
+                write_node_image_from_zarr(target_output_path,authorized_source_file.source_filesystem_path,
+                                           authorized_source_file.tracked_file_identity)
             result_execution_session.result_metadata_by_port[output_port_id] = PublishedResultMetadata(
-                original_pixel_dimensions=source_frame_dimensions[source_member_index],
+                original_pixel_dimensions=(source_frame_shape[1],source_frame_shape[0]),
+                image_channel_count=source_frame_shape[2],
+                sample_width_bytes=sample_width_bytes,
                 member_frame_count=len(source_member_records),
                 display_file_name=cached_member_filename,
                 source_origin_reference_or_path=authorized_source_file.source_filesystem_path,
@@ -622,6 +630,7 @@ def build_comfy_image_batch(source_image_pixels: numpy.ndarray) -> numpy.ndarray
     """
     image_height_pixels, image_width_pixels, image_channel_count = source_image_pixels.shape
     comfy_image_batch = numpy.empty((1, image_height_pixels, image_width_pixels, 3), dtype=numpy.float32)
+    register_image_batch(comfy_image_batch.nbytes)
     output_channel_count = 1 if image_channel_count < 3 else 3
     output_image_pixels = comfy_image_batch[0]
     numpy.copyto(output_image_pixels, source_image_pixels[..., :output_channel_count], casting="unsafe")
@@ -734,7 +743,7 @@ class CanvasResourceExecutionContext:
             self.node_result_store.open_node_computation(
                 self.target_canvas_identifier,
                 self.canvas_node_identifier,
-                self.node_result_store.estimate_result_memory(validated_frame_reference, is_display_request=False),
+                self.node_result_store.estimate_execution_peak_bytes(validated_frame_reference, is_display_request=False),
                 is_preview_execution=self.is_trial_execution,
                 execution_interrupt_callback=self.execution_checkpoint_callback,
             ),

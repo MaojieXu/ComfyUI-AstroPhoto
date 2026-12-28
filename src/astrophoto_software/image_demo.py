@@ -140,7 +140,6 @@ def load_image_bundles() -> tuple[SoftwareBundleDefinition, SoftwareBundleDefini
     Returns:
         The isolated source and stretch bundles in registration order.
     """
-    from astrophoto_software.siril.adapter.image_bridge import siril_image_exchange_adapter
     from astrophoto_software.siril.bundle import SIRIL_SOFTWARE_BUNDLE
 
     return replace(
@@ -149,8 +148,5 @@ def load_image_bundles() -> tuple[SoftwareBundleDefinition, SoftwareBundleDefini
     ), replace(
         SIRIL_SOFTWARE_BUNDLE,
         declared_node_definitions=(_create_stretch_image_node(),),
-        external_program_definition=replace(
-            SIRIL_SOFTWARE_BUNDLE.external_program_definition,
-            program_shutdown_callback=siril_image_exchange_adapter.close_image_exchange_worker,
-        ),
+
     )

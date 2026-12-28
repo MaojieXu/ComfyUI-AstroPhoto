@@ -14,6 +14,7 @@ from ...core.constants import DEFAULT_JSON_LIMIT_BYTES
 from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError
 from ...core.i18n import translate_public_message
+from ...core.resource_budget import ExecutionResourceRequest
 from ...host.source_dialog import select_host_source_path
 from ...schemas.node_preview import NodeResultRenderRequest, PublishedResultReference
 from ...schemas.schema_models import ProtocolInputModel, ProtocolOutputModel
@@ -22,6 +23,7 @@ from ...services.nodes.cache import CanvasResultCache
 from ...services.nodes.preview.display import render_preview_pixels
 from ...services.nodes.preview.frames import PublishedMatrixFrameRecord, open_display_frame
 from ...services.nodes.results import NodeResultStore, PublishedNodeReference, PublishedResultMetadata
+from ...services.nodes.worker import run_node_compute_request
 from ..dependencies import (
     HttpRequestContext,
     RequestStorageScope,
@@ -115,14 +117,14 @@ def _acquire_published_image(
 def _render_node_preview(
     canvas_result_cache: CanvasResultCache,
     node_render_request: NodeResultRenderRequest,
-    check_preview_request:Callable[[],None]|None=None,
+    preview_cancellation_callback:Callable[[],None]|None=None,
 ) -> tuple[PixelFrameBuffer, dict[str, str]]:
     """Render one published node result and build its native pixel metadata headers.
 
     Args:
         canvas_result_cache: Available cache owning node result publications.
         node_render_request: Validated render request selecting source and stretch options.
-        check_preview_request: Cancel stale viewport admission before accessing pixels.
+        preview_cancellation_callback: Cancel stale viewport admission before accessing pixels.
 
     Returns:
         Packed pixel frame and native response metadata headers.
@@ -133,14 +135,14 @@ def _render_node_preview(
     with ExitStack() as publication_lease_stack:
         source_node_reference = _build_publication_reference(node_render_request.source_result_reference)
         try:
-            display_growth_bytes = node_result_store.estimate_result_memory(source_node_reference,is_display_request=True)
+            display_growth_bytes = node_result_store.estimate_execution_peak_bytes(source_node_reference,is_display_request=True)
             if node_render_request.baseline_result_reference:
                 baseline_node_reference = _build_publication_reference(node_render_request.baseline_result_reference)
                 if baseline_node_reference!=source_node_reference:
-                    display_growth_bytes+=node_result_store.estimate_result_memory(baseline_node_reference,is_display_request=True)
-            publication_lease_stack.enter_context(node_result_store.open_node_computation(
+                    display_growth_bytes+=node_result_store.estimate_execution_peak_bytes(baseline_node_reference,is_display_request=True)
+            check_preview_admission = publication_lease_stack.enter_context(node_result_store.open_node_computation(
                 source_node_reference.target_canvas_identifier,source_node_reference.canvas_node_identifier,
-                display_growth_bytes,is_preview_execution=True,execution_interrupt_callback=check_preview_request,
+                0,is_preview_execution=True,requested_cpu_slots=0,execution_interrupt_callback=preview_cancellation_callback,
             ))
         except (RuntimeError,KeyError,FileNotFoundError) as source_reference_error:
             raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND) from source_reference_error
@@ -169,6 +171,21 @@ def _render_node_preview(
                     baseline_display_value_bounds = baseline_result_metadata.display_value_bounds
             except (FileNotFoundError, KeyError, RuntimeError) as published_metadata_error:
                 raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND) from published_metadata_error
+        display_source_path = published_image_source if isinstance(published_image_source,Path) else None
+        runtime_resource_manager = node_result_store.runtime_resource_manager
+        output_bounds_pixels = node_render_request.viewport_bounds_pixels or published_result_metadata.original_pixel_dimensions
+        output_area_pixels = output_bounds_pixels[-2] * output_bounds_pixels[-1] if output_bounds_pixels else 0
+        should_dispatch_display = (
+            runtime_resource_manager is not None and display_source_path is not None and display_source_path.suffix == ".npy"
+            and display_growth_bytes >= 32 * 1024**2 and 0 < output_area_pixels <= 8192**2
+        )
+        if not should_dispatch_display:
+            display_growth_bytes = max(display_growth_bytes, output_area_pixels * published_result_metadata.image_channel_count)
+        display_resource_request = ExecutionResourceRequest(
+            f"node:{source_node_reference.target_canvas_identifier}:{source_node_reference.canvas_node_identifier}",
+            "inspector" if node_render_request.viewport_bounds_pixels else "preview",display_growth_bytes)
+        if runtime_resource_manager and not should_dispatch_display:
+            publication_lease_stack.enter_context(runtime_resource_manager.open_execution_scope(display_resource_request, check_preview_admission))
         published_image_source = publication_lease_stack.enter_context(
             open_display_frame(
                 published_image_source,
@@ -196,6 +213,10 @@ def _render_node_preview(
                 viewport_top_pixels + viewport_height_pixels - 1
             ) * pyramid_step_pixels >= original_pixel_shape[0]:
                 raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
+        if should_dispatch_display:
+            published_image_source.render_region_callback = partial(run_node_compute_request,runtime_resource_manager,display_resource_request,
+                cancellation_check_callback=check_preview_admission)
+            published_image_source.render_source_path = display_source_path
         preview_pixel_frame, has_independent_channels = render_preview_pixels(
             published_image_source,
             pyramid_level_index=node_render_request.pyramid_level_index,

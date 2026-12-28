@@ -1,103 +1,80 @@
-"""Sharpen FITS image detail with Siril's unsharp mask."""
+"""Enhance edges with a Gaussian unsharp mask."""
+
+from typing import Annotated
 
 from astrophoto.nodes import (
+    IMAGE_PATH_TYPE,
     BatchExecutionPolicy,
-    HostNodeDefinition,
-    NodeExecutionContext,
-    NodeInputPort,
-    NodeOutputPort,
-    NodeParameterDescriptor,
-    NodePreviewComponent,
-    NumberFieldControlComponent,
-    SliderControlComponent,
-    load_localized_node_catalog,
+    FrameInputDefinition,
+    FrameOutputDefinition,
+    FramePreviewPolicy,
+    NodeParameterFactory,
+    create_frame_definition,
 )
 
-from ...adapter.arguments import validate_ranged_number
+from ...adapter.driver import SirilFrameAdapter
 
-node_locale_catalog = load_localized_node_catalog(__file__)
+FILTER_SIGMA_PIXELS_PARAMETER = NodeParameterFactory.create_float_parameter(
+    id="sigma",
+    title={"en": "Sigma (px)", "zh": "标准差（像素）"},
+    description={"en": "Raise to affect broader features.", "zh": "调大以作用于更大尺度的细节。"},
+    default=1.0,
+    min=0.01,
+    max=100,
+    step=0.01,
+)
 
-SOURCE_IMAGE_INPUT = NodeInputPort.create_image_input(
-    "image", port_display_label=node_locale_catalog.inputs.image
-)
-UNSHARP_MASKED_IMAGE_OUTPUT = NodeOutputPort.create_image_output(
-    "result", port_display_label=node_locale_catalog.outputs.result
-)
-
-UNSHARP_SIGMA_PIXELS_PARAMETER = NodeParameterDescriptor.create_float_parameter(
-    "sigma",
-    localized_help_record=node_locale_catalog.parameters.sigma,
-    default_parameter_value=1.0,
-    minimum_allowed_value=0.01,
-    parameter_step_increment=0.1,
-)
-UNSHARP_AMOUNT_PARAMETER = NodeParameterDescriptor.create_float_parameter(
-    "amount",
-    localized_help_record=node_locale_catalog.parameters.amount,
-    default_parameter_value=0.5,
-    minimum_allowed_value=0.0,
-    maximum_allowed_value=5.0,
-    parameter_step_increment=0.05,
+SHARPENING_STRENGTH_VALUE_PARAMETER = NodeParameterFactory.create_float_parameter(
+    id="amount",
+    title={"en": "Amount", "zh": "锐化强度"},
+    description={"en": "Increase gradually and inspect bright star edges for halos.", "zh": "逐步调高，观察星点边缘。"},
+    default=0.5,
+    min=0,
+    max=5,
+    step=0.05,
 )
 
 
-def build_unsharp_mask_operation_tokens(
-    unsharp_sigma_pixels: float,
-    unsharp_mask_amount: float,
-) -> tuple[str, ...]:
-    """Build validated Siril command tokens for unsharp masking.
+def run_siril_unsharp_mask_node(
+    siril_frame_adapter: SirilFrameAdapter,
+    filter_sigma_pixels: Annotated[float, "sigma"],
+    sharpening_strength_value: Annotated[float, "amount"],
+) -> None:
+    """Build the Siril commands for unsharp mask.
 
     Args:
-        unsharp_sigma_pixels: Gaussian sigma in pixels for the unsharp mask.
-        unsharp_mask_amount: Unsharp mask strength in the supported range.
-
-    Returns:
-        Siril unsharp command name and validated argument tokens.
+        siril_frame_adapter: Commands for the current operation.
+        filter_sigma_pixels: Sigma (px).
+        sharpening_strength_value: Amount.
     """
-    validated_sigma_pixels = validate_ranged_number(UNSHARP_SIGMA_PIXELS_PARAMETER, unsharp_sigma_pixels)
-    validated_unsharp_amount = validate_ranged_number(UNSHARP_AMOUNT_PARAMETER, unsharp_mask_amount)
-    return (
-        "unsharp",
-        repr(validated_sigma_pixels),
-        repr(validated_unsharp_amount),
-    )
+    siril_frame_adapter.run_frame_command("unsharp", filter_sigma_pixels, sharpening_strength_value)
 
 
-def run_unsharp_mask_node(node_execution_context: NodeExecutionContext) -> None:
-    """Run Siril unsharp masking and publish the generated image.
-
-    Args:
-        node_execution_context: Active node execution context with resolved inputs and outputs.
-    """
-    siril_operation_tokens = build_unsharp_mask_operation_tokens(
-        node_execution_context[UNSHARP_SIGMA_PIXELS_PARAMETER],
-        node_execution_context[UNSHARP_AMOUNT_PARAMETER],
-    )
-    node_execution_context.software_environment_context.run_image_operation(
-        node_execution_context[SOURCE_IMAGE_INPUT],
-        node_execution_context.get_output_path(UNSHARP_MASKED_IMAGE_OUTPUT),
-        siril_operation_tokens=siril_operation_tokens,
-        operation_cancellation_callback=node_execution_context.execution_checkpoint_callback,
-    )
-
-
-UNSHARP_MASK_NODE_DEFINITION = HostNodeDefinition(
-    node_type_identifier="AstroPhotoSirilUnsharpMask",
-    display_title_text=node_locale_catalog.title,
-    category_label_text=node_locale_catalog.category,
-    display_description_text=node_locale_catalog.description,
-    declared_input_ports=(SOURCE_IMAGE_INPUT,),
-    declared_output_ports=(UNSHARP_MASKED_IMAGE_OUTPUT,),
-    declared_parameter_descriptors=(UNSHARP_SIGMA_PIXELS_PARAMETER, UNSHARP_AMOUNT_PARAMETER),
-    declared_component_descriptors=(
-        NumberFieldControlComponent(UNSHARP_SIGMA_PIXELS_PARAMETER),
-        SliderControlComponent(UNSHARP_AMOUNT_PARAMETER),
-        NodePreviewComponent(
-            SOURCE_IMAGE_INPUT,
-            UNSHARP_MASKED_IMAGE_OUTPUT,
-            default_preview_port=UNSHARP_MASKED_IMAGE_OUTPUT,
+SIRIL_UNSHARP_MASK_NODE_DEFINITION = create_frame_definition(
+    id="AstroPhotoSirilUnsharpMask",
+    title={"en": "Siril Unsharp Mask", "zh": "Siril 非锐化遮罩"},
+    category={"en": "Detail", "zh": "降噪与细节"},
+    description={"en": "Enhance edges with a Gaussian unsharp mask.", "zh": "增强边缘，过强会产生光晕。"},
+    search_aliases=["unsharp"],
+    inputs={
+        "image": FrameInputDefinition(
+            port_media_type=IMAGE_PATH_TYPE,
+            port_title_text={"en": "Input Image Path", "zh": "输入图像路径"},
+            port_description_text={"en": "Unsharp Mask source (Input Image).", "zh": "非锐化遮罩的输入图像。"},
         ),
+    },
+    outputs={
+        "image": FrameOutputDefinition(
+            port_media_type=IMAGE_PATH_TYPE,
+            port_title_text={"en": "Output Image Path", "zh": "输出图像路径"},
+            port_description_text={"en": "Unsharp Mask result (Output Image).", "zh": "非锐化遮罩的输出图像。"},
+        ),
+    },
+    parameters=(
+        FILTER_SIGMA_PIXELS_PARAMETER,
+        SHARPENING_STRENGTH_VALUE_PARAMETER,
     ),
-    batch_execution_policy=BatchExecutionPolicy(SOURCE_IMAGE_INPUT),
-    execution_backend_callback=run_unsharp_mask_node,
+    batch_execution_policy=BatchExecutionPolicy("image"),
+    preview=FramePreviewPolicy(preview_stretch_mode="none"),
+    execute=run_siril_unsharp_mask_node,
 )

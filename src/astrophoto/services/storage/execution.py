@@ -13,6 +13,7 @@ from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError
 from ...core.resource_budget import ExecutionResourceRequest
 from ...storage.media import MediaDirectoryIdentity, MediaFileIdentity, StagedMediaFile
+from ...storage.workers.pool import WORKER_STARTUP_BYTES
 from ..media.decoding import MediaDecodeError, MediaProbeFactsRecord
 from ..media.imports.models import _ImportEntrySnapshot
 from ..media.operations import _OperationCancelledError
@@ -21,7 +22,6 @@ from ..media.runtime import MediaLibraryService
 from ..resources.manager import ExecutionResourceLeaseToken
 from .service import StorageManagementService
 
-_WORKER_STARTUP_BYTES = 640 * 1024**2
 _UNKNOWN_FRAME_GROWTH_BYTES = 64 * 1024**2
 
 
@@ -80,7 +80,7 @@ def run_budgeted_request(
             Control of one request channel for this operation.
         """
         nonlocal active_lease_token, worker_startup_bytes
-        worker_startup_bytes = _WORKER_STARTUP_BYTES if process_execution_generation is None else 0
+        worker_startup_bytes = WORKER_STARTUP_BYTES if process_execution_generation is None else 0
         with runtime_resource_manager.open_execution_scope(
             ExecutionResourceRequest(
                 f"operation:{storage_worker_pool.media_operation_id}",

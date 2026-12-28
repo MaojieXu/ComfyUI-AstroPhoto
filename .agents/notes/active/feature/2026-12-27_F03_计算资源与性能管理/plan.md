@@ -1,8 +1,8 @@
 # F03 计算资源管理实施计划
 
-[需求](feature.md) · [设计](design.md) · [实施记录](log.md) · [路线图](../../../roadmap.md) · [F01 实施计划](../2026-12-27_F01_存储管理/plan.md)
+[需求](feature.md) · [设计](design.md) · [实施记录](log.md) · [路线图](../../../roadmap.md) · [F01 实施计划](../2026-12-27_F01_存储管理/plan.md) · [前端整治](前端整治.md)
 
-**F03 暂缓。** 先完成 [F01 存储验收](../2026-12-27_F01_存储管理/design.md#存储验收)。保留已接入的计算资源接口及历史证据，资源登记、追踪与详情按原 Phase 增补，历史完成项不等于新范围已验。以下 Phase 描述预期结果，未验项见[实施记录](log.md#当前进度)。
+**主流程已接入，部分设计待补，待验收。** 以下四阶段为目标。先查[实现差距](log.md#实现差距)，再查[逐项验收进度](log.md#逐项验收进度)和[前端复验](前端整治.md#视觉复验清单)。
 
 ## 推进顺序
 
@@ -10,9 +10,9 @@
 
 ## Phase 1 保存计算预算并查看实际用量
 
-**增量目标**　开发者能在当前实例中跟踪一次节点缓存的创建、借用与释放。先在已有管理器上接入[资源登记与生命周期](design.md#资源登记与生命周期)，从 NPY 文件与映射建立第一个完整样例，复用 F01 已核实的结果归属。将创建、借用、关闭和删除分开记录，关闭失败保留诊断。接入有界事件日志与追踪开关，提供详情只读查询和环境页诊断入口。此阶段明确显示已覆盖的类型，未接入项不填零。 开发宿主默认开启详细追踪，正式环境默认只记异常。开关只覆盖当前实例，重启回到环境默认。
+**增量目标**　开发者能在当前实例中跟踪一次节点缓存的创建、借用与释放。先在已有管理器上接入[资源登记与生命周期](design.md#资源登记与生命周期)，从 NPY 文件与映射建立第一个完整样例，复用 F01 已核实的结果归属。将创建、借用、关闭和删除分开记录，关闭失败保留诊断。接入有界事件日志与追踪开关，提供详情只读查询和性能管理页诊断入口。此阶段明确显示已覆盖的类型，未接入项不填零。 开发宿主默认开启详细追踪，正式环境默认只记异常。开关只覆盖当前实例，重启回到环境默认。
 
-用户进入「设置 → 环境配置 → 计算资源」，通过现有 `GET /settings/environment` 查看内存上限、系统预留、受管进程 CPU 上限和自动回收。单图、并发和缓存限制仍在内部生效。此区不提供线程数、调度档位或单项配额。页面按 GiB 显示容量，提交整数字节。沿用 [配置契约](design.md#配置与工作台接口)，不增加性能档位。
+用户进入「设置 → 性能管理」，通过现有 `GET /settings/environment` 查看内存上限、系统预留、受管进程 CPU 上限和自动回收。高级设置管理系统预留和导入上限，预览缓存独立配置。此区不提供线程数、调度档位或单项配额。页面按 GiB 显示容量，提交整数字节。沿用 [配置契约](design.md#配置与工作台接口)，不增加性能档位。
 
 用户保存时，`PATCH /settings/environment` 发送 `expected_revision` 和 `changes`。设置管理器校验值、来源和版本，将变更原子写入启动根 `preferences.toml` 的 `[resources]`。省略字段保留，显式关闭写为 false，恢复默认传 null。保存失败保留草稿，提交结果未知先读取当前配置。切换素材库不重复创建预算。
 
@@ -54,7 +54,7 @@ Windows 平台层在创建进程时同时指定总组和专属子组。设置并
 
 **增量目标**　按[资源详情](design.md#资源详情)补齐三类视图，复用已有设置摘要、任务栏和节点等待反馈。同名画布用编号区分，展开节点能查用途、持有者及跳过原因。主页面只读原汇总，详情关闭停止查询。F01 文件盘点仍走其原入口。 资源设置只保留预算、系统预留、CPU 上限与自动回收。前台优先自动生效，资源详情可查看各工作流、节点、后台任务与处理软件，无单独限额或强制终止入口。
 
-用户可在环境页点击「释放闲置资源」。`POST /resources/release-idle` 只接受空对象。管理器合并同时到达的回收请求，按所有者登记顺序和最后使用时间选择可释放对象，调用所有者后重新采样，回传移出缓存的字节、已关闭会话数量、跳过原因和最新快照。自动回收关闭时，此入口和常规生命周期清理仍有效。
+用户可在性能管理页点击「释放闲置资源」。`POST /resources/release-idle` 只接受空对象。管理器合并同时到达的回收请求，按所有者登记顺序和最后使用时间选择可释放对象，调用所有者后重新采样，回传移出缓存的字节、已关闭会话数量、跳过原因和最新快照。自动回收关闭时，此入口和常规生命周期清理仍有效。
 
 自动回收沿用[分级动作和恢复条件](design.md#分级回收与恢复)。优先回收空闲缓存和经代次核实的闲置会话。系统余量不足时阻止新增占用。高压下先暂停派发新后台任务，再暂停新增重计算。任何数据写入、正式计算、发布、提交及结果未知的现场均不得强杀。不得删除磁盘缓存、暂存或素材。达到恢复条件且连续两个有效样本通过后分批唤醒原请求。
 
@@ -64,7 +64,7 @@ F01 自动归档按最近正式使用时间提供候选，F03 检查前台工作
 
 ## 搜索核对与治理策略
 
-本轮只读核对生产源码。先在 `src/astrophoto`、`src/astrophoto_software`、`src/frontend/src` 用 `rg -n -w` 搜英文符号，排除测试和构建产物。命中后沿声明、直接调用者和实际副作用追踪。精确词落空时拆为动词和对象，再查 API 字面路径、组件引用与装配处。旧案词只在下表保留一次作为搜索证据。
+下表记录设计前的检索结果，未命中只代表当时情况。当前入口见下方源码落点。先在 `src/astrophoto`、`src/astrophoto_software`、`src/frontend/src` 用 `rg -n -w` 搜英文符号，排除测试和构建产物。命中后沿声明、直接调用者和实际副作用追踪。精确词落空时拆为动词和对象，再查 API 字面路径、组件引用与装配处。旧案词只在下表保留一次作为搜索证据。
 
 | 首轮检索 | 二次定位及结论 | 实施时如何处理 |
 |---|---|---|
@@ -79,30 +79,30 @@ F01 自动归档按最近正式使用时间提供候选，F03 检查前台工作
 
 ## 源码落点与接口
 
-后端路径相对 [src/astrophoto](../../../../../src/astrophoto/)，前端相对 [src/frontend/src](../../../../../src/frontend/src/)。标为「拟增」的接口和文件尚不存在。协议与字段按[生命周期](design.md#资源登记与生命周期)、[日志](design.md#资源事件与诊断)和[HTTP](design.md#http-与设置生效)执行。
+后端路径相对 [src/astrophoto](../../../../../src/astrophoto/)，前端相对 [src/frontend/src](../../../../../src/frontend/src/)。协议与字段按[生命周期](design.md#资源登记与生命周期)、[日志](design.md#资源事件与诊断)和[HTTP](design.md#http-与设置生效)执行。
 
 | 位置 | 接口及直接消费者 |
 |---|---|
 | [app.py](../../../../../src/astrophoto/app.py)、[services/__init__.py](../../../../../src/astrophoto/services/__init__.py) | 由现有应用实例注入运行编号和受控日志目录。装配一次管理器，媒体、节点、预览和软件服务共用。关闭顺序为停止准入、结束持有、写完诊断、关闭日志、释放根锁 |
-| [services/resources/manager.py](../../../../../src/astrophoto/services/resources/manager.py) | `open_execution_scope` 关联执行、预算和原业务身份。拟增 `read_resource_details` 接收已校验筛选并返回分页快照，`set_resource_tracing` 接收目标开关并返回诊断状态。现有 `record_usage_snapshot` 保持采样唯一入口 |
-| 拟增 `services/resources/registry.py` | `RuntimeResourceRegistry.register_runtime_resource` 接收归属、类型和实际元数据，返回资源号；`open_resource_borrow` 为同一资源提供独立借用上下文；`update_runtime_resource` 接收已确认的状态变化；`unregister_runtime_resource` 仅结束对应代次。读侧复制标量快照，不反向读取文件 |
-| [开发启动入口](../../../../../scripts/start_astrophoto_dev_host.ps1)、[配置管理](../../../../../src/astrophoto/core/config/manager.py) | 拟由开发脚本仅为新宿主传入 `ASTROPHOTO_RESOURCE_TRACE=1`，启动后恢复调用环境。配置层解析一次，缺省关闭，应用装配时注入。不得根据路径、端口、工作流名或浏览器输入猜环境，不写入用户偏好 |
-| [节点执行](../../../../../src/astrophoto/services/nodes/execution.py)、[显示计算](../../../../../src/astrophoto/services/nodes/preview/display.py)、拟增 `services/nodes/worker.py` | 拟以 `run_node_compute_request` 处理受控的重计算请求。复用现有受管启动、进程消息与取消协议，节点计算与 F01 存储任务分开归属。不接收任意命令或客户端文件路径，不为每个节点新建专属池 |
+| [services/resources/manager.py](../../../../../src/astrophoto/services/resources/manager.py) | `open_execution_scope` 关联执行、预算和原业务身份。`record_usage_snapshot` 统一接收采样，登记明细不再叠加到进程实测值 |
+| [services/resources/registry.py](../../../../../src/astrophoto/services/resources/registry.py) | `RuntimeResourceRegistry.record_resource_change` 记录创建、借还、移交和结束。`read_resource_details` 读取有界快照，`set_resource_tracing` 控制本实例追踪。索引只持有标量，不读文件 |
+| [开发启动入口](../../../../../scripts/start_astrophoto_dev_host.ps1)、[配置管理](../../../../../src/astrophoto/core/config/manager.py) | 由开发脚本仅为新宿主传入 `ASTROPHOTO_RESOURCE_TRACE=1`，启动后恢复调用环境。配置层解析一次，缺省关闭，应用装配时注入。不得根据路径、端口、工作流名或浏览器输入猜环境，不写入用户偏好 |
+| [节点执行](../../../../../src/astrophoto/services/nodes/execution.py)、[显示计算](../../../../../src/astrophoto/services/nodes/preview/display.py)、[计算 Worker](../../../../../src/astrophoto/services/nodes/worker.py) | 以 `run_node_compute_request` 派发来源解码、素材预览和大图 NPY 视口渲染。复用现有受管启动、进程消息与取消协议，节点计算与 F01 存储任务分开归属。不接收任意命令或客户端文件路径，不为每个节点新建专属池 |
 | [nodePreviewSession.ts](../../../../../src/frontend/src/host/nodePreviewSession.ts)、[InspectorCanvas.vue](../../../../../src/frontend/src/shared/components/image/InspectorCanvas.vue) | 复用 `pendingTrial`、请求取消及可见性检查。对齐服务端代次、等待原因与最新绘制回执，不让卡片和 Inspector 对同一次试算重复派发 |
-| [core/resource_budget.py](../../../../../src/astrophoto/core/resource_budget.py)、[pressure.py](../../../../../src/astrophoto/services/resources/pressure.py) | 保留纯预算判断及现有压力状态机。核对 `host_cache_bytes` 与宿主独立缓冲的交集，已覆盖的增长冲减对应预留。不得把登记表合计再加到进程采样上 |
-| [storage/nodes/matrices.py](../../../../../src/astrophoto/storage/nodes/matrices.py) | 在 `open_node_image_stream` 和 `write_node_image_from_zarr` 两处真实映射成功及关闭处登记。`open_node_image_matrix` 仅委托；`read_node_image_header` 不发映射事件。`write_node_image_matrix` 记录文件创建和写完 |
+| [core/resource_budget.py](../../../../../src/astrophoto/core/resource_budget.py)、[pressure.py](../../../../../src/astrophoto/services/resources/pressure.py) | 保留纯预算判断及现有压力状态机。核对 `host_preview_cache_bytes` 与宿主独立缓冲的交集，已覆盖的增长冲减对应预留。不得把登记表合计再加到进程采样上 |
+| [storage/nodes/matrices.py](../../../../../src/astrophoto/storage/nodes/matrices.py) | 在 `open_node_image_stream` 和 `write_node_image_from_zarr` 两处真实映射成功及关闭处登记。`open_node_image_matrix` 仅委托；`read_node_image_header` 不发映射事件。暂存文件在输出检查确认实际字节数后登记 |
 | [services/nodes/results.py](../../../../../src/astrophoto/services/nodes/results.py)、[storage/nodes/results.py](../../../../../src/astrophoto/storage/nodes/results.py) | `begin_result_stage` 关联执行，`publish_staged_outputs` 成功后更新原文件号。`acquire_result_path`、`acquire_published_image` 沿真实读者保护登记一次。清理接 [cache.py](../../../../../src/astrophoto/services/nodes/cache.py) 与 [remove_cache_tree](../../../../../src/astrophoto/storage/nodes/cache.py) 的确认结果。位置用量仍由 `_record_cache_usage` 管理 |
 | [preview/frames.py](../../../../../src/astrophoto/services/nodes/preview/frames.py)、[resources.py](../../../../../src/astrophoto/services/nodes/resources.py)、[素材预览](../../../../../src/astrophoto/services/assets/preview.py) | `open_working_image_pixels` 只登记实际新增缓冲；`PreviewDisplayCache` 与 `AssetPreviewService` 关联缓存移出和最后读者。`build_comfy_image_batch` 分配后在 [宿主交接](../../../../../src/astrophoto/host/nodes/image.py) 标明移交；`cache_image_tensor` 不认领外部原张量 |
 | [services/storage/execution.py](../../../../../src/astrophoto/services/storage/execution.py)、[worker.py](../../../../../src/astrophoto/services/storage/worker.py)、[pool.py](../../../../../src/astrophoto/storage/workers/pool.py) | `run_budgeted_request` 关联操作和 Worker 请求号。现有 grant 仅代表许可。扩展 `run_storage_request` 接收区分于 grant 和结果的生命周期消息，绑定进程代次、请求号和子进程局部编号，父进程分配统一资源号。事件不等待额外批准，不影响原取消和断管清理 |
 | [nodes/processes.py](../../../../../src/astrophoto/nodes/processes.py)、[windows_jobs.py](../../../../../src/astrophoto/services/resources/windows_jobs.py) | 以现有启动器和会话代次跟踪真实创建及退出。沿 [Siril 交换](../../../../../src/astrophoto_software/siril/adapter/image_bridge.py)、[PixInsight 交换](../../../../../src/astrophoto_software/pixinsight/adapter/image_exchange.py) 关联临时文件，直接借用的 NPY 不重复登记为新文件 |
-| [core/logging/processors.py](../../../../../src/astrophoto/core/logging/processors.py)、[session.py](../../../../../src/astrophoto/core/logging/session.py)、拟增 `core/logging/resource_events.py` | 扩展资源事件白名单，沿用脱敏渲染和目录保护。拟增 `ResourceEventWriter` 接收不可变事件，有界投递、轮转、限量清理和关闭排空；普通会话日志继续使用现有入口 |
-| [schemas/resources.py](../../../../../src/astrophoto/schemas/resources.py)、[api/routes/resources.py](../../../../../src/astrophoto/api/routes/resources.py) | 拟增 `ResourceDetailsQuery`、`ResourceDetailsPage`、`ResourceTraceInput`、`ResourceTraceStatus`。沿用 `build_resource_routes` 本机浏览器运行时作用域及 [api/registry.py](../../../../../src/astrophoto/api/registry.py) 的单次挂载；校验筛选组合、游标、返回上限和严格布尔值 |
-| [api/resources.ts](../../../../../src/frontend/src/api/resources.ts)、[ResourceSettingsSection.vue](../../../../../src/frontend/src/features/settings/components/ResourceSettingsSection.vue) | 新增 `parseResourceDetails`、`parseResourceTraceStatus`，设置区持有详情开关，拟增同目录 `ResourceDetailsDialog.vue` 管理筛选、展开、分页与请求取消。复用 [ResourceDialog](../../../../../src/frontend/src/shared/components/ResourceDialog.vue)、[CapacityBar](../../../../../src/frontend/src/shared/components/CapacityBar.vue) 和既有释放动作，中英文在 `i18n/locales/{zh,en}.json` 同步 |
+| [core/logging/processors.py](../../../../../src/astrophoto/core/logging/processors.py)、[session.py](../../../../../src/astrophoto/core/logging/session.py)、`core/logging/resource_events.py` | 扩展资源事件白名单，沿用脱敏渲染和目录保护。`ResourceEventWriter` 接收不可变事件，有界投递、轮转、限量清理和关闭排空；普通会话日志继续使用现有入口 |
+| [schemas/resources.py](../../../../../src/astrophoto/schemas/resources.py)、[api/routes/resources.py](../../../../../src/astrophoto/api/routes/resources.py) | `ResourceDetailsQueryModel`、`ResourceDetailsPage`、`ResourceTraceInput`、`ResourceTraceStatus`。沿用 `build_resource_routes` 本机浏览器运行时作用域及 [api/registry.py](../../../../../src/astrophoto/api/registry.py) 的单次挂载；校验筛选组合、游标、返回上限和严格布尔值 |
+| [api/resources.ts](../../../../../src/frontend/src/api/resources.ts)、[ResourceSettingsSection.vue](../../../../../src/frontend/src/features/settings/components/ResourceSettingsSection.vue) | 新增 `parseResourceDetails`、`parseResourceTraceStatus`，设置区持有详情开关，同目录 `ResourceDetailsDialog.vue` 管理筛选、展开、分页与请求取消。复用 [ResourceDialog](../../../../../src/frontend/src/shared/components/ResourceDialog.vue)、[ResourceUsageSummary](../../../../../src/frontend/src/features/settings/components/ResourceUsageSummary.vue) 和既有释放动作，中英文在 `i18n/locales/{zh,en}.json` 同步 |
 
-**依赖方向**　拟在 `core/resource_lifecycle.py` 定义轻量事件与观察回调契约，按现有 [SDK 启动器绑定](../../../../../src/astrophoto/nodes/processes.py) 的作用域方式传递，服务层在执行和清理边界绑定并恢复；跨线程显式传递，只跨进程传标量。Storage 和软件包不反向导入业务管理器。跨执行仍存活的文件及进程由所有者保留稳定编号，清理不依赖原上下文仍存在。日志故障不得中断所有者的 finally 清理。
+**依赖方向**　在 `core/resource_lifecycle.py` 定义轻量事件与观察回调契约，按现有 [SDK 启动器绑定](../../../../../src/astrophoto/nodes/processes.py) 的作用域方式传递，服务层在执行和清理边界绑定并恢复；跨线程显式传递，资源事件跨进程只传标量，显示响应独立传输有界 Uint8。Storage 和软件包不反向导入业务管理器。跨执行仍存活的文件及进程由所有者保留稳定编号，清理不依赖原上下文仍存在。日志故障不得中断所有者的 finally 清理。
 
 ## 与 F01 的交付顺序
 
-F01 按原五个阶段完成存储功能并通过验收后，再推进 F03。沿用原操作编号、Worker、回执和文件写入许可，核对计算等待和资源归还。两项分别记录结论，恢复 F03 时仅复核实际受影响的接口，不重跑 F01 的存储验收。
+F01 和 F03 分别验收。沿用原操作编号、Worker、回执和文件写入许可，核对计算等待和资源归还。不重跑 F01 存储验收。
 
 遵循[源码命名](../../../../../docs/standards/naming.md)与[已确认字段与 SDK 约定](design.md#命名与接口约定)。不新增 MCP 管理权限。按[本地测试分级](../../../../../docs/testing.md#本地测试分级)收尾，实机、压力和性能对照另行授权。不得执行节点间连接、兼容性或组合流程测试。

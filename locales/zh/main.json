@@ -19,6 +19,8 @@
     "Assets": "素材",
     "Sequences": "序列",
     "Format Conversion": "格式转换",
-    "PixInsight": "PixInsight"
+    "PixInsight": "PixInsight",
+    "GraXpert": "GraXpert",
+    "Noise reduction": "降噪"
   }
 }

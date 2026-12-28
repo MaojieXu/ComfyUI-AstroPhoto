@@ -115,13 +115,16 @@ function Test-DevBuild($watcher) {
 function Start-DevBackend {
     $arguments = @('main.py', '--listen', '127.0.0.1', '--port', $Port, '--disable-auto-launch')
     if ($Cpu) { $arguments += '--cpu' }
+    $previousTrace = $env:ASTROPHOTO_RESOURCE_TRACE
     $previousHome = $env:ASTROPHOTO_DATA_HOME
     $previousPort = $env:ASTROPHOTO_MCP_PORT
     try {
+        $env:ASTROPHOTO_RESOURCE_TRACE = '1'
         $env:ASTROPHOTO_DATA_HOME = $dataRoot
         if ($explicitMcpPort) { $env:ASTROPHOTO_MCP_PORT = "$McpPort" }
         Start-Process -FilePath $Python -WorkingDirectory $HostRoot -ArgumentList $arguments -WindowStyle Hidden -PassThru
     } finally {
+        $env:ASTROPHOTO_RESOURCE_TRACE = $previousTrace
         $env:ASTROPHOTO_DATA_HOME = $previousHome
         $env:ASTROPHOTO_MCP_PORT = $previousPort
     }

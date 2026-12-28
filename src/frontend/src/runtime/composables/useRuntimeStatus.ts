@@ -74,11 +74,12 @@ export function useRuntimeStatus(
         if (!target) throw new InvalidTargetError()
         if (route === 'GET /mcp' || route === 'POST /mcp/retry'
           || route === 'GET /resources/status' || route === 'POST /resources/release-idle'
+          || route === 'GET /resources/details' || route === 'POST /resources/trace'
           || /^POST \/storage\/recovery\/(select|history|impact|restore|lookup|\d+\/cancel)$/.test(route)
           || /^GET \/storage\/recovery\/\d+$/.test(route)
           || route === 'POST /workflow/register' || route === 'POST /workflow/reply'
           || route === 'GET /software' || /^PUT \/software\/[^/]+\/(enabled|program)$/.test(route)
-          || /^POST \/software\/[^/]+\/(detect|validate)$/.test(route)
+          || /^POST \/software\/[^/]+\/(detect|validate|products)$/.test(route)
           || route === 'GET /settings/environment' || route === 'PATCH /settings/environment') {
           if (target === runtime) return
         } else if (target === storage) {

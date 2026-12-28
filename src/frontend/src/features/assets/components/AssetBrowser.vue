@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onScopeDispose, ref, shallowRef, toRefs, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Button, Menu, type MenuItem } from '@/shared/ui'
+import { Button, Checkbox, Menu, type MenuItem } from '@/shared/ui'
 import { useNodeDrag } from '@/host/nodeDrag'
 import NodeDragPreview from '@/host/components/NodeDragPreview.vue'
 import { useHostNotifications } from '@/host/notifications'
@@ -52,8 +52,10 @@ function closeStorageSelection() {
   isStorageReviewOpen.value = false
 }
 watch(library.instance, closeStorageSelection)
-function toggleStorageSelection(assetId: number) {
-  selectedStorageIds.value = selectedStorageIds.value.includes(assetId)
+function toggleStorageSelection(assetId: number, checked?: boolean | 'indeterminate') {
+  const isSelected = selectedStorageIds.value.includes(assetId)
+  if (checked === 'indeterminate' || checked === isSelected) return
+  selectedStorageIds.value = isSelected
     ? selectedStorageIds.value.filter(selectedAssetId => selectedAssetId !== assetId)
     : [...selectedStorageIds.value, assetId]
 }
@@ -276,12 +278,14 @@ onScopeDispose(disconnectSentinels)
           <span :data-asset-key="node.key" :class="{ 'text-muted-foreground': node.data?.frame?.file.excluded }">{{ node.label }}</span>
         </template>
         <template #actions="{ node }">
-          <input v-if="storageAction && node.data?.asset" type="checkbox" :checked="selectedStorageIds.includes(node.data.asset.id)"
-            :aria-label="node.data.asset.name" @click.stop @change="toggleStorageSelection(node.data.asset.id)" />
+          <Checkbox v-if="storageAction && node.data?.asset" :model-value="selectedStorageIds.includes(node.data.asset.id)"
+            :aria-label="node.data.asset.name" @click.stop @keydown.stop
+            @update:model-value="node.data?.asset && toggleStorageSelection(node.data.asset.id, $event)" />
           <small v-if="node.data?.frame?.file.excluded" class="quantity">{{ t('excluded') }}</small>
           <small v-if="node.data?.count != null && (!node.data.asset || node.data.asset.media_type === 'sequence')" class="quantity">{{ node.data?.count }}</small>
-          <input v-if="selectingImages && node.data?.asset?.media_type === 'image'" type="checkbox" :checked="selectedImages.some(item => item.id === node.data?.asset?.id)"
-            :aria-label="t('selectImage', { name: node.data.asset.name })" @click.stop @change="toggleImageSelection(node.data.asset)" />
+          <Checkbox v-if="selectingImages && node.data?.asset?.media_type === 'image'" :model-value="selectedImages.some(item => item.id === node.data?.asset?.id)"
+            :aria-label="t('selectImage', { name: node.data.asset.name })" @click.stop @keydown.stop
+            @update:model-value="node.data?.asset && toggleImageSelection(node.data.asset, $event)" />
         </template>
       </TreeExplorerV2>
       <ResourcePreview v-if="preview && owner.state.value.snapshot?.preview?.hover_enabled !== false" :anchor="preview.anchor" :panel="preview.scrollPanel" @close="preview = undefined">

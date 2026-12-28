@@ -24,6 +24,8 @@ from ..schemas.software import (
     SoftwareEnablementChange,
     SoftwareNodeGroupRecord,
     SoftwarePackageRecord,
+    SoftwareProductRequest,
+    SoftwareProductResponse,
     SoftwareProgramSaveInput,
     SoftwareSettingRecord,
 )
@@ -146,6 +148,7 @@ class SoftwareRegistryService:
         self._external_programs_by_id: dict[str, ExternalProgramDefinition] = {}
         self._validated_programs_by_id: dict[str, SoftwareProgramSnapshot] = {}
         self._program_state_lock = RLock()
+        self._product_progress_by_id: dict[str, SoftwareProductResponse] = {}
 
     def register_software_bundles(
         self,
@@ -255,10 +258,10 @@ class SoftwareRegistryService:
         if candidate_program_path and external_program_spec.validation_memory_bytes and self.runtime_resource_manager:
             try:
                 import time
-                validation_timeout_at=time.monotonic()+5
+                validation_deadline_seconds = time.monotonic() + 5
                 def check_validation_deadline()->None:
                     """Return control to the user if a program probe cannot be admitted."""
-                    if time.monotonic()>=validation_timeout_at:
+                    if time.monotonic() >= validation_deadline_seconds:
                         raise AstroPhotoError(ApplicationErrorCode.RESOURCE_LIMIT_EXCEEDED)
                 with self.runtime_resource_manager.open_execution_scope(ExecutionResourceRequest(
                     f"validation:{software_bundle_id}","validation",external_program_spec.validation_memory_bytes,is_process_required=True
@@ -284,6 +287,7 @@ class SoftwareRegistryService:
                 program_version_text=external_program_version,
                 program_availability_status=program_probe_status,
                 download_location_url=external_program_spec.download_location_url,
+                product_management_kind=external_program_spec.product_management_kind,
             )
         )
         return external_program_info, validated_software_program
@@ -291,6 +295,60 @@ class SoftwareRegistryService:
     def probe_software_program(self, software_bundle_id: str, executable_file_path: str | None) -> ExternalProgramInfo:
         """Return the public validation result without changing software settings."""
         return self._probe_software_program(software_bundle_id, executable_file_path)[0]
+
+    def run_product_action(self, software_bundle_id: str, product_action_request: SoftwareProductRequest) -> SoftwareProductResponse:
+        """Run only the declared management handler against the saved executable.
+
+        Args:
+            software_bundle_id: Registered owner of the products.
+            product_action_request: Fixed action and optional transient activation code.
+        """
+        external_program_spec = self._external_programs_by_id.get(software_bundle_id)
+        validated_software_program = self._get_current_program(software_bundle_id)
+        if not external_program_spec or not external_program_spec.product_management_callback or not validated_software_program:
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
+        product_action_name = product_action_request.product_action_name
+        if product_action_name == "refresh" and external_program_spec.product_management_kind != "models":
+            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
+        if product_action_name in ("activate", "download", "progress") and external_program_spec.product_management_kind != "licenses":
+            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
+        if (product_action_name == "activate") != bool(product_action_request.activation_code_text):
+            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
+        with self._program_state_lock:
+            if product_action_name == "progress":
+                return self._product_progress_by_id.get(software_bundle_id,SoftwareProductResponse())
+            if software_bundle_id in self._product_progress_by_id or not self.runtime_resource_manager:
+                raise AstroPhotoError(ApplicationErrorCode.RESOURCE_LIMIT_EXCEEDED)
+            self._product_progress_by_id[software_bundle_id] = SoftwareProductResponse()
+
+        def update_model_progress(download_event_record: dict) -> None:
+            """Project only model transfer counts from private license events.
+
+            Args:
+                download_event_record: One official event.
+            """
+            if download_event_record.get("topic") == "modelDownload":
+                with self._program_state_lock:
+                    self._product_progress_by_id[software_bundle_id] = SoftwareProductResponse(
+                        received=download_event_record.get("received"), total=download_event_record.get("total")
+                    )
+
+        try:
+            with self.runtime_resource_manager.open_execution_scope(ExecutionResourceRequest(
+                f"products:{software_bundle_id}", "validation",external_program_spec.validation_memory_bytes,
+                is_process_required=bool(external_program_spec.validation_memory_bytes)
+            )):
+                if self._get_current_program(software_bundle_id) != validated_software_program:
+                    raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
+                product_status_record = external_program_spec.product_management_callback(
+                    validated_software_program.executable_file_path,product_action_name,product_action_request.activation_code_text,update_model_progress
+                )
+                return SoftwareProductResponse.model_validate(product_status_record)
+        except (OSError,RuntimeError,ValueError,KeyError):
+            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST) from None
+        finally:
+            with self._program_state_lock:
+                self._product_progress_by_id.pop(software_bundle_id,None)
 
     def shutdown_software_programs(self) -> None:
         """Retire sessions held by installed adapters at host shutdown."""

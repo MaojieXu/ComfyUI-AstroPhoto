@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, inject, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import InlineFeedback from '@/shared/components/InlineFeedback.vue'
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { createStorageService } from '@/api/storage/storageService'
 import type { StorageActionKind, StorageActionRequest, StorageCatalogResponse, StorageImpactResponse } from '@/api/storage/storageTypes'
@@ -7,7 +8,6 @@ import type { useRuntimeStatus } from '@/runtime/composables/useRuntimeStatus'
 import { calculateAvailableStorageBytes, formatStorageCapacity } from '@/shared/storageCapacity'
 import { Button, SingleSelect } from '@/shared/ui'
 import { useHostNotifications } from '@/host/notifications'
-import { confirmKey } from '@/host/types'
 import ResourceDialog from '@/shared/components/ResourceDialog.vue'
 import RequestReference from './RequestReference.vue'
 
@@ -20,8 +20,6 @@ const props = defineProps<{
 const emit = defineEmits<{ close: []; storageChanged: [updatedCatalog: StorageCatalogResponse]; operationAccepted: [operationId: number] }>()
 const { t } = useI18n()
 const notify = useHostNotifications()
-const confirmLocationRemoval = inject(confirmKey, undefined)
-const isReviewDialogOpen = ref(props.storageAction !== 'retire' || !confirmLocationRemoval)
 const storageTarget = props.owner.availableStorageTarget('storage_management')
 const requestController = new AbortController()
 const storageService = storageTarget && createStorageService(props.owner.client, storageTarget, requestController.signal)
@@ -80,22 +78,10 @@ async function inspectStorageAction() {
     const storageImpact = await storageService.inspectStorageAction(requestSelection.value)
     if (requestController.signal.aborted || currentRevision !== reviewGeneration) return
     reviewedImpact.value = storageImpact
-    if (!isReviewDialogOpen.value && confirmLocationRemoval && sourceLocation.value && storageImpact.confirmation
-      && !isSharedLocation.value && !hasAffectedFiles.value && !storageImpact.blockers.length
-      && !storageImpact.operations.length && !Object.keys(storageImpact.skipped).length) {
-      const locationSummary = sourceLocation.value.name + ' · ' + sourceLocation.value.path
-      const isRemovalConfirmed = await confirmLocationRemoval(storageActionTitle.value, locationSummary + '\n\n' + t('storageEffect_retire'))
-      if (requestController.signal.aborted || currentRevision !== reviewGeneration) return
-      if (!isRemovalConfirmed) return closeActionDialog()
-      await submitStorageAction()
-      if (!actionFailure.value) return
-    }
-    isReviewDialogOpen.value = true
   } catch (reviewError) {
     if (currentRevision === reviewGeneration && !requestController.signal.aborted) {
       actionFailure.value = reviewError
       reviewedImpact.value = undefined
-      isReviewDialogOpen.value = true
     }
   } finally {
     if (currentRevision === reviewGeneration) isReviewing.value = false
@@ -131,8 +117,11 @@ onUnmounted(() => requestController.abort())
 </script>
 
 <template>
-  <ResourceDialog :open="isReviewDialogOpen" :title="storageActionTitle" :close-label="t('close')" :is-close-disabled="isSubmitting" @close="closeActionDialog">
-    <p v-if="sourceLocation" class="location-summary">{{ sourceLocation.name }} · {{ sourceLocation.path }}</p>
+  <ResourceDialog open :compact="isRetirement" :should-focus-cancel="isRetirement" :title="storageActionTitle" :close-label="t('close')" :is-close-disabled="isSubmitting" @close="closeActionDialog">
+    <div v-if="sourceLocation" class="location-summary">
+      <strong>{{ sourceLocation.name }}</strong>
+      <small>{{ sourceLocation.path }}</small>
+    </div>
     <template v-if="storageAction === 'migration'">
       <label for="storage-destination">{{ t('storageDestination') }}</label>
       <SingleSelect v-if="destinationOptions.length" id="storage-destination" :options="destinationOptions"
@@ -152,11 +141,11 @@ onUnmounted(() => requestController.abort())
       <p v-for="blockerKey in reviewedImpact.blockers" :key="blockerKey" role="alert">{{ t('storageBlock_' + blockerKey) }}</p>
       <p v-if="reviewedImpact.operations.length">{{ t('tasks') }} · {{ reviewedImpact.operations.join(', ') }}</p>
     </section>
-    <p v-if="actionFailure" role="alert">{{ t('storageConflict') }} <RequestReference :error="actionFailure" /></p>
+    <InlineFeedback v-if="actionFailure" severity="error" :message="t('storageConflict')"><RequestReference :error="actionFailure" /></InlineFeedback>
     <template #actions>
-      <Button variant="muted-textonly" :disabled="isSubmitting" @click="closeActionDialog">{{ t('cancel') }}</Button>
+      <Button data-dialog-cancel variant="muted-textonly" :disabled="isSubmitting" @click="closeActionDialog">{{ t('cancel') }}</Button>
       <Button v-if="actionFailure" variant="secondary" :disabled="isSubmitting" @click="inspectStorageAction">{{ t('storageRecheck') }}</Button>
-      <Button v-else :disabled="isSubmitting || isReviewing || !reviewedImpact?.confirmation" :variant="isRetirement ? 'destructive' : 'primary'"
+      <Button v-else :disabled="isSubmitting || isReviewing || !reviewedImpact?.confirmation" :variant="storageAction === 'detach' || isSharedLocation ? 'destructive' : 'primary'"
         @click="submitStorageAction">{{ storageActionTitle }}</Button>
     </template>
   </ResourceDialog>
@@ -164,7 +153,9 @@ onUnmounted(() => requestController.abort())
 
 <style scoped>
 p { margin: .5rem 0 0; overflow-wrap: anywhere; }
-.location-summary { color: var(--muted-foreground); user-select: text; }
+.location-summary { display: grid; gap: .25rem; user-select: text; overflow-wrap: anywhere; margin-bottom: 1rem; }
+.location-summary strong { font-weight: 500; }
+.location-summary small { font-size: .75rem; line-height: 1rem; color: var(--muted-foreground); }
 label { display: block; margin-block: .75rem .25rem; }
 [role="alert"] { color: var(--destructive); }
 </style>

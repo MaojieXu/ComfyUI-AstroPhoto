@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import DisclosureRow from '@/shared/components/DisclosureRow.vue'
+import InlineFeedback from '@/shared/components/InlineFeedback.vue'
 import { operationMessage, mediaReason } from '@/runtime/feedback'
 import RequestReference from '@/runtime/components/RequestReference.vue'
 import { computed } from 'vue'
@@ -42,8 +44,8 @@ function isAppendReceipt(receipt: unknown): receipt is AppendReceipt {
       <p>{{ t('operationStatus_' + selected.status) }}<span v-if="selected.total"> · {{ taskCompletedCount }} / {{ selected.total }}</span></p>
       <ProgressBar v-if="selected.status === 'running' || (selected.status === 'paused' && selected.total)"
         :progress-label="t('operation_' + selected.kind)" :completed-count="taskCompletedCount" :total-count="selected.total" />
-      <p v-if="detailError" role="alert" class="task-error">{{ t(operationMessage(detailError, 'taskReadFailed')) }} <RequestReference :error="detailError" /></p>
-      <p v-else-if="selected.error" role="alert">{{ t(operationMessage(selected.error.code, 'taskProblem')) }}</p>
+      <InlineFeedback v-if="detailError" severity="error" :message="t(operationMessage(detailError, 'taskReadFailed'))"><RequestReference :error="detailError" /></InlineFeedback>
+      <InlineFeedback v-else-if="selected.error" severity="error" :message="t(operationMessage(selected.error.code, 'taskProblem'))" />
       <p v-if="selected.cleanup_pending" role="status">{{ t('cleanupPending') }}</p>
       <p v-if="isImportReceipt(receipt)" role="status">{{ t('importReceiptSummary', { created: receipt.created_count, failed: receipt.failed_count, remaining: receipt.remaining_count }) }}</p>
       <p v-else-if="isAppendReceipt(receipt) && receipt.added_count !== null && receipt.file_count !== null" role="status">{{ t('appendReceiptSummary', { added: receipt.added_count, asset: receipt.asset_id, files: receipt.file_count }) }}</p>
@@ -52,7 +54,7 @@ function isAppendReceipt(receipt: unknown): receipt is AppendReceipt {
         <Button v-if="receipt.created.length === 1 && receipt.created[0]?.asset_id" variant="secondary"
           @click="emit('openImportedAsset', receipt.created[0].asset_id)">{{ t('taskViewImport') }}</Button>
         <details v-else-if="receipt.created.length">
-          <summary>{{ t('taskViewImport') }}</summary>
+          <DisclosureRow>{{ t('taskViewImport') }}</DisclosureRow>
           <template v-for="createdAsset in receipt.created" :key="createdAsset.unit_index">
             <Button v-if="createdAsset.asset_id" variant="secondary" size="sm" @click="emit('openImportedAsset', createdAsset.asset_id)">
               {{ t('taskOpenAsset', { id: createdAsset.asset_id }) }}
@@ -60,7 +62,7 @@ function isAppendReceipt(receipt: unknown): receipt is AppendReceipt {
           </template>
         </details>
         <details v-if="receipt.failed.length">
-          <summary>{{ t('taskFailedFiles') }} ({{ receipt.failed.length }})</summary>
+          <DisclosureRow :count="receipt.failed.length">{{ t('taskFailedFiles') }}</DisclosureRow>
           <p v-for="failedFile in receipt.failed" :key="failedFile.unit_index">
             {{ failedFile.filename || '#' + (failedFile.unit_index + 1) }} · {{ failedFile.reason_code ? t(mediaReason(failedFile.reason_code, te)) : t(operationMessage(failedFile.code || '', 'taskProblem')) }}
           </p>
@@ -93,7 +95,7 @@ function isAppendReceipt(receipt: unknown): receipt is AppendReceipt {
       <slot name="retry" />
       <Button type="button" size="sm" variant="secondary" :disabled="busy" @click="emit('refresh', selected)">{{ t('refresh') }}</Button>
       <details :key="selected.operation_id">
-        <summary>{{ t('assetDiagnostics') }}</summary>
+        <DisclosureRow>{{ t('assetDiagnostics') }}</DisclosureRow>
         <pre>{{ JSON.stringify({ ...selected, ...receipt, error: selected.error }, null, 2) }}</pre>
       </details>
     </section>
@@ -101,9 +103,7 @@ function isAppendReceipt(receipt: unknown): receipt is AppendReceipt {
 </template>
 
 <style scoped>
-.task-error { color: var(--destructive); }
 .task-detail { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; overflow-wrap: anywhere; }
 .task-detail p { margin: 0; }
-.task-detail summary { cursor: pointer; color: var(--muted-foreground); }
 .task-detail pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-xs, 0.75rem); }
 </style>

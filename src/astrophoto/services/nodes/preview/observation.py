@@ -151,7 +151,7 @@ def render_published_preview(
         first_preview_reference=published_result_references[0]
         resource_lease_stack.enter_context(node_result_store.open_node_computation(
             first_preview_reference.target_canvas_identifier,first_preview_reference.canvas_node_identifier,
-            sum(node_result_store.estimate_result_memory(preview_source_reference,is_display_request=True)
+            sum(node_result_store.estimate_execution_peak_bytes(preview_source_reference,is_display_request=True)
                 for preview_source_reference in set(published_result_references)),is_preview_execution=True,
         ))
         acquired_result_views: list[tuple[Path | PublishedMatrixFrameRecord, NodePublicationKind, PublishedResultMetadata]] = []
@@ -202,7 +202,29 @@ def _render_observed_preview(
     target_midtone_level = PREVIEW_STRETCH_TARGETS.get(preview_comparison_request.stretch_correction_mode)
     has_shared_curves = preview_comparison_request.stretch_pairing_scope == "shared"
     preview_panel_records: list[_PreviewPanelRecord] = []
-    if isinstance(preview_comparison_request, ComparisonPreviewRequest):
+    if isinstance(preview_comparison_request, (TiledPreviewRequest, ComparisonPreviewRequest)) and preview_comparison_request.selected_preview_regions:
+        if any(
+            observed_preview_frame.image_pixel_dimensions != first_observed_frame.image_pixel_dimensions
+            or observed_preview_frame.published_result_metadata.output_placement_rect != first_observed_frame.published_result_metadata.output_placement_rect
+            for observed_preview_frame in observed_preview_frames
+        ):
+            raise ValueError("PREVIEW_GEOMETRY_MISMATCH")
+        row_offset_pixels = 0
+        for preview_region_index, selected_preview_region in enumerate(preview_comparison_request.selected_preview_regions, 1):
+            region_pixel_bounds = calculate_crop_rectangle(
+                first_observed_frame.image_pixel_dimensions, selected_preview_region.normalized_region_center, selected_preview_region.region_size_pixels
+            )
+            region_pixel_dimensions = region_pixel_bounds[2:]
+            if isinstance(preview_comparison_request, ComparisonPreviewRequest) and preview_comparison_request.pixel_scale_mode == "matched":
+                region_pixel_dimensions = compute_fitted_pixel_size(region_pixel_dimensions, preview_comparison_request.preview_maximum_edge_pixels)
+            for panel_column_index, observed_preview_frame in enumerate(observed_preview_frames):
+                preview_panel_role = ("before", "after")[panel_column_index] if len(observed_preview_frames) == 2 else "region"
+                preview_panel_records.append(_PreviewPanelRecord(
+                    observed_preview_frame, region_pixel_bounds, region_pixel_dimensions, f"{preview_panel_role}_{preview_region_index}",
+                    (panel_column_index * region_pixel_dimensions[0], row_offset_pixels)
+                ))
+            row_offset_pixels += region_pixel_dimensions[1]
+    elif isinstance(preview_comparison_request, ComparisonPreviewRequest):
         second_observed_frame = observed_preview_frames[1]
         if preview_comparison_request.pixel_scale_mode == "matched":
             if (

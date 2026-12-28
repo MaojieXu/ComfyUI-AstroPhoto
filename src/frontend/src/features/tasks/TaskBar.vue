@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import InlineFeedback from '@/shared/components/InlineFeedback.vue'
+import ProgressBar from '@/shared/components/ProgressBar.vue'
+import { modelTransferProgress } from '@/api/softwareProducts'
 import { computed, inject, onUnmounted, ref, useId, useTemplateRef, watch } from 'vue'
 import { confirmKey } from '@/host/types'
 import { createMediaService } from '@/api/media/mediaService'
@@ -110,6 +113,11 @@ function closeTaskPanelOnEscape(event: KeyboardEvent) {
 
 <template>
   <footer class="task-footer" @keydown.esc="closeTaskPanelOnEscape">
+    <div v-if="modelTransferProgress" role="status">
+      {{ t('productTransfer') }}
+      <ProgressBar :progress-label="t('productTransfer')" :completed-count="modelTransferProgress.received"
+        :total-count="modelTransferProgress.total" />
+    </div>
     <button ref="taskToggle" class="toggle" type="button" :disabled="unavailable" :aria-expanded="open"
       :aria-controls="open ? taskPanelId : undefined" @click="open = !open">
       <i :class="open ? 'icon-[lucide--chevron-down]' : 'icon-[lucide--chevron-right]'" aria-hidden="true" />
@@ -126,9 +134,9 @@ function closeTaskPanelOnEscape(event: KeyboardEvent) {
         <Button type="button" size="icon" variant="muted-textonly" icon="icon-[lucide--x]"
           :aria-label="t('close')" :title="t('close')" @click="closeTaskPanel" />
       </header>
-      <p v-if="hasVisibilityError" role="alert" class="task-error">{{ t('taskVisibilityError') }}</p>
-      <p v-if="listError" role="alert" class="task-error">{{ taskPage ? t('refreshStale') : formatTaskError(listError) }} <RequestReference :error="listError" /></p>
-      <p v-if="detailError && !selected" role="alert" class="task-error">{{ formatTaskError(detailError) }} <RequestReference :error="detailError" /></p>
+      <InlineFeedback v-if="hasVisibilityError" severity="error" :message="t('taskVisibilityError')" />
+      <InlineFeedback v-if="listError" :severity="taskPage ? 'warning' : 'error'" :message="taskPage ? t('refreshStale') : formatTaskError(listError)"><RequestReference :error="listError" /></InlineFeedback>
+      <InlineFeedback v-if="detailError && !selected" severity="error" :message="formatTaskError(detailError)"><RequestReference :error="detailError" /></InlineFeedback>
       <p v-if="busy && !taskPage && !listError" role="status">{{ t('loadingTasks') }}</p>
       <p v-else-if="taskPage && !taskPage.items.length" role="status">{{ t('noTasks') }}</p>
       <RetryStatus v-if="retryPending && !selected" :message="retryMessage" :busy="busy" @verify="verifyRetry" />
@@ -212,5 +220,4 @@ function closeTaskPanelOnEscape(event: KeyboardEvent) {
 }
 .task-panel > p, .task-panel > .retry-pending { margin: .75rem 1rem; }
 .task-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: .25rem; margin: 0; padding: .5rem .75rem .75rem; list-style: none; }
-.task-error { color: var(--destructive); }
 </style>

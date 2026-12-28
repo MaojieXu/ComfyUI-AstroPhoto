@@ -3,6 +3,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import { Button } from '@/shared/ui'
+import InlineFeedback from '@/shared/components/InlineFeedback.vue'
 import ResourceToolbar from '@/shared/components/ResourceToolbar.vue'
 import ResourceSortMenu from '@/shared/components/ResourceSortMenu.vue'
 import FilterDropdown from '@/shared/components/comfyui/FilterDropdown.vue'
@@ -28,10 +29,9 @@ const bookmarkError = provideBookmarks(visible)
         <ResourceSortMenu v-model:sort="sortOrder" v-model:direction="direction" :fields="['original','name'] as const" />
       </template>
     </ResourceToolbar>
-    <p v-if="failed" role="alert">
-      {{ t('nodeFailure') }}
+    <InlineFeedback v-if="failed" severity="error" :message="t('nodeFailure')">
       <Button size="md" variant="secondary" @click="refresh">{{ t('retry') }}</Button>
-    </p>
+    </InlineFeedback>
     <p v-else-if="initialLoad" role="status">{{ t('loading') }}</p>
     <p v-else-if="!visible.length && searchQuery.trim()" role="status">{{ t('empty') }}</p>
     <AllNodesPanel
@@ -39,7 +39,7 @@ const bookmarkError = provideBookmarks(visible)
       v-model:expanded-keys="expandedKeys"
       :root
     />
-    <p v-if="bookmarkError" role="alert">{{ t(bookmarkError) }}</p>
+    <InlineFeedback v-if="bookmarkError" severity="error" :message="t(bookmarkError)" />
   </div>
 </template>
 

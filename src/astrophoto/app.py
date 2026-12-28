@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from .core.concurrency import run_blocking_work
 from .core.config import RuntimeAppSettings
+from .core.config.manager import is_resource_tracing_enabled
 from .core.errors.catalog import ApplicationErrorCode
 from .core.errors.exceptions import AstroPhotoError
 from .core.logging import RuntimeLogHandler, configure_runtime_logging, write_fallback_message
@@ -61,8 +62,9 @@ class AstroPhotoApplication[T]:
         if self.is_image_demo_enabled and not is_trusted_local_host:
             raise ValueError("Image demo requires a trusted local host")
         self.environment_settings_service = environment_settings_service
+        application_runtime_identifier = str(uuid4())
         self.runtime_resource_manager = RuntimeResourceManager(
-            runtime_application_settings.runtime_preference_document.runtime_resource_preferences
+            runtime_application_settings.runtime_preference_document.runtime_resource_preferences, application_runtime_id=application_runtime_identifier
         )
         if environment_settings_service:
             environment_settings_service.runtime_settings_manager.resource_settings_listener = (
@@ -72,7 +74,6 @@ class AstroPhotoApplication[T]:
         self.mcp_listener_controller = mcp_listener_instance
         self.workflow_router_service: WorkflowClientRouterService | None = None
         self.is_production_services_enabled = library_services_factory is None
-        application_runtime_identifier = str(uuid4())
         self.media_operation_runner = AssetOperationRunner(
             runtime_application_settings.effective_media_settings, self.runtime_resource_manager
         )
@@ -211,7 +212,10 @@ class AstroPhotoApplication[T]:
                 self.effective_runtime_settings,
                 self.application_runtime_context.application_runtime_identifier,
             )
-        except OSError:
+            runtime_resource_registry = self.runtime_resource_manager.runtime_resource_registry
+            runtime_resource_registry.resource_event_writer.start_event_writer(self._runtime_log_handler.session_log_path.parent)
+            runtime_resource_registry.set_resource_tracing(is_resource_tracing_enabled())
+        except (OSError, RuntimeError):
             write_fallback_message("stage=open_session reason=unavailable")
         if not self.is_production_services_enabled:
             return prepared_library_binding

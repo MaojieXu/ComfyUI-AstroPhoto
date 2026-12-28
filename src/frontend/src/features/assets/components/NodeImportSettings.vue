@@ -14,6 +14,7 @@ const props = defineProps<{ owner: Owner; sync: Sync; isFolderImport: boolean; v
 const emit = defineEmits<{ save: [settingsJson: string]; close: [] }>()
 const { t } = useI18n()
 const settingsError = ref('')
+const isEditingMetadata = ref(false)
 const mediaType = computed<MediaType>(() => props.isFolderImport ? 'sequence' : 'image')
 const { fields, buildImportInput, loadFields } = useAssetImportDetails(mediaType, shallowRef())
 const settingsForm = reactive({ ...fields, mediaType, busy: false, pendingCommit: false, activeItems: [] })
@@ -46,9 +47,9 @@ function save() {
 
 <template>
   <ResourceDialog open :title="t('nodeImportSettings')" @close="emit('close')">
-      <AssetImportDetails :flow="settingsForm" :equipment-options="equipmentOptions" :planned-asset-count="1" :checking="disabled" :node-roles="roles" />
+      <AssetImportDetails v-model:editing="isEditingMetadata" :flow="settingsForm" :equipment-options="equipmentOptions" :planned-asset-count="1" :checking="disabled" :node-roles="roles" />
       <small v-if="settingsError" role="alert">{{ settingsError }}</small>
-      <footer>
+      <footer v-if="!isEditingMetadata">
         <Button type="button" variant="secondary" @click="emit('close')">{{ t('cancel') }}</Button>
         <Button type="button" :disabled="disabled || !settingsForm.name.trim()" @click="save">{{ t('save') }}</Button>
       </footer>

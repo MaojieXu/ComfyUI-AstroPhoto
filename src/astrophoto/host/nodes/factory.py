@@ -9,6 +9,7 @@ from comfy_api.latest import io
 
 from ...app import AstroPhotoApplication
 from ...nodes import NodeInputPort, NodeParameterDescriptor, NodeRegistrationRecord
+from ...nodes.processes import bind_process_feedback
 from ...services import LibraryServiceRegistry
 from ...services.nodes.execution import ALL_BATCH_FRAMES, run_node_operation
 from ...services.nodes.resources import run_resource_operation
@@ -279,7 +280,12 @@ def build_host_node_adapter(
                         ).library_media_runtime,
                         node_input_values["source"],
                     )
-            if node_registration_entry.software_bundle_definition.external_program_definition:
+            external_program_definition = node_registration_entry.software_bundle_definition.external_program_definition
+            if external_program_definition:
+                if external_program_definition.runtime_signature_callback:
+                    cache_input_parameters += external_program_definition.runtime_signature_callback(
+                        declared_node_definition.node_type_identifier
+                    )
                 cache_input_parameters += (
                     bound_application_instance.software_registry_service.get_software_program(
                         node_registration_entry.software_bundle_definition
@@ -317,7 +323,30 @@ def build_host_node_adapter(
             cache_node_identifier = convert_execution_to_cache_node_identifier(execution_node_identifier)
             target_canvas_identifier = node_input_values["astrophoto_canvas_id"]
             is_preview_execution = node_input_values.get("astrophoto_preview", False)
-            with bound_application_instance.library_storage_manager.acquire_library_service_binding() as library_service_binding:
+            process_warning_messages: list[str] = []
+            host_progress_indicator = None
+
+            def report_node_progress(process_event_record: dict) -> None:
+                """Relay real percentages and retain a bounded set of vendor warnings.
+
+                Args:
+                    process_event_record: One adapter event from this execution.
+                """
+                nonlocal host_progress_indicator
+                if process_event_record.get("event") == "warning":
+                    warning_message_text = str(process_event_record.get("message", ""))[:512]
+                    if warning_message_text and warning_message_text not in process_warning_messages and len(process_warning_messages) < 5:
+                        process_warning_messages.append(warning_message_text)
+                    return
+                progress_percent_value = process_event_record.get("done")
+                if type(progress_percent_value) in (float, int) and 0 <= progress_percent_value <= 100:
+                    if host_progress_indicator is None:
+                        from comfy.utils import ProgressBar
+
+                        host_progress_indicator = ProgressBar(100)
+                    host_progress_indicator.update_absolute(int(progress_percent_value))
+
+            with bind_process_feedback(report_node_progress), bound_application_instance.library_storage_manager.acquire_library_service_binding() as library_service_binding:
                 active_library_services = cast(LibraryServiceRegistry, library_service_binding.active_library_services)
                 media_library_runtime = active_library_services.library_media_runtime
                 node_result_store = active_library_services.canvas_result_cache.node_result_store
@@ -388,6 +417,8 @@ def build_host_node_adapter(
                     node_input_values,
                     execution_node_identifier=execution_node_identifier,
                 )
+            if process_warning_messages:
+                execution_receipt_payload["warnings"] = process_warning_messages
             return io.NodeOutput(
                 *(node_operation_result.resolve_output_port(declared_output_port) for declared_output_port in registered_output_ports),
                 ui={"astrophoto_result": [execution_receipt_payload]},

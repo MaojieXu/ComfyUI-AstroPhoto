@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import DisclosureRow from '@/shared/components/DisclosureRow.vue'
 import { computed, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Button, Switch } from '@/shared/ui'
+import GeometryNumberField from './GeometryNumberField.vue'
 import ParameterGroup from './ParameterGroup.vue'
 import ParameterControl from './ParameterControl.vue'
 import type { Field, Picture, Rect, Size, ViewerActions } from '@/contracts/nodeEditor'
@@ -109,20 +111,17 @@ function toggleRatioLocked() {
   emit('lock', next)
 }
 
-function changeDefaultSize(event: Event, column: 0 | 1) {
-  const input = event.currentTarget as HTMLInputElement
-  const value = input.valueAsNumber
+function updateDefaultRegionSize(dimension: number, column: 0 | 1) {
   const previous = manualSize.value[column]
-  if (!Number.isSafeInteger(value) || value < 1) {
-    input.value = String(previous)
+  if (!Number.isSafeInteger(dimension) || dimension < 1) {
     invalid.value = 'input'
     return
   }
   invalid.value = undefined
-  if (value === previous) return
+  if (dimension === previous) return
   const next: Size = [...manualSize.value]
-  next[column] = value
-  if (ratioLocked.value) next[1 - column] = Math.max(1, Math.round(next[1 - column] * value / previous))
+  next[column] = dimension
+  if (ratioLocked.value) next[1 - column] = Math.max(1, Math.round(next[1 - column] * dimension / previous))
   localDefaultSize.value = next
   emit('defaultSizeChanged', next)
 }
@@ -385,12 +384,10 @@ function replaceSelected(region: Region) {
   props.write(props.field.id, replaceRegion(regions.value, selectedIndex.value, region))
 }
 
-function changeGeometry(event: Event, column: number) {
-  const input = event.currentTarget as HTMLInputElement
+function updateRegionBounds(nextValue: number, column: number) {
   const region = selectedRegion.value
   if (!region) return
   const previous = rectOf(region)
-  const nextValue = input.valueAsNumber
   if (column >= 2) {
     const box = resizeRegionGeometry(
       region,
@@ -400,7 +397,6 @@ function changeGeometry(event: Event, column: number) {
       ratioLocked.value,
     )
     if (!box) {
-      input.value = String(previous[column])
       invalid.value = 'input'
       return
     }
@@ -411,7 +407,6 @@ function changeGeometry(event: Event, column: number) {
   const next: Rect = [...previous]
   next[column] = nextValue
   if (!fits(next, size.value)) {
-    input.value = String(previous[column])
     invalid.value = 'input'
     return
   }
@@ -439,18 +434,6 @@ function restoreInheritance() {
   replaceSelected(withoutOverride(region))
 }
 
-function numberKey(event: KeyboardEvent, value: number) {
-  const input = event.currentTarget as HTMLInputElement
-  if (event.key === 'Escape') {
-    event.preventDefault()
-    event.stopPropagation()
-    input.value = String(value)
-    invalid.value = undefined
-    input.blur()
-  } else if (event.key === 'Enter') {
-    input.blur()
-  }
-}
 
 function setEnabled(enabled: boolean) {
   const region = selectedRegion.value
@@ -622,15 +605,13 @@ const invalidMessage = computed(() => invalid.value === 'apply'
           <div class="default-size" role="group" :aria-label="zh ? '手动新建尺寸' : 'Manual new size'">
         <label>
           <span>{{ zh ? '宽' : 'W' }}</span>
-          <input type="number" min="1" step="1" :value="manualSize[0]" :disabled="field.disabled"
-            :aria-label="zh ? '手动新建宽度' : 'Manual new width'"
-            @change="changeDefaultSize($event, 0)" @keydown="numberKey($event, manualSize[0])">
+          <GeometryNumberField :minimum="1" :coordinate="manualSize[0]" :disabled="field.disabled"
+            :label="zh ? '手动新建宽度' : 'Manual new width'" @commit="updateDefaultRegionSize($event, 0)" @cancel="invalid = undefined" />
         </label>
         <label>
           <span>{{ zh ? '高' : 'H' }}</span>
-          <input type="number" min="1" step="1" :value="manualSize[1]" :disabled="field.disabled"
-            :aria-label="zh ? '手动新建高度' : 'Manual new height'"
-            @change="changeDefaultSize($event, 1)" @keydown="numberKey($event, manualSize[1])">
+          <GeometryNumberField :minimum="1" :coordinate="manualSize[1]" :disabled="field.disabled"
+            :label="zh ? '手动新建高度' : 'Manual new height'" @commit="updateDefaultRegionSize($event, 1)" @cancel="invalid = undefined" />
         </label>
       </div>
 
@@ -658,7 +639,7 @@ const invalidMessage = computed(() => invalid.value === 'apply'
         </div>
 
         <details class="tools">
-          <summary>{{ selectedRegion.width }} × {{ selectedRegion.height }} · {{ zh ? '属性' : 'Properties' }}</summary>
+          <DisclosureRow>{{ zh ? '属性' : 'Properties' }}<template #extra>{{ selectedRegion.width }} × {{ selectedRegion.height }}</template></DisclosureRow>
           <div class="region-options">
         <div class="region-toolbar-actions">
           <Button size="sm" variant="secondary" class="ratio-toggle" :aria-pressed="ratioLocked"
@@ -676,14 +657,13 @@ const invalidMessage = computed(() => invalid.value === 'apply'
         <div class="geometry-grid">
           <label v-for="(name, column) in labels" :key="name">
             <span>{{ name }}</span>
-            <input type="number" :min="column < 2 ? 0 : 1" step="1" :value="selectedRect[column]"
-              :disabled="field.disabled" :aria-label="`${formatRegionLabel(selectedIndex)} ${name}`"
-              @change="changeGeometry($event, column)" @keydown="numberKey($event, selectedRect[column])">
+            <GeometryNumberField :minimum="column < 2 ? 0 : 1" :coordinate="selectedRect[column]" :disabled="field.disabled"
+              :label="`${formatRegionLabel(selectedIndex)} ${name}`" @commit="updateRegionBounds($event, column)" @cancel="invalid = undefined" />
           </label>
         </div>
 
         <details v-if="selectedReport">
-          <summary>{{ zh ? '采样统计' : 'Statistics' }}</summary>
+          <DisclosureRow>{{ zh ? '采样统计' : 'Statistics' }}</DisclosureRow>
         <div class="region-report" :data-status="regionReportState(selectedReport)">
           <div class="report-heading">
             <span>{{ zh ? '原框统计' : 'Source region statistics' }}</span>
@@ -706,7 +686,7 @@ const invalidMessage = computed(() => invalid.value === 'apply'
 
         </details>
         <details v-if="overrides.length || modeEntries.length">
-          <summary>{{ zh ? '独立排异设置' : 'Overrides' }}</summary>
+          <DisclosureRow>{{ zh ? '独立排异设置' : 'Overrides' }}</DisclosureRow>
         <div v-if="modeEntries.length" class="channel-modes">
           <small v-for="modeEntry in modeEntries" :key="modeEntry.id">
             {{ modeEntry.label }}: {{ channelModeLabel(modeEntry.channelMode) }}
@@ -1011,7 +991,5 @@ const invalidMessage = computed(() => invalid.value === 'apply'
 }
 .regions-toolbar { justify-content: flex-start; gap: 6px; }
 .tools[open] { flex: 1 0 100%; }
-summary { cursor: pointer; padding-block: .35rem; }
 .region-details .enable-control { display: flex; align-items: center; }
-.default-size input, .geometry-grid input { background: var(--secondary, #333); padding: .25rem; border-radius: .25rem; }
 </style>

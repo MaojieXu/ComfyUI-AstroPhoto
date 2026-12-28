@@ -17,7 +17,9 @@ const busy = ref(false)
 const actionError = ref<unknown>()
 const frameImpact = ref<FrameDeletionImpactResponse>()
 const assetImpact = ref<AssetDeletionImpactResponse>()
-const deletionDialog = ref<HTMLDialogElement>()
+import ResourceDialog from '@/shared/components/ResourceDialog.vue'
+import InlineFeedback from '@/shared/components/InlineFeedback.vue'
+const frameMenuButton = ref<InstanceType<typeof Button>>()
 const stale = computed(() => {
   const impact = assetImpact.value ?? frameImpact.value
   return impact && (impact.asset_id !== props.asset.id || impact.row_version !== props.asset.row_version
@@ -31,15 +33,14 @@ const blocked = computed(() => !!pending.value || receipts.visibleRequests.value
   fileRequest.assetId === props.asset.id && fileRequest.operationKind === 'delete'))
 
 watch(() => !!frameImpact.value && !pending.value, active => {
-  if (active) deletionDialog.value?.showModal()
-  else {
-    deletionDialog.value?.close()
+  if (!active) {
+    frameMenuButton.value?.$el?.focus?.({ preventScroll: true })
     frameImpact.value = undefined
     assetImpact.value = undefined
   }
 }, { flush: 'post' })
 
-function dismiss() {
+function closeFrameDeletionDialog() {
   if (busy.value) return
   actionError.value = undefined
   frameImpact.value = undefined
@@ -169,13 +170,13 @@ const frameMenuItems = computed<MenuItem[]>(() => {
 <template>
   <Menu v-if="frameMenuItems.length" :items="frameMenuItems" align="end">
     <template #trigger>
-      <Button type="button" size="icon" variant="muted-textonly" icon="icon-[lucide--ellipsis]"
+      <Button ref="frameMenuButton" type="button" size="icon" variant="muted-textonly" icon="icon-[lucide--ellipsis]"
         :aria-label="t('moreActions') + ' · ' + file.name" :title="t('moreActions')" :disabled="busy || blocked || isFrameUpdatePending" />
     </template>
   </Menu>
-  <dialog ref="deletionDialog" class="frame-dialog" :aria-label="t(assetImpact ? 'deleteAsset' : 'deleteFrame')" @cancel.prevent="dismiss">
-    <section v-if="frameImpact && !pending" class="frame-content">
-      <h2 class="ap-heading">{{ t(assetImpact ? 'deleteAsset' : 'deleteFrame') }} · {{ asset.name }}</h2>
+  <ResourceDialog v-if="frameImpact && !pending" open :is-close-disabled="busy" :close-label="t('close')"
+    :title="t(assetImpact ? 'deleteAsset' : 'deleteFrame') + ' · ' + asset.name" @close="closeFrameDeletionDialog">
+    <section class="frame-content ap-scroll-body">
       <template v-if="assetImpact">
         <AssetDeletionSummary :impact="assetImpact" />
         <p v-if="assetImpact.allowed" role="alert">{{ t('permanentDeleteWarning') }}</p>
@@ -186,9 +187,10 @@ const frameMenuItems = computed<MenuItem[]>(() => {
         <p v-if="frameImpact.requires_asset_delete" role="alert">{{ t('lastFrameRequiresAssetDelete') }}</p>
       </template>
       <p v-if="stale" role="alert">{{ t('staleData') }}</p>
-      <p v-if="actionError" role="alert" class="error">{{ t(operationMessage(actionError)) }} <RequestReference :error="actionError" /></p>
-      <footer>
-        <Button type="button" size="md" variant="muted-textonly" :disabled="busy" @click="dismiss">{{ t('cancel') }}</Button>
+      <InlineFeedback v-if="actionError" severity="error" :message="t(operationMessage(actionError))"><RequestReference :error="actionError" /></InlineFeedback>
+    </section>
+    <template #actions>
+        <Button type="button" size="md" variant="muted-textonly" :disabled="busy" @click="closeFrameDeletionDialog">{{ t('cancel') }}</Button>
         <template v-if="assetImpact">
           <Button v-if="assetImpact.allowed && assetImpact.confirmation" type="button" size="md" variant="destructive" :disabled="busy || stale" @click="deleteAsset">
             {{ t('confirmPermanentDelete') }}
@@ -201,25 +203,20 @@ const frameMenuItems = computed<MenuItem[]>(() => {
         <Button v-else-if="frameImpact.allowed && frameImpact.confirmation" type="button" size="md" variant="destructive" :disabled="busy || stale" @click="deleteFrame">
           {{ t('confirmDeleteFrame') }}
         </Button>
-      </footer>
-    </section>
-  </dialog>
+    </template>
+  </ResourceDialog>
   <section v-if="pending?.failed" class="frame-impact" role="alert">
     <p>{{ t('operationResultUnknown') }}</p>
     <Button type="button" size="sm" variant="secondary" :disabled="busy || pending.busy" @click="verifyPending">{{ t('checkOperationStatus') }}</Button>
   </section>
   <p v-if="cleanupPending" role="status">{{ t('cleanupPending') }}</p>
-  <p v-if="actionError && !frameImpact && !pending" role="alert" class="error">{{ t(operationMessage(actionError)) }} <RequestReference :error="actionError" /></p>
+  <InlineFeedback v-if="actionError && !frameImpact && !pending" severity="error" :message="t(operationMessage(actionError))"><RequestReference :error="actionError" /></InlineFeedback>
 </template>
 
 <style scoped>
-.frame-dialog { box-sizing: border-box; width: min(32rem, 100vw - 2rem); max-height: 85dvh; margin: auto; padding: 1rem; border: 1px solid var(--border); border-radius: .75rem; color: inherit; background: var(--background); }
-.frame-dialog::backdrop { background: rgb(0 0 0 / .45); }
 .frame-content, .frame-impact { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; overflow-wrap: anywhere; }
 .frame-impact { flex-basis: 100%; }
 .frame-content p, .frame-content ul { margin: 0; }
 .frame-content ul { padding-inline-start: 1.25rem; }
-.frame-content footer { display: flex; gap: .5rem; flex-wrap: wrap; justify-content: flex-end; }
 .frame-content :deep(button), .frame-impact :deep(button) { max-width: 100%; white-space: normal; height: auto; min-height: 2rem; }
-.error { color: var(--destructive); }
 </style>

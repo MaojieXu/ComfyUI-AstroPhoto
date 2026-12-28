@@ -1,7 +1,7 @@
 import {
   loadSoftware, managedNodeTypes, parseSoftwareChanged, software, type SoftwareChanged,
 } from '@/api/software'
-import { parseResourceStatus } from '@/api/resources'
+import { parseResourceStatus, readResourceSnapshot } from '@/api/resources'
 import NodeView from '@/features/nodeEditor/NodeView.vue'
 import NodeResourceControls from '@/features/nodeEditor/components/NodeResourceControls.vue'
 import NodeSourcePicker from '@/features/assets/components/NodeSourcePicker.vue'
@@ -43,8 +43,8 @@ export function registerExtension(host: Host, apiClient: ApiClient) {
     getCustomWidgets: () => ({ [viewType]: createViewWidget }),
     afterConfigureGraph() { cache?.schedule(); restoreViews(host, restoreReceipts) },
     beforeRegisterNodeDef(_, data) {
-      registerFrameCatalog(data.name, data.input.optional?.astrophoto_preview)
       const definition = nodeDefinition(data.input)
+      registerFrameCatalog(data.name, data.input.optional?.astrophoto_preview, definition)
       if (definition) producers.set(data.name, definition)
       if (definition && needsView(definition)) {
         data.input.required[viewName] = [viewType, { socketless: true }]
@@ -86,11 +86,12 @@ export function registerExtension(host: Host, apiClient: ApiClient) {
       resources.value = {
         controlsComponent: NodeResourceControls,
         controlProps: { owner: runtime, sync, sourcePicker: NodeSourcePicker, importSettings: NodeImportSettings, taskDetail: TaskDetailDialog },
-        async readResourceWait(ownerKey, signal) {
-          const resourceUsage = await runtime.client.json('/resources/status', {
-            target: runtime.runtimeTarget(), signal, cache: 'no-store', parse: parseResourceStatus,
-          })
-          return resourceUsage.waitingTasks.find(waitEntry => waitEntry.ownerKey === ownerKey)?.waitReason
+        async readResourceWaitStatus(ownerKey, signal) {
+          const runtimeTarget = runtime.runtimeTarget()
+          const resourceUsage = await readResourceSnapshot(runtimeTarget, signal, () => runtime.client.json('/resources/status', {
+            target: runtimeTarget, cache: 'no-store', parse: parseResourceStatus,
+          }))
+          return resourceUsage.waitingTasks.find(waitEntry => waitEntry.ownerKey === ownerKey)
         },
         async listMemberNames(ref, signal) {
           if (runtime.state.value.phase !== 'ready') await runtime.refresh()
@@ -152,7 +153,7 @@ export function registerExtension(host: Host, apiClient: ApiClient) {
       }, nodePreviewBridge(host, producers, cache.getScope, id => {
         const node = host.rootGraphOrUndefined?.getNodeById(id as LGraphNode['id'])
         if (node) displayNodePreview(node)
-      }))
+      }, resources.value.listMemberNames))
       const getLocale = () => manager.setting.get('Comfy.Locale') || navigator.language
       const title = sidebarLabel(getLocale())
       let mounted: { container: HTMLElement; unmount: () => void } | undefined
@@ -170,6 +171,7 @@ export function registerExtension(host: Host, apiClient: ApiClient) {
               if (mounted?.unmount === unmount) mounted = undefined
             },
             hostSettingEvents: host.ui.settings, getLocale, connection, sync,
+            resolveResourceOwner: (canvasId, nodeId) => cache?.resolveResourceOwner(canvasId, nodeId),
             notify: hostNotifications(manager.toast),
             confirm: (title, message) => manager.dialog.confirm({
               key: 'astrophoto.confirm.' + crypto.randomUUID(), title, message, type: 'default',

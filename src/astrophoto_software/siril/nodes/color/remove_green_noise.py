@@ -1,148 +1,100 @@
-"""Remove green tint from RGB FITS images with Siril."""
+"""Reduce an unwanted green cast while preserving lightness."""
+
+from typing import Annotated
 
 from astrophoto.nodes import (
+    IMAGE_PATH_TYPE,
     BatchExecutionPolicy,
-    ChoiceSelectControl,
-    HostNodeDefinition,
-    NodeExecutionContext,
-    NodeInputPort,
-    NodeOutputPort,
-    NodeParameterDescriptor,
-    NodePreviewComponent,
-    SliderControlComponent,
-    ToggleControlComponent,
-    load_localized_node_catalog,
+    FrameInputDefinition,
+    FrameOutputDefinition,
+    FramePreviewPolicy,
+    NodeParameterFactory,
+    create_frame_definition,
 )
 
-from ...adapter.arguments import (
-    ensure_boolean_value,
-    validate_choice_value,
-    validate_ranged_number,
+from ...adapter.driver import SirilFrameAdapter
+
+IS_LIGHTNESS_PRESERVED_PARAMETER = NodeParameterFactory.create_boolean_parameter(
+    id="preserve_lightness",
+    title={"en": "Preserve lightness", "zh": "保留亮度"},
+    description={"en": "Preserve lightness while reducing green.", "zh": "开启后减少亮度变化。"},
+    default=True,
 )
 
-node_locale_catalog = load_localized_node_catalog(__file__)
+GREEN_PROTECTION_MODE_PARAMETER = NodeParameterFactory.create_choice_parameter(
+    id="protection",
+    title={"en": "Protection", "zh": "保护模式"},
+    description={
+        "en": "Neutral modes suppress green directly. Mask modes also use Amount.",
+        "zh": "前两项中和绿色，后两项按遮罩强度抑制。",
+    },
+    default="average_neutral",
+    options=("average_neutral", "maximum_neutral", "maximum_mask", "additive_mask"),
+)
 
-SOURCE_IMAGE_INPUT = NodeInputPort.create_image_input(
-    "image", port_display_label=node_locale_catalog.inputs.image
-)
-REMOVE_GREEN_NOISE_IMAGE_OUTPUT = NodeOutputPort.create_image_output(
-    "result", port_display_label=node_locale_catalog.outputs.result
-)
-
-MASK_PROTECTION_METHOD_CHOICES = ("maximum_mask", "additive_mask")
-PROTECTION_METHOD_NUMERIC_CODES = {
-    "average_neutral": 0,
-    "maximum_neutral": 1,
-    "maximum_mask": 2,
-    "additive_mask": 3,
-}
-
-PRESERVE_LIGHTNESS_PARAMETER = NodeParameterDescriptor.create_boolean_parameter(
-    "preserve_lightness",
-    localized_help_record=node_locale_catalog.parameters.preserve_lightness,
-    is_default_parameter_value=True,
-)
-PROTECTION_METHOD_PARAMETER = NodeParameterDescriptor.create_choice_parameter(
-    "protection",
-    localized_help_record=node_locale_catalog.parameters.protection,
-    default_parameter_value="average_neutral",
-    choice_option_values=tuple(PROTECTION_METHOD_NUMERIC_CODES),
-)
-MASK_AMOUNT_PARAMETER = NodeParameterDescriptor.create_float_parameter(
-    "amount",
-    localized_help_record=node_locale_catalog.parameters.amount,
-    default_parameter_value=1.0,
-    minimum_allowed_value=0.0,
-    maximum_allowed_value=1.0,
-    parameter_step_increment=0.01,
+GREEN_REDUCTION_AMOUNT_PARAMETER = NodeParameterFactory.create_float_parameter(
+    id="amount",
+    title={"en": "Amount", "zh": "抑制强度"},
+    description={"en": "Set suppression strength for mask modes only.", "zh": "仅遮罩模式生效。"},
+    default=1.0,
+    min=0,
+    max=1,
+    step=0.01,
 )
 
 
-def build_remove_green_noise_operation_tokens(
-    should_preserve_lightness: bool,
-    selected_protection_method: str,
-    mask_blend_amount: float,
-) -> tuple[str, ...]:
-    """Build validated Siril command tokens for green-noise removal.
+def run_siril_remove_green_noise_node(
+    siril_frame_adapter: SirilFrameAdapter,
+    is_lightness_preserved: Annotated[bool, "preserve_lightness"],
+    green_protection_mode: Annotated[str, "protection"],
+    green_reduction_amount: Annotated[float, "amount"],
+) -> None:
+    """Build the Siril commands for remove green noise.
 
     Args:
-        should_preserve_lightness: Whether Siril preserves image lightness.
-        selected_protection_method: Selected protection method identifier.
-        mask_blend_amount: Amount applied by mask-based protection methods.
-
-    Returns:
-        Siril rmgreen command name and validated option tokens.
+        siril_frame_adapter: Commands for the current operation.
+        is_lightness_preserved: Preserve lightness.
+        green_protection_mode: Protection.
+        green_reduction_amount: Amount.
     """
-    is_lightness_preserved = ensure_boolean_value(
-        "preserve lightness", should_preserve_lightness
-    )
-    validated_protection_method = validate_choice_value(
-        "protection method",
-        selected_protection_method,
-        PROTECTION_METHOD_PARAMETER.choice_option_values,
-    )
-    validated_mask_amount = validate_ranged_number(MASK_AMOUNT_PARAMETER, mask_blend_amount)
-    siril_operation_tokens = ["rmgreen"]
-    if not is_lightness_preserved:
-        siril_operation_tokens.append("-nopreserve")
-    siril_operation_tokens.append(
-        str(PROTECTION_METHOD_NUMERIC_CODES[validated_protection_method])
-    )
-    if validated_protection_method in MASK_PROTECTION_METHOD_CHOICES:
-        siril_operation_tokens.append(repr(validated_mask_amount))
-    return tuple(siril_operation_tokens)
-
-
-def run_remove_green_noise_node(node_execution_context: NodeExecutionContext) -> None:
-    """Run Siril green-noise removal and publish the generated image.
-
-    Args:
-        node_execution_context: Active node execution context with resolved inputs and outputs.
-    """
-    siril_operation_tokens = build_remove_green_noise_operation_tokens(
-        node_execution_context[PRESERVE_LIGHTNESS_PARAMETER],
-        node_execution_context[PROTECTION_METHOD_PARAMETER],
-        node_execution_context[MASK_AMOUNT_PARAMETER],
-    )
-    source_image_path = node_execution_context[SOURCE_IMAGE_INPUT]
-    if not node_execution_context.software_environment_context.is_rgb_image(source_image_path):
-        raise ValueError("Remove Green Noise requires a three-channel RGB FITS image")
-    node_execution_context.software_environment_context.run_image_operation(
-        source_image_path,
-        node_execution_context.get_output_path(REMOVE_GREEN_NOISE_IMAGE_OUTPUT),
-        siril_operation_tokens=siril_operation_tokens,
-        operation_cancellation_callback=node_execution_context.execution_checkpoint_callback,
+    protection_mode_index = ("average_neutral", "maximum_neutral", "maximum_mask", "additive_mask").index(green_protection_mode)
+    siril_frame_adapter.run_frame_command(
+        "rmgreen",
+        "-nopreserve" if not is_lightness_preserved else None,
+        protection_mode_index,
+        green_reduction_amount if protection_mode_index >= 2 else None,
     )
 
 
-REMOVE_GREEN_NOISE_NODE_DEFINITION = HostNodeDefinition(
-    node_type_identifier="AstroPhotoSirilRemoveGreenNoise",
-    display_title_text=node_locale_catalog.title,
-    category_label_text=node_locale_catalog.category,
-    display_description_text=node_locale_catalog.description,
-    declared_input_ports=(SOURCE_IMAGE_INPUT,),
-    declared_output_ports=(REMOVE_GREEN_NOISE_IMAGE_OUTPUT,),
-    declared_parameter_descriptors=(
-        PRESERVE_LIGHTNESS_PARAMETER,
-        PROTECTION_METHOD_PARAMETER,
-        MASK_AMOUNT_PARAMETER,
-    ),
-    declared_component_descriptors=(
-        ToggleControlComponent(PRESERVE_LIGHTNESS_PARAMETER),
-        ChoiceSelectControl(PROTECTION_METHOD_PARAMETER),
-        SliderControlComponent(
-            MASK_AMOUNT_PARAMETER,
-            control_visibility_condition=(
-                PROTECTION_METHOD_PARAMETER,
-                MASK_PROTECTION_METHOD_CHOICES,
-            ),
+SIRIL_REMOVE_GREEN_NOISE_NODE_DEFINITION = create_frame_definition(
+    id="AstroPhotoSirilRemoveGreenNoise",
+    title={"en": "Siril Remove Green Noise", "zh": "Siril 去除绿色噪声"},
+    category={"en": "Color", "zh": "色彩"},
+    description={
+        "en": "Reduce an unwanted green cast while preserving lightness.",
+        "zh": "减弱绿色偏色，适合校色后的 RGB 图像。",
+    },
+    search_aliases=["rmgreen"],
+    inputs={
+        "image": FrameInputDefinition(
+            port_media_type=IMAGE_PATH_TYPE,
+            port_title_text={"en": "Input Image Path", "zh": "输入图像路径"},
+            port_description_text={"en": "Remove Green Noise source (Input Image).", "zh": "去除绿色噪声的输入图像。"},
         ),
-        NodePreviewComponent(
-            SOURCE_IMAGE_INPUT,
-            REMOVE_GREEN_NOISE_IMAGE_OUTPUT,
-            default_preview_port=REMOVE_GREEN_NOISE_IMAGE_OUTPUT,
+    },
+    outputs={
+        "image": FrameOutputDefinition(
+            port_media_type=IMAGE_PATH_TYPE,
+            port_title_text={"en": "Output Image Path", "zh": "输出图像路径"},
+            port_description_text={"en": "Remove Green Noise result (Output Image).", "zh": "去除绿色噪声的输出图像。"},
         ),
+    },
+    parameters=(
+        IS_LIGHTNESS_PRESERVED_PARAMETER,
+        GREEN_PROTECTION_MODE_PARAMETER,
+        GREEN_REDUCTION_AMOUNT_PARAMETER,
     ),
-    batch_execution_policy=BatchExecutionPolicy(SOURCE_IMAGE_INPUT),
-    execution_backend_callback=run_remove_green_noise_node,
+    batch_execution_policy=BatchExecutionPolicy("image"),
+    preview=FramePreviewPolicy(preview_stretch_mode="none"),
+    execute=run_siril_remove_green_noise_node,
 )

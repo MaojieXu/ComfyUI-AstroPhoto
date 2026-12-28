@@ -36,17 +36,20 @@ def test_protocol_guide_and_closed_catalog(requested_protocol_mode, monkeypatch)
                 management_skill_uri = "skill://astrophoto-management/SKILL.md"
                 asset_skill_uri = "skill://astrophoto-assets/SKILL.md"
                 tuning_skill_uri = "skill://astrophoto-node-tuning/SKILL.md"
+                workflow_skill_uri = "skill://astrophoto-workflow-building/SKILL.md"
                 if requested_protocol_mode == "auto":
                     assert {listed_skill_resource.uri for listed_skill_resource in await mcp_protocol_client.list_skills()} == {
                         management_skill_uri,
                         asset_skill_uri,
                         tuning_skill_uri,
+                        workflow_skill_uri,
                     }
                 assert "list_category_tools" in (await mcp_protocol_client.read_resource(management_skill_uri))[0].text
                 assert "asset_search" in (await mcp_protocol_client.read_resource(asset_skill_uri))[0].text
                 tuning_guide_text = (await mcp_protocol_client.read_resource(tuning_skill_uri))[0].text
                 assert "get_node_definition" in tuning_guide_text
                 assert "expected_generation" in tuning_guide_text
+                assert "get_workflow_job" in (await mcp_protocol_client.read_resource(workflow_skill_uri))[0].text
                 await verify_tool_failure_response(mcp_protocol_client, "probe_set", {}, "UNKNOWN_TOOL")
                 await verify_tool_failure_response(
                     mcp_protocol_client,

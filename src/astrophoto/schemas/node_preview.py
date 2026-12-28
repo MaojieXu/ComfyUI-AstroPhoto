@@ -73,7 +73,20 @@ class ParameterSearchOptions(ProtocolInputModel):
         return self
 
 
-class ParameterComparisonRequest(FullPreviewRequest):
+class PreviewRegionRequest(ProtocolInputModel):
+    """One normalized center and a bounded source-pixel inspection window."""
+
+    normalized_region_center: NormalizedCenterCoordinatePair = Field(alias="center")
+    region_size_pixels: Annotated[list[Annotated[int, Field(ge=1, le=512)]], Field(min_length=2, max_length=2)] = Field(alias="size")
+
+
+class PreviewRegionSelectionSettings(ProtocolInputModel):
+    """Request multiple matched regions in one observation."""
+
+    selected_preview_regions: list[PreviewRegionRequest] | None = Field(None, min_length=1, max_length=9, alias="regions")
+
+
+class ParameterComparisonRequest(FullPreviewRequest, PreviewRegionSelectionSettings):
     """Configure a multi-variant parameter comparison request."""
 
     parameter_variant_changes: list[Annotated[dict[str, bool | int | float], Field(min_length=1)]] | None = Field(
@@ -84,6 +97,11 @@ class ParameterComparisonRequest(FullPreviewRequest):
         description="Ordered changes relative to current parameters.",
     )
     parameter_search_options: ParameterSearchOptions | None = Field(default=None, alias="search")
+    parameter_comparison_identifier: ResourceIdentifierValue | None = Field(None, alias="comparison_id")
+    selected_candidate_identifiers: list[ResourceIdentifierValue] | None = Field(None, min_length=1, max_length=10, alias="candidate_ids")
+    display_reference_kind: Literal["current"] | None = Field(None, alias="display_reference")
+    should_include_region_statistics: bool = Field(False, alias="statistics")
+    is_region_only: bool = Field(False, alias="regions_only")
     preview_maximum_edge_pixels: Annotated[int, Field(ge=128, le=1024)] = Field(default=512, alias="max_edge")
     stretch_correction_mode: Literal["none", "normal", "strong"] = Field(default="none", alias="stretch")
     stretch_pairing_scope: Literal["shared", "independent"] = Field(default="independent", alias="stretch_scope")
@@ -91,8 +109,18 @@ class ParameterComparisonRequest(FullPreviewRequest):
     @model_validator(mode="after")
     def validate_comparison_mode(self) -> Self:
         """Require exactly one explicit or searched comparison mode."""
-        if (self.parameter_variant_changes is None) == (self.parameter_search_options is None):
-            raise ValueError("Provide either variants or search")
+        if sum(comparison_mode_option is not None for comparison_mode_option in (
+            self.parameter_variant_changes, self.parameter_search_options, self.parameter_comparison_identifier
+        )) != 1:
+            raise ValueError("Provide either variants or search or a comparison reference")
+        if bool(self.parameter_comparison_identifier) != bool(self.selected_candidate_identifiers):
+            raise ValueError("Provide comparison_id and candidate_ids together")
+        if self.selected_candidate_identifiers and len(set(self.selected_candidate_identifiers)) != len(self.selected_candidate_identifiers):
+            raise ValueError("Select each candidate only once")
+        if self.is_region_only and not (self.selected_preview_regions or self.parameter_comparison_identifier):
+            raise ValueError("regions_only requires regions")
+        if self.display_reference_kind and self.stretch_pairing_scope != "shared":
+            raise ValueError("Use shared stretch_scope with current")
         if (
             self.parameter_search_options
             and self.parameter_search_options.leader_candidate_indices
@@ -122,14 +150,14 @@ class CroppedPreviewRequest(FullPreviewRequest, PreviewRegionSettings):
     pass
 
 
-class TiledPreviewRequest(FullPreviewRequest):
+class TiledPreviewRequest(FullPreviewRequest, PreviewRegionSelectionSettings):
     """Request tiled high-resolution inspection of a preview."""
 
     inspection_grid_layout: Literal["corners_center", "grid_3x3"] = Field(default="corners_center", alias="layout")
     inspection_tile_edge_pixels: Annotated[int, Field(ge=1, le=512)] = Field(default=384, alias="tile_size")
 
 
-class ComparisonPreviewRequest(WorkflowCanvasReference, PreviewDisplaySettings, PreviewRegionSettings):
+class ComparisonPreviewRequest(WorkflowCanvasReference, PreviewDisplaySettings, PreviewRegionSettings, PreviewRegionSelectionSettings):
     """Compare two preview targets over the same display region."""
 
     stretch_pairing_scope: Literal["shared", "independent"] = Field(default="independent", alias="stretch_scope")

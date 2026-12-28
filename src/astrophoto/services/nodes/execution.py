@@ -388,14 +388,14 @@ def run_node_operation(
             resolved_parameter_values[declared_input_field] = None
     with ExitStack() as resource_context_stack:
         # Frame adapters consume at most one member of each batch input simultaneously.
-        working_memory_bytes = sum(
-            max((node_result_store.estimate_result_memory(input_member_reference,is_display_request=False)
+        requested_growth_bytes = sum(
+            max((node_result_store.estimate_execution_peak_bytes(input_member_reference,is_display_request=False)
                  if isinstance(input_member_reference,PublishedNodeReference) else 128*1024**2
                  for input_member_reference in input_field_references),default=0)
             for input_field_references in source_references_by_field.values()
         )
         resource_context_stack.enter_context(node_result_store.open_node_computation(
-            target_canvas_identifier,canvas_node_identifier,max(working_memory_bytes,1024**2),
+            target_canvas_identifier,canvas_node_identifier,max(requested_growth_bytes,1024**2),
             is_preview_execution=is_preview_execution,execution_interrupt_callback=execution_interrupt_callback,
             external_program_definition=external_program_definition,
         ))
@@ -439,6 +439,10 @@ def run_node_operation(
             if configured_external_program and external_program_definition
             else registered_software_bundle.environment_provider_callback()
         )
+        sequence_input_count = next((
+            len(input_field_references) for declared_input_field, input_field_references in source_references_by_field.items()
+            if declared_input_field.port_media_kind == "sequence"
+        ), 0)
         if is_frame_adapter_enabled:
             peak_exchange_bytes = 0
             for selection_position_index in range(len(execution_frame_indices)):
@@ -449,6 +453,14 @@ def run_node_operation(
                     working_input_record = working_frames_by_reference[input_field_references[selection_position_index if declared_input_field is batch_source_field else 0]]
                     frame_input_layouts.append((*working_input_record.working_pixel_dimensions,
                                                 working_input_record.working_channel_count,working_input_record.is_direct_float_matrix))
+                estimate_operation_storage = getattr(backend_execution_environment, "estimate_operation_storage", None)
+                if estimate_operation_storage is not None:
+                    output_storage_bytes, exchange_storage_bytes = estimate_operation_storage(
+                        frame_input_layouts, registered_node_definition, resolved_parameter_values, sequence_input_count
+                    )
+                    estimated_stage_bytes += output_storage_bytes
+                    peak_exchange_bytes = max(peak_exchange_bytes, exchange_storage_bytes)
+                    continue
                 output_channel_count, exchange_storage_bytes = backend_execution_environment.estimate_frame_storage(frame_input_layouts)
                 output_width_pixels,output_height_pixels,_,_ = frame_input_layouts[0]
                 estimated_stage_bytes += measure_matrix_bytes((output_height_pixels,output_width_pixels,output_channel_count),numpy.dtype("float32"))
@@ -537,7 +549,7 @@ def run_node_operation(
                     output_port_names = (
                         [
                             f"{declared_output_port.node_port_identifier}.{sequence_member_index}"
-                            for sequence_member_index in range(declared_output_port.sequence_member_count)
+                            for sequence_member_index in range(sequence_input_count if is_frame_adapter_enabled else declared_output_port.sequence_member_count)
                         ]
                         if declared_output_port.port_media_kind == "sequence"
                         else [
@@ -562,7 +574,8 @@ def run_node_operation(
                 )
                 frame_trial_record = None
                 if is_frame_adapter_enabled:
-                    (target_image_port,) = registered_node_definition.declared_output_ports
+                    target_image_port = registered_node_definition.declared_output_ports[0]
+                    is_grouped_output = len(output_paths_by_port) > 1 or bool(sequence_input_count)
                     frame_paths_by_port = {
                         source_image_port.node_port_identifier: node_execution_context[source_image_port]
                         for source_image_port in registered_node_definition.declared_input_ports
@@ -577,8 +590,10 @@ def run_node_operation(
                         if source_frame_references
                     )
                     if (
-                        len(registered_node_definition.declared_input_ports) == len(frame_input_references) == 1
-                        and isinstance(frame_input_references[0][1], PublishedNodeReference)
+                        frame_input_references
+                        and not is_grouped_output
+                        and registered_node_definition.trial_execution_policy != "disabled"
+                        and all(isinstance(source_frame_reference, PublishedNodeReference) for _, source_frame_reference in frame_input_references)
                         and registered_node_definition.declared_parameter_descriptors
                         and configured_external_program is not None
                         and all(
@@ -594,10 +609,12 @@ def run_node_operation(
                                 for declared_node_parameter in registered_node_definition.declared_parameter_descriptors
                             },
                             configured_external_program,
+                            frame_input_references=frame_input_references,
                         )
                     with backend_execution_environment.open_image_frame(
                         frame_paths_by_port,
-                        node_execution_context.get_output_path(target_image_port),
+                        {declared_output_port.node_port_identifier: output_file_paths for declared_output_port, output_file_paths in output_paths_by_port.items()}
+                        if is_grouped_output else node_execution_context.get_output_path(target_image_port),
                         validate_execution_checkpoint,
                         (tuple(frame_paths_by_port.values()), frame_input_references),
                         open_working_image_pixels,

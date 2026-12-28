@@ -58,6 +58,11 @@ class _RuntimeEnvironmentSettings(
     )
 
 
+def is_resource_tracing_enabled() -> bool:
+    """Read the explicit development launch flag, never infer it from user settings."""
+    return os.getenv("ASTROPHOTO_RESOURCE_TRACE") == "1"
+
+
 class RuntimeAppSettings(RuntimeSettingsBase):
     """Carry the bootstrap library root until the manager selects the active library."""
 

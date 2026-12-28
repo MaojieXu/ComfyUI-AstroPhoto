@@ -1,97 +1,78 @@
-"""Bin FITS images by averaging or summing square pixel blocks with Siril."""
+"""Combine neighboring sensor pixels by mean or sum."""
+
+from typing import Annotated
 
 from astrophoto.nodes import (
+    IMAGE_PATH_TYPE,
     BatchExecutionPolicy,
-    HostNodeDefinition,
-    NodeExecutionContext,
-    NodeInputPort,
-    NodeOutputPort,
-    NodeParameterDescriptor,
-    NodePreviewComponent,
-    NumberFieldControlComponent,
-    ToggleControlComponent,
-    load_localized_node_catalog,
+    FrameInputDefinition,
+    FrameOutputDefinition,
+    FramePreviewPolicy,
+    NodeParameterFactory,
+    create_frame_definition,
 )
 
-from ...adapter.arguments import ensure_boolean_value, validate_ranged_integer
+from ...adapter.driver import SirilFrameAdapter
 
-node_locale_catalog = load_localized_node_catalog(__file__)
+BINNING_BLOCK_SIZE_PARAMETER = NodeParameterFactory.create_integer_parameter(
+    id="coefficient",
+    title={"en": "Binning factor", "zh": "合并倍数"},
+    description={"en": "Use 2 to combine each block of four pixels.", "zh": "2 表示合并每组 2×2 像素。"},
+    default=2,
+    min=2,
+    max=16,
+    step=1,
+)
 
-SOURCE_IMAGE_INPUT = NodeInputPort.create_image_input(
-    "image", port_display_label=node_locale_catalog.inputs.image
-)
-BINNED_IMAGE_OUTPUT = NodeOutputPort.create_image_output(
-    "result", port_display_label=node_locale_catalog.outputs.result
-)
-
-BINNING_COEFFICIENT_PARAMETER = NodeParameterDescriptor.create_integer_parameter(
-    "coefficient",
-    localized_help_record=node_locale_catalog.parameters.coefficient,
-    default_parameter_value=2,
-    minimum_allowed_value=2,
-)
-SHOULD_SUM_BINNED_PIXELS_PARAMETER = NodeParameterDescriptor.create_boolean_parameter(
-    "sum",
-    localized_help_record=node_locale_catalog.parameters.sum,
-    is_default_parameter_value=False,
+USE_PIXEL_SUM_PARAMETER = NodeParameterFactory.create_boolean_parameter(
+    id="sum",
+    title={"en": "Sum", "zh": "使用求和"},
+    description={"en": "Sum each block instead of averaging it.", "zh": "关闭时取平均值。"},
+    default=False,
 )
 
 
-def run_pixel_binning_node(node_execution_context: NodeExecutionContext) -> None:
-    """Run Siril pixel binning and publish the generated image.
+def run_siril_pixel_binning_node(
+    siril_frame_adapter: SirilFrameAdapter,
+    binning_block_size: Annotated[int, "coefficient"],
+    use_pixel_sum: Annotated[bool, "sum"],
+) -> None:
+    """Build the Siril commands for pixel binning.
 
     Args:
-        node_execution_context: Active node execution context with resolved inputs and outputs.
+        siril_frame_adapter: Commands for the current operation.
+        binning_block_size: Binning factor.
+        use_pixel_sum: Sum.
     """
-    binning_block_side_pixels = validate_ranged_integer(
-        BINNING_COEFFICIENT_PARAMETER,
-        node_execution_context[BINNING_COEFFICIENT_PARAMETER],
-    )
-    should_sum_binned_pixels = ensure_boolean_value(
-        "sum", node_execution_context[SHOULD_SUM_BINNED_PIXELS_PARAMETER]
-    )
-    input_image_width_pixels, input_image_height_pixels = (
-        node_execution_context.input_sizes_by_port[SOURCE_IMAGE_INPUT]
-    )
-    if (
-        input_image_width_pixels % binning_block_side_pixels != 0
-        or input_image_height_pixels % binning_block_side_pixels != 0
-    ):
-        raise ValueError(
-            "Image width and height must be divisible by coefficient "
-            f"{binning_block_side_pixels}"
-        )
-    siril_operation_tokens = ["binxy", str(binning_block_side_pixels)]
-    if should_sum_binned_pixels:
-        siril_operation_tokens.append("-sum")
-    node_execution_context.software_environment_context.run_image_operation(
-        node_execution_context[SOURCE_IMAGE_INPUT],
-        node_execution_context.get_output_path(BINNED_IMAGE_OUTPUT),
-        siril_operation_tokens=tuple(siril_operation_tokens),
-        operation_cancellation_callback=node_execution_context.execution_checkpoint_callback,
-    )
+    siril_frame_adapter.run_frame_command("binxy", binning_block_size, "-sum" if use_pixel_sum else None)
 
 
-PIXEL_BINNING_NODE_DEFINITION = HostNodeDefinition(
-    node_type_identifier="AstroPhotoSirilPixelBinning",
-    display_title_text=node_locale_catalog.title,
-    category_label_text=node_locale_catalog.category,
-    display_description_text=node_locale_catalog.description,
-    declared_input_ports=(SOURCE_IMAGE_INPUT,),
-    declared_output_ports=(BINNED_IMAGE_OUTPUT,),
-    declared_parameter_descriptors=(
-        BINNING_COEFFICIENT_PARAMETER,
-        SHOULD_SUM_BINNED_PIXELS_PARAMETER,
-    ),
-    declared_component_descriptors=(
-        NumberFieldControlComponent(BINNING_COEFFICIENT_PARAMETER),
-        ToggleControlComponent(SHOULD_SUM_BINNED_PIXELS_PARAMETER),
-        NodePreviewComponent(
-            SOURCE_IMAGE_INPUT,
-            BINNED_IMAGE_OUTPUT,
-            default_preview_port=BINNED_IMAGE_OUTPUT,
+SIRIL_PIXEL_BINNING_NODE_DEFINITION = create_frame_definition(
+    id="AstroPhotoSirilPixelBinning",
+    title={"en": "Siril Pixel Binning", "zh": "Siril 像素合并"},
+    category={"en": "Geometry", "zh": "几何处理"},
+    description={"en": "Combine neighboring sensor pixels by mean or sum.", "zh": "将相邻像素合并为平均值或总和。"},
+    search_aliases=["binxy"],
+    inputs={
+        "image": FrameInputDefinition(
+            port_media_type=IMAGE_PATH_TYPE,
+            port_title_text={"en": "Input Image Path", "zh": "输入图像路径"},
+            port_description_text={"en": "Pixel Binning source (Input Image).", "zh": "像素合并的输入图像。"},
         ),
+    },
+    outputs={
+        "image": FrameOutputDefinition(
+            port_media_type=IMAGE_PATH_TYPE,
+            port_title_text={"en": "Output Image Path", "zh": "输出图像路径"},
+            port_description_text={"en": "Pixel Binning result (Output Image).", "zh": "像素合并的输出图像。"},
+        ),
+    },
+    parameters=(
+        BINNING_BLOCK_SIZE_PARAMETER,
+        USE_PIXEL_SUM_PARAMETER,
     ),
-    batch_execution_policy=BatchExecutionPolicy(SOURCE_IMAGE_INPUT),
-    execution_backend_callback=run_pixel_binning_node,
+    batch_execution_policy=BatchExecutionPolicy("image"),
+    trial_policy="disabled",
+    preview=FramePreviewPolicy(preview_stretch_mode="none"),
+    execute=run_siril_pixel_binning_node,
 )

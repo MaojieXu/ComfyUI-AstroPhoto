@@ -1,4 +1,4 @@
 {
   "name": "PixInsight",
-  "description": "Combine astronomical images using native PixInsight processes."
+  "description": "Use native PixInsight processes for channel combination, calibration, stretching and detail enhancement."
 }

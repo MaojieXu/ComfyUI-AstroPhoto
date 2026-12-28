@@ -38,7 +38,9 @@ Auto Stretch 也可用 `search` 替代 `variants`。第一轮传 `{}`，以固�
 
 `node_preview.compare_parameters` 通过 `call_tool` 一次提交 1～10 组 `variants`，例如 `[{"targetbg":0.15},{"targetbg":0.35,"linked":false}]`。先用 `get_node` 确认目标，传入 `canvas_id`、`node_id`，多页面时带 `client_id`。需要有效预览，缺失时先 `refresh_preview`。可用 `expected_generation` 固定基准。
 
-每组独立覆盖当前结果的参数，整批校验后串行调用节点对应的执行后端。每次都从同一上游全分辨率输入开始。相同参数复用已渲染的面板。默认不加显示拉伸，单格长边默认 512，范围 128～1024。上限控制单次计算量和拼图内存。返回一张 PNG8，依次为上游原图、当前输出、编号候选，`data.panels` 给出位置和参数。候选不发布、不写画布。错误参数返回从 1 开始的组号及字段。结果代次、软件或程序、输出发生变化时放弃整张图并返回 `PREVIEW_STALE`，应重新读取当前节点后再试；缓存或 I/O 不可用返回 `PREVIEW_UNAVAILABLE`。
+每组独立覆盖同一组已发布输入的参数，等价组共享计算。支持单输出、多输入帧节点。`regions` 最多九处，中心归一化，边长最多 512 个源像素。`regions_only` 仅在声明局部等价时裁取输入，否则整帧试算后裁取。固定显示用 `stretch_scope: "shared"` 和 `display_reference: "current"`，按需开启 `statistics`。返回 PNG 拼图、参数、输入代次、区域和实际计算次数。候选不发布、不写画布。
+
+`compare_parameters` 可传 `comparison_id` 和 `candidate_ids` 复查入围组。整张小拼图可复用，其他情形按所选候选重算。获准采用后，`update_node` 传版本、比较编号及 `candidate_id`，不得混入额外编辑。发现过期时重新读取。`get_node` 的 `inputs` 提供上游节点和槽位，序列选择先传 `include_members`，再以 `member_generation` 和文件名修改。
 
 ### 复用边界
 
@@ -135,6 +137,8 @@ names 省略或 null 表示摘要。空列表、重复名、空白名或未指�
 
 ## 实时画布
 
+`edit_workflow` 支持按 `ref` 插入素材，预检失败不写，执行中失败按 `completed` 和 `failed_index` 核对。仅获准正式执行时使用 `run_workflow`，传当前活动画布、预期版本及唯一 `idempotency_key`。素材入库另需 `allow_library_write`。按原 `job_id` 或提交键调用 `get_workflow_job`、`cancel_workflow_job`。原库内先登记宿主编号再提交，回执缺失时只核账。作业完成、可见输出、实际入库分开核对。
+
 通过 `list_category_tools({"category":"workflow"})` 查看[实时操作](../../src/astrophoto/mcp/operations/workflow.py)。先用 `call_tool({"name":"list_canvas","arguments":{}})` 查询已打开标签。多页面返回 SELECT_CLIENT，使用返回的 client_id 定向请求。canvas_id 是页面会话内的数字，刷新后重新查询；已加载画布返回 version，可按需传 include_nodes 读取节点和连接。未加载画布先调用 get_workflow。节点类型用 `list_node` 发现，默认每页 10 项，实例用 `list_workflow_nodes` 查询。逐帧模板节点支持按中英文标题和别名检索，`nodes` 给出摘要和端口类型。用 `get_node_definition` 传入 `type` 获取当前宿主语言的端口和参数说明，`add_node`、`update_node` 按参数 ID 设置值。
 
 前端通过同源 POST /workflow/register 注册官方 WebSocket 客户端，宿主定向发送 astrophoto.workflow，前端编辑原生 Graph 并 POST /workflow/reply 回执。两个路径都使用运行实例身份和 /astrophoto/v1 前缀。服务仅关联在途请求。读取 get_workflow 可取得官方 JSON，未加载的后台标签在列表中节点数为 null。工作流由宿主管理。save_workflow 保存原工作流；save_workflow_as 默认创建新副本，覆盖需确认。另存回执 activated=false 表示文件已保存但没有切换，不能把原画布当作副本继续编辑。保存前注意宿主自动保存设置；要求保护原稿时先另存，再编辑。
@@ -227,7 +231,7 @@ PublicOperationDefinition(
 
 ## 指南与活动
 
-[服务端](../../src/astrophoto/mcp/server.py)加载[管理指南](../../src/astrophoto/mcp/skills/astrophoto-management/SKILL.md)、[素材指南](../../src/astrophoto/mcp/skills/assets/SKILL.md)和[节点调参指南](../../src/astrophoto/mcp/skills/node-tuning/SKILL.md)。每份指南的名称必须匹配，正文必须非空。指南缺失或损坏时报告 GUIDE_INVALID，HTTP 保持可用。修复指南后可在连接面板手动重试，启动时由工作线程重新加载指南。仅在用户要求协议集成验证时才执行以下握手。支持的现代客户端显式启用 SkillsClientExtension 后验证 skills/list 和三个资源 `skill://astrophoto-management/SKILL.md`、`skill://astrophoto-assets/SKILL.md`、`skill://astrophoto-node-tuning/SKILL.md`。经典握手可通过指南和资源读取验证。默认协商的现代协议不一定提供 ping，优先验证工具发现和只读调用。
+[服务端](../../src/astrophoto/mcp/server.py)加载[管理指南](../../src/astrophoto/mcp/skills/astrophoto-management/SKILL.md)、[素材指南](../../src/astrophoto/mcp/skills/assets/SKILL.md)、[工作流构建指南](../../src/astrophoto/mcp/skills/workflow-building/SKILL.md)和[节点调参指南](../../src/astrophoto/mcp/skills/node-tuning/SKILL.md)。每份名称必须匹配且正文非空。加载失败报告 GUIDE_INVALID，HTTP 保持可用，可在连接面板重试。仅获准协议集成验证后检查握手。现代客户端显式启用 SkillsClientExtension 后验证 skills/list 和四份 `skill://<name>/SKILL.md`，经典握手验证指南与资源读取。现代协议不一定提供 ping，优先验证工具发现和只读调用。
 
 [ClientActivityRegistry](../../src/astrophoto/mcp/activity.py) 在工具调用开始和结束时按客户端声明名称更新内存记录及并发计数。短调用完成后仍可见，active 表示还有调用在途。同名合并只用于展示，不是授权或在线证明。关闭时清空，活动事件提示工作台按运行身份重读详情。字段、上限和过期规则见[最近活动契约](http.md#新版-mcp-最近活动)。
 

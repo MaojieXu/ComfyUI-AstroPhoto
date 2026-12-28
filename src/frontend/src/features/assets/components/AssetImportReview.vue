@@ -3,7 +3,7 @@ import FormItem from '@/shared/components/FormItem.vue'
 import { computed, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Button, Switch } from '@/shared/ui'
-import AssetSummaryRow from './AssetSummaryRow.vue'
+import DisclosureRow from '@/shared/components/DisclosureRow.vue'
 import AssetImportFiles from './AssetImportFiles.vue'
 import type { AssetImportFlow } from '../composables/useAssetImport'
 
@@ -59,7 +59,7 @@ const warnings = computed(() => {
         <Switch v-bind="duplicateSwitchControl" v-model="flow.shouldKeepDuplicates" :aria-label="t('keepDuplicates')" :disabled="flow.busy" />
       </FormItem>
       <details v-if="isCombiningImages && flow.plan.prefill_sources?.length" :open="flow.plan.prefill_sources.length <= 3">
-        <AssetSummaryRow>{{ t('copiedValuesFrom', { count: flow.plan.prefill_sources.length }) }}</AssetSummaryRow>
+        <DisclosureRow>{{ t('copiedValuesFrom', { count: flow.plan.prefill_sources.length }) }}</DisclosureRow>
         <span v-for="prefillSource in flow.plan.prefill_sources" :key="prefillSource.asset_id">
           {{ prefillSource.name || t('assetNumber', { id: prefillSource.asset_id }) }} · {{ t('rowVersion', { version: prefillSource.row_version }) }}
         </span>

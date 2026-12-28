@@ -86,7 +86,7 @@ class WorkflowClientRouterService:
         Returns:
             The same reply with its nested host graph left untouched.
         """
-        if not workflow_call_result.is_call_successful:
+        if not workflow_call_result.is_call_successful and workflow_operation_name != "edit_workflow":
             return workflow_call_result
         workflow_response_payload = workflow_call_result.result_payload_mapping
         selected_page_identifier = self._page_ids_by_client.get(target_client_id)

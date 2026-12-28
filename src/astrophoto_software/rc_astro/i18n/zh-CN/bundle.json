@@ -1,0 +1,4 @@
+{
+  "name": "RC Astro",
+  "description": "调用独立的 RC Astro CLI 进行反卷积、星点分离和降噪，无需安装 PixInsight。"
+}

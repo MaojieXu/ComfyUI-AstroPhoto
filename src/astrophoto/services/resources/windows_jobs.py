@@ -252,6 +252,7 @@ class WindowsJobController:
         self._windows_kernel_library = _load_windows_library()
         self._group_state_lock = threading.RLock()
         self._child_groups_by_generation: dict[int,int]={}
+        self.process_exit_callback = None
         self._parent_group_handle = self._windows_kernel_library.CreateJobObjectW(None,None)
         _check_windows_call(self._parent_group_handle)
 
@@ -365,6 +366,8 @@ class WindowsJobController:
         with self._group_state_lock:
             self._child_groups_by_generation.pop(process_execution_generation,None)
             self._windows_kernel_library.CloseHandle(child_group_handle)
+        if self.process_exit_callback:
+            self.process_exit_callback(process_execution_generation)
 
     def start_managed_process(self,process_execution_generation: int,managed_process_options: ManagedProcessOptions) -> WindowsProcessSession:
         """Create one dedicated kill-on-close group and never launch unassigned.

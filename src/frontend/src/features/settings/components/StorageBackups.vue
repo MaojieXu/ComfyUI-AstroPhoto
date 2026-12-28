@@ -10,12 +10,13 @@ import type { useRuntimeStatus } from '@/runtime/composables/useRuntimeStatus'
 import { formatStorageCapacity } from '@/shared/storageCapacity'
 import { Button, NumberField, NumberFieldInput, Switch } from '@/shared/ui'
 import StorageDirectoryPath from './StorageDirectoryPath.vue'
-import SettingsNavigationRow from './SettingsNavigationRow.vue'
+import ResourceNavigationRow from '@/shared/components/ResourceNavigationRow.vue'
 import FormItem from '@/shared/components/FormItem.vue'
 import FormLayout from '@/shared/components/FormLayout.vue'
 import SettingGroup from '@/shared/components/SettingGroup.vue'
 import ProgressBar from '@/shared/components/ProgressBar.vue'
 import { path, parseDetails, parseSettings } from '../environment'
+import InlineFeedback from '@/shared/components/InlineFeedback.vue'
 
 const props = defineProps<{ owner: ReturnType<typeof useRuntimeStatus>; initialHistory?: BackupHistoryResponse; assetVolumeIds: ReadonlySet<number> }>()
 const emit = defineEmits<{ historyChanged: [history: BackupHistoryResponse] }>()
@@ -191,7 +192,7 @@ async function choosePreviousBackupFolder() {
 <template>
   <FormLayout>
     <p v-if="isRecoveryOnly">{{ t('backupOfflineHelp') }}</p>
-    <p v-if="backupFailure" role="alert">{{ t('storageRequestFailed') }} <RequestReference :error="backupFailure" /></p>
+    <InlineFeedback v-if="backupFailure" severity="error" :message="t('storageRequestFailed')"><RequestReference :error="backupFailure" /></InlineFeedback>
     <div v-if="activeTask" role="status" class="result">
       <span>{{ t('operation_' + activeTask.kind) }} · {{ t('operationStatus_' + activeTask.status) }}</span>
       <ProgressBar v-if="activeTask.status === 'running'" :total-count="activeTask.total" :completed-count="activeTask.processed"
@@ -271,7 +272,7 @@ async function choosePreviousBackupFolder() {
           </div>
         </article>
       </SettingGroup>
-      <SettingsNavigationRow v-if="!isRecoveryOnly && backupHistory && !isRunning && !hasRetentionChanges" :title="t('backupOther')" @click="choosePreviousBackupFolder" />
+      <ResourceNavigationRow v-if="!isRecoveryOnly && backupHistory && !isRunning && !hasRetentionChanges" :title="t('backupOther')" @click="choosePreviousBackupFolder" />
     </template>
   </FormLayout>
 </template>

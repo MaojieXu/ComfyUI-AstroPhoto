@@ -17,7 +17,7 @@
 
 [工作台](../../src/frontend/src/features/sidebar/Sidebar.vue) 默认打开节点页。节点、项目、素材和设备首次访问才挂载，`KeepAlive` 直接缓存业务组件。每个面板保留独立滚动位置，切换模块和进入设置共用离开保护。软件管理只从全局设置进入。节点页沿用官方 V2 的搜索、来源筛选和排序工具栏。收藏通过宿主设置 `Comfy.NodeLibrary.Bookmarks.V2` 共享，只展示当前可用的 AstroPhoto 节点。返回时恢复来源页。宿主销毁整个侧栏时组件缓存随之释放。
 
-[连接 AI](../../src/frontend/src/features/mcp/components/McpConnectionPopover.vue) 打开浮层时按当前运行时读取 `/mcp`。地址仅取自当前有效的监听详情，断线或目标变化时清除旧地址和活动项。最近活动反映工具调用时间，不能推断客户端持续在线。复制成功只说明文本已复制。
+[连接 AI](../../src/frontend/src/features/mcp/components/McpConnectionPopover.vue) 和设置页共用 McpConnectionPanel，打开时按当前运行时读取 `/mcp`。地址仅取自当前有效的监听详情，断线或目标变化时清除旧地址和活动项。最近活动反映工具调用时间，不能推断客户端持续在线。复制成功只说明文本已复制。
 
 ## 节点目录的来源与失效
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InlineFeedback from '@/shared/components/InlineFeedback.vue'
 import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { ApiClient } from '@/api/client'
@@ -113,7 +114,7 @@ function retry() {
     <Button type="button" size="sm" variant="secondary" :disabled="disabled || !valid" @click="inspect">
       {{ t(plan?.state === 'checking' ? 'refreshCheck' : 'startCheck') }}
     </Button>
-    <p v-if="previewError" role="alert">{{ t(operationMessage(previewError)) }} <RequestReference :error="previewError" /></p>
+    <InlineFeedback v-if="previewError" severity="error" :message="t(operationMessage(previewError))"><RequestReference :error="previewError" /></InlineFeedback>
     <p v-else-if="checking || plan?.state === 'checking'" role="status">{{ t('assetImportChecking') }}</p>
     <template v-else-if="plan">
       <p role="status">{{ t('assetImportPlanCounts', { files: plan.input_file_count, assets: plan.planned_asset_count, ignored: plan.ignored_count }) }}</p>

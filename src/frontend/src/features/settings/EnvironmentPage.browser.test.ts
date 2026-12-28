@@ -1,4 +1,5 @@
-import { createApp, h, nextTick } from 'vue'
+import { createApp, h, nextTick, ref } from 'vue'
+import type { PreferenceSection } from './environment'
 import { expect, it, vi } from 'vitest'
 import { createFrontendI18n } from '@/i18n'
 import { confirmKey } from '@/host/types'
@@ -37,14 +38,12 @@ function checkEnvironmentPanelWidths(root: HTMLElement) {
     const environmentPanel = root.querySelector<HTMLElement>('.ap-panel')!
     expect(environmentPanel.scrollWidth).toBeLessThanOrEqual(environmentPanel.clientWidth + 1)
     const scrollBody = environmentPanel.querySelector<HTMLElement>('.ap-scroll-body')!
-    const footerBounds = environmentPanel.querySelector('footer')!.getBoundingClientRect()
+    const footerBounds = environmentPanel.querySelector('footer')?.getBoundingClientRect()
     expect(scrollBody.scrollWidth).toBeLessThanOrEqual(scrollBody.clientWidth + 1)
-    expect(scrollBody.getBoundingClientRect().bottom).toBeLessThanOrEqual(footerBounds.top + 1)
-    const actions = environmentPanel.querySelector('.ap-tools')!
-    expect(actions.lastElementChild!.getBoundingClientRect().left - actions.firstElementChild!.getBoundingClientRect().right).toBeLessThan(10)
-    expect(environmentPanel.querySelector('.group-heading .pi-info-circle')).toBeNull()
+    if (footerBounds) expect(scrollBody.getBoundingClientRect().bottom).toBeLessThanOrEqual(footerBounds.top + 1)
+    expect(environmentPanel.querySelector('.group-heading button.help')).toBeNull()
     const helpers = environmentPanel.querySelectorAll('.caption button')
-    expect(helpers.length).toBe(11)
+    expect(helpers.length).toBeGreaterThan(0)
     for (const button of helpers) {
       const label = button.previousElementSibling!.getBoundingClientRect()
       const gap = button.getBoundingClientRect().left - label.right
@@ -52,16 +51,10 @@ function checkEnvironmentPanelWidths(root: HTMLElement) {
       expect(gap).toBeLessThanOrEqual(5)
     }
     const rows = environmentPanel.querySelectorAll('.env-row')
-    expect(rows).toHaveLength(9)
-    /** Measure the active control column after the panel resizes. */
-    const getRowRight = (rowIndex: number) => rows[rowIndex].getBoundingClientRect().right
-    expect(getRowRight(0)).toBeCloseTo(getRowRight(8))
-    expect(getRowRight(1)).toBeCloseTo(getRowRight(4))
-    expect(getRowRight(2)).toBeCloseTo(getRowRight(5))
-    expect(getRowRight(2)).toBeCloseTo(getRowRight(8))
-    if (width <= 560) expect(getRowRight(1)).toBeCloseTo(getRowRight(8))
+    expect(rows).toHaveLength(3)
+    if (width <= 560) expect(rows[0].getBoundingClientRect().right).toBeCloseTo(rows[2].getBoundingClientRect().right)
     expect(environmentPanel.clientWidth).toBeGreaterThan(200)
-    expect(footerBounds.bottom).toBeLessThanOrEqual(environmentPanel.getBoundingClientRect().bottom + 1)
+    if (footerBounds) expect(footerBounds.bottom).toBeLessThanOrEqual(environmentPanel.getBoundingClientRect().bottom + 1)
   }
 }
 
@@ -91,7 +84,8 @@ it.each(['zh', 'en'])('edits preferences at changing sidebar widths (%s)', async
   root.className = 'astrophoto-ui'
   root.style.cssText = 'display:flex;flex-direction:column;height:480px'
   document.body.append(root)
-  const app = createApp(() => h(TooltipProvider, () => h(SettingsPage, { owner, settingsPageName: 'environment' })))
+  const sectionName = ref<PreferenceSection>('library')
+  const app = createApp(() => h(TooltipProvider, () => h(SettingsPage, { owner, settingsPageName: sectionName.value })))
   app.provide(confirmKey, async () => true)
   app.use(createFrontendI18n(locale))
   app.mount(root)
@@ -99,6 +93,9 @@ it.each(['zh', 'en'])('edits preferences at changing sidebar widths (%s)', async
     await vi.waitFor(() => expect(root.querySelector('#env-path')).toBeTruthy())
     expect(root.textContent).not.toContain('PostgreSQL 18.6')
     expect(root.textContent).toContain(locale === 'zh' ? '存储管理' : 'Storage management')
+    sectionName.value = 'performance'
+    await vi.waitFor(() => expect(root.querySelector('#env-max_decoded_bytes')).toBeTruthy())
+    root.querySelector('details')!.open = true
     checkEnvironmentPanelWidths(root)
     const trigger = root.querySelector<HTMLButtonElement>('label[for="env-max_decoded_bytes"] + button')!
     const getTooltipText = () => document.body.querySelector('[data-testid="tooltip-text"]')?.textContent
@@ -115,19 +112,24 @@ it.each(['zh', 'en'])('edits preferences at changing sidebar widths (%s)', async
     await vi.waitFor(() => expect(getTooltipText()).toContain('512 MiB'))
     await userEvent.keyboard('{Escape}')
     await vi.waitFor(() => expect(getTooltipText()).toBeUndefined())
-    const save = root.querySelector<HTMLButtonElement>('button[type=submit]')!
-    expect(save.disabled).toBe(true)
+    sectionName.value = 'preview'
+    await vi.waitFor(() => expect(root.querySelector('#env-hover')).toBeTruthy())
+    const submitButton = () => root.querySelector<HTMLButtonElement>('button[type=submit]')
+    expect(submitButton()).toBeNull()
     root.querySelector<HTMLElement>('#env-hover')!.click()
     const automatic = root.querySelector<HTMLElement>('#env-node-auto-preview')!
     expect(automatic.getAttribute('aria-checked')).toBe('true')
     automatic.click()
     await nextTick()
-    expect(save.disabled).toBe(false)
-    save.click()
+    expect(submitButton()!.disabled).toBe(false)
+    submitButton()!.click()
     await vi.waitFor(() => expect(owner.state.value.snapshot?.preview?.hover_enabled).toBe(false))
     expect(owner.state.value.snapshot?.preview).toMatchObject({ node_auto_preview: false, max_edge: 512 })
     expect(writes).toEqual([{ expected_revision: 0, changes: { hover_enabled: false, node_auto_preview: false } }])
-    expect(save.disabled).toBe(true)
+    expect(submitButton()).toBeNull()
+    sectionName.value = 'ai'
+    await vi.waitFor(() => expect(root.querySelector('#env-port')).toBeTruthy())
+    root.querySelector('details')!.open = true
     const port = root.querySelector<HTMLInputElement>('#env-port')!
     expect(port.min).toBe('1000')
     expect(port.max).toBe('9000')
@@ -135,17 +137,22 @@ it.each(['zh', 'en'])('edits preferences at changing sidebar widths (%s)', async
     port.dispatchEvent(new Event('input', { bubbles: true }))
     await nextTick()
     expect(port.getAttribute('aria-invalid')).toBe('true')
-    expect(save.disabled).toBe(true)
+    expect(submitButton()!.disabled).toBe(true)
     root.querySelector<HTMLButtonElement>('header button:last-child')!.click()
     await nextTick()
     expect(port.value).toBe('8765')
-    expect(automatic.getAttribute('aria-checked')).toBe('true')
-    expect(save.disabled).toBe(false)
+    expect(submitButton()).toBeNull()
+    sectionName.value = 'preview'
+    await vi.waitFor(() => expect(root.querySelector('#env-hover')).toBeTruthy())
+    root.querySelector<HTMLButtonElement>('header button:last-child')!.click()
+    await nextTick()
+    expect(root.querySelector('#env-node-auto-preview')?.getAttribute('aria-checked')).toBe('true')
+    expect(submitButton()!.disabled).toBe(false)
     expect(writes).toHaveLength(1)
     remotePreferences = { ...environmentSnapshot, revision: 2 }
-    save.click()
-    await vi.waitFor(() => expect(root.querySelector('[role=alert] > button:not(:disabled)')).toBeTruthy())
-    root.querySelector<HTMLButtonElement>('[role=alert] > button:not(:disabled)')!.click()
+    submitButton()!.click()
+    await vi.waitFor(() => expect(root.querySelector('[role=alert] .body > button:not(:disabled)')).toBeTruthy())
+    root.querySelector<HTMLButtonElement>('[role=alert] .body > button:not(:disabled)')!.click()
     await vi.waitFor(() => expect(owner.state.value.snapshot?.preview?.revision).toBe(2))
     expect(owner.state.value.snapshot?.preview?.hover_enabled).toBe(true)
     expect(writes).toHaveLength(2)

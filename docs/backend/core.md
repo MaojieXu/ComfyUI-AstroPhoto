@@ -135,9 +135,9 @@ operation_timeout_seconds = 300
 
 #### 配置生命周期
 
-- 每个宿主由 `Environment.manager` 持有一个 RuntimeSettingsManager。`get_runtime_settings()` 和 `app.settings` 共享只读快照。`current_saved_environment` 直接返回该快照中的 RuntimePreferenceFile，软件开关与路径按软件标识存放在同一项。环境页按需展开字段，预览和软件直接读取各自的分组。
-- `load_runtime_manager()` 单独保留进程覆盖及启动时生效的数据根和端口。修改这两项后，环境页显示待重启值。外部覆盖不会写回文件。
-- 环境页通过 `PATCH /settings/environment` 将要重置的字段设为 `null`。全部重置只提交可编辑的环境字段，保留各软件的开关、路径和运行配置。提交外部覆盖字段会被拒绝。
+- 每个宿主由 `Environment.manager` 持有一个 RuntimeSettingsManager。`get_runtime_settings()` 和 `app.settings` 共享只读快照。`current_saved_environment` 直接返回该快照中的 RuntimePreferenceFile，软件开关与路径按软件标识存放在同一项。分区设置页按需展开字段，预览和软件直接读取各自的分组。
+- `load_runtime_manager()` 单独保留进程覆盖及启动时生效的数据根和端口。修改这两项后，对应设置页显示待重启值。外部覆盖不会写回文件。
+- 设置页通过 `PATCH /settings/environment` 将要重置的字段设为 `null`。恢复默认只提交本页可编辑的变更字段，保留各软件的开关、路径和运行配置。提交外部覆盖字段会被拒绝。
 - `validate_preference_changes()` 只构造候选文档，复用未变分组。`update_preference_changes()` 检查共享版本号，在文件锁内比较磁盘文档，原子写入成功后才替换快照。手工修改即使没有增加版本号，也会触发冲突。
 - `build_preferences_schema()` 从偏好模型生成字段类型、说明、范围、可选值、默认值、只读和重启标记。环境详情 GET 通过 `preference_schema` 返回，端口输入框使用其中的上下限。系统配置不向写接口开放。
 - `set_software_enabled_state()` 与 `set_software_executable_path()` 共用偏好写锁和版本检查。程序路径与本次修改的运行选项一次写入，其他字段原样保留。相同值跳过写入，清空程序路径恢复自动探测。软件注册时按[软件运行配置](../modules/software.md#软件运行配置)校验对应分组并应用已保存值，启动成功后补齐缺省项。未安装的 Bundle 保留其设置。
@@ -155,7 +155,7 @@ conversion_memory_bytes 默认 2 GiB，按任务数和 conversion_buffer_factor�
 ### 环境配置
 
 - 切换数据目录在重启后生效，原文件留在原处。空目录或仅含受支持的两份普通配置文件时可初始化，已有库须校验身份和结构。
-- Windows 新库继承父目录权限。保存时校验路径与库身份，不修改访问控制列表或预判写权限。遇到占用或系统拒绝读写时，可在环境配置改回原目录或选择可写位置后重启。
+- Windows 新库继承父目录权限。保存时校验路径与库身份，不修改访问控制列表或预判写权限。遇到占用或系统拒绝读写时，可在存储管理的高级设置中改回原目录或选择可写位置后重启。
 - 偏好通过本机浏览器 GET/PATCH `/astrophoto/v1/settings/environment` 读取和保存。写请求携带 expected_revision 和 changes，省略保留、null 恢复，版本冲突先重读。发现磁盘已被其他实例或人工改动时停止写入，重启加载最新文件。POST 同路径下的 `/open-folder` 仅打开当前实例，禁止客户端传路径。统计使用所在卷容量和登记文件字节总和，不递归扫描。
 - 转换并发、内存预算和单张解码上限仅调整图像导入。预检保存不可变快照，参数变化后未提交的图像重新检查，已排队及执行中的任务继续沿用原值。视频帧保持内部上限。素材悬停开关、延迟、最大边长、缓存额度在保存后更新。缓存按尺寸失效、按容量驱逐。
 - 可编辑选项来自 [Preferences](../../src/astrophoto/core/config/preferences.py)。GET 的只读 `diagnostics` 显示当前 PostgreSQL 运行库版本、读取可用性、pg_database_size 返回的库大小、素材目录和依赖检查结果。目录切换生效前仍显示当前库。未打开的库不报告用量。配置服务不暴露任意文件管理、清理或 MCP 写入入口。
@@ -308,6 +308,8 @@ def record_import_start(runtime_app_settings: RuntimeAppSettings, application_ru
 
 - 文件位于 `settings.data_home / "logs"`，默认 `~/.astrophoto/logs/astrophoto-<UTC>-<UUID>.jsonl`。应用持锁并确认数据根归属后才允许在根内创建或清理文件日志。此前仅使用脱敏标准错误输出。
 - 同目录和等价 UUID 重复初始化复用当前会话。更换时先创建替代会话，失败时保护原有可用会话。成功后关闭旧流，再清理历史。
+- 计算资源由 [RuntimeResourceRegistry](../../src/astrophoto/services/resources/registry.py) 维护实例内活动记录。工作台通过 `GET /resources/status` 读取总览，通过 `GET /resources/details` 分页读取内存、磁盘或进程及其读者。`POST /resources/release-idle` 交由实际所有者释放空闲资源，不依据日志删除缓存。
+- `POST /resources/trace` 的 `enabled` 只控制本次运行的详细日志。开发启动脚本为新进程设置 `ASTROPHOTO_RESOURCE_TRACE=1`，默认关闭。首次事件到达时创建独立的 `resources-<UTC>-<UUID>[.段号].jsonl`，按实例、执行号、资源号和借用号关联。队列上限 4096 条，每 4 MiB 轮转，最多保留 8 段，复用会话文件归属检查。详细日志故障不影响当前登记。
 - 保留最近 10 个已结束会话。清理只检查直属、符合命名规则的普通文件，排除当前文件、活动文件、硬链接及重解析点。异常清理失败汇总提示。
 - 普通事件直接交给选定的会话。若渲染期间会话关闭，事件携带原运行编号回退至标准错误流，不写入其他会话。
 - Handler 锁保护日志写入和关闭。短写、写入或刷新失败会关闭故障流，本会话后续事件只向 stderr 输出过滤后的内容。锁内不再次调用 logging。关闭流报错但句柄已关闭时只记录诊断；仍打开则保留仅用于再次关闭的引用，应用关闭重试前不释放根锁。

@@ -9,7 +9,15 @@ const numeric = [...performanceKeys, ...previewKeys, ...assetPreviewKeys] as con
 type Numeric = typeof numeric[number]
 export const resourceKeys = ['memory_limit_bytes','minimum_system_free_bytes','cpu_limit_percent'] as const
 const allKeys = [...numeric, ...resourceKeys, 'automatic_reclamation', 'hover_enabled', 'node_auto_preview', 'data_home', 'mcp_port'] as const
-export const keys = [...performanceKeys, ...previewKeys, ...resourceKeys, 'automatic_reclamation', 'hover_enabled', 'node_auto_preview', 'data_home', 'mcp_port'] as const
+export const preferenceKeysBySection = {
+  performance: [...resourceKeys, ...performanceKeys, 'automatic_reclamation'],
+  preview: [...previewKeys, 'hover_enabled', 'node_auto_preview'],
+  library: ['data_home'],
+  ai: ['mcp_port'],
+} as const
+export type PreferenceSection = keyof typeof preferenceKeysBySection
+export type SettingsPageName = PreferenceSection | 'settings' | 'storage' | 'software'
+export const keys = Object.values(preferenceKeysBySection).flat()
 export type Key = typeof keys[number]
 export type EnvironmentPreferenceInput = Record<Numeric | typeof resourceKeys[number], number> & {
   automatic_reclamation: boolean

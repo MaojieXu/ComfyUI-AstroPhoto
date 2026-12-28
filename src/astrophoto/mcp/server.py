@@ -25,6 +25,7 @@ IS_UVICORN_ACCESS_LOG_ENABLED = False
 MANAGEMENT_GUIDE_PATH = Path(__file__).parent / "skills/astrophoto-management/SKILL.md"
 ASSET_GUIDE_PATH = Path(__file__).parent / "skills/assets/SKILL.md"
 NODE_TUNING_GUIDE_PATH = Path(__file__).parent / "skills/node-tuning/SKILL.md"
+WORKFLOW_BUILDING_GUIDE_PATH = Path(__file__).parent / "skills/workflow-building/SKILL.md"
 
 
 class BundledGuideInvalidError(Exception):
@@ -234,6 +235,7 @@ def create_mcp_server(
             "astrophoto-management": MANAGEMENT_GUIDE_PATH,
             "astrophoto-assets": ASSET_GUIDE_PATH,
             "astrophoto-node-tuning": NODE_TUNING_GUIDE_PATH,
+            "astrophoto-workflow-building": WORKFLOW_BUILDING_GUIDE_PATH,
         }
         guide_texts_by_name = {
             expected_skill_name: resolve_checked_path(bundled_guide_path).read_text(encoding="utf-8")

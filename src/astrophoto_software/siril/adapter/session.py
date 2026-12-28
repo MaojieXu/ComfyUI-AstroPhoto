@@ -47,22 +47,18 @@ def build_isolated_siril_environment(
     """
     isolated_environment_values = os.environ.copy()
     session_workspace_text = str(workspace_directory_path)
-    # Siril starts its own Python runtime asynchronously. Keep its installed
-    # runtime in place. Only the per-run settings and work files are transient.
     for environment_variable_name in (
         "HOME",
         "USERPROFILE",
         "APPDATA",
+        "LOCALAPPDATA",
+        "XDG_DATA_HOME",
         "XDG_CONFIG_HOME",
         "XDG_CACHE_HOME",
         "TEMP",
         "TMP",
     ):
         isolated_environment_values[environment_variable_name] = session_workspace_text
-    if os.name == "nt":
-        isolated_environment_values["XDG_DATA_HOME"] = isolated_environment_values[
-            "LOCALAPPDATA"
-        ]
     return isolated_environment_values
 
 
@@ -231,11 +227,33 @@ class _SirilCommandPipeSession:
         self._input_pipe_descriptor = _CLOSED_PIPE_DESCRIPTOR
         self._output_pipe_descriptor = _CLOSED_PIPE_DESCRIPTOR
         self._response_line_queue: queue.Queue[str | None] = queue.Queue()
-        self._is_worker_channel_active = False
         self._response_reader_thread: threading.Thread | None = None
         self._reader_stop_event = threading.Event()
         self._is_session_closed = False
-        self.worker_authentication_key: bytes | None = None
+        self.verified_command_names: set[str] = set()
+        self.idle_shutdown_timer: threading.Timer | None = None
+
+    def cancel_idle_shutdown(self) -> None:
+        """Invalidate the previous idle deadline under the session lock."""
+        if self.idle_shutdown_timer is not None:
+            self.idle_shutdown_timer.cancel()
+            self.idle_shutdown_timer = None
+
+    def schedule_idle_shutdown(self) -> None:
+        """Release only this session after sixty uninterrupted idle seconds."""
+        self.cancel_idle_shutdown()
+
+        def close_idle_session() -> None:
+            """Ignore deadlines superseded by another command batch."""
+            with _session_access_lock:
+                if _SHARED_PIPE_SESSION_SLOTS[0] is self and self.idle_shutdown_timer is idle_shutdown_timer:
+                    _SHARED_PIPE_SESSION_SLOTS[0] = None
+                    self.close_pipe_resources()
+
+        idle_shutdown_timer = threading.Timer(60.0, close_idle_session)
+        idle_shutdown_timer.daemon = True
+        self.idle_shutdown_timer = idle_shutdown_timer
+        idle_shutdown_timer.start()
 
     def start_siril_process(
         self,
@@ -259,11 +277,6 @@ class _SirilCommandPipeSession:
         process_environment_values = build_isolated_siril_environment(
             self.workspace_directory_path
         )
-        if self.worker_authentication_key:
-            process_environment_values["ASTROPHOTO_WORKER_KEY"] = (
-                self.worker_authentication_key.hex()
-            )
-            process_environment_values.pop("PYTHONPATH", None)
         self._child_siril_process = start_managed_process(ManagedProcessOptions(
             [
                 str(self.executable_filesystem_path),
@@ -360,12 +373,11 @@ class _SirilCommandPipeSession:
                     break
                 raw_response_line = pending_response_bytes[:newline_byte_offset]
                 del pending_response_bytes[: newline_byte_offset + 1]
-                if not self._is_worker_channel_active:
-                    self._response_line_queue.put(
-                        raw_response_line.decode(
-                            "utf-8", errors="replace"
-                        ).rstrip("\r")
-                    )
+                self._response_line_queue.put(
+                    raw_response_line.decode(
+                        "utf-8", errors="replace"
+                    ).rstrip("\r")
+                )
         if (
             pending_response_bytes
             and not self._reader_stop_event.is_set()
@@ -463,18 +475,29 @@ class _SirilCommandPipeSession:
             RuntimeError: Siril reports an error or unexpected completion status.
         """
         self._write_siril_command(siril_command_line, remaining_time_callback=remaining_time_callback)
-        siril_command_name = siril_command_line.split(maxsplit=1)[0]
+        siril_command_name = siril_command_line.split(maxsplit=1)[0].lower()
+        requested_help_topic = siril_command_line.removeprefix("help ") if siril_command_line.startswith("help ") else None
+        has_command_signature = False
         while True:
             siril_response_line = self._read_response_line(remaining_time_callback)
-            parsed_status_fields = _parse_status_fields(siril_response_line)
+            parsed_status_fields = _parse_status_fields(siril_response_line.lower())
             if parsed_status_fields is None:
+                if requested_help_topic:
+                    help_response_text = siril_response_line.removeprefix("log:").strip().lower()
+                    if (help_response_text.split(maxsplit=1)[:1] == [requested_help_topic.lower()]
+                            or "can be used in a script: yes" in help_response_text):
+                        has_command_signature = True
+                    if "can be used in a script: no" in help_response_text:
+                        raise RuntimeError(f"Siril does not allow scripting {requested_help_topic}")
                 continue
             if parsed_status_fields == ("starting", siril_command_name):
                 continue
             if parsed_status_fields == ("success", siril_command_name):
+                if requested_help_topic and not has_command_signature:
+                    raise RuntimeError(f"Siril did not report support for {requested_help_topic}")
                 return
             if parsed_status_fields == ("error", siril_command_name):
-                raise RuntimeError("Siril command failed")
+                raise RuntimeError(f"Siril command failed: {requested_help_topic or siril_command_name}")
             raise RuntimeError("Siril session reported an unexpected command status")
 
     def run_command_batch(
@@ -500,6 +523,7 @@ class _SirilCommandPipeSession:
         """Release the session's pipe, process, and workspace resources."""
         if self._is_session_closed:
             return
+        self.cancel_idle_shutdown()
         self._is_session_closed = True
         self._reader_stop_event.set()
         child_siril_process = self._child_siril_process
@@ -552,6 +576,7 @@ def run_siril_commands(
     *,
     cancellation_check_callback: Callable[[], None],
     operation_timeout_seconds: float,
+    exchange_directory_path: Path | None = None,
 ) -> None:
     """Run one sequential command batch in the shared Siril pipe session.
 
@@ -560,6 +585,7 @@ def run_siril_commands(
         siril_command_lines: Ordered single-line commands to execute.
         cancellation_check_callback: Callable polled for cancellation across the batch.
         operation_timeout_seconds: Positive finite timeout budget in seconds.
+        exchange_directory_path: Private directory for relative CLI paths during this batch.
 
     Raises:
         ValueError: The timeout or command lines are invalid.
@@ -599,16 +625,60 @@ def run_siril_commands(
                 )
                 _SHARED_PIPE_SESSION_SLOTS[0] = active_pipe_session
                 active_pipe_session.start_siril_process(remaining_time_callback=remaining_time_callback)
+            active_pipe_session.cancel_idle_shutdown()
+            if exchange_directory_path is not None:
+                for exchange_command_line in siril_command_lines:
+                    required_command_name = exchange_command_line.split(maxsplit=1)[0]
+                    if required_command_name not in active_pipe_session.verified_command_names:
+                        active_pipe_session._run_siril_command(f"help {required_command_name}", remaining_time_callback)
+                        active_pipe_session.verified_command_names.add(required_command_name)
+                exchange_path_text = exchange_directory_path.resolve(strict=True).as_posix()
+                session_path_text = active_pipe_session.workspace_directory_path.as_posix()
+                if any(forbidden_path_character in exchange_path_text + session_path_text for forbidden_path_character in '"\r\n\0'):
+                    raise ValueError("Invalid CLI workspace path")
+                siril_command_lines = (f'cd "{exchange_path_text}"', *siril_command_lines, f'cd "{session_path_text}"')
             active_pipe_session.run_command_batch(
                 siril_command_lines,
                 cancellation_check_callback=cancellation_check_callback,
                 remaining_time_callback=remaining_time_callback,
             )
+            active_pipe_session.schedule_idle_shutdown()
         except BaseException:
             _SHARED_PIPE_SESSION_SLOTS[0] = None
             if active_pipe_session is not None:
                 active_pipe_session.close_pipe_resources()
             raise
+    finally:
+        _session_access_lock.release()
+
+
+def read_idle_session() -> tuple[int, Callable[[int], bool]] | None:
+    """Expose the managed CLI generation to the resource manager."""
+    active_pipe_session = _SHARED_PIPE_SESSION_SLOTS[0]
+    child_siril_process = active_pipe_session._child_siril_process if active_pipe_session else None
+    if child_siril_process is None:
+        return None
+    return child_siril_process.process_execution_generation, try_close_idle_session
+
+
+def try_close_idle_session(expected_session_generation: int) -> bool:
+    """Release a matching idle CLI without waiting on a running operation.
+
+    Args:
+        expected_session_generation: Managed generation selected for release.
+    """
+    if not _session_access_lock.acquire(blocking=False):
+        return False
+    try:
+        active_pipe_session = _SHARED_PIPE_SESSION_SLOTS[0]
+        if active_pipe_session is None or active_pipe_session.idle_shutdown_timer is None:
+            return False
+        idle_session_snapshot = read_idle_session()
+        if idle_session_snapshot is None or idle_session_snapshot[0] != expected_session_generation:
+            return False
+        _SHARED_PIPE_SESSION_SLOTS[0] = None
+        active_pipe_session.close_pipe_resources()
+        return True
     finally:
         _session_access_lock.release()
 

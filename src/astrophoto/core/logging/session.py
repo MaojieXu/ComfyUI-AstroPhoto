@@ -17,18 +17,21 @@ _LOG_TIMESTAMP_FORMAT = "%Y%m%dT%H%M%SZ"
 _LOG_FILENAME_PATTERN = re.compile(r"astrophoto-(\d{8}T\d{6}Z)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.jsonl")
 
 
-def _prune_closed_logs(runtime_log_dir: Path, current_log_path: Path, retained_log_count: int) -> None:
+def prune_closed_logs(
+    runtime_log_dir: Path, current_log_path: Path, retained_log_count: int, log_filename_pattern: re.Pattern[str] = _LOG_FILENAME_PATTERN
+) -> None:
     """Delete the oldest closed logs after probing eligible single-link files for exclusive access.
 
     Args:
         runtime_log_dir: Directory searched for managed session log files.
         current_log_path: Active session log excluded from deletion.
         retained_log_count: Number of newest closed session logs kept before older logs are removed.
+        log_filename_pattern: Owned filename pattern with a UTC timestamp capture.
     """
     closed_log_entries = []
     prune_failure_count = 0
     for session_log_path in runtime_log_dir.iterdir():
-        log_filename_match = _LOG_FILENAME_PATTERN.fullmatch(session_log_path.name)
+        log_filename_match = log_filename_pattern.fullmatch(session_log_path.name)
         if session_log_path == current_log_path or log_filename_match is None:
             continue
         try:
@@ -116,7 +119,7 @@ class RuntimeLogHandler(logging.Handler):
         if not self.is_session_available:
             return
         try:
-            _prune_closed_logs(
+            prune_closed_logs(
                 self.session_log_path.parent,
                 self.session_log_path,
                 self._runtime_log_settings.retained_session_log_count,

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InlineFeedback from '@/shared/components/InlineFeedback.vue'
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ApiError } from '@/api/errors'
@@ -11,6 +12,7 @@ import FormItem from '@/shared/components/FormItem.vue'
 import ResourceDetailFields from '@/shared/components/ResourceDetailFields.vue'
 import SettingGroup from '@/shared/components/SettingGroup.vue'
 import { Button, Input, SingleSelect, Switch } from '@/shared/ui'
+import SoftwareProducts from './SoftwareProducts.vue'
 
 type ExternalSoftwareItem = SoftwareItem & { external: SoftwareExternal }
 type DetailAction = 'browse' | 'detect' | 'validate' | 'save'
@@ -49,7 +51,7 @@ const baseSource = ref(props.item.external.pathSource)
 const baseSettings = shallowRef(props.item.runtimeSettings)
 const settingDraft = ref(readProgramSettings(props.item.runtimeSettings))
 const settingGroups = computed(() => [
-  { title: 'softwareRuntime', settings: baseSettings.value.filter(setting => !setting.isAdvanced) },
+  { title: 'softwareRuntime', settings: baseSettings.value.filter(setting => !setting.isAdvanced && !(props.item.external.productManagement === 'licenses' && setting.id === 'device_index')) },
   { title: 'softwareAdvanced', settings: baseSettings.value.filter(setting => setting.isAdvanced) },
 ].filter(group => group.settings.length))
 const changedSettings = computed(() => baseSettings.value.filter(setting => settingDraft.value[setting.id] !== setting.value))
@@ -325,6 +327,10 @@ onBeforeUnmount(abortRequest)
         {{ t(externalStatusKeys[checked.programStatus]) }} {{ checked.version }}
       </div>
     </SettingGroup>
+    <SoftwareProducts v-if="item.external.productManagement && item.external.programStatus === 'ready'"
+      :management-kind="item.external.productManagement"
+      :key="item.id + item.external.path" :owner="owner" :bundle-id="item.id" :disabled="programDisabled || configurationChanged"
+      :device-index="Number(settingDraft.device_index ?? 0)" @select-device="settingDraft.device_index = $event; clearMessages()" />
     <SettingGroup v-for="(group, index) in settingGroups" :key="group.title" :title="t(group.title)">
       <template v-if="index === 0" #actions>
         <Button type="button" size="md" variant="muted-textonly" icon="icon-[lucide--rotate-ccw]"
@@ -351,8 +357,7 @@ onBeforeUnmount(abortRequest)
         </div>
       </FormItem>
     </SettingGroup>
-    <p v-if="error" class="program-alert" role="alert">{{ t(errorKeys[error]) }}</p>
-    <p v-else-if="conflict" class="program-alert" role="alert">{{ t('softwareConflict') }}</p>
+    <InlineFeedback v-if="error || conflict" class="program-alert" severity="error" :message="t(error ? errorKeys[error] : 'softwareConflict')" />
     <p v-if="saved" class="program-saved" role="status">{{ t('softwareSaved') }}</p>
   </div>
 </template>
@@ -368,6 +373,5 @@ onBeforeUnmount(abortRequest)
 .program-result { padding-top: .75rem; border-top: 1px solid var(--border); min-width: 0; }
 .program-result strong { display: block; }
 .program-alert, .program-saved { margin: .5rem 0 0; overflow-wrap: anywhere; }
-.program-alert { color: var(--destructive); }
 .program-saved { color: var(--success, #39ba80); }
 </style>

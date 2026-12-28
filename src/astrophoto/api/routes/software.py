@@ -10,6 +10,8 @@ from ...schemas.software import (
     SoftwareCatalogResponse,
     SoftwareEnablementChange,
     SoftwareIdentifierInput,
+    SoftwareProductRequest,
+    SoftwareProductResponse,
     SoftwareProgramSaveInput,
     SoftwareProgramValidationInput,
 )
@@ -87,6 +89,25 @@ def build_software_routes(
             worker_event_source="http",
         )
 
+    async def run_product_action(
+        http_request_context: HttpRequestContext,
+        validated_http_input: ValidatedHttpInput,
+    ) -> SoftwareProductResponse:
+        """Dispatch a fixed product action without accepting a command or executable.
+
+        Args:
+            http_request_context: Authorized local runtime.
+            validated_http_input: Bundle identifier and fixed action.
+        """
+        product_action_request = cast(SoftwareProductRequest, validated_http_input.validated_body_input)
+        software_bundle_id = cast(SoftwareIdentifierInput, validated_http_input.validated_path_input).registered_software_identifier
+        if product_action_request.product_action_name == "progress":
+            return software_registry_service.run_product_action(software_bundle_id, product_action_request)
+        return await run_blocking_work(
+            partial(software_registry_service.run_product_action, software_bundle_id, product_action_request),
+            worker_event_source="http",
+        )
+
     software_program_route = partial(
         JsonHttpRouteDefinition,
         request_access_policy=RequestAccessPolicy.LIBRARY,
@@ -96,6 +117,13 @@ def build_software_routes(
         is_body_required=True,
     )
     return [
+        software_program_route(
+            http_method_name="POST",
+            route_path_template="/software/{id}/products",
+            route_action_callback=run_product_action,
+            body_input_model=SoftwareProductRequest,
+            response_output_model=SoftwareProductResponse,
+        ),
         *(
             software_program_route(
                 http_method_name="POST",

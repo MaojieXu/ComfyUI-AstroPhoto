@@ -15,6 +15,7 @@ from ...core.config.system import RUNTIME_DEFAULT_PREVIEW_LIMITS, RuntimeCacheSe
 from ...core.filesystem.paths import resolve_checked_path
 from ...core.logging import write_fallback_message
 from ...core.resource_budget import ExecutionResourceRequest
+from ...core.resource_lifecycle import RuntimeResourceToken, register_runtime_resource
 from ...nodes import NodeRegistrationRecord
 from ...nodes.context import RegionStatisticsRecord
 from ...nodes.registration import ExternalProgramDefinition
@@ -87,6 +88,12 @@ class ImageParameterTrialRecord:
     source_node_reference: PublishedNodeReference
     selected_parameter_values: dict[str, float | int | bool]
     source_program_snapshot: SoftwareProgramSnapshot | None = None
+    frame_input_references: tuple[tuple[str, PublishedNodeReference], ...] = ()
+
+    @property
+    def input_references_by_port(self) -> dict[str, PublishedNodeReference]:
+        """Expose ordered frame bindings or the native IMAGE input."""
+        return dict(self.frame_input_references) or {"image": self.source_node_reference}
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,6 +129,8 @@ class PublishedResultMetadata:
     measured_region_reports: tuple[RegionStatisticsRecord, ...] = ()
     sampling_pixel_dimensions: tuple[int, int] | None = None
     frame_trial_record: ImageParameterTrialRecord | None = None
+    image_channel_count: int = 3
+    sample_width_bytes: int = 4
 
 
 @dataclass
@@ -156,6 +165,7 @@ class CachedResultVersionRecord:
     result_metadata_by_port: dict[str, PublishedResultMetadata]
     active_reader_count: int = 0
     published_native_tensor: object | None = field(default=None, repr=False, compare=False)
+    disk_resources_by_port: dict[str, RuntimeResourceToken] = field(default_factory=dict, repr=False)
     source_references_by_port: dict[str, AuthorizedSourceFile | PublishedNodeReference] = field(default_factory=dict)
     converted_files_by_port: dict[str, ConvertedWorkingFileRecord] = field(default_factory=dict, repr=False)
 
@@ -272,27 +282,27 @@ class NodeResultStore:
 
     @contextmanager
     def open_node_computation(
-        self, target_canvas_identifier: int,canvas_node_identifier: str, working_memory_bytes: int, *,
+        self, target_canvas_identifier: int,canvas_node_identifier: str, requested_growth_bytes: int, *,
         is_preview_execution: bool, execution_interrupt_callback: Callable[[],None] | None=None,
         external_program_definition: ExternalProgramDefinition | None=None, requested_cpu_slots: int = 1,
-    ) -> Iterator[None]:
+    ) -> Iterator[Callable[[], None] | None]:
         """Share instance admission between cache materialization, execution and parameter trials.
 
         Args:
             target_canvas_identifier: Canvas instance, independent of its label.
             canvas_node_identifier: Node that can cancel the waiting work.
-            working_memory_bytes: Concurrent working buffers, excluding mapped files at rest.
+            requested_growth_bytes: Concurrent working buffers, excluding mapped files at rest.
             is_preview_execution: Select the foreground preview class.
             execution_interrupt_callback: Host cancellation or stale generation check.
             external_program_definition: Optional software launch and ownership declaration.
             requested_cpu_slots: Host worker parallelism for this calculation.
 
         Yields:
-            Scoped SDK execution with an admitted managed-process capability.
+            Checkpoint shared with any subsequent frame or display admission.
         """
         runtime_resource_manager=self.runtime_resource_manager
         if runtime_resource_manager is None:
-            yield
+            yield execution_interrupt_callback
             return
         def check_node_cancellation() -> None:
             """Reject retired nodes without holding the cache lock during a budget wait."""
@@ -313,11 +323,11 @@ class NodeResultStore:
                 process_startup_bytes=external_program_definition.startup_memory_bytes
         with runtime_resource_manager.open_execution_scope(ExecutionResourceRequest(
             f"node:{target_canvas_identifier}:{canvas_node_identifier}","preview" if is_preview_execution else "node",
-            working_memory_bytes+process_startup_bytes,requested_cpu_slots=requested_cpu_slots,
+            requested_growth_bytes+process_startup_bytes,requested_cpu_slots=requested_cpu_slots,
             replacement_startup_bytes=external_program_definition.startup_memory_bytes if process_execution_generation is not None else 0,
             is_process_required=bool(external_program_definition and external_program_definition.startup_memory_bytes),
         ),check_node_cancellation,process_execution_generation=process_execution_generation):
-            yield
+            yield check_node_cancellation
 
     def _record_cache_usage(self,node_cache_state: CanvasNodeCacheState,usage_delta_bytes: int) -> None:
         """Charge one successful publication or confirmed removal to its location.
@@ -446,8 +456,12 @@ class NodeResultStore:
                     node_cache_state.resolve_version_directory(result_publication_kind, cached_version_record),
                 )
         except (OSError, ValueError) as retirement_operation_error:
+            for disk_resource_registration in cached_version_record.disk_resources_by_port.values():
+                disk_resource_registration.record_resource_change("cleanup_failed")
             write_fallback_message(f"stage=retire_result exception={type(retirement_operation_error).__name__}")
         else:
+            for disk_resource_registration in cached_version_record.disk_resources_by_port.values():
+                disk_resource_registration.record_resource_change("delete")
             self._record_cache_usage(node_cache_state,-cached_version_record.stored_output_bytes)
         self.preview_display_cache.remove_generation_pixels(cached_version_record.result_publication_generation)
         if node_cache_state.current_versions_by_kind.get(result_publication_kind) is cached_version_record:
@@ -638,6 +652,7 @@ class NodeResultStore:
             node_cache_state.active_writer_kinds.add(result_publication_kind)
             node_cache_state.active_user_count += 1
             self._reserved_cache_bytes += expected_stage_bytes
+        staged_resources_by_port: dict[str, RuntimeResourceToken] = {}
         try:
             result_execution_session = NodeExecutionSession(
                 staged_result_store,
@@ -648,6 +663,13 @@ class NodeResultStore:
             )
             yield result_execution_session
             stored_output_bytes = staged_result_store.measure_staged_output_bytes()
+            for output_port_name, output_size_bytes in staged_result_store.output_bytes_by_port.items():
+                staged_resource_token = register_runtime_resource(
+                    "disk", output_size_bytes, publication_generation=result_publication_generation,
+                    storage_location_id=node_cache_state.storage_location_id,
+                )
+                staged_resource_token.record_resource_change("write_complete")
+                staged_resources_by_port[output_port_name] = staged_resource_token
             with self.state_condition_lock:
                 if self.node_states_by_identifier.get((target_canvas_identifier, canvas_node_identifier)) is not node_cache_state:
                     raise RuntimeError("Node removed during calculation")
@@ -665,6 +687,10 @@ class NodeResultStore:
                 staged_result_store.publish_staged_outputs(
                     node_cache_state.resolve_version_directory(result_publication_kind, cached_version_record)
                 )
+                cached_version_record.disk_resources_by_port = staged_resources_by_port
+                staged_resources_by_port = {}
+                for disk_resource_token in cached_version_record.disk_resources_by_port.values():
+                    disk_resource_token.record_resource_change("publish")
                 previous_version_record = node_cache_state.current_versions_by_kind.get(result_publication_kind)
                 node_cache_state.current_versions_by_kind[result_publication_kind] = cached_version_record
                 if result_publication_kind == "output":
@@ -680,7 +706,12 @@ class NodeResultStore:
                 try:
                     staged_result_store.remove_staged_outputs()
                 except (ValueError, OSError) as stage_cleanup_error:
+                    for staged_resource_token in staged_resources_by_port.values():
+                        staged_resource_token.record_resource_change("cleanup_failed")
                     write_fallback_message(f"stage=clean_work exception={type(stage_cleanup_error).__name__}")
+                else:
+                    for staged_resource_token in staged_resources_by_port.values():
+                        staged_resource_token.record_resource_change("delete")
                 self._release_node_user(node_cache_state)
 
     @contextmanager
@@ -799,14 +830,11 @@ class NodeResultStore:
                 selected_trial_record = cached_version_record.cache_input_key
             if selected_trial_record is None:
                 raise ValueError("PREVIEW_UNSUPPORTED")
-            source_node_reference = selected_trial_record.source_node_reference
-            self._resolve_published_record(
-                self._get_node_state(
-                    node_result_reference.target_canvas_identifier,
-                    source_node_reference.canvas_node_identifier,
-                ),
-                source_node_reference,
-            )
+            for source_frame_reference in set(selected_trial_record.input_references_by_port.values()):
+                self._resolve_published_record(
+                    self._get_node_state(node_result_reference.target_canvas_identifier, source_frame_reference.canvas_node_identifier),
+                    source_frame_reference,
+                )
             return selected_trial_record
 
     def create_native_image_reference(
@@ -996,7 +1024,7 @@ class NodeResultStore:
                 )
         raise RuntimeError("Stale or incompatible result")
 
-    def estimate_result_memory(self, node_result_reference: PublishedNodeReference, *, is_display_request: bool) -> int:
+    def estimate_execution_peak_bytes(self, node_result_reference: PublishedNodeReference, *, is_display_request: bool) -> int:
         """Reserve a bounded display band or a full Float32 conversion and working copies.
 
         Args:
@@ -1005,9 +1033,12 @@ class NodeResultStore:
         """
         published_result_metadata=self.read_result_metadata(node_result_reference)
         image_width_pixels,image_height_pixels=published_result_metadata.original_pixel_dimensions or (2048,2048)
+        image_sample_count = image_width_pixels*image_height_pixels*published_result_metadata.image_channel_count
         if is_display_request:
-            return min(image_height_pixels,512)*image_width_pixels*3*8 + min(image_width_pixels*image_height_pixels,4096**2)*3
-        return image_height_pixels*image_width_pixels*3*4*3
+            band_sample_count = min(image_height_pixels,512)*image_width_pixels*published_result_metadata.image_channel_count
+            return band_sample_count*max(8,published_result_metadata.sample_width_bytes) + min(image_sample_count,4096**2*published_result_metadata.image_channel_count)
+        # Input, normalized float working image and output may overlap.
+        return image_sample_count*(published_result_metadata.sample_width_bytes+2*4)
 
     def read_result_metadata(
         self, node_result_reference: PublishedNodeReference, *, is_formal_required: bool = False
@@ -1273,13 +1304,18 @@ class NodeResultStore:
                 file_reference_entry.cached_version_record.active_reader_count += 1
                 file_reference_entry.node_cache_state.active_user_count += 1
         try:
-            yield PinnedSourceLeaseRecord(
-                source_filesystem_path=verified_source_path,
-                requested_publication_kind=requested_cache_entry.result_publication_kind,
-                published_result_metadata=published_result_metadata,
-                leaf_cache_entry=leaf_cache_entry,
-                leaf_source_file=leaf_source_file,
-            )
+            with ExitStack() as resource_reader_stack:
+                disk_resource_registration = leaf_cache_entry.cached_version_record.disk_resources_by_port.get(
+                    leaf_cache_entry.node_result_reference.output_port_identifier)
+                if disk_resource_registration:
+                    resource_reader_stack.enter_context(disk_resource_registration.open_resource_borrow(verified_source_path))
+                yield PinnedSourceLeaseRecord(
+                    source_filesystem_path=verified_source_path,
+                    requested_publication_kind=requested_cache_entry.result_publication_kind,
+                    published_result_metadata=published_result_metadata,
+                    leaf_cache_entry=leaf_cache_entry,
+                    leaf_source_file=leaf_source_file,
+                )
         finally:
             with self.state_condition_lock:
                 for file_reference_entry in reversed(file_reference_entries):

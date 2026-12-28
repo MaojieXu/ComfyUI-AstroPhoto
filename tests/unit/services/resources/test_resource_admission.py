@@ -7,11 +7,36 @@ from threading import Event
 import pytest
 
 from astrophoto.core.config.preferences import RuntimeResourcePreferences
-from astrophoto.core.resource_budget import ExecutionResourceRequest,ResourceBudgetSnapshot,evaluate_resource_request
+from astrophoto.core.resource_budget import ExecutionResourceRequest, ResourceBudgetSnapshot, evaluate_resource_request
+from astrophoto.core.resource_lifecycle import register_runtime_resource
+from astrophoto.schemas.resources import ResourceDetailsQueryModel
 from astrophoto.services.resources.manager import RuntimeResourceManager
 from astrophoto.services.resources.pressure import ResourcePressureState
 
 _MIB_IN_BYTES = 1024**2
+
+
+def test_resource_lifecycle_retains_active_reader():
+    """Retire a buffer only after the last borrower returns, even with tracing disabled."""
+    resource_manager_instance = RuntimeResourceManager(
+        RuntimeResourcePreferences(memory_limit_bytes=64 * _MIB_IN_BYTES, minimum_system_free_bytes=0),
+        is_sampling_enabled=False,
+    )
+    resource_manager_instance.record_usage_snapshot(500 * _MIB_IN_BYTES, 500 * _MIB_IN_BYTES, {}, 0)
+    runtime_resource_registry = resource_manager_instance.runtime_resource_registry
+    try:
+        with resource_manager_instance.open_execution_scope(ExecutionResourceRequest("operation:23", "import", 32)):
+            buffer_resource_token = register_runtime_resource("memory", 32)
+            resource_details_query = ResourceDetailsQueryModel(view="memory", resource_id=buffer_resource_token.runtime_resource_id)
+            with buffer_resource_token.open_resource_borrow():
+                buffer_resource_token.record_resource_change("release")
+                resource_details_page = runtime_resource_registry.read_resource_details(resource_details_query)
+                retained_buffer_record, = resource_details_page.runtime_resource_items
+                assert retained_buffer_record["resource_state"] == "retiring"
+                assert retained_buffer_record["readers"][0]["operation_id"] == 23
+            assert not runtime_resource_registry.read_resource_details(resource_details_query).runtime_resource_items
+    finally:
+        resource_manager_instance.close_resource_manager()
 
 
 def test_resource_budget_defers_second_request():

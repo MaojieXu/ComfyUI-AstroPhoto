@@ -12,6 +12,7 @@ from .declarations.components import (
     NodeControlComponent,
     NodePreviewComponent,
     NumberFieldControlComponent,
+    PointSelectorControl,
     SliderControlComponent,
     ToggleControlComponent,
 )
@@ -58,6 +59,16 @@ class FramePreviewPolicy:
 
     preview_stretch_mode: str = "none"
     is_input_preview_enabled: bool = False
+
+
+@dataclass(frozen=True)
+class FramePointSelectionDefinition:
+    """Bind the existing Inspector point editor to a frame input by port identifier."""
+
+    declared_parameter_identifier: str
+    input_port_identifier: str
+    parameter_display_label: LocalizedTextValue
+    parameter_description_text: LocalizedTextValue
 
 
 def _create_parameter_control(parameter_value_type: type, **declared_parameter_options: Any) -> NodeControlComponent:
@@ -323,11 +334,11 @@ def create_frame_definition(
     for source_port_identifier, source_port_declaration in declared_node_options["inputs"].items():
         if isinstance(source_port_declaration, str):
             source_port_declaration = FrameInputDefinition(source_port_declaration)
-        if source_port_declaration.port_media_type != IMAGE_PATH_TYPE:
+        if source_port_declaration.port_media_type not in (IMAGE_PATH_TYPE, SEQUENCE_PATH_TYPE):
             raise ValueError("Frame execution requires image paths")
         source_ports_by_identifier[source_port_identifier] = NodeInputPort(
             source_port_identifier,
-            "image",
+            "sequence" if source_port_declaration.port_media_type == SEQUENCE_PATH_TYPE else "image",
             _resolve_inline_text(source_port_declaration.port_title_text)
             if source_port_declaration.port_title_text
             else LocalizedTextValue(source_port_identifier, source_port_identifier),
@@ -336,28 +347,55 @@ def create_frame_definition(
             if source_port_declaration.port_description_text
             else None,
         )
-    ((target_port_identifier, target_port_declaration),) = declared_node_options["outputs"].items()
-    if isinstance(target_port_declaration, str):
-        target_port_declaration = FrameOutputDefinition(target_port_declaration)
-    if target_port_declaration.port_media_type != IMAGE_PATH_TYPE or not source_ports_by_identifier:
-        raise ValueError("Frame execution requires input and output image paths")
-    target_image_port = NodeOutputPort(
-        target_port_identifier,
-        _resolve_inline_text(target_port_declaration.port_title_text)
-        if target_port_declaration.port_title_text
-        else LocalizedTextValue(target_port_identifier, target_port_identifier),
-        declared_display_range=(0.0, 1.0),
-        port_description_text=_resolve_inline_text(target_port_declaration.port_description_text)
-        if target_port_declaration.port_description_text
-        else None,
-    )
+    sequence_input_count = sum(declared_input_port.port_media_kind == "sequence" for declared_input_port in source_ports_by_identifier.values())
+    if sequence_input_count > 1 or (sequence_input_count and batch_execution_policy):
+        raise ValueError("A whole-sequence operation requires one sequence and no batch expansion")
+    target_image_ports = []
+    for target_port_identifier, target_port_declaration in declared_node_options["outputs"].items():
+        if isinstance(target_port_declaration, str):
+            target_port_declaration = FrameOutputDefinition(target_port_declaration)
+        if target_port_declaration.port_media_type not in (IMAGE_PATH_TYPE, SEQUENCE_PATH_TYPE):
+            raise ValueError("Expected an image or sequence result")
+        is_sequence_result = target_port_declaration.port_media_type == SEQUENCE_PATH_TYPE
+        if is_sequence_result and not sequence_input_count:
+            raise ValueError("Sequence output requires a sequence input")
+        target_image_ports.append(NodeOutputPort(
+            target_port_identifier,
+            _resolve_inline_text(target_port_declaration.port_title_text)
+            if target_port_declaration.port_title_text
+            else LocalizedTextValue(target_port_identifier, target_port_identifier),
+            port_media_kind="sequence" if is_sequence_result else "image",
+            declared_display_range=(0.0, 1.0),
+            port_description_text=_resolve_inline_text(target_port_declaration.port_description_text)
+            if target_port_declaration.port_description_text
+            else None,
+        ))
+    if not target_image_ports or not source_ports_by_identifier:
+        raise ValueError("Frame execution requires input and output paths")
     if batch_execution_policy:
         if batch_execution_policy.batch_source_input not in source_ports_by_identifier:
             raise ValueError("Unknown batch source")
         batch_execution_policy = replace(
             batch_execution_policy, batch_source_input=source_ports_by_identifier[batch_execution_policy.batch_source_input]
         )
-    parameter_control_components = declared_node_options["parameters"]
+    frame_preview_component = NodePreviewComponent(
+        *source_ports_by_identifier.values(),
+        *target_image_ports,
+        default_preview_port=target_image_ports[0],
+        is_linear_display_enabled=declared_node_options["preview"].preview_stretch_mode == "none",
+    )
+    parameter_control_components = tuple(
+        PointSelectorControl(
+            frame_preview_component,
+            NodeParameterDescriptor.create_points_parameter(
+                declared_control_component.declared_parameter_identifier,
+                relative_input_port=source_ports_by_identifier[declared_control_component.input_port_identifier],
+                parameter_display_label=declared_control_component.parameter_display_label,
+                parameter_description_text=declared_control_component.parameter_description_text,
+            ),
+        ) if isinstance(declared_control_component, FramePointSelectionDefinition) else declared_control_component
+        for declared_control_component in declared_node_options["parameters"]
+    )
     declared_parameter_descriptors = tuple(
         declared_control_component.bound_parameter_descriptor for declared_control_component in parameter_control_components
     )
@@ -378,7 +416,11 @@ def create_frame_definition(
             **{
                 callback_names_by_identifier[
                     declared_node_parameter.declared_parameter_identifier
-                ]: declared_node_parameter.resolve_frame_value(node_execution_context[declared_node_parameter])
+                ]: (
+                    node_execution_context[declared_node_parameter]
+                    if declared_node_parameter.geometry_selection_kind == "points"
+                    else declared_node_parameter.resolve_frame_value(node_execution_context[declared_node_parameter])
+                )
                 for declared_node_parameter in declared_parameter_descriptors
             },
         )
@@ -386,7 +428,7 @@ def create_frame_definition(
     return HostNodeDefinition(
         declared_node_options["id"],
         _resolve_inline_text(declared_node_options["title"]),
-        (target_image_port,),
+        tuple(target_image_ports),
         run_frame_operation,
         display_description_text=_resolve_inline_text(declared_node_options["description"]),
         declared_input_ports=tuple(source_ports_by_identifier.values()),
@@ -394,14 +436,8 @@ def create_frame_definition(
         category_label_text=_resolve_inline_text(declared_node_options["category"]),
         batch_execution_policy=batch_execution_policy,
         is_frame_adapter_enabled=True,
+        trial_execution_policy=declared_node_options.get("trial_policy", "full_frame"),
+        trial_margin_pixels=declared_node_options.get("trial_margin_pixels", 0),
         node_search_aliases=tuple(declared_node_options.get("search_aliases", ())),
-        declared_component_descriptors=(
-            NodePreviewComponent(
-                *source_ports_by_identifier.values(),
-                target_image_port,
-                default_preview_port=target_image_port,
-                is_linear_display_enabled=declared_node_options["preview"].preview_stretch_mode == "none",
-            ),
-            *parameter_control_components,
-        ),
+        declared_component_descriptors=(frame_preview_component, *parameter_control_components),
     )

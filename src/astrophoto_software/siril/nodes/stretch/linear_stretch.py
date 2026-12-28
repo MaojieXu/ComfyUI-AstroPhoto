@@ -1,136 +1,107 @@
-"""Linearly stretch FITS images with Siril."""
+"""Shift the black point linearly."""
+
+from typing import Annotated
 
 from astrophoto.nodes import (
+    IMAGE_PATH_TYPE,
     BatchExecutionPolicy,
-    ChoiceSelectControl,
-    HostNodeDefinition,
-    NodeExecutionContext,
-    NodeInputPort,
-    NodeOutputPort,
-    NodeParameterDescriptor,
-    NodePreviewComponent,
-    SliderControlComponent,
-    ToggleControlComponent,
-    load_localized_node_catalog,
+    FrameInputDefinition,
+    FrameOutputDefinition,
+    FramePreviewPolicy,
+    NodeParameterFactory,
+    create_frame_definition,
 )
 
-from ...adapter.arguments import (
-    STRETCH_CLIP_MODES,
-    ensure_boolean_value,
-    validate_choice_value,
-    validate_ranged_number,
+from ...adapter.driver import SirilFrameAdapter
+
+BLACK_POINT_VALUE_PARAMETER = NodeParameterFactory.create_float_parameter(
+    id="blackpoint",
+    title={"en": "Black point", "zh": "黑场"},
+    description={"en": "Higher values remove more shadows.", "zh": "调高将截去更多暗部。"},
+    default=0.01,
+    min=-1,
+    max=0.999,
+    step=0.001,
 )
 
-node_locale_catalog = load_localized_node_catalog(__file__)
-
-SOURCE_IMAGE_INPUT = NodeInputPort.create_image_input(
-    "image", port_display_label=node_locale_catalog.inputs.image
-)
-LINEAR_STRETCHED_IMAGE_OUTPUT = NodeOutputPort.create_image_output(
-    "result",
-    port_display_label=node_locale_catalog.outputs.result,
-    declared_display_range=(0.0, 1.0),
+IS_SATURATION_ONLY_PARAMETER = NodeParameterFactory.create_boolean_parameter(
+    id="saturation",
+    title={"en": "Saturation only", "zh": "仅饱和度"},
+    description={"en": "Apply to the saturation channel of RGB data.", "zh": "仅对 RGB 图像的饱和度通道应用。"},
+    default=False,
 )
 
-BLACKPOINT_LEVEL_PARAMETER = NodeParameterDescriptor.create_float_parameter(
-    "blackpoint",
-    localized_help_record=node_locale_catalog.parameters.blackpoint,
-    default_parameter_value=0.0,
-    minimum_allowed_value=0.0,
-    maximum_allowed_value=0.99,
-    parameter_step_increment=0.001,
+HIGHLIGHT_CLIP_MODE_PARAMETER = NodeParameterFactory.create_choice_parameter(
+    id="clipmode",
+    title={"en": "Highlight handling", "zh": "高光处理"},
+    description={"en": "Choose how to handle highlights above the display range.", "zh": "选择如何处理超出显示范围的高光。"},
+    default="rgbblend",
+    options=("rgbblend", "clip", "rescale", "globalrescale"),
 )
-SATURATION_ENABLED_PARAMETER = NodeParameterDescriptor.create_boolean_parameter(
-    "saturation",
-    localized_help_record=node_locale_catalog.parameters.saturation,
-    is_default_parameter_value=False,
-)
-CLIP_MODE_PARAMETER = NodeParameterDescriptor.create_choice_parameter(
-    "clipmode",
-    localized_help_record=node_locale_catalog.parameters.clipmode,
-    default_parameter_value="rgbblend",
-    choice_option_values=STRETCH_CLIP_MODES,
+
+SELECTED_COLOR_CHANNELS_PARAMETER = NodeParameterFactory.create_choice_parameter(
+    id="channels",
+    title={"en": "Channels", "zh": "通道"},
+    description={"en": "Use RGB for all channels or grayscale.", "zh": "RGB 处理所有通道，灰度图也选此项。"},
+    default="RGB",
+    options=("RGB", "R", "G", "B", "RG", "RB", "GB"),
 )
 
 
-def build_linear_stretch_operation_tokens(
-    black_point_level: float,
-    should_enable_saturation: bool,
-    selected_clip_mode: str,
-) -> tuple[str, ...]:
-    """Build validated Siril command tokens for a linear stretch.
+def run_siril_linear_stretch_node(
+    siril_frame_adapter: SirilFrameAdapter,
+    black_point_value: Annotated[float, "blackpoint"],
+    is_saturation_only: Annotated[bool, "saturation"],
+    highlight_clip_mode: Annotated[str, "clipmode"],
+    selected_color_channels: Annotated[str, "channels"],
+) -> None:
+    """Build the Siril commands for linear stretch.
 
     Args:
-        black_point_level: Normalized black-point level.
-        should_enable_saturation: Whether to enable the saturation option.
-        selected_clip_mode: Selected Siril highlight clipping mode.
-
-    Returns:
-        Siril linstretch command name and validated option tokens.
+        siril_frame_adapter: Commands for the current operation.
+        black_point_value: Black point.
+        is_saturation_only: Saturation only.
+        highlight_clip_mode: Highlight handling.
+        selected_color_channels: Channels.
     """
-    validated_blackpoint_level = validate_ranged_number(BLACKPOINT_LEVEL_PARAMETER, black_point_level)
-    is_saturation_enabled = ensure_boolean_value(
-        "saturation", should_enable_saturation
-    )
-    validated_clip_mode = validate_choice_value(
-        "clip mode", selected_clip_mode, STRETCH_CLIP_MODES
-    )
-    siril_operation_tokens = [
+    if is_saturation_only and selected_color_channels != "RGB":
+        raise ValueError("Saturation requires all channels")
+    siril_frame_adapter.run_frame_command(
         "linstretch",
-        f"-BP={repr(validated_blackpoint_level)}",
-    ]
-    if is_saturation_enabled:
-        siril_operation_tokens.append("-sat")
-    siril_operation_tokens.append(f"-clipmode={validated_clip_mode}")
-    return tuple(siril_operation_tokens)
-
-
-def run_linear_stretch_node(node_execution_context: NodeExecutionContext) -> None:
-    """Run the Siril linear stretch node and publish the generated image.
-
-    Args:
-        node_execution_context: Active node execution context with resolved inputs and outputs.
-    """
-    black_point_level = node_execution_context[BLACKPOINT_LEVEL_PARAMETER]
-    is_saturation_enabled = node_execution_context[SATURATION_ENABLED_PARAMETER]
-    selected_clip_mode = node_execution_context[CLIP_MODE_PARAMETER]
-    siril_operation_tokens = build_linear_stretch_operation_tokens(
-        black_point_level, is_saturation_enabled, selected_clip_mode
-    )
-    source_image_path = node_execution_context[SOURCE_IMAGE_INPUT]
-    if is_saturation_enabled and not node_execution_context.software_environment_context.is_rgb_image(source_image_path):
-        raise ValueError("saturation requires a three-channel RGB image")
-    node_execution_context.software_environment_context.run_image_operation(
-        source_image_path,
-        node_execution_context.get_output_path(LINEAR_STRETCHED_IMAGE_OUTPUT),
-        siril_operation_tokens=siril_operation_tokens,
-        operation_cancellation_callback=node_execution_context.execution_checkpoint_callback,
+        f"-BP={black_point_value}",
+        "-sat" if is_saturation_only else None,
+        f"-clipmode={highlight_clip_mode}",
+        None if selected_color_channels == "RGB" else selected_color_channels,
     )
 
 
-LINEAR_STRETCH_NODE_DEFINITION = HostNodeDefinition(
-    node_type_identifier="AstroPhotoSirilLinearStretch",
-    display_title_text=node_locale_catalog.title,
-    category_label_text=node_locale_catalog.category,
-    display_description_text=node_locale_catalog.description,
-    declared_input_ports=(SOURCE_IMAGE_INPUT,),
-    declared_output_ports=(LINEAR_STRETCHED_IMAGE_OUTPUT,),
-    declared_parameter_descriptors=(
-        BLACKPOINT_LEVEL_PARAMETER,
-        SATURATION_ENABLED_PARAMETER,
-        CLIP_MODE_PARAMETER,
-    ),
-    declared_component_descriptors=(
-        SliderControlComponent(BLACKPOINT_LEVEL_PARAMETER),
-        ToggleControlComponent(SATURATION_ENABLED_PARAMETER),
-        ChoiceSelectControl(CLIP_MODE_PARAMETER),
-        NodePreviewComponent(
-            SOURCE_IMAGE_INPUT,
-            LINEAR_STRETCHED_IMAGE_OUTPUT,
-            default_preview_port=LINEAR_STRETCHED_IMAGE_OUTPUT,
-            is_linear_display_enabled=True,
+SIRIL_LINEAR_STRETCH_NODE_DEFINITION = create_frame_definition(
+    id="AstroPhotoSirilLinearStretch",
+    title={"en": "Siril Linear Stretch", "zh": "Siril 线性拉伸"},
+    category={"en": "Stretch", "zh": "拉伸"},
+    description={"en": "Shift the black point linearly.", "zh": "线性调整黑场，可单独处理饱和度。"},
+    search_aliases=["linstretch"],
+    inputs={
+        "image": FrameInputDefinition(
+            port_media_type=IMAGE_PATH_TYPE,
+            port_title_text={"en": "Input Image Path", "zh": "输入图像路径"},
+            port_description_text={"en": "Linear Stretch source (Input Image).", "zh": "线性拉伸的输入图像。"},
         ),
+    },
+    outputs={
+        "image": FrameOutputDefinition(
+            port_media_type=IMAGE_PATH_TYPE,
+            port_title_text={"en": "Output Image Path", "zh": "输出图像路径"},
+            port_description_text={"en": "Linear Stretch result (Output Image).", "zh": "线性拉伸的输出图像。"},
+        ),
+    },
+    parameters=(
+        BLACK_POINT_VALUE_PARAMETER,
+        IS_SATURATION_ONLY_PARAMETER,
+        HIGHLIGHT_CLIP_MODE_PARAMETER,
+        SELECTED_COLOR_CHANNELS_PARAMETER,
     ),
-    batch_execution_policy=BatchExecutionPolicy(SOURCE_IMAGE_INPUT),
-    execution_backend_callback=run_linear_stretch_node,
+    batch_execution_policy=BatchExecutionPolicy("image"),
+    preview=FramePreviewPolicy(preview_stretch_mode="none"),
+    execute=run_siril_linear_stretch_node,
 )

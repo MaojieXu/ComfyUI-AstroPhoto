@@ -109,6 +109,9 @@ class ExternalProgramDefinition:
     validation_memory_bytes: int = 0
     runtime_setting_definitions: tuple[SoftwareSettingDefinition, ...] = ()
     apply_settings_callback: Callable[[Mapping[str, SoftwareSettingValue]], None] | None = None
+    product_management_callback: Callable[[Path, str, str | None, Callable[[dict], None]], dict] | None = None
+    product_management_kind: Literal["licenses", "plugins", "models"] | None = None
+    runtime_signature_callback: Callable[[str], tuple] | None = None
 
     def __post_init__(self) -> None:
         """Require a single consumer and unique wire keys for configurable programs."""

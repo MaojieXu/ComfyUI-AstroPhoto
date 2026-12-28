@@ -50,3 +50,68 @@ export function parseResourceRelease(releaseResponse: unknown) {
     usage: parseResourceStatus(releaseResponse.status),
   }
 }
+
+const pendingResourceSnapshots = new WeakMap<object, Promise<ReturnType<typeof parseResourceStatus>>>()
+
+/** Coalesce concurrent readers of one runtime. Cancellation belongs to each consumer. */
+export async function readResourceSnapshot(runtimeTarget: object, signal: AbortSignal,
+  loadSnapshot: () => Promise<ReturnType<typeof parseResourceStatus>>) {
+  signal.throwIfAborted()
+  let pendingSnapshot = pendingResourceSnapshots.get(runtimeTarget)
+  if (!pendingSnapshot) {
+    pendingSnapshot = loadSnapshot().finally(() => pendingResourceSnapshots.delete(runtimeTarget))
+    pendingResourceSnapshots.set(runtimeTarget, pendingSnapshot)
+  }
+  const resourceSnapshot = await pendingSnapshot
+  signal.throwIfAborted()
+  return resourceSnapshot
+}
+
+export function parseResourceTraceStatus(traceResponse: unknown) {
+  if (!isRecord(traceResponse) || typeof traceResponse.enabled !== 'boolean' || typeof traceResponse.available !== 'boolean')
+    throw new TypeError('Invalid resource diagnostics')
+  return { isEnabled: traceResponse.enabled, isAvailable: traceResponse.available,
+    droppedCount: parseResourceCount(traceResponse.dropped_event_count) }
+}
+
+function parseResourceOwner(ownerRecord: Record<string, unknown>) {
+  if (ownerRecord.node_id !== undefined && typeof ownerRecord.node_id !== 'string') throw new TypeError('Invalid node identity')
+  return {
+    canvasId: parseNullableCount(ownerRecord.canvas_id ?? null),
+    nodeId: ownerRecord.node_id,
+    operationId: parseNullableCount(ownerRecord.operation_id ?? null),
+    assetId: parseNullableCount(ownerRecord.asset_id ?? null),
+    executionId: parseResourceCount(ownerRecord.execution_id),
+  }
+}
+
+export function parseResourceDetails(detailsResponse: unknown) {
+  if (!isRecord(detailsResponse) || !Array.isArray(detailsResponse.items) || typeof detailsResponse.runtime_id !== 'string'
+    || typeof detailsResponse.sampled_at !== 'string' || !Number.isFinite(Date.parse(detailsResponse.sampled_at))
+    || !(detailsResponse.next_cursor === null || typeof detailsResponse.next_cursor === 'string'))
+    throw new TypeError('Invalid resource details')
+  return {
+    runtimeId: detailsResponse.runtime_id, sampledAt: detailsResponse.sampled_at,
+    snapshotSequence: parseResourceCount(detailsResponse.snapshot_sequence),
+    nextCursor: detailsResponse.next_cursor, diagnostics: parseResourceTraceStatus(detailsResponse.diagnostics),
+    items: detailsResponse.items.map(resourceRecord => {
+      if (!isRecord(resourceRecord) || typeof resourceRecord.resource_kind !== 'string'
+        || typeof resourceRecord.resource_state !== 'string' || !Array.isArray(resourceRecord.readers))
+        throw new TypeError('Invalid resource entry')
+      return {
+        ...parseResourceOwner(resourceRecord), resourceId: parseResourceCount(resourceRecord.resource_id),
+        resourceKind: resourceRecord.resource_kind, resourceState: resourceRecord.resource_state,
+        softwareName: resourceRecord.software === 'PixInsight' || resourceRecord.software === 'Siril' || resourceRecord.software === 'RC Astro'
+          ? resourceRecord.software : null,
+        allocatedBytes: parseNullableCount(resourceRecord.allocated_bytes),
+        parentResourceId: parseNullableCount(resourceRecord.parent_resource_id ?? null),
+        processGeneration: parseNullableCount(resourceRecord.process_execution_generation ?? null),
+        readerCount: parseResourceCount(resourceRecord.reader_count),
+        readers: resourceRecord.readers.map(readerRecord => {
+          if (!isRecord(readerRecord)) throw new TypeError('Invalid resource reader')
+          return { ...parseResourceOwner(readerRecord), borrowId: parseResourceCount(readerRecord.borrow_id) }
+        }),
+      }
+    }),
+  }
+}

@@ -1,4 +1,4 @@
 {
   "name": "PixInsight",
-  "description": "调用本机 PixInsight 原生进程合成天文图像。"
+  "description": "使用本机 PixInsight 进行通道合成、校色、拉伸、降噪与细节增强。"
 }

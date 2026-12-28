@@ -4,13 +4,15 @@ from collections import OrderedDict
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from threading import Lock
+from threading import RLock
 from typing import Any, NamedTuple
+from weakref import finalize
 
 import numpy
 from astropy.io import fits
 
 from ....core.config.system import RUNTIME_DEFAULT_PREVIEW_LIMITS, RuntimePreviewLimits
+from ....core.resource_lifecycle import open_resource_allocation, register_runtime_resource
 from ....storage.matrices import ZARR_IMAGE_SUFFIX, read_image_array
 from ....storage.media.identity import read_media_file_identity
 from ....storage.nodes.matrices import NODE_IMAGE_SUFFIX, open_node_image_matrix, read_node_image_header
@@ -44,7 +46,9 @@ class PreviewDisplayCache:
         self.encoded_pixel_entries_by_key: OrderedDict[tuple, PixelArrayAlias] = OrderedDict()
         self.channel_stretch_curves_by_key: OrderedDict[tuple, tuple[ChannelStretchParameters, ...]] = OrderedDict()
         self.used_display_bytes = 0
-        self.display_cache_lock = Lock()
+        self.display_cache_lock = RLock()
+        self._display_buffer_registrations = {}
+        self._active_pixel_readers = {}
 
     def get_or_compute_curve(
         self,
@@ -87,7 +91,40 @@ class PreviewDisplayCache:
             cached_pixel_values = self.encoded_pixel_entries_by_key.get(pixel_cache_key)
             if cached_pixel_values is not None:
                 self.encoded_pixel_entries_by_key.move_to_end(pixel_cache_key)
-            return cached_pixel_values
+                return self._acquire_display_pixels(pixel_cache_key,cached_pixel_values)
+            return None
+
+    def _acquire_display_pixels(self, pixel_cache_key: tuple, cached_pixel_values: PixelArrayAlias) -> PixelArrayAlias:
+        """Attach a return callback to the view retained by the HTTP response.
+
+        Args:
+            pixel_cache_key: Exact view identity.
+            cached_pixel_values: Immutable cache owner.
+        """
+        borrowed_pixel_view = cached_pixel_values.view()
+        display_buffer_registration = self._display_buffer_registrations[pixel_cache_key]
+        resource_borrow_id = display_buffer_registration.record_resource_change("acquire")
+        self._active_pixel_readers[pixel_cache_key] = self._active_pixel_readers.get(pixel_cache_key,0)+1
+
+        def return_display_pixels() -> None:
+            """Release the scalar loan after the response drops its view."""
+            with self.display_cache_lock:
+                self._active_pixel_readers[pixel_cache_key] -= 1
+                if not self._active_pixel_readers[pixel_cache_key]:
+                    del self._active_pixel_readers[pixel_cache_key]
+                display_buffer_registration.record_resource_change("return",borrow_id=resource_borrow_id)
+
+        finalize(borrowed_pixel_view,return_display_pixels)
+        return borrowed_pixel_view
+
+    def _drop_display_pixels(self, pixel_cache_key: tuple) -> int:
+        """Drop a cache reference while preserving live response borrows.
+
+        Args:
+            pixel_cache_key: Specific publication and view.
+        """
+        self._display_buffer_registrations.pop(pixel_cache_key).record_resource_change("release")
+        return self.encoded_pixel_entries_by_key.pop(pixel_cache_key).nbytes
 
     def store_cached_pixels(self, pixel_cache_key: tuple, rendered_pixel_values: PixelArrayAlias) -> None:
         """Retain one read-only pixel entry while respecting the byte budget.
@@ -103,9 +140,13 @@ class PreviewDisplayCache:
             if pixel_cache_key in self.encoded_pixel_entries_by_key:
                 return
             while self.used_display_bytes + encoded_size_bytes > self.display_budget_bytes:
-                self.used_display_bytes -= self.encoded_pixel_entries_by_key.popitem(last=False)[1].nbytes
+                idle_pixel_key = next((cached_pixel_key for cached_pixel_key in self.encoded_pixel_entries_by_key if cached_pixel_key not in self._active_pixel_readers),None)
+                if idle_pixel_key is None:
+                    return
+                self.used_display_bytes -= self._drop_display_pixels(idle_pixel_key)
             rendered_pixel_values.flags.writeable = False
             self.encoded_pixel_entries_by_key[pixel_cache_key] = rendered_pixel_values
+            self._display_buffer_registrations[pixel_cache_key] = register_runtime_resource("memory",encoded_size_bytes)
             self.used_display_bytes += encoded_size_bytes
 
     def release_idle_pixels(self,should_release_all:bool=True) -> int:
@@ -116,8 +157,10 @@ class PreviewDisplayCache:
         """
         with self.display_cache_lock:
             evicted_display_bytes=0
-            while self.encoded_pixel_entries_by_key:
-                evicted_display_bytes+=self.encoded_pixel_entries_by_key.popitem(last=False)[1].nbytes
+            for cached_pixel_key in tuple(self.encoded_pixel_entries_by_key):
+                if cached_pixel_key in self._active_pixel_readers:
+                    continue
+                evicted_display_bytes+=self._drop_display_pixels(cached_pixel_key)
                 if not should_release_all:
                     break
             if should_release_all:
@@ -142,7 +185,7 @@ class PreviewDisplayCache:
                 if generation_cache_key[0] == result_publication_generation or (
                     baseline_cache_key is not None and baseline_cache_key[0] == result_publication_generation
                 ):
-                    self.used_display_bytes -= self.encoded_pixel_entries_by_key.pop(generation_cache_key).nbytes
+                    self.used_display_bytes -= self._drop_display_pixels(generation_cache_key)
 
 
 class PublishedMatrixFrameRecord:
@@ -163,6 +206,8 @@ class PublishedMatrixFrameRecord:
             result_publication_generation: Result generation used for cache invalidation.
             output_port_identifier: Output or frame within the same generation.
         """
+        self.render_region_callback: Callable[[dict],dict] | None = None
+        self.render_source_path: Path | None = None
         self.display_pixel_cache = display_pixel_cache
         self.result_publication_generation = result_publication_generation
         self.output_port_identifier = output_port_identifier
@@ -276,10 +321,13 @@ def open_working_image_pixels(source_image_path: Path, *, should_preserve_precis
                 yield mapped_image_pixels
                 return
             working_image_pixels = _normalize_working_pixels(mapped_image_pixels)
-        yield working_image_pixels
+        with open_resource_allocation("memory",working_image_pixels.nbytes):
+            yield working_image_pixels
     elif source_image_path.suffix.lower() == ZARR_IMAGE_SUFFIX:
         image_file_identity = read_media_file_identity(source_image_path, is_single_link_required=True)
-        yield _normalize_working_pixels(read_image_array(source_image_path, image_file_identity))
+        working_image_pixels = _normalize_working_pixels(read_image_array(source_image_path, image_file_identity))
+        with open_resource_allocation("memory",working_image_pixels.nbytes):
+            yield working_image_pixels
     else:
         with open_fits_image(source_image_path) as working_image_hdu:
             working_image_pixels = numpy.asarray(working_image_hdu.data, dtype=numpy.float32)

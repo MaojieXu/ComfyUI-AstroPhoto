@@ -1,9 +1,11 @@
 """Runtime-only resource reporting for the local workbench."""
 
-from pydantic import Field
+from typing import Literal
+
+from pydantic import Field, model_validator
 
 from ..core.resource_budget import ResourcePressureLevelType, ResourceWaitReasonCode
-from .schema_models import ProtocolOutputModel
+from .schema_models import ProtocolInputModel, ProtocolOutputModel, ProtocolQueryModel
 
 
 class ResourceWaitRecord(ProtocolOutputModel):
@@ -38,3 +40,48 @@ class ResourceReleaseReceipt(ProtocolOutputModel):
     closed_session_count: int
     skipped_release_reasons: list[str] = Field(alias="skipped_reasons")
     resource_usage_snapshot: ResourceUsageSnapshot = Field(alias="status")
+
+
+class ResourceDetailsQueryModel(ProtocolQueryModel):
+    """Read one filtered, bounded window of active resources."""
+
+    resource_view_kind: Literal["memory", "disk", "process"] = Field(alias="view")
+    target_canvas_id: int | None = Field(default=None, gt=0, alias="canvas_id")
+    canvas_node_id: str | None = Field(default=None, min_length=1, max_length=128, alias="node_id")
+    media_operation_id: int | None = Field(default=None, gt=0, alias="operation_id")
+    resource_execution_id: int | None = Field(default=None, gt=0, alias="execution_id")
+    runtime_resource_id: int | None = Field(default=None, gt=0, alias="resource_id")
+    resource_page_cursor: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}:[0-9]{1,20}:[0-9]{1,20}$", alias="cursor")
+    resource_page_item_count: int = Field(default=50, ge=1, le=100, alias="limit")
+
+    @model_validator(mode="after")
+    def validate_resource_owner(self):
+        """Reject node selectors without canvas identity and conflicting ownership."""
+        if (self.canvas_node_id and not self.target_canvas_id) or (self.target_canvas_id and self.media_operation_id):
+            raise ValueError("Invalid resource owner")
+        return self
+
+
+class ResourceTraceInput(ProtocolInputModel):
+    """Request a diagnostic override for this runtime only."""
+
+    is_tracing_enabled: bool = Field(alias="enabled")
+
+
+class ResourceTraceStatus(ProtocolOutputModel):
+    """Report diagnostic availability separately from current allocations."""
+
+    is_tracing_enabled: bool = Field(alias="enabled")
+    is_writer_available: bool = Field(alias="available")
+    dropped_event_count: int
+
+
+class ResourceDetailsPage(ProtocolOutputModel):
+    """Return bounded scalar snapshots, never native handles or file paths."""
+
+    application_runtime_id: str = Field(alias="runtime_id")
+    resource_snapshot_sequence: int = Field(alias="snapshot_sequence")
+    resource_sample_time: str = Field(alias="sampled_at")
+    runtime_resource_items: list[dict] = Field(alias="items")
+    next_resource_cursor: str | None = Field(alias="next_cursor")
+    resource_trace_status: ResourceTraceStatus = Field(alias="diagnostics")

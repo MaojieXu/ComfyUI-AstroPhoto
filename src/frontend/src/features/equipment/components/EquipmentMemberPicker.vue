@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InlineFeedback from '@/shared/components/InlineFeedback.vue'
 import { computed, onMounted, onScopeDispose, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Button, SearchInput } from '@/shared/ui'
@@ -69,10 +70,11 @@ defineExpose({ focus: () => add.value?.$el.focus({ preventScroll: true }) })
     <SearchInput ref="search" v-model="text" size="md" :placeholder="t('deviceSearch')" :accessible-label="t('deviceSearch')"
       :clear-label="t('clear')" @search="query = $event.trim()" />
     <div class="options">
-      <button v-for="item in rows" :key="item.id" type="button" :disabled="pending || !!failure || selected.some(d => d.id === item.id)" @click="emit('select', item)">
-        {{ item.name }} <small>{{ item.product_name }}</small>
-      </button>
-      <div v-if="failure" role="alert">{{ t('failedList') }} <RequestReference :error="failure" /></div>
+      <Button v-for="equipment in rows" :key="equipment.id" type="button" variant="muted-textonly" class="candidate"
+        :disabled="pending || !!failure || selected.some(member => member.id === equipment.id)" @click="emit('select', equipment)">
+        <span>{{ equipment.name }} <small>{{ equipment.product_name }}</small></span>
+      </Button>
+      <InlineFeedback v-if="failure" severity="error" :message="t('failedList')"><RequestReference :error="failure" /></InlineFeedback>
       <span v-else-if="pending" role="status">{{ t('loading') }}</span>
       <span v-else-if="!rows.length" role="status">{{ t('noResults') }}</span>
       <Button v-if="failure || cursor" type="button" size="sm" variant="secondary" :disabled="pending"
@@ -87,11 +89,6 @@ defineExpose({ focus: () => add.value?.$el.focus({ preventScroll: true }) })
 <style scoped>
 .picker { display: grid; gap: .5rem; margin-block: .5rem; }
 .options { max-height: 12rem; overflow-y: auto; }
-.options button:not([data-slot]) {
-  display: block; width: 100%; border: none; background: transparent; color: inherit;
-  padding: .5rem; text-align: start; font: inherit; border-radius: .5rem; overflow-wrap: anywhere;
-}
-.options button:enabled:hover { background: var(--accent); cursor: pointer; }
-.options button:disabled { opacity: .5; }
+.options .candidate { width: 100%; height: auto; justify-content: start; white-space: normal; overflow-wrap: anywhere; text-align: start; }
 small { display: block; color: var(--muted-foreground); }
 </style>

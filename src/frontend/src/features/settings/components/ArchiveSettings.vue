@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InlineFeedback from '@/shared/components/InlineFeedback.vue'
 import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { ArchiveStatusResponse } from '@/api/storage/archives'
@@ -56,7 +57,7 @@ onUnmounted(() => requestController.abort())
 </script>
 
 <template>
-  <p v-if="archiveFailure" role="alert">{{ t('storageConflict') }} <RequestReference :error="archiveFailure" /></p>
+  <InlineFeedback v-if="archiveFailure" severity="error" :message="t('storageConflict')"><RequestReference :error="archiveFailure" /></InlineFeedback>
   <FormLayout v-if="archiveStatus">
     <SettingGroup v-if="archiveStatus.frames" :title="t('archiveStatistics')">
       <div v-if="!archiveStatus.unknown_frames && archiveStatus.pixel_bytes" class="ap-line">

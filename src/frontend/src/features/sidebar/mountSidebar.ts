@@ -1,7 +1,7 @@
 import { notifyKey, type Notify } from '@/host/notifications'
 import type { ApiClient } from '@/api/client'
 import { createApp } from 'vue'
-import { confirmKey, type Confirm, type HostEvents } from '@/host/types'
+import { confirmKey, resourceOwnerKey, type ResolveResourceOwner, type Confirm, type HostEvents } from '@/host/types'
 import { createFrontendI18n, normalizeLocale } from '@/i18n'
 import { catalogKey, type catalogSource } from '@/host/nodeCatalog'
 import Sidebar from './Sidebar.vue'
@@ -82,6 +82,7 @@ interface SidebarDependencies extends ReturnType<typeof createSidebarRuntime> {
   hostSettingEvents: EventTarget
   getLocale: () => unknown
   confirm: Confirm
+  resolveResourceOwner?: ResolveResourceOwner
   notify?: Notify
   setting?: Host['extensionManager']['setting']
   events?: HostEvents
@@ -98,6 +99,7 @@ export function mountSidebar(container: HTMLElement, dependencies: SidebarDepend
   const app = createApp(Sidebar, { connection, sync, events }).use(i18n)
     .provide(confirmKey, confirm)
     .provide(catalogKey, dependencies.catalog)
+  if (dependencies.resolveResourceOwner) app.provide(resourceOwnerKey, dependencies.resolveResourceOwner)
   if (dependencies.notify) app.provide(notifyKey, dependencies.notify)
   if (setting) app.provide(nodeBookmarksKey, nodeBookmarks(setting, hostSettingEvents))
   app.mount(root)

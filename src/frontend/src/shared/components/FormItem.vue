@@ -5,7 +5,7 @@ import FieldHelp from './FieldHelp.vue'
 const props = defineProps<{
   id: string
   label: string
-  size?: 'compact' | 'number' | 'standard' | 'slider' | 'text' | 'date' | 'notes'
+  size?: 'wide' | 'compact' | 'number' | 'standard' | 'slider' | 'text' | 'date' | 'notes'
   dense?: boolean
   required?: boolean
   tooltip?: string
@@ -65,7 +65,7 @@ const description = computed(() => props.error || props.hint ? props.id + '-desc
 .text { grid-template-columns: minmax(0, 1fr) clamp(11rem, 60%, 15rem); }
 .date, .notes { grid-column: 1 / -1; }
 .date { max-width: 29rem; grid-template-columns: minmax(0, 1fr) 17.5rem; }
-.notes { max-width: none; grid-template-columns: minmax(0, 1fr); }
+.wide, .notes { grid-column: 1 / -1; max-width: none; grid-template-columns: minmax(0, 1fr); }
 @container (width < 24rem) {
   .item.date { grid-template-columns: minmax(0, 1fr); }
   .date .control { max-width: 17.5rem; }

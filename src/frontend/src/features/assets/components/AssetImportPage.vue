@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InlineFeedback from '@/shared/components/InlineFeedback.vue'
 import FormActions from '@/shared/components/FormActions.vue'
 import { mediaReason, operationMessage } from '@/runtime/feedback'
 import RequestReference from '@/runtime/components/RequestReference.vue'
@@ -33,6 +34,7 @@ const flow = reactive(useAssetImport(
 const isDraftVisible = computed(() => !flow.draftExpired && !flow.pendingCommit)
 const canCheck = computed(() => flow.canInspect)
 const equipmentRequested = ref(false)
+const isEditingMetadata = ref(false)
 const equipmentOptions = useAssetEquipmentOptions(props.owner, props.sync,
   computed(() => equipmentRequested.value && isDraftVisible.value && flow.phase === 'details' && !props.appendTarget))
 const isCombiningImages = props.sourceOverride?.kind === 'images'
@@ -65,7 +67,7 @@ onMounted(() => {
   if (props.sourceOverride) void flow.inspect()
   else void flow.loadCapabilities()
 })
-watch(() => flow.phase, () => {
+watch([() => flow.phase, isEditingMetadata], () => {
   body.value?.scrollTo(0, 0)
 }, { flush: 'post' })
 watch(() => flow.mediaType, mediaType => {
@@ -134,7 +136,7 @@ const actionLabel = computed(() => {
 
 <template>
   <section class="import-page" :aria-label="title" @keydown.esc="!$event.defaultPrevented && back()">
-    <ResourceDetailHeader :key="importPhaseKey" :title @back="back">
+    <ResourceDetailHeader v-if="!isEditingMetadata" :key="importPhaseKey" :title @back="back">
       <template v-if="props.sourceOverride && isDraftVisible && flow.phase !== 'accepted'" #actions>
         <ol class="import-steps" :aria-label="title">
           <li v-for="(name, i) in steps" :key="name" :aria-current="i === step ? 'step' : undefined" :aria-label="t(stepKeys[name])"
@@ -156,53 +158,52 @@ const actionLabel = computed(() => {
       </p>
       <p v-if="!tasksAvailable" role="status">{{ t('mediaTasksUnavailable') }}</p>
       <p v-if="isDraftVisible && flow.otherImportPending" role="alert">{{ t('importPendingElsewhere') }}</p>
-      <p v-if="flow.importError && isDraftVisible" role="alert">
-        {{ suggestion ? t('importNameConflict') : errorMessage }}
+      <InlineFeedback v-if="flow.importError && isDraftVisible" severity="error" :message="suggestion ? t('importNameConflict') : errorMessage">
         <Button v-if="suggestion" size="sm" variant="secondary" @click="applySuggestion">{{ t('importUseSuggestedName', { name: suggestion.name }) }}</Button> <RequestReference :error="flow.importError" />
         <Button v-if="!props.sourceOverride && !flow.capabilities" size="sm" variant="secondary" @click="flow.loadCapabilities()">{{ t('retry') }}</Button>
-      </p>
+      </InlineFeedback>
       <template v-if="isDraftVisible">
         <template v-if="!props.sourceOverride">
           <p v-if="props.appendTarget" class="hint">{{ t('appendSequence', { id: props.appendTarget.asset_id }) }}</p>
-          <AssetImportSource :flow :is-appending="!!props.appendTarget" :selected-size="formatBytes(flow.plan?.selected_bytes ?? 0)"
+          <AssetImportSource v-show="!isEditingMetadata" :flow :is-appending="!!props.appendTarget" :selected-size="formatBytes(flow.plan?.selected_bytes ?? 0)"
             :disabled="!supported || !tasksAvailable" @select-media-type="flow.mediaType = $event" />
           <template v-if="flow.plan">
-            <AssetImportLocations :flow />
             <p v-for="code in flow.plan.blockers" :key="code" role="alert">{{ formatMediaReason(code) }}</p>
             <p v-for="code in flow.plan.warnings" :key="code" class="hint">{{ formatMediaReason(code) }}</p>
             <p v-if="flow.plan.append_to">{{ t('assetAppendReady', { added: count, total: flow.plan.append_to.before_count + count }) }}</p>
-            <AssetImportDetails v-else-if="flow.plan.allowed" :flow :equipment-options="equipmentOptions" is-capture-collapsed
+            <AssetImportDetails v-else-if="flow.plan.allowed" :flow :equipment-options="equipmentOptions" v-model:editing="isEditingMetadata"
               @request-equipment="equipmentRequested = true" :planned-asset-count="flow.plan.planned_asset_count" :checking />
+            <AssetImportLocations v-if="!isEditingMetadata" :flow />
           </template>
         </template>
         <p v-else-if="isSelecting" role="status">{{ flow.busy ? t('assetImportChecking') : props.sourceSummary }}</p>
         <template v-else-if="flow.plan">
-          <div class="ap-line summary" role="status">
+          <div v-if="!isEditingMetadata" class="ap-line summary" role="status">
             <strong>{{ flow.plan.append_to ? t('assetAppendReady', { added: count, total: flow.plan.append_to.before_count + count }) : summary }}</strong>
             <span v-if="outputSize">{{ outputSize }}</span>
           </div>
           <p v-if="checking" role="status">{{ t('assetImportChecking') }}</p>
           <AssetImportReview v-else-if="!isEditingDetails" :flow :format-media-reason="formatMediaReason" :format-bytes="formatBytes" :is-combining-images="isCombiningImages" />
           <template v-else>
-            <AssetImportLocations :flow />
-            <AssetImportDetails v-if="!props.appendTarget" :flow :equipment-options="equipmentOptions" @request-equipment="equipmentRequested = true"
+            <AssetImportDetails v-if="!props.appendTarget" v-model:editing="isEditingMetadata" :flow :equipment-options="equipmentOptions" @request-equipment="equipmentRequested = true"
               :planned-asset-count="flow.plan.planned_asset_count" :checking="checking" />
-            <p v-if="isCombiningImages" class="hint">{{ t('assetCopyNotice', { count }) }}</p>
+            <AssetImportLocations v-if="!isEditingMetadata" :flow />
+            <p v-if="isCombiningImages && !isEditingMetadata" class="hint">{{ t('assetCopyNotice', { count }) }}</p>
           </template>
         </template>
       </template>
     </div>
-    <FormActions wizard :cancel-label="t(!isDraftVisible ? 'close' : !props.sourceOverride || step === 0 ? 'cancel' : 'back')"
+    <FormActions v-if="!isEditingMetadata" wizard :cancel-label="t(!isDraftVisible ? 'close' : !props.sourceOverride || step === 0 ? 'cancel' : 'back')"
       :cancel-disabled="isDraftVisible && !isSelecting && (flow.busy)"
       @cancel="isSelecting || !isDraftVisible || step === 0 ? flow.cancel() : back()">
       <Button size="md" type="button" v-if="flow.canDismissImportLookup" variant="secondary" @click="flow.dismissImportLookup()">{{ t('dismissReceipt') }}</Button>
       <Button size="md" type="button" v-if="flow.pendingCommit" :disabled="!flow.canLookupImportReceipt" @click="flow.refreshImportReceipt()">{{ t('checkOperationStatus') }}</Button>
-      <Button size="md" type="button" v-else-if="isDraftVisible && !props.sourceOverride" :disabled="!supported || !flow.canCommit"
-        @click="props.appendTarget ? flow.commitImportPlan() : flow.confirmImport()">{{ props.appendTarget && count ? submitLabel : t('importConfirm') }}</Button>
-      <Button size="md" type="button" v-else-if="isDraftVisible && isSelecting && !flow.busy" :disabled="!canCheck || !supported" @click="flow.inspect()">
+      <Button size="md" type="button" v-else-if="isDraftVisible && !props.sourceOverride && flow.plan" :disabled="!supported || !flow.canCommit"
+        @click="props.appendTarget ? flow.commitImportPlan() : flow.confirmImport()">{{ count ? submitLabel : t('importConfirm') }}</Button>
+      <Button size="md" type="button" v-else-if="props.sourceOverride && isDraftVisible && isSelecting && !flow.busy" :disabled="!canCheck || !supported" @click="flow.inspect()">
         {{ t(isCombiningImages ? 'retry' : 'importChecking') }}
       </Button>
-      <Button size="md" type="button" v-else-if="isDraftVisible && !isSelecting" :disabled="flow.busy || (checking ? !canCheck : !flow.canReview)
+      <Button size="md" type="button" v-else-if="props.sourceOverride && isDraftVisible && !isSelecting" :disabled="flow.busy || (checking ? !canCheck : !flow.canReview)
         || (isFinalStep && !reviewNeeded && flow.otherImportPending)" @click="proceed">{{ actionLabel }}</Button>
     </FormActions>
   </section>

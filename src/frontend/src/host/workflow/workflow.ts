@@ -4,7 +4,8 @@ import type { ComfyApp } from '@comfyorg/comfyui-frontend-types'
 import { available } from '@/api/software'
 import { isRecord } from '@/api/errors'
 import type { nodePreviewBridge } from './preview'
-import { applyEdits, catalog, required, type Args } from './graph'
+import { readWorkflowJob, submitWorkflowJob } from './jobs'
+import { applyEdits, catalog, readWorkflowParameters, required, listSequenceControls, message, type Args } from './graph'
 
 type Workflow = ComfyApp['extensionManager']['workflow']['openWorkflows'][number]
 type State = NonNullable<Workflow['activeState']>
@@ -116,6 +117,8 @@ export function controller(app: ComfyApp, preview?: ReturnType<typeof nodePrevie
   }
 
   return async (op: string, args: Args) => {
+    if (op === 'get_workflow_job' || op === 'cancel_workflow_job')
+      return readWorkflowJob(app, args, op === 'cancel_workflow_job')
     if (op === 'list_node' || op === 'get_node_definition') {
       const language = String(app.extensionManager.setting?.get('Comfy.Locale') || navigator.language).startsWith('zh') ? 'zh' : 'en'
       if (op === 'get_node_definition' && Array.isArray(args.types))
@@ -149,9 +152,20 @@ export function controller(app: ComfyApp, preview?: ReturnType<typeof nodePrevie
     }
 
     const w = required(store.openWorkflows.find(tab => id(tab) === args.canvas_id), 'CANVAS_NOT_FOUND')
+    if (op === 'run_workflow') {
+      const verifyWorkflowVersion = () => {
+        if (!active(w) || !store.isOpen(w) || readCanvasVersion(w) !== args.expected_version) throw new Error('CANVAS_CHANGED')
+        if (store.isSubgraphActive || app.configuringGraph) throw new Error('ROOT_GRAPH_REQUIRED')
+      }
+      verifyWorkflowVersion()
+      return submitWorkflowJob(app, args, verifyWorkflowVersion)
+    }
     if (preview && ['get_preview', 'crop_preview', 'inspect_preview', 'compare_preview', 'refresh_preview'].includes(op)) {
       if (!active(w) || store.isSubgraphActive) throw new Error('ROOT_GRAPH_REQUIRED')
-      return preview(op, args)
+      const version = readCanvasVersion(w)
+      const observation = await preview(op, args)
+      if (!active(w) || readCanvasVersion(w) !== version) throw new Error('CANVAS_CHANGED')
+      return { ...observation, data: { ...observation.data, version } }
     }
     const isGuardedMutation = ['update_workflow', 'close_workflow', 'save_workflow', 'save_workflow_as', 'add_node', 'update_node', 'delete_node', 'connect_nodes',
       'disconnect_nodes', 'edit_workflow', 'undo', 'redo'].includes(op)
@@ -259,13 +273,44 @@ export function controller(app: ComfyApp, preview?: ReturnType<typeof nodePrevie
       if (op === 'get_node') {
         const node = required(json.nodes.find(n => Number(n.id) === args.node_id), 'NODE_NOT_FOUND')
         const live = active(w) ? app.rootGraphOrUndefined?.nodes.find(graphNode => Number(graphNode.id) === args.node_id) : undefined
-        const parameters = live ? Object.fromEntries((live.widgets ?? []).filter(widget => widget.serialize !== false)
-          .map(widget => [widget.name, widget.value])) : readStoredParameters(node)
+        const parameters = live ? readWorkflowParameters(live) : readStoredParameters(node)
+        const inputs = live?.inputs?.map(inputPort => {
+          const link = inputPort.link == null ? undefined : app.rootGraphOrUndefined?.links.get(inputPort.link)
+          return { port: inputPort.name, source: link ? { node_id: Number(link.origin_id), slot: link.origin_slot } : null }
+        })
         const language = String(app.extensionManager.setting?.get('Comfy.Locale') || navigator.language).startsWith('zh') ? 'zh' : 'en'
         const registry = window.LiteGraph?.registered_node_types
         const nodeDefinition = typeof node.type === 'string' && registry && Object.hasOwn(registry, node.type) && available(node.type)
           ? catalog('get_node_definition', { type: node.type }, language) : undefined
-        return { ok: true, data: { ...summary(w), node, parameters, definition: nodeDefinition, links: json.links } }
+        const members: Args = {}
+        const trialPolicy = nodeDefinition && 'trial_policy' in nodeDefinition ? nodeDefinition.trial_policy : undefined
+        const version = readCanvasVersion(w)
+        const trialFields: Args = { policy: trialPolicy, ready: false }
+        if (trialPolicy && trialPolicy !== 'disabled') {
+          if (!live || !preview) trialFields.reason = 'ROOT_GRAPH_REQUIRED'
+          else {
+            try {
+              const observation = await preview('get_preview', { node_id: args.node_id })
+              const previewReference = required(observation.data.sources?.[0], 'PREVIEW_NOT_READY')
+              trialFields.publication = previewReference
+              trialFields.generation = previewReference.generation
+              trialFields.port = previewReference.port.split('.')[0]
+              trialFields.frame = 0
+            } catch (error) {
+              trialFields.reason = message(error)
+            }
+          }
+        }
+        if (args.include_members) {
+          for (const memberControl of listSequenceControls(required(live, 'ROOT_GRAPH_REQUIRED').type)) {
+            const memberResult = await required(preview, 'PREVIEW_UNSUPPORTED')('read_members', { node_id: args.node_id, input_port: memberControl.relativeTo })
+            members[memberControl.id] = memberResult.data
+          }
+        }
+        if (live && (!active(w) || version !== readCanvasVersion(w))) throw new Error('CANVAS_CHANGED')
+        return { ok: true, data: { ...summary(w), node, inputs, parameters, definition: nodeDefinition, links: json.links,
+          ...(trialPolicy ? { trial: trialFields } : {}),
+          ...(args.include_members ? { members } : {}) } }
       }
       return { ok: true, data: { nodes: json.nodes.map(({ id, type, title, pos }) => ({ id, type, title, pos })) } }
     }
@@ -291,6 +336,32 @@ export function controller(app: ComfyApp, preview?: ReturnType<typeof nodePrevie
       fit()
     } else {
       const wasEmpty = !graph.nodes.length
+      const edits = op === 'edit_workflow' && Array.isArray(args.operations) ? args.operations : [{ ...args, op }]
+      const sourceTypes = new Map<unknown, string>(graph.nodes.map(node => [Number(node.id), node.type]))
+      for (const [failedIndex, edit] of edits.entries()) {
+        if (!isRecord(edit)) continue
+        if (edit.ref && typeof edit.type === 'string') sourceTypes.set(edit.ref, edit.type)
+        if (!isRecord(edit.parameters)) continue
+        const nodeType = typeof edit.type === 'string' ? edit.type : sourceTypes.get(edit.node_id)
+        for (const memberControl of listSequenceControls(nodeType ?? '')) {
+          if (!Object.hasOwn(edit.parameters, memberControl.id)) continue
+          try {
+            if (typeof edit.node_id !== 'number' || !edit.member_generation || edits.some(change => isRecord(change)
+              && !['update_node', 'add_node'].includes(String(change.op)))) throw new Error('MEMBER_SOURCE_REQUIRED')
+            const memberResult = await required(preview, 'PREVIEW_UNSUPPORTED')('read_members', { node_id: edit.node_id, input_port: memberControl.relativeTo })
+            const selectedNames = memberControl.kind === 'member' ? [edit.parameters[memberControl.id]] : edit.parameters[memberControl.id]
+            if (!('names' in memberResult.data) || memberResult.data.generation !== edit.member_generation) throw new Error('PREVIEW_STALE')
+            const availableNames = new Set(memberResult.data.names)
+            if (!Array.isArray(selectedNames) || !selectedNames.every(name => availableNames.has(name))) throw new Error('UNKNOWN_MEMBER')
+            if (!active(w) || !store.isOpen(w) || app.rootGraphOrUndefined !== graph || readCanvasVersion(w) !== args.expected_version
+              || app.canvas.state.readOnly || store.isSubgraphActive) throw new Error('CANVAS_CHANGED')
+            requireManualEdits()
+          } catch (error) {
+            return { ok: false, data: { failed_index: failedIndex, completed: [], ...summary(w) },
+              error: message(error) }
+          }
+        }
+      }
       tracker.beforeChange()
       try {
         const editResult = applyEdits(graph, op, args)

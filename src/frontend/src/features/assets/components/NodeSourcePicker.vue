@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InlineFeedback from '@/shared/components/InlineFeedback.vue'
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Button, Input } from '@/shared/ui'
@@ -65,7 +66,7 @@ function select(assets: AssetSummary[]) {
       <Input class="source-value" :model-value="text" :title="text" :aria-label="t(folder ? 'nodeFolderSource' : 'nodeFileSource')" readonly />
       <Button size="sm" :disabled="disabled" @click="open">{{ t('nodeChooseAsset') }}</Button>
     </div>
-    <small v-if="error" role="alert">{{ error }}</small>
+    <InlineFeedback v-if="error" severity="error" :message="error" />
     <ResourceDialog :open="selecting" :title="t('nodeChooseAsset')" @close="selecting = false">
       <AssetPicker :owner :sync single :media-types="folder ? ['sequence'] : ['image']" @select="select" @cancel="selecting = false" />
     </ResourceDialog>

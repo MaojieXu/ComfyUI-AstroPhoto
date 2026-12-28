@@ -14,6 +14,7 @@ export type SoftwareExternal = {
   path: string | null
   pathSource: SoftwareExternalSource
   downloadUrl: string
+  productManagement?: 'licenses' | 'plugins' | 'models'
 }
 export type SoftwareGroup = { name: SoftwareLabel; count: number; titles: SoftwareLabel[] }
 export type SoftwareSettingValue = boolean | number
@@ -72,6 +73,8 @@ function external(value: unknown): SoftwareExternal {
     path: value.path,
     pathSource: value.source,
     downloadUrl: value.download_url,
+    productManagement: oneOf(['licenses', 'plugins', 'models'] as const, value.product_management)
+      ? value.product_management : undefined,
   }
 }
 
@@ -237,6 +240,7 @@ function sameProgramInfo(before: SoftwareExternal | null | undefined, after: Sof
   if (!before || !after) return false
   return before.programStatus === after.programStatus && before.version === after.version && before.path === after.path
     && before.pathSource === after.pathSource && before.downloadUrl === after.downloadUrl
+    && before.productManagement === after.productManagement
 }
 
 export async function pickSoftwareProgram(owner: SoftwarePickerOwner, language: 'zh' | 'en', signal?: AbortSignal) {

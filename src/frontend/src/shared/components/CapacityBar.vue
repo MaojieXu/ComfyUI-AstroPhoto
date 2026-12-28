@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { formatStorageCapacity } from '@/shared/storageCapacity'
+import UsageMeter from './UsageMeter.vue'
 
 const props = defineProps<{
   capacityLabel: string
@@ -24,29 +25,12 @@ const balanceLabel = computed(() => props.isCacheLimit
 </script>
 
 <template>
-  <div v-if="totalBytes > 0" class="capacity-summary">
-    <div class="capacity-heading">
-      <span>{{ capacityLabel }}</span>
-      <span>{{ usageLabel }}</span>
-    </div>
-    <div class="capacity-track" role="meter" :aria-label="capacityLabel" :aria-valuemin="0" :aria-valuemax="totalBytes"
-      :aria-valuenow="Math.min(usedBytes, totalBytes)" :aria-valuetext="[usedLabel, balanceLabel, usageLabel].join(' · ')"
-      :class="{ exhausted: isCapacityExhausted }">
-      <div class="capacity-fill" :style="{ scale: usageRatio + ' 1' }" />
-    </div>
+  <UsageMeter :label="capacityLabel" :value="usedBytes" :limit="totalBytes" :summary="usageLabel"
+    :accessible-summary="[usedLabel, balanceLabel, usageLabel].join(' · ')" :is-exhausted="isCapacityExhausted">
     <div class="capacity-labels"><span>{{ usedLabel }}</span><span>{{ balanceLabel }}</span></div>
-  </div>
+  </UsageMeter>
 </template>
 
 <style scoped>
-.capacity-summary { display: grid; gap: .5rem; min-width: 0; font-variant-numeric: tabular-nums; }
-.capacity-heading, .capacity-labels { display: flex; justify-content: space-between; gap: .25rem .5rem; flex-wrap: wrap; }
-.capacity-labels, .capacity-heading > :last-child { color: var(--muted-foreground); font-size: var(--text-xs, .75rem); }
-.capacity-track { height: 6px; background: var(--border); overflow: hidden; border-radius: 999px; }
-.capacity-fill { height: 100%; transform-origin: left; background: var(--primary); }
-.exhausted .capacity-fill { background: var(--warning, var(--destructive)); }
-@media (forced-colors: active) {
-  .capacity-track { outline: 1px solid CanvasText; }
-  .capacity-fill { forced-color-adjust: none; background: Highlight; }
-}
+.capacity-labels { display: flex; justify-content: space-between; gap: .25rem .5rem; flex-wrap: wrap; color: var(--muted-foreground); font-size: var(--text-xs, .75rem); }
 </style>

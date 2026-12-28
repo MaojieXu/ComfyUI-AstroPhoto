@@ -1,29 +1,29 @@
 # F03 统一计算资源管理设计
 
-[需求说明](feature.md) · [需求总览](../../../README.md#六个开发方向) · [开发路线图](../../../roadmap.md#开发顺序) · [隔离实测](#隔离实测) · [验收标准](#验收标准)
+[需求说明](feature.md) · [需求总览](../../../README.md#六个开发方向) · [开发路线图](../../../roadmap.md#开发顺序) · [隔离实测](#隔离实测) · [验收标准](#验收标准) · [前端整治](前端整治.md)
 
-**P0 · [暂缓](log.md#最新有效决定)。** F01 验收后再推进 F03，见[交付顺序](plan.md#与-f01-的交付顺序)。同一个 AstroPhoto 实例共享一份计算预算。启动软件、派发 Worker 和申请大块内存前先核对余量，运行中按压力分级回收，Windows 进程组提供最后一道限制。
+**P0 · [主流程已接入，部分设计待补](log.md#实现差距)。** 与 F01 分别验收，见[交付顺序](plan.md#与-f01-的交付顺序)。同一个 AstroPhoto 实例共享一份计算预算。启动软件、派发 Worker 和申请大块内存前先核对余量，运行中按压力分级回收，Windows 进程组提供最后一道限制。
 
 ## 用户如何使用
 
-用户在「设置 → 环境配置 → 计算资源」保存一次预算。后台导入、归档和前台节点计算共同使用。软件管理页继续设置各软件的启动超时和空闲退出时间。磁盘空间、缓存位置和清理仍在「存储管理」。
+用户在「设置 → 性能管理」保存一次预算。后台导入、归档和前台节点计算共同使用。软件管理页继续设置各软件的启动超时和空闲退出时间。磁盘空间、缓存位置和清理仍在「存储管理」。
 
 ```text
-计算资源
-最大内存使用量            20 GiB
-系统预留内存              6 GiB
-受管进程 CPU 上限          75%
-自动回收闲置资源           开启
+当前使用情况                    [资源详情]
+内存                      12 GiB / 20 GiB
+CPU                           36% / 75%
+已预留，尚未使用                   2 GiB
+1 项正在等待资源           [释放闲置资源]
 
-已用及预留               14 GiB / 20 GiB
-受管进程 CPU 使用率        36%
-等待中的任务              1
-[释放闲置资源]          [资源详情]
+处理设置                       内存上限 20 GiB
+CPU 上限                           75%
+自动回收闲置资源                    开启
+高级设置             为系统保留内存 6 GiB、导入性能
 ```
 
 以上为界面示例。用户正在导入图像，此时发起 LRGB 合成。若已用和已预留共 14 GiB，再启动软件和计算预计还需 8 GiB，任务栏提示「等待内存，预计还需释放 2 GiB」。这里假设系统余量足够。释放闲置资源后重新检查，满足条件再启动。不会同时启动多个程序再等待它们自行退出。
 
-前台优先默认生效。环境页只提供四项资源配置，不增加调度模式、线程数、分块行数、回收阈值或单节点限额。字段说明沿用 ⓘ 提示。
+前台优先默认生效。性能页提供四项资源配置和已有的导入设置，不增加调度模式、线程数、分块行数、回收阈值或单节点限额。字段说明沿用 ⓘ 提示。
 
 | 设置 | 面向用户的说明 |
 |---|---|
@@ -38,7 +38,7 @@
 
 ### 资源详情
 
-沿用「设置 → 环境配置 → 计算资源」。摘要下增加「资源详情」，复用任务详情的 ResourceDialog，关闭后保留环境页草稿和滚动位置。以下为同一时刻的示例。
+从「设置 → 性能管理 → 资源详情」打开 ResourceDialog，关闭后保留性能页草稿和滚动位置。可识别的工作流和节点显示名称及编号。以下是目标示例，实际覆盖见[实现差距](log.md#实现差距)。
 
 ```text
 资源详情                                       ×
@@ -60,14 +60,14 @@
 
 ## 现状与设计依据
 
-| 已核对的入口 | 当前实现 | 本轮补齐 |
+| 已核对的入口 | 设计前基础 | 设计目标 |
 |---|---|---|
 | [管理器](../../../../../src/astrophoto/services/resources/manager.py)与[应用装配](../../../../../src/astrophoto/app.py) | 实例已有执行凭据、等待队列、压力采样、回收回调和进程组 | 关联实际资源和持有者，保留唯一的准入裁决 |
 | [节点结果](../../../../../src/astrophoto/services/nodes/results.py)与[磁盘暂存](../../../../../src/astrophoto/storage/nodes/results.py) | 按节点暂存、发布、借用和释放，按位置记磁盘增减 | 展示一次执行的文件、读者、代次与清理状态 |
 | [NPY](../../../../../src/astrophoto/storage/nodes/matrices.py)与[工作像素](../../../../../src/astrophoto/services/nodes/preview/frames.py) | 只读文件头、映射读写和作用域归还已存在，Float32 可直接借用 | 在实际创建与释放处观察，保留零复制路径 |
 | [存储请求](../../../../../src/astrophoto/services/storage/execution.py)与[进程池](../../../../../src/astrophoto/storage/workers/pool.py) | Worker 已按操作申请执行额度，内存增量与写盘许可分开 | 回传子进程内可观测的资源事实，区分申请与实际分配 |
 | [Siril](../../../../../src/astrophoto_software/siril/adapter/image_bridge.py)与[PixInsight](../../../../../src/astrophoto_software/pixinsight/adapter/session.py) | 现有启动、交换和空闲回收机制 | 关联跨请求复用、交换文件和最终退出 |
-| [环境页](../../../../../src/frontend/src/features/settings/components/ResourceSettingsSection.vue)与[资源路由](../../../../../src/astrophoto/api/routes/resources.py) | 已有汇总、等待和手动释放 | 按需加载详情，日志与实时状态相互独立 |
+| [性能管理页](../../../../../src/frontend/src/features/settings/components/ResourceSettingsSection.vue)与[资源路由](../../../../../src/astrophoto/api/routes/resources.py) | 已有汇总、等待和手动释放 | 按需加载详情，日志与实时状态相互独立 |
 
 原设计采样时的配置中，[节点预览像素缓存](../../../../../src/astrophoto/core/config/system.py)为 160 MiB，素材预览为 32 MiB，单个 Inspector 图块缓存预算为 32 MiB。PixInsight 默认空闲 60 秒退出，[Siril 图像交换 Worker](../../../../../src/astrophoto_software/siril/adapter/image_bridge.py)的空闲退出时间为 10 秒。这些局部限制都不能控制跨软件启动峰值。
 
@@ -78,7 +78,7 @@
 ```mermaid
 flowchart TD
     App["AstroPhotoApplication"] -->|创建并关闭| Manager["RuntimeResourceManager"]
-    Settings["环境配置"] -->|已保存的预算| Manager
+    Settings["性能管理"] -->|已保存的预算| Manager
     Import["F01 存储任务"] -->|启动与缓冲区申请| Manager
     Import -->|目标卷与写入字节| Disk["F01 磁盘容量管理"]
     Nodes["节点执行与预览试算"] -->|计算申请| Manager
@@ -88,7 +88,7 @@ flowchart TD
     Manager -->|回收请求| Cache["内存缓存所有者"]
     Manager -->|持有关系| Registry["运行实例资源登记表"]
     Registry -->|按需异步输出| Log["资源事件日志"]
-    Manager -->|等待原因与用量| UI["现有任务栏与环境页"]
+    Manager -->|等待原因与用量| UI["现有任务栏与性能管理页"]
     Registry -->|只读快照| UI
 ```
 
@@ -125,7 +125,7 @@ flowchart TD
 
 ### 归属与身份
 
-每个运行实例由 `RuntimeResourceManager` 持有一份拟新增的 `RuntimeResourceRegistry`。仅索引仍存活的资源及持有关系。预算凭据、文件所有权、读者保护和进程句柄继续由现有所有者管理。登记表不能反向延长生命周期，也不授予关闭、释放或删除权限。
+每个运行实例由 `RuntimeResourceManager` 持有一份`RuntimeResourceRegistry`。仅索引仍存活的资源及持有关系。预算凭据、文件所有权、读者保护和进程句柄继续由现有所有者管理。登记表不能反向延长生命周期，也不授予关闭、释放或删除权限。
 
 | 标识 | 范围与含义 |
 |---|---|
@@ -156,7 +156,7 @@ flowchart TD
 
 **当前登记始终启用。开发实例默认开启详细生命周期日志，正式实例默认只记录资源异常。** 环境由可信启动配置确定，无法确认时采用正式默认。追踪与自动回收独立，只覆盖本次运行。启用时记录当前活动项基线，不冒充新分配；关闭时结束本段并尽量排空队列。两种环境始终通过会话日志报告关闭失败、失联和诊断不可用。
 
-保留[结构化日志](../../../../../docs/backend/core.md#8-结构化日志)的 UTC 时间、事件名、来源、运行标识和白名单。拟在本实例已核验的数据根 `logs/` 下使用独立的 `resources-<runtime_id>.jsonl`，滚动段带序号，避免与既有 `astrophoto-<UTC>-<UUID>.jsonl` 的保留规则冲突。所有节点共用流，按编号筛选；不为每节点开文件，不写 PostgreSQL。详细日志仅含固定事件、受控标识、原因码、耗时和数值，排除完整路径、工作流名称、用户输入、命令、像素及原始异常。
+保留[结构化日志](../../../../../docs/backend/core.md#8-结构化日志)的 UTC 时间、事件名、来源、运行标识和白名单。在本实例已核验的数据根 `logs/` 下使用独立的 `resources-<UTC>-<runtime_id>.jsonl`，滚动段带序号，避免与既有 `astrophoto-<UTC>-<UUID>.jsonl` 的保留规则冲突。所有节点共用流，按编号筛选；不为每节点开文件，不写 PostgreSQL。详细日志仅含固定事件、受控标识、原因码、耗时和数值，排除完整路径、工作流名称、用户输入、命令、像素及原始异常。
 
 | 事件族 | 需要保留的变化 |
 |---|---|
@@ -174,11 +174,11 @@ flowchart TD
 
 开发者用 `Get-Content -LiteralPath <当前日志路径> -Wait` 跟踪活动段，轮转后重开新段。历史用 `rg -n '"resource_id":1024([,}])' <本实例日志段>` 精确过滤，再看执行号、借用号和序号。跨实例不单凭资源号关联。
 
-单写入者异步消费有界队列，复用受控目录、脱敏与关闭规范。按大小轮转并限制历史总量，清理只触及已确认归属且已关闭的资源日志。队列满不阻塞业务，统计丢失数量，恢复后写缺口事件。写盘失败时详情显示降级，按现有安全通道限频报告；登记、计算、归还和提交继续。诊断故障不触发业务重试。队列长度、分段大小和保留量在实施时按现有日志配置与成本确定。
+单写入者异步消费有界队列，复用受控目录、脱敏与关闭规范。按大小轮转并限制历史总量，清理只触及已确认归属且已关闭的资源日志。队列满不阻塞业务，统计丢失数量，恢复后写缺口事件。写盘失败时详情显示降级，按现有安全通道限频报告；登记、计算、归还和提交继续。诊断故障不触发业务重试。队列最多缓存 4096 条事件。每段达到 4 MiB 后轮转，当前文件和已关闭历史段合计保留 8 段，跳过其他实例仍在写入的文件。
 
 ## 配置与工作台接口
 
-复用[配置管理](../../../../../docs/backend/core.md#环境配置)、[环境路由](../../../../../src/astrophoto/api/routes/environment.py)及[环境页](../../../../../src/frontend/src/features/settings/EnvironmentPage.vue)。持久化沿用启动配置根 `preferences.toml` 中的 `[resources]` 分组。以下值为示例，不能直接写入现行配置。
+复用[配置管理](../../../../../docs/backend/core.md#环境配置)、[环境路由](../../../../../src/astrophoto/api/routes/environment.py)及[分区设置表单](../../../../../src/frontend/src/features/settings/EnvironmentPage.vue)。持久化沿用启动配置根 `preferences.toml` 中的 `[resources]` 分组。以下值为示例，不能直接写入现行配置。
 
 ```toml
 [resources]
@@ -205,14 +205,14 @@ automatic_reclamation = true
 
 | 请求 | 输入 | 输出及调用时机 |
 |---|---|---|
-| 复用 `GET /settings/environment` | 无正文 | 打开环境页读取 `revision`、`values`、`defaults`、`effective`、`choices`、`sources`、`restart_required` |
+| 复用 `GET /settings/environment` | 无正文 | 打开性能管理页读取 `revision`、`values`、`defaults`、`effective`、`choices`、`sources`、`restart_required` |
 | 复用 `PATCH /settings/environment` | `{"expected_revision":7,"changes":{"cpu_limit_percent":75,"automatic_reclamation":false}}` | 返回提交后的版本及设置。省略保留，字段为 `null` 时恢复默认，拒绝错误类型、越界值及未知键。冲突先重读，保留待核对草稿 |
-| 已有 `GET /resources/status` | 无正文 | 环境页可见时及预览等待时按需读取，返回最新快照，复用已有采样，不重复探查存储或外部软件 |
+| 已有 `GET /resources/status` | 无正文 | 性能管理页可见时及预览等待时按需读取，返回最新快照，复用已有采样，不重复探查存储或外部软件 |
 | 已有 `POST /resources/release-idle` | `{}`，不接收 PID、文件路径或终止指令 | 返回本次移出的缓存字节、关闭的空闲会话数、跳过原因与最新快照。不自动重放结果未知的请求 |
-| 拟增 `GET /resources/details` | `view` 取 `memory`、`disk` 或 `process`，可选 `canvas_id`、`node_id`、`operation_id`、`execution_id`、`resource_id`、`cursor`、`limit` | 只读当前登记与借用快照，返回 `runtime_id`、`snapshot_sequence`、`sampled_at`、`items`、`next_cursor` 和 `diagnostics`。无活动项返回空列表 |
-| 拟增 `POST /resources/trace` | 仅接受 `{"enabled":true}` 或 `{"enabled":false}` | 切换当前实例详细日志，返回诊断状态。相同目标不重复启动写入者。重启恢复对应环境默认值，独立于持久化预算 |
+| `GET /resources/details` | `view` 取 `memory`、`disk` 或 `process`，可选 `canvas_id`、`node_id`、`operation_id`、`execution_id`、`resource_id`、`cursor`、`limit` | 只读当前登记与借用快照，返回 `runtime_id`、`snapshot_sequence`、`sampled_at`、`items`、`next_cursor` 和 `diagnostics`。无活动项返回空列表 |
+| `POST /resources/trace` | 仅接受 `{"enabled":true}` 或 `{"enabled":false}` | 切换当前实例详细日志，返回诊断状态。相同目标不重复启动写入者。重启恢复对应环境默认值，独立于持久化预算 |
 
-详情条目沿用[身份字段](#归属与身份)，另含 `resource_type`、`state`、`owner`、`reader_count`、`reason_code` 和按类型可用的 `file_bytes`、`mapped_bytes`、`buffer_bytes` 或 `private_bytes`。按资源号展开才取借用方，长列表同样分页。预留单独按预算凭据展示一次，禁止向每项重复分摊。诊断状态含 `enabled`、`available`、`dropped_count` 和可选的脱敏文件名。切换结果未知先重读详情。
+详情以 `resource_kind`、`resource_state`、`allocated_bytes` 表示类型、状态和对应的逻辑大小或进程采样，缺测返回 null。持有者按 `execution_id`、画布与节点号、任务号或素材号区分。列表返回 `reader_count`，选择查看读者后携带 `resource_id` 分页读取 `readers`。`parent_resource_id` 关联已知来源，`process_execution_generation` 关联进程代次。诊断返回 `enabled`、`available` 和 `dropped_event_count`。预留在总览展示一次。
 
 详情仅在打开时刷新，复用已有采样与登记快照，不读整份日志、遍历目录或另起采样器。按稳定编号分页，游标绑定实例、筛选和本轮上界；下一轮刷新从首屏开始，忽略已注销项，不拼接不同轮次。切换筛选、关闭或换实例即取消旧请求，以请求代次和运行标识拒绝迟到结果。未打开详情时原状态请求不携带资源列表。
 
@@ -355,11 +355,11 @@ SDK 沿用启动能力 `ManagedProcessLauncherCallback` 和会话回收约定，
 
 ## 验收标准
 
-以下条件只用于 F03，均不作为 F01 通过条件。已有证据见[实施记录](log.md#已完成验证)。恢复开发后仍按[最小连通范围](../../../../../docs/testing.md#选择验证范围)集中初验，编号不对应逐项执行的测试。
+以下条件只用于 F03，均不作为 F01 通过条件。已有证据见[实施记录](log.md#已完成验证)。本轮按[最小连通范围](../../../../../docs/testing.md#选择验证范围)集中初验，编号不对应逐项执行的测试。
 
 | 编号 | 场景与入口 | 通过条件 |
 |---|---|---|
-| AC01 | 环境页读取、修改、重置并重开配置 | 字节与百分比无损往返，省略、显式关闭、恢复默认和过期版本结果正确。保存失败保留草稿，保存与实际生效可区分 |
+| AC01 | 性能管理页读取、修改、重置并重开配置 | 字节与百分比无损往返，省略、显式关闭、恢复默认和过期版本结果正确。保存失败保留草稿，保存与实际生效可区分 |
 | AC02 | 同一实例两个调用方各申请 40 MiB，共享余量 64 MiB | 同时最多一个获准。先结束的正常归还后另一个可继续。等待中取消、重复归还和迟到回执不泄漏额度或多发额度 |
 | AC03 | 预留逐步变成实测占用，系统或 CPU 余量不足 | 复现 33 MiB 余量反例。申请 33 MiB 可通过，申请 34 MiB 须等待。任何一项余量不足都不启动新计算；无法容纳的单次请求明确拒绝 |
 | AC04 | 注入各档压力、外部占用和采样故障 | 分级动作与上表一致，释放足够即止。68%、72%、69% 不恢复，随后再取得一次满足条件的 69% 才恢复。无读数不误报安全 |

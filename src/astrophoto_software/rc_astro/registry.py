@@ -1,0 +1,11 @@
+"""Register only supported stand-alone products."""
+
+from .nodes.blur_x_terminator import RC_ASTRO_BLUR_X_TERMINATOR_NODE_DEFINITION
+from .nodes.noise_x_terminator import RC_ASTRO_NOISE_X_TERMINATOR_NODE_DEFINITION
+from .nodes.star_x_terminator import RC_ASTRO_STAR_X_TERMINATOR_NODE_DEFINITION
+
+RC_ASTRO_NODE_DEFINITIONS = (
+    RC_ASTRO_BLUR_X_TERMINATOR_NODE_DEFINITION,
+    RC_ASTRO_STAR_X_TERMINATOR_NODE_DEFINITION,
+    RC_ASTRO_NOISE_X_TERMINATOR_NODE_DEFINITION,
+)

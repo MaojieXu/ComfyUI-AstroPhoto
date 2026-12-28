@@ -9,6 +9,7 @@ from typing import BinaryIO
 import numpy
 
 from ....core.config.system import RuntimeMediaSettings
+from ....core.resource_lifecycle import open_resource_allocation
 from ....storage.media import ManagedMediaPaths, MediaDirectoryIdentity, StagedMediaFile, reading, staging
 from ....storage.nodes.matrices import open_node_image_stream
 from .. import decoding
@@ -168,6 +169,7 @@ def write_import_stage(
                 else:
                     with verified_image_source as verified_source_stream:
                         decoded_image_pixels = read_media_pixels(verified_source_stream, media_probe_facts=source_image_facts)
+                    import_pixel_resources.enter_context(open_resource_allocation("memory", decoded_image_pixels.nbytes))
                 if (
                     decoded_image_pixels.dtype.name != source_image_facts.sample_data_type
                     or decoded_image_pixels.shape[-2:] != (source_image_facts.image_height_pixels, source_image_facts.image_width_pixels)

@@ -1,4 +1,5 @@
 import { available } from '@/api/software'
+import { hostNotifications } from '../notifications'
 import type { LGraphNode } from '@comfyorg/comfyui-frontend-types'
 import { createApp, h, ref, watch, type Component, type Ref } from 'vue'
 import { isFieldVisible, resourceControls, type Definition, type Field, type NodeViewProps } from '@/contracts/nodeEditor'
@@ -74,6 +75,8 @@ export function bindReceipts(host: Host, owner: (canvas: number) => Workflow | u
   host.api.addEventListener('executed', ({ detail }) => {
     const operation = readImportTask(detail.output)
     const receipt = operation ?? readReceipt(detail.output)
+    if (receipt && 'kind' in receipt && owner(receipt.canvas_id) && receipt.warnings?.length)
+      hostNotifications(host.extensionManager.toast)('warning', receipt.warnings.join('\n'))
     if (!receipt || ('kind' in receipt && (receipt.kind !== 'output' || receipt.trial))) return
     const workflow = owner(receipt.canvas_id)
     if (!workflow) return
@@ -122,7 +125,7 @@ export function invalidateLibraryViews(host: Host) {
 export type ResourceAccess = {
   controlsComponent: Component
   controlProps: Record<string, unknown>
-  readResourceWait?(ownerKey: string, signal: AbortSignal): Promise<string | undefined>
+  readResourceWaitStatus?(ownerKey: string, signal: AbortSignal): Promise<import('@/contracts/previewResources').ResourceWaitStatus | undefined>
   listMemberNames(ref: Reference, signal: AbortSignal): Promise<string[]>
 }
 
@@ -150,7 +153,7 @@ export function mountNode(NodeView: Component, host: Host, node: LGraphNode, sco
   const actions = parameterActions(node, controls, () => isNodeDisabled() || isCanvasLocked())
   const sessions = definition.viewers.map(viewer => previewSession({
     node, host, definitions, scope, read, zh, automatic, actions, disabled: () => isNodeDisabled() || subgraph.value,
-    readResourceWait: resources?.()?.readResourceWait,
+    readResourceWaitStatus: resources?.()?.readResourceWaitStatus,
   }, viewer))
   function refreshFields() {
     const names = zh.value ? translations[type] : undefined

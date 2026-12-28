@@ -1,6 +1,6 @@
 # Software 开发指南
 
-一个 Software 是一组共用算法环境的节点。公用节点始终启用，处理软件按各自声明管理开关。扩展随包交付 [Basic Nodes](../../src/astrophoto_software/basic_nodes/)，提供 27 个算法节点。逐帧类型由 SDK 派生，当前顺序见[清单](../../src/astrophoto_software/basic_nodes/registry.py)。`AstroPhotoResult` 依赖文本和整数输出，当前 SDK 尚无该端口协议，暂不注册。正式清单还包含 2 个 Siril 节点、自动拉伸的批量版和 PixInsight LRGB 合成。具体软件分开运行 CI。
+一个 Software 是一组共用算法环境的节点。公用节点始终启用，处理软件按各自声明管理开关。扩展随包交付 [Basic Nodes](../../src/astrophoto_software/basic_nodes/)，提供 27 个算法节点。逐帧类型由 SDK 派生，当前顺序见[清单](../../src/astrophoto_software/basic_nodes/registry.py)。`AstroPhotoResult` 依赖文本和整数输出，当前 SDK 尚无该端口协议，暂不注册。正式清单还包含 64 个 Siril 基础节点、55 个批量入口和 [PixInsight 原生节点](../../src/astrophoto_software/pixinsight/registry.py)。具体软件分开运行 CI。
 
 ## Software 结构
 
@@ -98,15 +98,19 @@ components = (viewer, RectSelector(viewer, area, crop_output=result))
 
 ## 软件管理
 
+[RC Astro CLI](../../src/astrophoto_software/rc_astro/bundle.py) 与 [PixInsight 插件](../../src/astrophoto_software/pixinsight/nodes/rc_astro/) 分别声明 BXT、SXT、NXT。节点 ID 固定来源，缺少授权、程序或过程时不切换来源。SXT 正式处理同时发布无星图和星点图，两个端口均为必需，不提供试算。插件文件检测只说明安装情况。
+
+CLI 依据安装目录的 `README-DEVS.md` 读取 JSON 产品目录和参数。软件管理通过受限操作查询许可、激活和下载模型。激活码仅在用户提交时传给官方程序，不写入设置。运行时按设备、产品授权和模型选择检查命令。独立的[图像交换](../../src/astrophoto_software/rc_astro/adapter/image_exchange.py)在节点临时目录读写 Float32 FITS，按行方向和输入尺寸校验后写回 NPY。
+
 [Siril](../../src/astrophoto_software/siril/bundle.py) 通过 ExternalProgram 声明下载链接、检测、验证及驱动工厂。Windows 自动模式按 PATH、标准安装目录发现，手动模式只使用明确选择的本地程序。配置时读取 `siril-cli.exe --version`，最低版本为 1.4.5，不要求公司名或 Windows 文件版本与发行包一致。更高版本可尝试使用，具体命令是否兼容由节点实际执行确认。
 
 程序缺失或变化时保留启用意愿，重新检测并保存后恢复。程序路径、版本和文件身份参与节点缓存判断。有效程序变化时，旧的节点预览回执及其下游结果失效。
 
-[Siril 注册表](../../src/astrophoto_software/siril/registry.py) 只发布自动拉伸、批量自动拉伸和合并 RGB。其余 11 个旧版节点保留源码，暂不注册，也不生成批量版。
+[Siril 注册表](../../src/astrophoto_software/siril/registry.py) 显式注册单图、多输出和整组序列处理。`BatchExecutionPolicy` 逐帧展开主图像输入。校准序列、配准与叠加用 `SEQUENCE_PATH_TYPE` 直接接收有序成员，整组处理不再派生批量版。中间调节点按逆变换开关选择 `mtf` 或 `invmtf`，默认黑场 0、中间调 0.5、白场 1，RGB 表示处理全部通道。
 
-[自动拉伸](../../src/astrophoto_software/siril/nodes/stretch/auto_stretch.py) 是首个[逐帧模板](../../src/astrophoto/nodes/template.py)节点。单图和批量分别连接 `IMAGE_PATH` 和 `FOLDER_PATH`。默认暗部截断 -2.8、目标背景 0.25、通道联动，预览输出默认不再拉伸。节点内声明双语文案、控件范围和固定命令。SDK 按 `Annotated` 标明的 ID 绑定参数，生成画布控件与 MCP 搜索和详情。相同上游引用复用常驻工作进程的临时 Float32 FITS，重新加载原图执行命令，读取临时 FITS 结果后逐帧写回 NPY。试算和正式运行共用执行路径。测试见 [Siril 专项](../../src/astrophoto_software/siril/tests/)。 驱动冷热对照、宿主分段和浏览器绘制见 [Siril 性能实验](../../src/astrophoto_software/siril/tests/performance/README.md)。
+[自动拉伸](../../src/astrophoto_software/siril/nodes/stretch/auto_stretch.py) 是首个[逐帧模板](../../src/astrophoto/nodes/template.py)节点。单图和批量分别连接 `IMAGE_PATH` 和 `FOLDER_PATH`。默认暗部截断 -2.8、目标背景 0.25、通道联动，预览输出默认不再拉伸。节点内声明双语文案、控件范围和固定命令。SDK 按 `Annotated` 标明的 ID 绑定参数，生成画布控件与 MCP 搜索和详情。每次从输入 NPY 准备独立的临时 Float32 FITS，使用后台 CLI 管道执行，读取结果后逐帧写回 NPY。试算和正式运行共用执行路径。测试见 [Siril 专项](../../src/astrophoto_software/siril/tests/)。 驱动冷热对照、宿主分段和浏览器绘制见 [Siril 性能实验](../../src/astrophoto_software/siril/tests/performance/README.md)。
 
-[Siril 合并 RGB](../../src/astrophoto_software/siril/nodes/color/rgb_composition.py) 位于「Siril → 色彩」。把三张已配准、尺寸一致的单色图分别接入红、绿、蓝端口。适配器逐通道准备临时 FITS，由官方 `rgbcomp` 直接写出指定的临时 FITS，读取后删除结果文件，节点发布一张 NPY 图像。预览拉伸不改变输出像素。输入只在工作进程临时目录中复用，关闭会话时清理。
+[Siril 合并 RGB](../../src/astrophoto_software/siril/nodes/color/rgb_composition.py) 位于「Siril → 通道处理」。把三张已配准、尺寸一致的单色图分别接入红、绿、蓝端口。适配器逐通道准备临时 FITS，由官方 `rgbcomp` 直接写出指定的临时 FITS，读取后删除结果文件，节点发布一张 NPY 图像。预览拉伸不改变输出像素。每次调用结束清理节点交换目录。
 
 设置 → 软件管理展示 [公共页面](../../src/frontend/src/features/settings/SoftwarePage.vue)。点击名称查看基础、派生数量和分组。开关保存到宿主环境，切换素材库不重置，默认值来自软件声明。具体软件无需单独维护开关页面。 其他页面更新程序配置时，未编辑的详情跟随刷新，已编辑的草稿保留原版本以防覆盖新配置。
 
@@ -125,9 +129,15 @@ components = (viewer, RectSelector(viewer, area, crop_output=result))
 
 字段名同时用于 [HTTP 请求](../backend/http.md#查询接口)和 [preferences.toml](../backend/core.md#preferencestoml) 的软件分组。选项应只影响运行环境。会改变图像结果的参数仍归节点声明。
 
-### PixInsight LRGB 合成
+### PixInsight 原生过程
 
-在 Windows 的「设置 → 软件管理」中检测或选择 `PixInsight.exe`。程序身份、版本和同目录的 `ColorSpaces-pxm.dll` 通过检查后，在「节点 → PixInsight → 色彩」添加 [PixInsight LRGB 合成](../../src/astrophoto_software/pixinsight/nodes/color/lrgb_combination.py)。已用 1.8.9-1 验证原生合成。仅使用其他软件时无需安装 PixInsight。
+通过[显式过程与字段清单](../../src/astrophoto_software/pixinsight/adapter/scripts/native_processes.jsh)绑定本机原生过程。每次请求在读图前检查该过程的构造器和输入字段。节点、MCP 与工作流不能提交任意脚本。普通输入为灰度或 RGB 图像路径，支持蒙版的过程可接同尺寸单色图。整组叠加、HDR 和拼接按序列成员顺序逐帧生成临时 XISF，校准也使用独立交换目录。缓存仍为 Float32 HWC NPY。
+
+通道提取、CFA 拆分和自动背景提取分别输出三分量、四分量、校正图与背景模型。多输出与整组序列不开放单图调参试算。过程参数范围及交互覆盖情况见 [F08 记录](../../.agents/notes/active/feature/2026-12-27_F08_PixInsight完整接入/log.md)。
+
+#### LRGB 合成
+
+在 Windows 的「设置 → 软件管理」中检测或选择 `PixInsight.exe`。程序身份和版本通过检查后，在「节点 → PixInsight → 色彩」添加 [PixInsight LRGB 合成](../../src/astrophoto_software/pixinsight/nodes/color/lrgb_combination.py)。已用 1.8.9-1 验证原生合成。仅使用其他软件时无需安装 PixInsight。
 
 连接已配准、宽高相同的单色图，未连接的通道停用。只接红、绿、蓝可合成 RGB，另接 L 可合成 LRGB。权重默认 1，亮度和饱和度的中间调参数默认 0.5。开启色度降噪后，保护层数应小于平滑层数。纯像素缓存不含天文定位信息，因此不启用定位继承。画布和 MCP 共用类型 `AstroPhotoPixInsightLRGBCombination`、参数及输出 `image`。
 
@@ -172,7 +182,7 @@ Siril、PixInsight 等节点的日常开发只检查本项目负责的适配。�
 
 [Demo 注册入口](../../src/astrophoto_software/image_demo.py)组合现行节点接口、软件双语帮助与图像桥接，类型为 `AstroPhotoSirilImageAutoStretch`。[宿主](../../src/astrophoto/host/nodes/image.py)接收一张灰度或 RGB 图像，转成 CPU Float32 BHWC 数组，调用 `image_backend` 后返回 IMAGE。
 
-[图像桥接](../../src/astrophoto_software/siril/adapter/image_bridge.py)可按上游结果引用复用临时 FITS 输入。[常驻工作进程](../../src/astrophoto_software/siril/adapter/image_worker.py)每次重新加载输入，执行 Siril 命令并保存临时 FITS，桥接层读取 Float32 结果。复用输入仍会重新计算。见[性能实验](../../src/astrophoto_software/siril/tests/performance/README.md)。
+[图像桥接](../../src/astrophoto_software/siril/adapter/image_bridge.py)与正式节点共用[后台 CLI 会话](../../src/astrophoto_software/siril/adapter/session.py)。只复用进程，连续空闲 60 秒后退出。用户目录、LOCALAPPDATA 和 XDG 数据路径均指向私有工作目录，不调用 Siril Python 脚本。
 
 ## 原生 IMAGE 节点设计
 

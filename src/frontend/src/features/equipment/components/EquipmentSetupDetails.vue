@@ -15,10 +15,10 @@ const { t } = useI18n()
 function memberName(id: number | null) {
   return props.setup.components.find(item => item.equipment.id === id)?.equipment.name ?? ''
 }
-const buttons = useTemplateRef('buttons')
+const memberButtons = useTemplateRef<InstanceType<typeof Button>[]>('memberButtons')
 onMounted(() => {
-  const origin = buttons.value?.find(button => button.dataset.id === String(props.focusId))
-  origin?.focus({ preventScroll: true })
+  const memberButton = memberButtons.value?.find(button => button.$el.dataset.id === String(props.focusId))
+  memberButton?.$el.focus({ preventScroll: true })
 })
 </script>
 
@@ -41,14 +41,14 @@ onMounted(() => {
       {{ t(reason.code === 'filter_inactive' ? 'disabledFilter' : 'disabledOther', { name: memberName(reason.equipment_id) }) }}
     </div>
     <SettingGroup :title="t('setupMembers')">
-      <button
-        v-for="{ equipment: member } in setup.components" :key="member.id" ref="buttons"
+      <Button variant="muted-textonly"
+        v-for="{ equipment: member } in setup.components" :key="member.id" ref="memberButtons"
         type="button" class="member ap-line" :data-id="member.id" :disabled="!devicesAvailable"
         @click="$emit('open', member.id)"
       >
         <span>{{ t(member.equipment_type) }}</span>
         <span>{{ member.name }}<small v-if="member.status === 'inactive'"> · {{ t('inactive') }}</small></span>
-      </button>
+      </Button>
     </SettingGroup>
     <SettingGroup v-if="setup.notes" :title="t('setupNotes')">
       <p>{{ setup.notes }}</p>
@@ -59,18 +59,7 @@ onMounted(() => {
 <style scoped>
 [role="alert"] { color: var(--destructive); }
 [role="status"] { color: var(--muted-foreground); }
-.member {
-  width: 100%;
-  padding: 0.5rem;
-  border: none;
-  border-radius: 0.5rem;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: start;
-}
-.member:enabled { cursor: pointer; }
-.member:enabled:is(:hover, :focus-visible) { background: var(--accent); }
+.member { width: 100%; height: auto; justify-content: space-between; white-space: normal; text-align: start; }
 .member span:first-child, p { color: var(--muted-foreground); }
 .member span:last-child { min-width: 0; overflow-wrap: anywhere; }
 p { margin: 0; white-space: pre-wrap; }

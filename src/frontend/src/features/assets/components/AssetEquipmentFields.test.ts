@@ -65,9 +65,7 @@ async function edit(overrides: Partial<AssetDetail> = {}) {
   const wrapper = mountWithTooltips(AssetEquipmentFields, { props: { editor, disabled: false }, global: { plugins: [createFrontendI18n('en')] } })
   cleanup.push(() => wrapper.unmount())
   async function expand() {
-    const details = wrapper.get('details')
-    details.element.open = true
-    await details.trigger('toggle')
+    editor.opened = true
     await flushPromises()
   }
   return { wrapper, library, editor, requests, writes, expand, group, camera, sync, asset, target }
@@ -90,7 +88,8 @@ it('sends only a changed title using the version at edit start and keeps a rejec
 it('retains a non-member filter with a matching name and binds only actual setup members after correction', async () => {
   const { wrapper, editor, writes, library, expand } = await edit({ filter_id: 6 })
   await expand()
-  await wrapper.get('select').setValue('9')
+  await wrapper.get('[value="setup"]').trigger('click')
+  await wrapper.get('select[aria-label="Equipment group"]').setValue('9')
   await flushPromises()
   expect(wrapper.text()).toContain('Reducer')
   expect(editor.selection.filter_id).toBe(6)
@@ -108,7 +107,7 @@ it('retains a non-member filter with a matching name and binds only actual setup
 it('requires explicit history for a retired camera and clears the flag on another edit', async () => {
   const { wrapper, library, editor, expand, writes } = await edit()
   await expand()
-  const select = wrapper.findAll('select')[1]
+  const select = wrapper.get('select[aria-label="Camera"]')
   expect(select.get('option[value="5"]').attributes('disabled')).toBeDefined()
   await wrapper.get('[aria-label="Help for Use historical equipment"]').trigger('click')
   expect(editor.historical).toBe(false)

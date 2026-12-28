@@ -450,7 +450,7 @@ it('groups slider writes in one history change and re-reads restored native valu
   vi.useFakeTimers()
   const { add, graph, host, nodes } = mountFixture()
   const { field, node, view } = add(1, [])
-  const actions = parameterActions(node, [{ field: definitions.get('Source')!.controls[0], widget: node.widgets![0] }], () => false)
+  const actions = parameterActions(node, [{ field: definitions.get('Source')!.controls[0], widget: node.widgets![0], hidden: false }], () => false)
   actions.beginSlider()
   actions.write('factor', 3)
   actions.write('factor', 4)

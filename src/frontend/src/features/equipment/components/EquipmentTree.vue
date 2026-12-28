@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InlineFeedback from '@/shared/components/InlineFeedback.vue'
 import { computed, onDeactivated, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import RequestReference from '@/runtime/components/RequestReference.vue'
@@ -53,9 +54,12 @@ const createItems = computed<MenuItem[]>(() => [
     { label: t('newSetup'), command: () => { if (add.value) emit('createEquipmentSetup', add.value.$el) } },
     { separator: true as const },
   ] : []),
-  ...kinds.map(kind => ({
-    label: t('addKind', { kind: t(kind) }), command: () => { if (add.value) emit('create', kind, add.value.$el) },
-  })),
+  ...kinds.map((deviceKind): MenuItem => {
+    function openDeviceEditor() {
+      if (add.value) emit('create', deviceKind, add.value.$el)
+    }
+    return { label: t('addKind', { kind: t(deviceKind) }), command: openDeviceEditor }
+  }),
 ])
 
 const preview = shallowRef<{ anchor: HTMLElement; panel?: HTMLElement; item: Device | EquipmentSetup }>()
@@ -137,10 +141,11 @@ defineExpose({ restoreFocus, restoreScroll, scrollOffset })
       </template>
     </ResourceToolbar>
     <ResourceFilterTags class="mx-4" :tags="filterMenu?.tags ?? []" />
-    <div v-for="item in messages" :key="item.group" class="notice ap-line" role="alert">
-      <span>{{ t(item.group) }} · {{ t('failedList') }} <template v-if="item.page">{{ t('staleData') }}</template> <RequestReference :error="item.error" /></span>
-      <Button size="md" variant="secondary" @click="load(item.group)">{{ t('retry') }}</Button>
-    </div>
+    <InlineFeedback v-for="sectionFailure in messages" :key="sectionFailure.group" class="notice" severity="error"
+      :message="[t(sectionFailure.group), t('failedList'), sectionFailure.page ? t('staleData') : ''].filter(Boolean).join(' · ')">
+      <RequestReference :error="sectionFailure.error" />
+      <Button size="md" variant="secondary" @click="load(sectionFailure.group)">{{ t('retry') }}</Button>
+    </InlineFeedback>
     <p v-if="waiting" class="notice" role="status">{{ t('deviceLoading') }}</p>
     <div v-else-if="empty" class="notice" role="status">
       {{ t(filtered ? 'noResults' : 'noDevices') }}

@@ -8,6 +8,7 @@ import torch
 from comfy_api.latest import io
 
 from ...app import AstroPhotoApplication
+from ...core.resource_lifecycle import open_image_handoff
 from ...nodes import NodeRegistrationRecord
 from ...services import LibraryServiceRegistry
 from ...services.media.runtime import MediaLibraryService
@@ -78,7 +79,7 @@ def run_native_image_operation(
     parent_result_reference = None
     image_trial_record = None
     display_value_bounds = NORMALIZED_IMAGE_DISPLAY_VALUE_BOUNDS
-    with node_result_store.open_native_image_writer(
+    with open_image_handoff() as complete_image_handoff, node_result_store.open_native_image_writer(
         target_canvas_identifier,
         cache_node_identifier,
         result_publication_kind,
@@ -165,6 +166,7 @@ def run_native_image_operation(
             ):
                 raise RuntimeError("Program or output changed")
         output_image_tensor = torch.from_numpy(computed_output_pixels)
+        complete_image_handoff()
         check_execution_cancellation()
         published_result_metadata = PublishedResultMetadata(
             original_pixel_dimensions=(computed_output_pixels.shape[2], computed_output_pixels.shape[1]),

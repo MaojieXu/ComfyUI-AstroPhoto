@@ -10,6 +10,7 @@ from typing import BinaryIO
 
 import numpy
 
+from ...core.resource_lifecycle import register_runtime_resource, resolve_borrowed_resource_id
 from ..matrices import inspect_image_array
 from ..media.identity import MediaFileIdentity, assert_file_identity
 
@@ -83,12 +84,18 @@ def write_node_image_from_zarr(
             destination_image_stream, dtype=stored_image_array.dtype, mode="r+",
             offset=destination_image_stream.tell(), shape=stored_image_array.shape,
         )
+        image_mapping_registration = register_runtime_resource("mmap", mapped_image_pixels.nbytes)
         try:
             stored_image_array.get_basic_selection(Ellipsis, out=NDBuffer.from_numpy_array(mapped_image_pixels))
             assert_file_identity(source_image_path, expected_source_identity)
             mapped_image_pixels.flush()
         finally:
-            mapped_image_pixels._mmap.close()
+            try:
+                mapped_image_pixels._mmap.close()
+            except (BufferError, OSError):
+                image_mapping_registration.record_resource_change("cleanup_failed")
+                raise
+            image_mapping_registration.record_resource_change("unmap")
         os.fsync(destination_image_stream.fileno())
 
 
@@ -121,10 +128,19 @@ def open_node_image_stream(source_image_stream: BinaryIO) -> Iterator[numpy.memm
         source_image_stream, dtype=image_sample_dtype, mode="r", offset=source_image_stream.tell(),
         shape=image_array_shape, order="F" if is_fortran_ordered else "C",
     )
+    image_mapping_registration = register_runtime_resource(
+        "mmap", mapped_image_pixels.nbytes, parent_resource_id=resolve_borrowed_resource_id(getattr(source_image_stream, "name", None))
+    )
     try:
-        yield mapped_image_pixels
+        with image_mapping_registration.open_resource_borrow():
+            yield mapped_image_pixels
     finally:
-        mapped_image_pixels._mmap.close()
+        try:
+            mapped_image_pixels._mmap.close()
+        except (BufferError, OSError):
+            image_mapping_registration.record_resource_change("cleanup_failed")
+            raise
+        image_mapping_registration.record_resource_change("unmap")
 
 
 def read_node_image_header(source_image_stream: BinaryIO) -> tuple[tuple[int, ...], numpy.dtype, bool]:

@@ -1,0 +1,1 @@
+"""Native PixInsight background nodes."""

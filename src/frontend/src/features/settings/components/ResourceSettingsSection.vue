@@ -1,18 +1,22 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { parseResourceRelease, parseResourceStatus } from '@/api/resources'
+import { parseResourceRelease, parseResourceStatus, readResourceSnapshot } from '@/api/resources'
+import ResourceDetailsDialog from './ResourceDetailsDialog.vue'
+import ResourceUsageSummary from './ResourceUsageSummary.vue'
+import InputSlider from '@/shared/components/InputSlider.vue'
+import MemoryLimitField from './MemoryLimitField.vue'
 import type { useRuntimeStatus } from '@/runtime/composables/useRuntimeStatus'
 import { formatSize } from '@/shared/formatSize'
 import FormItem from '@/shared/components/FormItem.vue'
 import SettingGroup from '@/shared/components/SettingGroup.vue'
-import { Button, Input, Switch } from '@/shared/ui'
-import { resourceKeys, type EnvironmentPreferenceInput } from '../environment'
+import { Button, Switch } from '@/shared/ui'
+import type { EnvironmentPreferenceInput } from '../environment'
 
 const props = defineProps<{ owner: ReturnType<typeof useRuntimeStatus>; disabled: boolean; preferences: EnvironmentPreferenceInput; revision: number }>()
-const emit = defineEmits<{ changeResource: [changes: Partial<EnvironmentPreferenceInput>] }>()
+const emit = defineEmits<{ changeResource: [changes: Partial<EnvironmentPreferenceInput>]; openCache: [] }>()
+const isDetailsOpen = ref(false)
 const { t } = useI18n()
-const GIBIBYTE_BYTES = 2 ** 30
 const resourceRegion = useTemplateRef('resourceRegion')
 const resourceUsageSnapshot = shallowRef<ReturnType<typeof parseResourceStatus>>()
 const releaseFeedback = ref('')
@@ -31,9 +35,9 @@ async function readResourceUsage() {
   isUsagePending = true
   try {
     const runtimeTarget = props.owner.runtimeTarget()
-    const resourceUsage = await props.owner.client.json('/resources/status', {
-      target: runtimeTarget, signal: resourceController.signal, cache: 'no-store', parse: parseResourceStatus,
-    })
+    const resourceUsage = await readResourceSnapshot(runtimeTarget, resourceController.signal, () => props.owner.client.json('/resources/status', {
+      target: runtimeTarget, cache: 'no-store', parse: parseResourceStatus,
+    }))
     if (requestGeneration === usageGeneration && runtimeTarget === props.owner.runtimeTarget()) resourceUsageSnapshot.value = resourceUsage
   } catch {
     if (requestGeneration === usageGeneration) resourceUsageSnapshot.value = undefined
@@ -55,7 +59,8 @@ async function releaseIdleResources() {
     if (requestGeneration !== usageGeneration || runtimeTarget !== props.owner.runtimeTarget()) return
     resourceUsageSnapshot.value = releaseReceipt.usage
     releaseFeedback.value = [
-      t('resourcesReleased', { size: formatSize(releaseReceipt.evictedCacheBytes), count: releaseReceipt.closedSessionCount }),
+      ...(releaseReceipt.evictedCacheBytes || releaseReceipt.closedSessionCount || !releaseReceipt.skippedReasons.length
+        ? [t('resourcesReleased', { size: formatSize(releaseReceipt.evictedCacheBytes), count: releaseReceipt.closedSessionCount })] : []),
       ...releaseReceipt.skippedReasons.map(skipReason => t('resourcesSkip_' + skipReason)),
     ].join(' ')
   } catch {
@@ -65,10 +70,8 @@ async function releaseIdleResources() {
   }
 }
 
-function setResourceLimit(resourceKey: typeof resourceKeys[number], inputText: string) {
-  const convertedLimit = resourceKey === 'cpu_limit_percent' ? Number(inputText) : Math.round(Number(inputText) * GIBIBYTE_BYTES)
-  emit('changeResource', { [resourceKey]: convertedLimit })
-}
+
+const firstWaitingTask = computed(() => resourceUsageSnapshot.value?.waitingTasks[0])
 
 watch([resourceRuntimeId, () => props.revision], () => {
   usageGeneration++
@@ -96,43 +99,51 @@ onUnmounted(() => {
 
 <template>
   <div ref="resourceRegion" class="resource-section">
+    <SettingGroup :title="t('resourceUsage')">
+      <template #actions>
+        <Button type="button" size="sm" variant="muted-textonly" @click="isDetailsOpen = true">{{ t('resourceDetails') }}</Button>
+      </template>
+      <ResourceUsageSummary :resource-usage-snapshot />
+      <template v-if="resourceUsageSnapshot">
+        <small v-if="resourceUsageSnapshot.waitingTaskCount" role="status">
+          {{ t('resourcesWaiting', { count: resourceUsageSnapshot.waitingTaskCount }) }}
+          <template v-if="firstWaitingTask"> · {{ t('resourcesWait_' + firstWaitingTask.waitReason) }}
+            <template v-if="firstWaitingTask.memoryDeficitBytes"> · {{ t('resourcesShortfall', { size: formatSize(firstWaitingTask.memoryDeficitBytes) }) }}</template>
+          </template>
+        </small>
+          <small v-if="!resourceUsageSnapshot.isMemoryEnforced || !resourceUsageSnapshot.isCpuEnforced" role="alert">{{ t('resourcesPending') }}</small>
+        </template>
+      <div class="resource-actions">
+        <Button type="button" size="sm" variant="secondary" :disabled="disabled || isReclamationPending" @click="releaseIdleResources">
+          {{ t(isReclamationPending ? 'resourcesReleasing' : 'resourcesRelease') }}
+        </Button>
+      </div>
+        <ResourceDetailsDialog v-if="isDetailsOpen" :key="resourceRuntimeId" :owner :release-feedback :is-reclamation-pending
+          @release="releaseIdleResources" @close="isDetailsOpen = false" @open-cache="isDetailsOpen = false; emit('openCache')">
+          <ResourceUsageSummary :resource-usage-snapshot />
+        </ResourceDetailsDialog>
+      <small v-if="releaseFeedback" role="status">{{ releaseFeedback }}</small>
+    </SettingGroup>
     <SettingGroup :title="t('resourcesTitle')">
-      <FormItem v-for="resourceKey in resourceKeys" :id="'resource-' + resourceKey" :key="resourceKey"
-        v-slot="{ control: resourceControl }" :label="t('resources_' + resourceKey)" :tooltip="t('resourcesHelp_' + resourceKey)">
-        <Input v-bind="resourceControl" type="number" :disabled required
-          :min="resourceKey === 'minimum_system_free_bytes' ? 0 : resourceKey === 'cpu_limit_percent' ? 1 : 1 / GIBIBYTE_BYTES"
-          :max="resourceKey === 'cpu_limit_percent' ? 100 : Number.MAX_SAFE_INTEGER / GIBIBYTE_BYTES"
-          :step="resourceKey === 'cpu_limit_percent' ? 1 : 'any'"
-          :model-value="String(preferences[resourceKey] / (resourceKey === 'cpu_limit_percent' ? 1 : GIBIBYTE_BYTES))"
-          @update:model-value="setResourceLimit(resourceKey, String($event))" />
+      <MemoryLimitField preference-key="memory_limit_bytes" :disabled :model-value="preferences.memory_limit_bytes"
+        @update:model-value="emit('changeResource', { memory_limit_bytes: $event })" />
+      <FormItem id="resource-cpu_limit_percent" :label="t('resources_cpu_limit_percent')" :tooltip="t('resourcesHelp_cpu_limit_percent')">
+        <InputSlider dense :min="1" :max="100" :step="1" :disabled :label="t('resources_cpu_limit_percent')" :model-value="preferences.cpu_limit_percent"
+          @update:model-value="emit('changeResource', { cpu_limit_percent: $event })" />
       </FormItem>
       <FormItem id="resource-auto" v-slot="{ control: automaticControl }" size="compact" :label="t('resourcesAuto')" :tooltip="t('resourcesAutoHelp')">
         <Switch v-bind="automaticControl" :disabled :model-value="preferences.automatic_reclamation"
           @update:model-value="emit('changeResource', { automatic_reclamation: $event })" />
       </FormItem>
-      <div class="resource-feedback">
-        <template v-if="resourceUsageSnapshot">
-          <div>{{ t('resourcesMemory') }} · {{ resourceUsageSnapshot.managedMemoryBytes === null ? t('envUnavailable') :
-            formatSize(resourceUsageSnapshot.managedMemoryBytes + resourceUsageSnapshot.reservedGrowthBytes) }}
-            / {{ resourceUsageSnapshot.activeMemoryLimitBytes === null ? t('envUnavailable') : formatSize(resourceUsageSnapshot.activeMemoryLimitBytes) }}</div>
-          <div>CPU · {{ resourceUsageSnapshot.cpuPercent === null ? t('envUnavailable') : resourceUsageSnapshot.cpuPercent.toFixed(1) + '%' }}
-            / {{ resourceUsageSnapshot.activeCpuLimitPercent === null ? t('envUnavailable') : resourceUsageSnapshot.activeCpuLimitPercent + '%' }}</div>
-          <div v-if="resourceUsageSnapshot.waitingTaskCount">{{ t('resourcesWaiting', { count: resourceUsageSnapshot.waitingTaskCount }) }}</div>
-          <small v-if="!resourceUsageSnapshot.isMemoryEnforced || !resourceUsageSnapshot.isCpuEnforced" role="alert">{{ t('resourcesPending') }}</small>
-        </template>
-        <small v-else>{{ t('envUnavailable') }}</small>
-        <Button type="button" size="sm" variant="secondary" :disabled="disabled || isReclamationPending" @click="releaseIdleResources">
-          {{ t(isReclamationPending ? 'resourcesReleasing' : 'resourcesRelease') }}
-        </Button>
-        <small role="status">{{ releaseFeedback }}</small>
-      </div>
     </SettingGroup>
   </div>
 </template>
 
 <style scoped>
-.resource-section { min-width: 0; border-block: 1px solid var(--border); padding-block: .75rem; }
+.resource-section { min-width: 0; }
+.resource-section .ap-setting-group + .ap-setting-group { margin-top: 1rem; padding-top: 1rem; }
 .resource-section .item { max-width: none; }
-.resource-feedback { display: grid; gap: .4rem; justify-items: start; color: var(--muted-foreground); font-size: .8125rem; }
+.resource-actions { display: flex; justify-content: flex-end; }
+small { color: var(--muted-foreground); }
 [role="alert"] { color: var(--destructive); }
 </style>

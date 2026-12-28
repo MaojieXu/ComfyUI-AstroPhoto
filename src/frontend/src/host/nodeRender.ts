@@ -13,6 +13,7 @@ export type Receipt = {
   type: string
   ports: RenderPortReceipt[]
   region_report?: RegionReport[]
+  warnings?: string[]
   sampling_size?: [number, number]
   parameters: Record<string, unknown>
   parents: Record<string, [string, number, string]>
@@ -84,6 +85,7 @@ export function readReceipt(output: unknown): Receipt | undefined {
     || !Array.isArray(item.ports) || !item.ports.every((p: unknown) => isRecord(p) && typeof p.id === 'string'
       && Number.isInteger(p.count) && typeof p.sequence === 'boolean'
       && (p.previewable === undefined || typeof p.previewable === 'boolean'))) return
+  if (item.warnings !== undefined && (!Array.isArray(item.warnings) || !item.warnings.every(warningText => typeof warningText === 'string'))) return
   if (item.region_report !== undefined && (!Array.isArray(item.region_report)
     || !item.region_report.every(isRegionReport)
     || !Array.isArray(item.sampling_size) || item.sampling_size.length !== 2

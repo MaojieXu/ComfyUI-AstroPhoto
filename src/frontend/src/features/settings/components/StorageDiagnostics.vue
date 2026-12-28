@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InlineFeedback from '@/shared/components/InlineFeedback.vue'
 import { onMounted, onUnmounted, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { useRuntimeStatus } from '@/runtime/composables/useRuntimeStatus'
@@ -25,7 +26,7 @@ onUnmounted(() => diagnosticController.abort())
 </script>
 
 <template>
-  <p v-if="diagnosticFailure" role="alert">{{ t('envChecksUnavailable') }}</p>
+  <InlineFeedback v-if="diagnosticFailure" severity="error" :message="t('envChecksUnavailable')" />
   <p v-else-if="!storageDetails">{{ t('loading') }}</p>
   <template v-else-if="storageDetails.diagnostics">
     <ResourceDetailFields :items="[

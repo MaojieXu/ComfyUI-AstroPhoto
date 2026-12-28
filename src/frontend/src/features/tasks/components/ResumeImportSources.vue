@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InlineFeedback from '@/shared/components/InlineFeedback.vue'
 import { onUnmounted, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { ApiClient } from '@/api/client'
@@ -62,7 +63,7 @@ function submitImportSources() {
     </div>
     <p v-if="selectedPlan" role="status">{{ t('sourceFileCount', { count: selectedPlan.input_file_count - selectedPlan.ignored_count }) }}</p>
     <p v-if="selectedPlan && !selectedPlan.allowed" role="alert">{{ t('mediaReviewNeeded') }}</p>
-    <p v-if="selectionError" role="alert">{{ t(operationMessage(selectionError)) }} <RequestReference :error="selectionError" /></p>
+    <InlineFeedback v-if="selectionError" severity="error" :message="t(operationMessage(selectionError))"><RequestReference :error="selectionError" /></InlineFeedback>
     <div class="actions">
       <Button size="sm" variant="secondary" :disabled="busy || isSelecting" @click="emit('close')">{{ t('cancel') }}</Button>
       <Button size="sm" :disabled="busy || isSelecting || !selectedPlan?.allowed" @click="submitImportSources">{{ t('storageContinue') }}</Button>

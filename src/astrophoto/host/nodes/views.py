@@ -93,7 +93,12 @@ def _build_frame_catalog(node_registration_entry: NodeRegistrationRecord) -> dic
             }
         for declared_node_parameter in declared_node_definition.declared_parameter_descriptors:
             parameter_catalog_fields = {
-                "type": {bool: "boolean", int: "int", float: "float", str: "choice" if declared_node_parameter.choice_option_values else "string"}[type(declared_node_parameter.default_parameter_value)],
+                "type": declared_node_parameter.geometry_selection_kind or {
+                    bool: "boolean",
+                    int: "int",
+                    float: "float",
+                    str: "choice" if declared_node_parameter.choice_option_values else "string",
+                }[type(declared_node_parameter.default_parameter_value)],
                 "title": getattr(declared_node_parameter.parameter_display_label, language_text_attribute),
                 "description": getattr(declared_node_parameter.parameter_description_text, language_text_attribute, ""),
                 "default": declared_node_parameter.default_parameter_value,
@@ -106,6 +111,15 @@ def _build_frame_catalog(node_registration_entry: NodeRegistrationRecord) -> dic
                 parameter_field_name: parameter_field_value for parameter_field_name, parameter_field_value in parameter_catalog_fields.items()
                 if parameter_field_value is not None
             }
+        localized_catalog_entry["trial_policy"] = (
+            declared_node_definition.trial_execution_policy
+            if declared_node_definition.is_frame_adapter_enabled and declared_node_definition.declared_parameter_descriptors
+            and len(declared_node_definition.declared_output_ports) == 1
+            and all(declared_input_port.port_media_kind == "image" for declared_input_port in declared_node_definition.declared_input_ports)
+            and all(type(frame_parameter_descriptor.default_parameter_value) in (float, int, bool)
+                    for frame_parameter_descriptor in declared_node_definition.declared_parameter_descriptors)
+            else "disabled"
+        )
         frame_catalog_record[language_code_value] = localized_catalog_entry
     return {"aliases": declared_node_definition.node_search_aliases, **frame_catalog_record}
 

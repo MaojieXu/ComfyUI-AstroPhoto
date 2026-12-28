@@ -56,6 +56,32 @@ type ManagedProcessLauncherCallback = Callable[[ManagedProcessOptions],ManagedPr
 type IdleSessionProvider = Callable[[],tuple[int,Callable[[int],bool]] | None]
 
 _PROCESS_LAUNCH_CONTEXT: ContextVar[ManagedProcessLauncherCallback | None] = ContextVar("astrophoto_process_launcher",default=None)
+_PROCESS_EVENT_CALLBACK: ContextVar[Callable[[dict], None] | None] = ContextVar("astrophoto_process_event", default=None)
+
+
+@contextmanager
+def bind_process_feedback(process_event_callback: Callable[[dict], None]) -> Iterator[None]:
+    """Scope progress and warnings to the executing host node.
+
+    Args:
+        process_event_callback: Consumer of adapter progress events.
+    """
+    feedback_reset_token = _PROCESS_EVENT_CALLBACK.set(process_event_callback)
+    try:
+        yield
+    finally:
+        _PROCESS_EVENT_CALLBACK.reset(feedback_reset_token)
+
+
+def report_process_event(process_event_record: dict) -> None:
+    """Forward a processing event only while the host is observing.
+
+    Args:
+        process_event_record: Operation progress or warning.
+    """
+    process_event_callback = _PROCESS_EVENT_CALLBACK.get()
+    if process_event_callback:
+        process_event_callback(process_event_record)
 
 
 @contextmanager

@@ -20,7 +20,8 @@ const storageAction = ref<'migration' | 'archive'>()
 const actionFailure = ref<unknown>()
 const impact = ref<AssetDeletionImpactResponse>()
 const activeAction = ref<'delete' | 'repair'>()
-const actionDialog = ref<HTMLDialogElement>()
+import ResourceDialog from '@/shared/components/ResourceDialog.vue'
+import InlineFeedback from '@/shared/components/InlineFeedback.vue'
 const actions = ref<HTMLElement>()
 const missingFiles = computed(() => props.files.filter(file => file.read_state === 'missing'))
 const actionItems = computed<MenuItem[]>(() => {
@@ -58,16 +59,14 @@ function begin(actionKind: NonNullable<typeof activeAction.value>) {
   if (actionKind === 'delete') void inspectDelete()
 }
 
-function dismiss() {
+function closeAssetActionDialog() {
   if (busy.value) return
   actionFailure.value = undefined
   activeAction.value = undefined
 }
 
 watch(activeAction, selectedAction => {
-  if (selectedAction) actionDialog.value?.showModal()
-  else {
-    actionDialog.value?.close()
+  if (!selectedAction) {
     impact.value = undefined
     checked.value = undefined
     actions.value?.querySelector<HTMLButtonElement>('.more-actions')?.focus()
@@ -208,12 +207,10 @@ function reconcile(operation?: OperationDetailResponse) {
       </Menu>
     </div>
 
-    <dialog ref="actionDialog" class="action-dialog" :aria-label="activeAction && t('operation_' + activeAction)" @cancel.prevent="dismiss">
-      <div v-if="activeAction" class="action-content">
-        <header>
-          <h2 class="ap-heading">{{ activeAction === 'delete' ? t('deleteAsset') : t('operation_' + activeAction) }}</h2>
-          <p>{{ asset.name }}</p>
-        </header>
+    <ResourceDialog v-if="activeAction" open :is-close-disabled="busy" :close-label="t('close')" @close="closeAssetActionDialog"
+      :title="activeAction === 'delete' ? t('deleteAsset') : t('operation_' + activeAction)">
+      <div class="action-content ap-scroll-body">
+        <p>{{ asset.name }}</p>
         <template v-if="activeAction === 'repair'">
           <div v-for="file in missingFiles" :key="file.file_id" class="repair-item">
             <label>{{ t('repairFile', { name: file.name }) }}<Input v-model="repairPaths[file.file_id]" :disabled="busy" :placeholder="t('absoluteLocalFile')" /></label>
@@ -233,20 +230,20 @@ function reconcile(operation?: OperationDetailResponse) {
           <p v-else-if="impact.allowed" role="alert">{{ t('permanentDeleteWarning') }}</p>
         </template>
         <p v-else-if="busy" role="status">{{ t('loading') }}</p>
-        <p v-if="actionFailure" role="alert" class="asset-action-error">{{ t(operationMessage(actionFailure)) }} <RequestReference :error="actionFailure" /></p>
-        <footer class="asset-action-row">
-          <Button type="button" size="md" variant="muted-textonly" :disabled="busy" @click="dismiss">{{ t('cancel') }}</Button>
+        <InlineFeedback v-if="actionFailure" severity="error" :message="t(operationMessage(actionFailure))"><RequestReference :error="actionFailure" /></InlineFeedback>
+      </div>
+      <template #actions>
+          <Button type="button" size="md" variant="muted-textonly" :disabled="busy" @click="closeAssetActionDialog">{{ t('cancel') }}</Button>
           <Button v-if="impact?.allowed && impact.confirmation" type="button" size="md" variant="destructive"
             :disabled="busy || impact.row_version !== asset.row_version || impact.asset_id !== asset.id" @click="deleteAsset">{{ t('confirmPermanentDelete') }}</Button>
           <Button v-else-if="activeAction === 'delete' && !impact && actionFailure" type="button" size="md" variant="secondary" :disabled="busy" @click="inspectDelete">{{ t('reviewAssetDelete') }}</Button>
-        </footer>
-      </div>
-    </dialog>
+      </template>
+    </ResourceDialog>
     <div v-if="pending?.failed" class="asset-impact" role="alert">
       <p>{{ t('operationResultUnknown') }}</p>
       <Button type="button" size="sm" variant="secondary" :disabled="busy || pending.busy" @click="verifyPending">{{ t('checkOperationStatus') }}</Button>
     </div>
-    <p v-if="actionFailure && !activeAction && !pending" role="alert" class="asset-action-error">{{ t(operationMessage(actionFailure)) }} <RequestReference :error="actionFailure" /></p>
+    <InlineFeedback v-if="actionFailure && !activeAction && !pending" severity="error" :message="t(operationMessage(actionFailure))"><RequestReference :error="actionFailure" /></InlineFeedback>
   </section>
 </template>
 
@@ -256,12 +253,8 @@ function reconcile(operation?: OperationDetailResponse) {
 .asset-impact, .action-content, .repair-item, label { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; overflow-wrap: anywhere; }
 .asset-action-row { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
 .asset-action-row :deep(button), .asset-impact :deep(button) { max-width: 100%; white-space: normal; height: auto; min-height: 2rem; }
-.action-dialog { box-sizing: border-box; width: min(32rem, 100vw - 2rem); max-height: 85dvh; margin: auto; padding: 1rem; border: 1px solid var(--border); border-radius: .75rem; background: var(--background); color: inherit; }
-.action-dialog::backdrop { background: rgb(0 0 0 / .45); }
 .action-content { gap: 1rem; }
-.action-content footer { justify-content: flex-end; }
 .action-content p, .action-content ul { margin: 0; }
 .action-content ul { padding-inline-start: 1.25rem; }
 .asset-impact { padding: .5rem; border: 1px solid var(--border); border-radius: .5rem; }
-.asset-action-error { color: var(--destructive); }
 </style>

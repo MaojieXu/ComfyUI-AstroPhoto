@@ -1,6 +1,8 @@
 """Synchronize one host's disposable canvas and node directories."""
 
 import atexit
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from itertools import count
 from pathlib import Path
 from threading import Lock
@@ -22,7 +24,7 @@ from ...storage.nodes.cache import (
 )
 from ..storage.service import StorageManagementService
 from .placement import CacheLocationManager
-from .results import NodeResultStore
+from .results import CanvasNodeCacheState, NodeResultStore
 
 CanvasCacheName = Annotated[str, Field(min_length=1)]
 
@@ -83,6 +85,24 @@ class CanvasResultScope(ProtocolOutputModel):
     source_capacity_by_node:dict[str,dict[str,int]]=Field(default_factory=dict,alias="source_capacity")
 
 
+@contextmanager
+def _open_cache_removal_scope(retired_node_states: Iterable[CanvasNodeCacheState]) -> Iterator[None]:
+    """Keep failed removals visible after the result store detaches their owners.
+
+    Args:
+        retired_node_states: Drained nodes covered by this filesystem operation.
+    """
+    retirement_action_name = "cleanup_failed"
+    try:
+        yield
+        retirement_action_name = "delete"
+    finally:
+        for retired_node_state in retired_node_states:
+            for retired_version_record in retired_node_state.current_versions_by_kind.values():
+                for disk_resource_token in retired_version_record.disk_resources_by_port.values():
+                    disk_resource_token.record_resource_change(retirement_action_name)
+
+
 class CanvasResultCache:
     """Manage one host's disposable canvas directories and node result leases."""
 
@@ -137,13 +157,18 @@ class CanvasResultCache:
                 return
             self.is_cache_available = False
             with self.node_result_store.state_condition_lock:
+                retired_node_states = tuple(self.node_result_store.node_states_by_identifier.values())
                 for canvas_scope_id in self._canvas_scope_ids_by_path.values():
                     self.node_result_store.update_canvas_nodes(canvas_scope_id, {}, set())
                 self._canvas_scope_ids_by_path.clear()
                 for cache_location_id in tuple(self.cache_location_manager.cache_roots_by_id):
                     try:
-                        owned_cache_root = self.cache_location_manager.resolve_cache_root(cache_location_id)
-                        owned_cache_root.clear_prior_session()
+                        with _open_cache_removal_scope(
+                            retired_node_state for retired_node_state in retired_node_states
+                            if retired_node_state.storage_location_id == cache_location_id
+                        ):
+                            owned_cache_root = self.cache_location_manager.resolve_cache_root(cache_location_id)
+                            owned_cache_root.clear_prior_session()
                         if not any(owned_cache_root.cache_root_path.iterdir()):
                             owned_cache_root.cache_root_path.rmdir()
                     except (OSError, ValueError,AstroPhotoError) as cache_cleanup_error:
@@ -179,12 +204,20 @@ class CanvasResultCache:
         """
         canvas_scope_id = self._canvas_scope_ids_by_path.pop(canvas_directory_path, None)
         if canvas_scope_id is not None:
+            retired_node_states = [
+                node_cache_state for (target_canvas_id, _), node_cache_state in self.node_result_store.node_states_by_identifier.items()
+                if target_canvas_id == canvas_scope_id
+            ]
             self.node_result_store.update_canvas_nodes(canvas_scope_id, {}, set())
             self.cache_location_manager.preferred_location_by_canvas.pop(canvas_scope_id,None)
             for cache_location_id in tuple(self.cache_location_manager.cache_roots_by_id):
                 try:
-                    owned_cache_root = self.cache_location_manager.resolve_cache_root(cache_location_id)
-                    owned_cache_root.remove_canvas_directory(owned_cache_root.cache_root_path/canvas_directory_path.name)
+                    with _open_cache_removal_scope(
+                        retired_node_state for retired_node_state in retired_node_states
+                        if retired_node_state.storage_location_id == cache_location_id
+                    ):
+                        owned_cache_root = self.cache_location_manager.resolve_cache_root(cache_location_id)
+                        owned_cache_root.remove_canvas_directory(owned_cache_root.cache_root_path/canvas_directory_path.name)
                 except (OSError,ValueError,AstroPhotoError) as cache_retirement_error:
                     write_fallback_message(f"stage=retire_canvas exception={type(cache_retirement_error).__name__}")
 
@@ -298,7 +331,8 @@ class CanvasResultCache:
                         target_node_directory_path.parent / existing_node_directory_path.name if existing_node_directory_path else None
                     )
                     if current_node_directory_path and cache_node_record.cache_node_identifier in replaced_node_identifiers:
-                        remove_cache_tree(target_node_directory_path.parent, current_node_directory_path)
+                        with _open_cache_removal_scope([previous_states_by_node[cache_node_record.cache_node_identifier]]):
+                            remove_cache_tree(target_node_directory_path.parent, current_node_directory_path)
                         current_node_directory_path = None
                     if current_node_directory_path is None or current_node_directory_path.name != target_node_directory_path.name:
                         ensure_cache_directory(target_node_directory_path, current_node_directory_path)
@@ -311,11 +345,12 @@ class CanvasResultCache:
                     self.node_result_store.node_states_by_identifier[(canvas_scope_id,cache_node_record.cache_node_identifier)].storage_location_id = locations_by_node_id[cache_node_record.cache_node_identifier]
                 for obsolete_node_id, obsolete_node_directory_path in directories_by_node_id.items():
                     obsolete_location_id = previous_states_by_node[obsolete_node_id].storage_location_id
-                    obsolete_cache_root = self.cache_location_manager.resolve_cache_root(obsolete_location_id)
-                    if obsolete_location_id not in canvas_roots_by_location:
-                        obsolete_cache_root.remove_canvas_directory(obsolete_cache_root.cache_root_path/previous_canvas_directory_path.name)
-                        continue
-                    remove_cache_tree(obsolete_cache_root.cache_root_path,obsolete_cache_root.cache_root_path/canvas_directory_path.name/obsolete_node_directory_path.name)
+                    with _open_cache_removal_scope([previous_states_by_node[obsolete_node_id]]):
+                        obsolete_cache_root = self.cache_location_manager.resolve_cache_root(obsolete_location_id)
+                        if obsolete_location_id not in canvas_roots_by_location:
+                            obsolete_cache_root.remove_canvas_directory(obsolete_cache_root.cache_root_path/previous_canvas_directory_path.name)
+                            continue
+                        remove_cache_tree(obsolete_cache_root.cache_root_path, obsolete_cache_root.cache_root_path / canvas_directory_path.name / obsolete_node_directory_path.name)
             except FileExistsError as directory_conflict_error:
                 raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT) from directory_conflict_error
             return CanvasResultScope(canvas_id=canvas_scope_id)

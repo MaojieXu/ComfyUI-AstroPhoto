@@ -59,7 +59,7 @@ export function observeCanvases(
   const store = host.extensionManager.workflow
   // The host assigns a fresh instanceId per tab, including copies on other pages.
   // A missing key means the host restored a tab but has not yet loaded its graph.
-  const tracked = new Map<Workflow, { canvas: string; key?: string; id?: number }>()
+  const tracked = new Map<Workflow, { canvas: string; key?: string; id?: number; nodeTitles?: Map<string, string> }>()
   let offline = false
   let generation = 0
   let activePath: string | undefined
@@ -165,7 +165,10 @@ export function observeCanvases(
       const id = await send(body)
       if (started !== generation) return
       if (typeof id === 'object' && id !== null) {
-        tracked.set(workflow, { canvas: body.canvas, key: Object.keys(id.sourceFailures).length ? '' : key, id: id.canvasId })
+        const nodeTitles = 'nodes' in body && body.nodes
+          ? new Map(body.nodes.map(node => [node.id, node.name]))
+          : tracked.get(workflow)?.nodeTitles
+        tracked.set(workflow, { canvas: body.canvas, key: Object.keys(id.sourceFailures).length ? '' : key, id: id.canvasId, nodeTitles })
         updateSourcePreparation(workflow, body, 'ready', id.sourceFailures, id.sourceCapacities)
       }
       else if (id === null) tracked.set(workflow, { canvas: body.canvas })
@@ -194,6 +197,14 @@ export function observeCanvases(
   return {
     schedule,
     disconnect,
+    resolveResourceOwner(canvasId: number, nodeId?: string) {
+      const workflow = store.openWorkflows.find(candidate => tracked.get(candidate)?.id === canvasId)
+      if (!workflow) return
+      return {
+        workflowTitle: workflow.path.replace(/^workflows\//, '').replace(/\.json$/i, ''),
+        nodeTitle: nodeId ? tracked.get(workflow)?.nodeTitles?.get(nodeId) : undefined,
+      }
+    },
     findOwner(id: number) {
       return store.openWorkflows.find(workflow => tracked.get(workflow)?.id === id)
     },

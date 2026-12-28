@@ -1,4 +1,5 @@
 export { default as Button } from '@comfyorg/design-system/button/Button'
+export { default as Checkbox } from '@comfyorg/design-system/checkbox/Checkbox'
 export { default as Spinner } from '@comfyorg/design-system/spinner/Spinner'
 export { default as Message } from '@comfyorg/design-system/message/Message'
 export { default as PopoverContent } from '@comfyorg/design-system/popover/PopoverContent'

@@ -5,7 +5,7 @@ from typing import Literal
 
 type ResourceWaitReasonCode = Literal["memory_budget","system_memory","cpu_capacity","foreground_busy","sample_unavailable","limits_unavailable"]
 type ResourcePressureLevelType = Literal["normal","trim_cache","close_idle","pause_background","pause_compute","critical"]
-type ResourceWorkloadKind = Literal["preview","node","import","storage","archive","validation"]
+type ResourceWorkloadKind = Literal["inspector","preview","node","import","storage","archive","validation"]
 
 
 @dataclass(frozen=True,slots=True)
@@ -79,7 +79,7 @@ def evaluate_resource_request(resource_budget_snapshot: ResourceBudgetSnapshot, 
         if execution_resource_request.is_idle_only and resource_budget_snapshot.is_foreground_busy:
             return ResourceAdmissionResult("wait","foreground_busy")
         if resource_budget_snapshot.is_compute_paused or (
-            resource_budget_snapshot.is_background_paused and execution_resource_request.resource_workload_kind in ("archive","import")
+            resource_budget_snapshot.is_background_paused and execution_resource_request.resource_workload_kind in ("archive","import","storage")
         ):
             return ResourceAdmissionResult("wait","memory_budget")
     if resource_budget_snapshot.occupied_cpu_slots+execution_resource_request.requested_cpu_slots>resource_budget_snapshot.maximum_cpu_slots:

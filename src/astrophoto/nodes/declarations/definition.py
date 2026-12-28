@@ -57,9 +57,17 @@ class HostNodeDefinition:
     is_frame_adapter_enabled: bool = False
     node_search_aliases: tuple[str, ...] = ()
     resource_execution_callback: Callable[..., Any] | None = None
+    trial_execution_policy: str = "disabled"
+    trial_margin_pixels: int = 0
 
     def __post_init__(self) -> None:
         """Reject inconsistent declarations before host registration."""
+        if self.trial_execution_policy not in ("disabled", "full_frame", "local", "local_with_margin"):
+            raise ValueError("Unknown parameter trial policy")
+        if type(self.trial_margin_pixels) is not int or self.trial_margin_pixels < 0 or (
+            self.trial_execution_policy == "local_with_margin"
+        ) != bool(self.trial_margin_pixels):
+            raise ValueError("Only local_with_margin requires a positive pixel margin")
         reserved_parameter_names = {
             "astrophoto_canvas_id",
             "astrophoto_preview",

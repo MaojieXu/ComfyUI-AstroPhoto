@@ -32,7 +32,7 @@ watch(helpOpen, (open, _, onCleanup) => {
     <TooltipTrigger as-child>
       <button ref="trigger" type="button" class="help" :aria-label="t('fieldHelp', { label })"
         @pointermove.capture="preventDragTooltip">
-        <i class="pi pi-info-circle" aria-hidden="true" />
+        <i class="icon-[lucide--info] size-3.5" aria-hidden="true" />
       </button>
     </TooltipTrigger>
     <TooltipContent class="astrophoto-field-tip">{{ text }}</TooltipContent>

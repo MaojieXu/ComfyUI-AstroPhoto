@@ -18,7 +18,7 @@ type Context = {
   scope: () => Promise<number>
   definitions: Map<string, Definition>
   read: ReadImage
-  readResourceWait?: (ownerKey: string, signal: AbortSignal) => Promise<string | undefined>
+  readResourceWaitStatus?: (ownerKey: string, signal: AbortSignal) => Promise<import('@/contracts/previewResources').ResourceWaitStatus | undefined>
   zh: Ref<boolean>
   automatic: Ref<boolean>
   disabled: () => boolean
@@ -174,13 +174,13 @@ export function previewSession(ctx: Context, viewer: Viewer) {
       if (!sourceLink) throw new Error('MISSING_INPUT ' + selectedSource.port)
       const [producerNodeId, outputSlot] = sourceLink
       const trialNodeId = shouldMeasureInput ? viewerNodeId : producerNodeId
-      if (ctx.readResourceWait) {
+      if (ctx.readResourceWaitStatus) {
         const previewOwner = 'node:' + canvasId + ':' + trialNodeId
         const refreshResourceWait = async () => {
           if (!isPreviewRequestCurrent() || !state.busy) return
-          const waitReason = await ctx.readResourceWait?.(previewOwner, signal).catch(() => undefined)
+          const waitStatus = await ctx.readResourceWaitStatus?.(previewOwner, signal).catch(() => undefined)
           if (!isPreviewRequestCurrent() || !state.busy || !state.previewActivity) return
-          requestActivity.resourceWaitReason = waitReason
+          requestActivity.resourceWaitStatus = waitStatus
           resourceWaitTimer = setTimeout(refreshResourceWait, 1200)
         }
         resourceWaitTimer = setTimeout(refreshResourceWait, 800)
@@ -287,7 +287,7 @@ export function previewSession(ctx: Context, viewer: Viewer) {
     } finally {
       clearTimeout(resourceWaitTimer)
       if (!signal.aborted) {
-        requestActivity.resourceWaitReason = undefined
+        requestActivity.resourceWaitStatus = undefined
         state.busy = false
         if (!isPreviewRequestCurrent()) state.previewActivity = undefined
       }

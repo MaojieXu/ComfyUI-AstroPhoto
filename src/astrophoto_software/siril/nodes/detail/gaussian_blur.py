@@ -1,85 +1,65 @@
-"""Apply a Gaussian blur to FITS images with Siril."""
+"""Soften fine features with a Gaussian kernel."""
+
+from typing import Annotated
 
 from astrophoto.nodes import (
+    IMAGE_PATH_TYPE,
     BatchExecutionPolicy,
-    HostNodeDefinition,
-    NodeExecutionContext,
-    NodeInputPort,
-    NodeOutputPort,
-    NodeParameterDescriptor,
-    NodePreviewComponent,
-    NumberFieldControlComponent,
-    load_localized_node_catalog,
+    FrameInputDefinition,
+    FrameOutputDefinition,
+    FramePreviewPolicy,
+    NodeParameterFactory,
+    create_frame_definition,
 )
 
-from ...adapter.arguments import validate_ranged_number
+from ...adapter.driver import SirilFrameAdapter
 
-node_locale_catalog = load_localized_node_catalog(__file__)
-
-SOURCE_IMAGE_INPUT = NodeInputPort.create_image_input(
-    "image", port_display_label=node_locale_catalog.inputs.image
-)
-GAUSSIAN_BLURRED_IMAGE_OUTPUT = NodeOutputPort.create_image_output(
-    "result", port_display_label=node_locale_catalog.outputs.result
-)
-
-GAUSSIAN_SIGMA_PIXELS_PARAMETER = NodeParameterDescriptor.create_float_parameter(
-    "sigma",
-    localized_help_record=node_locale_catalog.parameters.sigma,
-    default_parameter_value=1.0,
-    minimum_allowed_value=0.01,
-    parameter_step_increment=0.1,
+FILTER_SIGMA_PIXELS_PARAMETER = NodeParameterFactory.create_float_parameter(
+    id="sigma",
+    title={"en": "Sigma (px)", "zh": "标准差（像素）"},
+    description={"en": "Raise to affect broader features.", "zh": "调大以作用于更大尺度的细节。"},
+    default=1.0,
+    min=0.01,
+    max=100,
+    step=0.01,
 )
 
 
-def build_gaussian_blur_operation_tokens(
-    gaussian_sigma_pixels: float,
-) -> tuple[str, ...]:
-    """Build validated Siril command tokens for Gaussian blur.
+def run_siril_gaussian_blur_node(
+    siril_frame_adapter: SirilFrameAdapter,
+    filter_sigma_pixels: Annotated[float, "sigma"],
+) -> None:
+    """Build the Siril commands for gaussian blur.
 
     Args:
-        gaussian_sigma_pixels: Gaussian standard deviation in pixels.
-
-    Returns:
-        Siril gauss command name and validated sigma token.
+        siril_frame_adapter: Commands for the current operation.
+        filter_sigma_pixels: Sigma (px).
     """
-    validated_sigma_pixels = validate_ranged_number(GAUSSIAN_SIGMA_PIXELS_PARAMETER, gaussian_sigma_pixels)
-    return ("gauss", repr(validated_sigma_pixels))
+    siril_frame_adapter.run_frame_command("gauss", filter_sigma_pixels)
 
 
-def run_gaussian_blur_node(node_execution_context: NodeExecutionContext) -> None:
-    """Run Siril Gaussian blur and publish the generated image.
-
-    Args:
-        node_execution_context: Active node execution context with resolved inputs and outputs.
-    """
-    siril_operation_tokens = build_gaussian_blur_operation_tokens(
-        node_execution_context[GAUSSIAN_SIGMA_PIXELS_PARAMETER]
-    )
-    node_execution_context.software_environment_context.run_image_operation(
-        node_execution_context[SOURCE_IMAGE_INPUT],
-        node_execution_context.get_output_path(GAUSSIAN_BLURRED_IMAGE_OUTPUT),
-        siril_operation_tokens=siril_operation_tokens,
-        operation_cancellation_callback=node_execution_context.execution_checkpoint_callback,
-    )
-
-
-GAUSSIAN_BLUR_NODE_DEFINITION = HostNodeDefinition(
-    node_type_identifier="AstroPhotoSirilGaussianBlur",
-    display_title_text=node_locale_catalog.title,
-    category_label_text=node_locale_catalog.category,
-    display_description_text=node_locale_catalog.description,
-    declared_input_ports=(SOURCE_IMAGE_INPUT,),
-    declared_output_ports=(GAUSSIAN_BLURRED_IMAGE_OUTPUT,),
-    declared_parameter_descriptors=(GAUSSIAN_SIGMA_PIXELS_PARAMETER,),
-    declared_component_descriptors=(
-        NumberFieldControlComponent(GAUSSIAN_SIGMA_PIXELS_PARAMETER),
-        NodePreviewComponent(
-            SOURCE_IMAGE_INPUT,
-            GAUSSIAN_BLURRED_IMAGE_OUTPUT,
-            default_preview_port=GAUSSIAN_BLURRED_IMAGE_OUTPUT,
+SIRIL_GAUSSIAN_BLUR_NODE_DEFINITION = create_frame_definition(
+    id="AstroPhotoSirilGaussianBlur",
+    title={"en": "Siril Gaussian Blur", "zh": "Siril 高斯模糊"},
+    category={"en": "Detail", "zh": "降噪与细节"},
+    description={"en": "Soften fine features with a Gaussian kernel.", "zh": "平滑小尺度纹理。"},
+    search_aliases=["gauss"],
+    inputs={
+        "image": FrameInputDefinition(
+            port_media_type=IMAGE_PATH_TYPE,
+            port_title_text={"en": "Input Image Path", "zh": "输入图像路径"},
+            port_description_text={"en": "Gaussian Blur source (Input Image).", "zh": "高斯模糊的输入图像。"},
         ),
-    ),
-    batch_execution_policy=BatchExecutionPolicy(SOURCE_IMAGE_INPUT),
-    execution_backend_callback=run_gaussian_blur_node,
+    },
+    outputs={
+        "image": FrameOutputDefinition(
+            port_media_type=IMAGE_PATH_TYPE,
+            port_title_text={"en": "Output Image Path", "zh": "输出图像路径"},
+            port_description_text={"en": "Gaussian Blur result (Output Image).", "zh": "高斯模糊的输出图像。"},
+        ),
+    },
+    parameters=(FILTER_SIGMA_PIXELS_PARAMETER,),
+    batch_execution_policy=BatchExecutionPolicy("image"),
+    preview=FramePreviewPolicy(preview_stretch_mode="none"),
+    execute=run_siril_gaussian_blur_node,
 )

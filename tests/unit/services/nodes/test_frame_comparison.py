@@ -71,6 +71,7 @@ def test_frame_candidates_reuse_original_pixels_without_publishing(tmp_path):
     )
     frame_trial_record = ImageParameterTrialRecord(frame_registration_entry, source_frame_reference, {"gain": 2.0}, trial_program_snapshot)
     node_result_store = Mock()
+    node_result_store.estimate_execution_peak_bytes.return_value = 1024
     node_result_store.open_node_computation.return_value = nullcontext()
     node_result_store.open_trial_workspace.side_effect = lambda *_: nullcontext(tmp_path)
     node_result_store.resolve_image_trial_record.return_value = frame_trial_record

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InlineFeedback from '@/shared/components/InlineFeedback.vue'
 import { computed, nextTick, onActivated, onDeactivated, provide, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ApiError } from '@/api/errors'
@@ -256,22 +257,21 @@ defineExpose({ canLeave })
   <DeviceDetails v-else-if="equipmentView.name === 'detail'" :key="equipmentView.id" :owner :sync :id="equipmentView.id" :initial="equipmentView.initial"
     :setups-available @back="back" @edit="edit" @changed="changed" @setup="showSetup" />
   <template v-else-if="equipmentView.name === 'setup'">
-    <div v-if="setupError && setup && setup !== 'failed'" role="alert">
-      {{ t('refreshStale') }} <RequestReference :error="setupError" />
+    <InlineFeedback v-if="setupError && setup && setup !== 'failed'" severity="error" :message="t('refreshStale')">
+      <RequestReference :error="setupError" />
       <Button size="md" variant="secondary" @click="details.retry(equipmentView.id)">{{ t('retry') }}</Button>
-    </div>
+    </InlineFeedback>
     <EquipmentSetupDetails v-if="setup && setup !== 'failed'" :setup :focus-id="equipmentView.focusId"
       :owner :ready="details.ready(equipmentView.id)" :devices-available @open="open" @back="back"
       @edit="editSetup($event)" @copy="editSetup($event, true)" @changed="changed" />
     <div v-else class="ap-line">
       <Button variant="muted-textonly" size="icon" icon="icon-[lucide--arrow-left]" :aria-label="t('back')" @click="back" />
       <RuntimeFeedback v-if="!setupsAvailable" :runtime :offline capability="equipment_setups" :actions="{ checkStatus: sync.checkIdentity }" />
-      <template v-else-if="setup === 'failed'">
-        <span role="alert">{{ t(setupError instanceof ApiError && setupError.status === 404 ? 'recordGone' : 'failedDetail') }}
-          <RequestReference :error="setupError" />
-        </span>
+      <InlineFeedback v-else-if="setup === 'failed'" severity="error"
+        :message="t(setupError instanceof ApiError && setupError.status === 404 ? 'recordGone' : 'failedDetail')">
+        <RequestReference :error="setupError" />
         <Button size="md" @click="details.retry(equipmentView.id)">{{ t('retry') }}</Button>
-      </template>
+      </InlineFeedback>
       <span v-else role="status">{{ t('loading') }}</span>
     </div>
   </template>

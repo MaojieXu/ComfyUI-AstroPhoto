@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InlineFeedback from '@/shared/components/InlineFeedback.vue'
 import { operationMessage } from '@/runtime/feedback'
 import { confirmKey } from '@/host/types'
 import { inject, useTemplateRef, computed, nextTick, onActivated, onDeactivated, ref, watch } from 'vue'
@@ -86,6 +87,8 @@ watch([missing, pendingDelete, active], ([removed, pending, visible]) => {
 })
 
 const detailElement = useTemplateRef('detailElement')
+const isEditingMetadata = ref(false)
+watch(isEditingMetadata, () => { if (detailElement.value) detailElement.value.scrollTop = 0 }, { flush: 'post' })
 const detailHistory: { id: number; match: AssetSummary['match']; offset: number }[] = []
 let restoreOffset = 0
 function navigate(id: number) {
@@ -201,10 +204,9 @@ function saveFrameAsImage(file: Pick<AssetFile, 'file_id' | 'name'>) {
       <span role="status">{{ pendingCleanup }} · {{ t('cleanupPending') }}</span>
       <Button size="sm" variant="muted-textonly" @click="pendingCleanup = undefined">{{ t('close') }}</Button>
     </div>
-    <div v-if="operationFailure" role="alert" class="selection">
-      {{ operationFailure }}
+    <InlineFeedback v-if="operationFailure" severity="error" :message="operationFailure">
       <Button size="sm" variant="muted-textonly" @click="operationFailure = ''">{{ t('close') }}</Button>
-    </div>
+    </InlineFeedback>
     <section v-for="receipt in detachedReceipts" :key="receipt.key" role="status" class="asset-intro">
       <p>{{ t('operation_' + receipt.operationKind) }} · {{ receipt.name }}</p>
       <p>{{ t('operationResultUnknown') }}</p>
@@ -218,25 +220,24 @@ function saveFrameAsImage(file: Pick<AssetFile, 'file_id' | 'name'>) {
     </section>
     <AssetBrowser v-else :owner :sync :library :active="active && !batchOpen" :import-open @open-batch-editor="batchOpen = true" @start-import="startImport()" @combine-images="combineImages" />
     <section v-if="selectedAssetId" ref="detailElement" class="detail-view ap-scroll-body">
-      <ResourceDetailHeader :key="selectedAssetId" :title="currentDetail?.name ?? t('assetDetails')" @back="back">
+      <ResourceDetailHeader v-if="!isEditingMetadata" :key="selectedAssetId" :title="currentDetail?.name ?? t('assetDetails')" @back="back">
         <template v-if="currentDetail && !library.editing.value" #actions>
           <Button size="md" variant="secondary" :disabled="!library.canEdit.value" @click="library.edit()">{{ t('edit') }}</Button>
           <AssetManagementActions :asset="currentDetail" :files="currentFiles?.items ?? []" :owner :sync
             @deleted="deleted" @operation-accepted="emit('operationAccepted', $event)" />
         </template>
       </ResourceDetailHeader>
-      <div v-if="library.detail.value.phase === 'failed' && !(missing && pendingDelete)" role="alert">
-        {{ t('assetDetailFailure') }}
+      <InlineFeedback v-if="library.detail.value.phase === 'failed' && !(missing && pendingDelete)" severity="error" :message="t('assetDetailFailure')">
         <Button variant="secondary" size="sm" @click="library.retryDetail()">{{ t('retry') }}</Button>
         <RequestReference :error="library.detail.value.error" />
-      </div>
+      </InlineFeedback>
       <p v-else-if="!currentDetail && !pendingDelete" role="status">{{ t(isAssetStorageAvailable ? 'loadingAssets' : 'assetUnavailable') }}</p>
       <fieldset v-if="currentDetail && !library.editing.value" v-show="!!currentDetail" class="detail-body" :disabled="!currentDetail" :inert="!currentDetail">
         <AssetDetails :key="selectedAssetId" :asset="currentDetail" :files="currentFiles" :library :owner :sync
           @append="appendFrames" @copy="saveFrameAsImage" @deleted="deleted" @navigate="navigate" @operation-accepted="emit('operationAccepted', $event)" />
-        <p v-if="saveErrorMessage" role="alert">{{ saveErrorMessage }} <RequestReference :error="library.saveError.value" /></p>
+        <InlineFeedback v-if="saveErrorMessage" severity="error" :message="saveErrorMessage"><RequestReference :error="library.saveError.value" /></InlineFeedback>
       </fieldset>
-      <AssetEditForm v-if="currentDetail && library.editing.value" :editor="library" :current-detail :error="saveErrorMessage" @cancel="discardDraft" />
+      <AssetEditForm v-if="currentDetail && library.editing.value" v-model:editing="isEditingMetadata" :editor="library" :current-detail :error="saveErrorMessage" @cancel="discardDraft" />
     </section>
     </div>
     <AssetImportPage v-if="importOpen" :owner="props.owner" :sync="props.sync"
@@ -248,7 +249,6 @@ function saveFrameAsImage(file: Pick<AssetFile, 'file_id' | 'name'>) {
 
 <style scoped>
 .library-content { display: contents; }
-.selection { display: flex; align-items: center; justify-content: space-between; gap: .375rem; flex-wrap: wrap; padding-block: .5rem; flex: none; }
 .asset-library { position: relative; container-type: inline-size; display: flex; flex-direction: column; min-height: 0; height: 100%; }
 .asset-intro { padding: .75rem .25rem; line-height: 1.65; }
 .asset-intro p { color: var(--muted-foreground); }

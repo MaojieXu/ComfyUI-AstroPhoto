@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, reactive, ref, useId, watch, type CSSProperties } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Picture, Rect, ViewProps } from '@/contracts/nodeEditor'
-import { Button } from '@/shared/ui'
+import { Button, ToggleGroup, ToggleGroupItem } from '@/shared/ui'
 import InspectorCanvas from './InspectorCanvas.vue'
 import PreviewStatus from './PreviewStatus.vue'
 import { InspectorTiles } from './viewport'
@@ -24,6 +24,7 @@ type Mode = 'side' | 'wipe' | 'single'
 type Side = 'before' | 'after'
 const modes: Mode[] = ['side', 'wipe', 'single']
 const labels = {
+  comparison: ['对比方式', 'Comparison mode'],
   side: ['并排', 'Side by side'], wipe: ['滑动对比', 'Wipe'], single: ['单图', 'Single'],
   before: ['处理前', 'Before'], after: ['处理后', 'After'], close: ['关闭', 'Close'],
   fit: ['适应窗口', 'Fit'],
@@ -34,6 +35,10 @@ const labels = {
   parameters: ['参数', 'Parameters'],
 }
 const getLabel = (key: keyof typeof labels) => labels[key][props.zh ? 0 : 1]
+function selectComparisonMode(selection: unknown) {
+  const comparisonMode = modes.find(candidate => candidate === selection)
+  if (comparisonMode && (comparisonMode !== 'wipe' || aligned.value)) mode.value = comparisonMode
+}
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
 const FOCUS_FILL = 0.9
 const titleId = useId()
@@ -530,11 +535,11 @@ watch(
         <section class="view">
           <div class="toolbar">
             <template v-if="paired">
-              <Button
-                v-for="modeId in modes" :key="modeId" type="button" size="sm"
-                :variant="activeMode === modeId ? 'primary' : 'secondary'" :aria-pressed="activeMode === modeId"
-                :disabled="modeId === 'wipe' && !aligned" @click="mode = modeId"
-              >{{ getLabel(modeId) }}</Button>
+              <ToggleGroup type="single" :allow-empty="false" :aria-label="getLabel('comparison')" :model-value="activeMode" @update:model-value="selectComparisonMode">
+                <ToggleGroupItem v-for="modeId in modes" :key="modeId" :value="modeId" :disabled="modeId === 'wipe' && !aligned">
+                  {{ getLabel(modeId) }}
+                </ToggleGroupItem>
+              </ToggleGroup>
               <Button v-if="activeMode === 'single'" type="button" size="sm" variant="secondary"
                 @click="single = single === 'before' ? 'after' : 'before'"
               >{{ getLabel(single === 'before' ? 'after' : 'before') }}</Button>
