@@ -39,6 +39,8 @@
 
 #### 公共能力
 
+- [F14 PostgreSQL 数据库服务全面优化](active/feature/2026-12-29_F14_PostgreSQL数据库服务全面优化/feature.md) 优先级待定，已登记，处于[设计讨论](active/feature/2026-12-29_F14_PostgreSQL数据库服务全面优化/design.md)。梳理工作台、MCP 与后台任务的并发写入、权限和恢复边界，尚未实施。
+
 - [F04 Node SDK 与公用节点](active/feature/2026-12-27_F04_NodeSDK与通用节点/feature.md) 作为公共基础设施随具体节点按需扩展。八个公用节点保持启用，基础节点迁移暂缓。
 
 #### 工程维护
